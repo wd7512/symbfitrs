@@ -4,6 +4,7 @@ nlfit-mde run     [--config configs/mde_synthetic.toml]   benchmark + report
 nlfit-mde report  [--config ...]                          re-summarise saved records
 nlfit-mde inspect --config ...                            validate a config, list problems
 nlfit-mde rust    --config ... [--policies auto,lm,...]  run the Rust optimiser (rust/)
+nlfit-mde gate    build | run [--tier quick] [--policies ...]  fixed dev/test gate for Rust changes
 """
 
 from __future__ import annotations
@@ -46,7 +47,23 @@ def main(argv: list[str] | None = None) -> None:
                 "--merge", type=Path, default=None, help="Python records.jsonl of the same config"
             )
             sp.add_argument("--rebuild", action="store_true", help="cargo build before running")
+    gp = sub.add_parser("gate", help="fixed dev/test case sets for Rust optimiser changes")
+    gp.add_argument("action", choices=["build", "run"])
+    gp.add_argument("--tier", choices=["quick", "dev", "test"], default="quick")
+    gp.add_argument("--policies", default="auto", help="comma-separated Rust policies")
+    gp.add_argument("--baseline", default="auto", help="policy the others are compared with")
+    gp.add_argument("--rebuild", action="store_true", help="cargo build before running")
+    gp.add_argument("--out", type=Path, default=None, help="default: results/gate/<tier>_<time>")
     args = ap.parse_args(argv)
+
+    if args.cmd == "gate":
+        from .rust_bridge import gate
+
+        if args.action == "build":
+            gate.build()
+        else:
+            gate.run(args.tier, args.policies, args.baseline, args.rebuild, args.out)
+        return
 
     from .experiment import load_config  # validates the TOML before spawning anything
 

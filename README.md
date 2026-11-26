@@ -67,6 +67,20 @@ Policies: `auto` (V0 = VarPro+LM; LM if no linear parameters; one solve if all l
 `varpro_gn_lm`. Records carry static and one-step probe features for learning routing rules.
 Models without a symbolic form (finite-difference Python candidates) are skipped.
 
+### Gate for optimiser changes
+
+```bash
+uv run nlfit-mde gate build                                   # after full runs of all six suites
+uv run nlfit-mde gate run --tier quick --policies auto,lm     # 48 cases, seconds
+uv run nlfit-mde gate run --tier dev   --policies auto,new    # tune here
+uv run nlfit-mde gate run --tier test  --policies auto,new    # accept only if test improves
+```
+
+`build` freezes every suite's problems with a fixed reference loss and the suite's own
+success rule, and splits them into dev and test by group (a whole problem, function,
+family or equation is on one side). `run` prints success per suite at 1/5/10/25 ms (main
+checkpoint 5 ms) and the change against `auto`.
+
 Transcriptions are tested (`tests/test_benchmarks.py`): every NIST model reproduces its
 certified RSS, every MGH problem reaches its published f* (two known local minima
 excepted), Mantid functions are checked against finite differences.
