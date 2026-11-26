@@ -1,12 +1,13 @@
-"""EDGAR orientation-tuning cells (Stringer et al. 2019) x ten candidate tuning equations.
+"""Stringer, Michaelos & Pachitariu (2019) V1 drifting-gratings recording x ten candidate
+orientation-tuning equations.
 
 Not a benchmark: the true equation is unknown. Each cell is one curve (response vs. grating
-angle theta on edgar's fit trials) and every candidate equation is fitted to it; the reference
+angle theta over all its trials) and every candidate equation is fitted to it; the reference
 is the best loss any solver found (``best_found``), so results measure how far and how fast
 each solver drives the MSE down, and how candidate equations rank per cell.
 
-Data: ``data/external/edgar/tuning.npz`` written by ``scripts/export_edgar.py`` (edgar's own
-cell selection, normalisation and fit trials). Equations follow the candidate list in
+Data: ``data/external/stringer2019/gratings.npz`` written by ``scripts/export_stringer2019.py``
+(eligible cells, trials and normalisation as in edgar-deepseek's preparation). Equations follow the candidate list in
 docs; ``wrap`` maps an angle to (-pi, pi], ``step(d)`` = [d >= 0] selects left/right widths.
 Parameters are unconstrained here (the paper model's clips are not applied).
 """
@@ -145,9 +146,8 @@ def build(spec, rng: np.random.Generator):
     from ..problem import Problem
 
     d = np.load(spec.path)
-    x_all, y_all, split = d["x"], d["y"], d["split"]
-    fit_cols, cell_ids = d["fit_cols"], d["cell_ids"]
-    rows = np.arange(len(split)) if spec.split == "all" else np.flatnonzero(split == spec.split)
+    x_all, y_all, cell_ids = d["x"], d["y"], d["cell_ids"]
+    rows = np.arange(len(cell_ids))
     if spec.max_cells is not None and spec.max_cells < rows.size:
         rows = (
             np.sort(rng.choice(rows, spec.max_cells, replace=False))
@@ -164,7 +164,7 @@ def build(spec, rng: np.random.Generator):
     linear: dict[str, list[str]] = {}
     out = []
     for r in rows:
-        theta, y = x_all[r, fit_cols], y_all[r, fit_cols]
+        theta, y = x_all[r], y_all[r]
         pk = estimate_peaks(theta, y)
         for eq in eqs:
             names = EQUATIONS[eq][0]
@@ -195,7 +195,7 @@ def build(spec, rng: np.random.Generator):
                     param_scale=scale,
                     ref_mode="best_found",
                     loss_norm=spec.loss_norm,
-                    tags={"split": str(split[r]), "cell_row": int(r)},
+                    tags={"cell_row": int(r)},
                 )
             )
     return out

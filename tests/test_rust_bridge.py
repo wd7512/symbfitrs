@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.special import erf, erfc
 
-from nlfit_mde.benchmarks import edgar
+from nlfit_mde.benchmarks import stringer2019
 from nlfit_mde.models import SymbolicModel
 from nlfit_mde.models.families import make_family
 from nlfit_mde.models.symbolic import _np_expwerfc, compile_sympy
@@ -70,15 +70,25 @@ def check(model, theta):
         )
 
 
-@pytest.mark.parametrize("eq", list(edgar.EQUATIONS))
-def test_edgar_equation_tapes(eq):
+@pytest.mark.parametrize("eq", list(stringer2019.EQUATIONS))
+def test_stringer2019_equation_tapes(eq):
     rng = np.random.default_rng(0)
     theta_x = np.sort(rng.uniform(0, 2 * np.pi, 50))
-    pk = edgar.Peaks(b=0.2, a1=2.0, a2=0.5, m=1.3)
-    th = edgar.initial_params(eq, pk) * rng.uniform(0.8, 1.2, len(edgar.EQUATIONS[eq][0])) + 0.05
-    names = edgar.EQUATIONS[eq][0]
+    pk = stringer2019.Peaks(b=0.2, a1=2.0, a2=0.5, m=1.3)
+    th = (
+        stringer2019.initial_params(eq, pk)
+        * rng.uniform(0.8, 1.2, len(stringer2019.EQUATIONS[eq][0]))
+        + 0.05
+    )
+    names = stringer2019.EQUATIONS[eq][0]
     model = SymbolicModel(
-        eq, None, names, ["theta"], theta_x, linear=[], compiled=compile_sympy(*edgar.symbolic(eq))
+        eq,
+        None,
+        names,
+        ["theta"],
+        theta_x,
+        linear=[],
+        compiled=compile_sympy(*stringer2019.symbolic(eq)),
     )
     model.set_linear(model.detect_linear(th))
     assert {"b", "a1"} & {names[i] for i in model.linear_idx} or eq == "idea_132"
@@ -94,5 +104,5 @@ def test_family_tapes(family):
 def test_estimate_peaks_finds_preferred_angle():
     th = np.linspace(0, 2 * np.pi, 400, endpoint=False)
     y = 0.1 + 2 * np.exp(-0.5 * (np.angle(np.exp(1j * (th - 2.0))) / 0.4) ** 2)
-    pk = edgar.estimate_peaks(th, y)
+    pk = stringer2019.estimate_peaks(th, y)
     assert abs(pk.m - 2.0) < 0.3 and pk.a1 > 1.5

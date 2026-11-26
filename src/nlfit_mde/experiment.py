@@ -137,14 +137,14 @@ class FitBenchmarkingDataset(_Strict):
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
 
 
-class EdgarDataset(_Strict):
-    """EDGAR orientation-tuning cells x candidate tuning equations (reference = best found)."""
+class Stringer2019Dataset(_Strict):
+    """Stringer et al. (2019) V1 gratings cells x candidate tuning equations (reference = best
+    found)."""
 
-    kind: Literal["edgar"]
-    name: str = "edgar"
-    path: Path  # tuning.npz from scripts/export_edgar.py
-    split: Literal["discovery", "selection", "locked_test", "all"] = "discovery"
-    max_cells: int | None = 50
+    kind: Literal["stringer2019_gratings"]
+    name: str = "stringer2019"
+    path: Path  # gratings.npz from scripts/export_stringer2019.py
+    max_cells: int | None = None  # None = all cells
     cell_sample: Literal["first", "random"] = "random"
     equations: list[str] | Literal["all"] = "all"
     n_perturbed: int = 1  # extra starts: estimate + perturb_scale * max(|theta|, 0.1) * N(0, 1)
@@ -193,10 +193,16 @@ Dataset = Annotated[
     | MghDataset
     | SageFitDataset
     | FitBenchmarkingDataset
-    | EdgarDataset,
+    | Stringer2019Dataset,
     Field(discriminator="kind"),
 ]
-PATH_DATASETS = (TableDataset, NistDataset, SageFitDataset, FitBenchmarkingDataset, EdgarDataset)
+PATH_DATASETS = (
+    TableDataset,
+    NistDataset,
+    SageFitDataset,
+    FitBenchmarkingDataset,
+    Stringer2019Dataset,
+)
 
 
 class ExperimentConfig(_Strict):

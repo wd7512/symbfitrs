@@ -35,20 +35,21 @@ uv run nlfit-mde run --config configs/benchmarks/<name>.toml
 | `synthetic_scale` | built-in families, p ∈ {2, 8, 32, 64, 99}, 1,005 curves | size scaling | absolute (noise-free, R = 0) |
 | `sagefit_spb` | [SAGE-Fit](https://github.com/CAS-CLab/SAGE-Fit) Structure-Progress Bank, 20 × 10 candidates | ranking candidates | NMSE ≤ 3·S_ref; Kendall τ, top-1, lost rate |
 | `fitbenchmarking` | [FitBenchmarking](https://github.com/fitbenchmarking/fitbenchmarking) Mantid problems (69 of 75) | real data | relative to best found |
-| `edgar_tuning` | EDGAR orientation tuning (Stringer et al. 2019 V1 neurons) × 10 candidate tuning equations; *not a benchmark* — true equation unknown | how far / how fast MSE falls | relative to best training MSE found |
+| `stringer2019_gratings` | Stringer et al. (2019) V1 drifting gratings, 2,110 cells × 10 candidate tuning equations; *not a benchmark* — true equation unknown | how far / how fast MSE falls | relative to best training MSE found |
 
-### EDGAR tuning (unknown equation)
+### Stringer 2019 gratings (unknown equation)
 
 ```bash
-uv run python scripts/fetch_benchmarks.py edgar --edgar-repo ~/Repos/edgar-deepseek   # -> data/external/edgar/tuning.npz
-uv run nlfit-mde run  --config configs/benchmarks/edgar_tuning.toml                     # Python baselines
-uv run nlfit-mde rust --config configs/benchmarks/edgar_tuning.toml --merge results/edgar_tuning/records.jsonl
+uv run python scripts/fetch_benchmarks.py stringer2019 --edgar-repo ~/Repos/edgar-deepseek   # -> data/external/stringer2019/gratings.npz
+uv run nlfit-mde run  --config configs/benchmarks/stringer2019_gratings.toml              # Python baselines
+uv run nlfit-mde rust --config configs/benchmarks/stringer2019_gratings.toml --merge results/stringer2019_gratings/records.jsonl
 ```
 
 Same flow and report as every other suite. The export runs inside the edgar-deepseek
-environment so cell selection, normalisation and the fit trials are edgar's own. Equations live in `src/nlfit_mde/benchmarks/edgar.py`
+environment so eligible cells, their trials and normalisation match edgar's; every cell is
+fitted on all its trials. Equations live in `src/nlfit_mde/benchmarks/stringer2019.py`
 (`wrap` = angle in (−π, π], `step` = left/right width switch); starts come from a binned
-peak estimate plus one perturbed copy. Parameters are unconstrained (the paper model's clips
+peak estimate. Parameters are unconstrained (the paper model's clips
 are not applied), so fits may leave edgar's feasible region.
 
 ## Rust inner optimiser
@@ -85,13 +86,13 @@ written as expression strings. See [`data/README.md`](data/README.md).
 configs/                 experiment TOML files (mde_synthetic + examples/)
 data/                    datasets (git-ignored except README and examples/)
 docs/MDE.md              the experiment specification
-scripts/                 example data generation; fetch_benchmarks.py; export_edgar.py
+scripts/                 example data generation; fetch_benchmarks.py; export_stringer2019.py
 rust/                    nlfit-core: Rust inner optimiser + nlfit-rs bench driver
 src/nlfit_mde/
   experiment.py          config schema (pydantic) + loader
   problem.py             Problem: model + curve + starts + reference
   models/                Model interface; families; SymPy expression / residual models; Python candidates
-  benchmarks/            NIST StRD, MGH, SAGE-Fit SPB, FitBenchmarking, EDGAR tuning loaders
+  benchmarks/            NIST StRD, MGH, SAGE-Fit SPB, FitBenchmarking, Stringer 2019 loaders
   rust_bridge/           SymPy -> tape export, `nlfit-mde rust`
   datasets/              synthetic fixtures; table readers; start generation
   evaluator.py           TimedEvaluator: deadlines, timing, counts, loss history

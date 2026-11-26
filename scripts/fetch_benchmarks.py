@@ -3,12 +3,12 @@
   nist             27 NIST StRD .dat files from itl.nist.gov (public domain)
   fitbenchmarking  FitBenchmarking problem files (BSD-3), pinned commit
   sagefit          SAGE-Fit code & Structure-Progress Bank data, pinned commit
-  edgar            Stringer et al. (2019) drifting-gratings recording (figshare, 860 MB,
-                   SHA-256 pinned) -> data/external/edgar/tuning.npz via edgar-deepseek's
-                   own cell selection and fit trials (needs an edgar-deepseek checkout:
-                   --edgar-repo PATH, default ~/Repos/edgar-deepseek)
+  stringer2019     Stringer et al. (2019) drifting-gratings recording (figshare, 860 MB,
+                   SHA-256 pinned) -> data/external/stringer2019/gratings.npz via
+                   edgar-deepseek's cell selection and normalisation (needs an edgar-deepseek
+                   checkout: --edgar-repo PATH, default ~/Repos/edgar-deepseek)
 
-Usage: uv run python scripts/fetch_benchmarks.py [nist] [fitbenchmarking] [sagefit] [edgar]
+Usage: uv run python scripts/fetch_benchmarks.py [nist] [fitbenchmarking] [sagefit] [stringer2019]
                                                  [--edgar-repo PATH]
 """
 
@@ -60,27 +60,27 @@ def fetch_repo(key: str) -> None:
     print(f"  {dest.relative_to(ROOT)} @ {commit[:10]}")
 
 
-EDGAR_URL = "https://ndownloader.figshare.com/files/15479246"
-EDGAR_FILE = "gratings_drifting_GT1_2019_04_12_1.npy"
+STRINGER_URL = "https://ndownloader.figshare.com/files/15479246"
+STRINGER_FILE = "gratings_drifting_GT1_2019_04_12_1.npy"
 
 
-def fetch_edgar(edgar_repo: Path) -> None:
+def fetch_stringer2019(edgar_repo: Path) -> None:
     """Reuse edgar-deepseek's copy of the recording if present, else download it; then export
     the cells with edgar's own preparation (checksum verified there before unpickling)."""
     if not (edgar_repo / "src" / "edgar_study").is_dir():
         sys.exit(f"edgar-deepseek checkout not found at {edgar_repo} (use --edgar-repo)")
-    dest = OUT / "edgar"
+    dest = OUT / "stringer2019"
     dest.mkdir(parents=True, exist_ok=True)
-    rec = edgar_repo / "data" / EDGAR_FILE
+    rec = edgar_repo / "data" / STRINGER_FILE
     if not rec.exists():
-        rec = dest / EDGAR_FILE
+        rec = dest / STRINGER_FILE
         if not rec.exists():
-            print(f"  downloading {EDGAR_URL} (860 MB)")
-            urllib.request.urlretrieve(EDGAR_URL, rec)
+            print(f"  downloading {STRINGER_URL} (860 MB)")
+            urllib.request.urlretrieve(STRINGER_URL, rec)
     cmd = [
         "uv", "run", "--project", str(edgar_repo), "python", "-I",
-        str(ROOT / "scripts" / "export_edgar.py"),
-        "--dataset", str(rec), "--out", str(dest / "tuning.npz"),
+        str(ROOT / "scripts" / "export_stringer2019.py"),
+        "--dataset", str(rec), "--out", str(dest / "gratings.npz"),
     ]  # fmt: skip
     subprocess.run(cmd, check=True, env={**__import__("os").environ, "JAX_PLATFORMS": "cpu"})
 
@@ -96,8 +96,8 @@ def main(argv: list[str]) -> None:
         print(f"fetching {key}")
         if key == "nist":
             fetch_nist()
-        elif key == "edgar":
-            fetch_edgar(edgar_repo)
+        elif key == "stringer2019":
+            fetch_stringer2019(edgar_repo)
         else:
             fetch_repo(key)
 
