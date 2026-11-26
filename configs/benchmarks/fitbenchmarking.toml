@@ -1,4 +1,4 @@
-# Priority 5 — FitBenchmarking real-world Mantid problems (neutron & muon instruments,
+# FitBenchmarking real-world Mantid problems (neutron & muon instruments,
 # NIST-style simple tests), unweighted NLLS (FitBenchmarking's default cost), given starts.
 # Data: uv run python scripts/fetch_benchmarks.py fitbenchmarking
 name = "fitbenchmarking"

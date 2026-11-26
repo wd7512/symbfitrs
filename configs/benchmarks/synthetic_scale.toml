@@ -1,4 +1,4 @@
-# Priority 3 — custom synthetic equations scaled to p = 99 and ~1,000 curves
+# custom synthetic equations scaled to p = 99 and ~1,000 curves
 # (3 families x 5 sizes x 67 curves = 1,005 curves; 2 starts each).
 name = "synthetic_scale"
 budgets_ms = [1, 5, 10, 25]

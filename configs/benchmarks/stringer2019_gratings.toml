@@ -2,7 +2,7 @@
 # equations x all eligible cells, fitted on all trials. Not a benchmark: the true equation is
 # unknown, reference = best MSE any solver found. Measures how far and how fast each optimiser
 # drives the MSE down; the standard report applies.
-# Data: uv run python scripts/fetch_benchmarks.py stringer2019 --edgar-repo ~/Repos/edgar-deepseek
+# Data: uv run python scripts/fetch_benchmarks.py stringer2019
 name = "stringer2019_gratings"
 budgets_ms = [1, 5, 10, 25, 100]
 targets = [1e-2, 1e-6]      # within 1% / 1e-6 (relative) of the best MSE found

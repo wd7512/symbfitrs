@@ -6,9 +6,9 @@ angle theta over all its trials) and every candidate equation is fitted to it; t
 is the best loss any solver found (``best_found``), so results measure how far and how fast
 each solver drives the MSE down, and how candidate equations rank per cell.
 
-Data: ``data/external/stringer2019/gratings.npz`` written by ``scripts/export_stringer2019.py``
-(eligible cells, trials and normalisation as in edgar-deepseek's preparation). Equations follow the candidate list in
-docs; ``wrap`` maps an angle to (-pi, pi], ``step(d)`` = [d >= 0] selects left/right widths.
+Data: ``data/external/stringer2019/gratings.npz`` from ``scripts/fetch_benchmarks.py
+stringer2019`` (orientation-tuned cells, responses scaled to norm 100). ``wrap`` maps an angle
+to (-pi, pi]; ``step(d)`` = [d >= 0] selects left/right widths.
 Parameters are unconstrained here (the paper model's clips are not applied).
 """
 

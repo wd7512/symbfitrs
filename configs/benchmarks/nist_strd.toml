@@ -1,4 +1,4 @@
-# Priority 1 — NIST StRD nonlinear regression (27 problems x 2 official starts).
+# NIST StRD nonlinear regression (27 problems x 2 official starts).
 # Certified numerical accuracy: relative success on the loss plus parameter LRE.
 # Data: uv run python scripts/fetch_benchmarks.py nist
 name = "nist_strd"

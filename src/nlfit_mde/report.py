@@ -163,7 +163,7 @@ class Report:
                     top1.append(L.idxmin() == c.R.idxmin())
                 lost = (g.L > 3 * g.R).mean()
                 rows.setdefault(s, {})
-                rows[s][f"Kendall τ @ {b:g} ms"] = f"{np.mean(taus):.3f}"
+                rows[s][f"Kendall τ @ {b:g} ms"] = f"{np.mean(taus):.3f}" if taus else "–"
                 rows[s][f"top-1 @ {b:g} ms"] = _pct(np.mean(top1))
                 rows[s][f"lost rate @ {b:g} ms"] = f"{lost:.3f}"
         t = pd.DataFrame(rows).T

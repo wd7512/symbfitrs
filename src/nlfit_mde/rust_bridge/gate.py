@@ -172,7 +172,7 @@ def table(df: pd.DataFrame, baseline: str) -> str:
     return "\n".join(lines)
 
 
-def run(tier: str, policies: str, baseline: str, rebuild: bool, out: Path | None) -> None:
+def run(tier: str, policies: str, baseline: str, out: Path | None = None) -> None:
     from .run import ensure_binary
 
     problems = GATE_DIR / f"{tier}.json"
@@ -183,7 +183,7 @@ def run(tier: str, policies: str, baseline: str, rebuild: bool, out: Path | None
         pols.insert(0, baseline)
     out = out or Path("results") / "gate" / f"{tier}_{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [str(ensure_binary(rebuild)), "bench", "--problems", str(problems), "--out", str(out),
+    cmd = [str(ensure_binary()), "bench", "--problems", str(problems), "--out", str(out),
            "--policies", ",".join(pols), "--budgets", ",".join(f"{b:g}" for b in BUDGETS)]  # fmt: skip
     subprocess.run(cmd, check=True)
     text = table(score_gate(out), f"rs_{baseline}")

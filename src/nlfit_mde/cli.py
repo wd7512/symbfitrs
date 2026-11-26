@@ -1,10 +1,13 @@
-"""nlfit-mde: run, report and inspect fitting benchmarks.
+"""nlfit-mde: benchmark nonlinear least-squares optimisers under tiny CPU-time budgets.
 
-nlfit-mde run     [--config configs/mde_synthetic.toml]   benchmark + report
-nlfit-mde report  [--config ...]                          re-summarise saved records
-nlfit-mde inspect --config ...                            validate a config, list problems
-nlfit-mde rust    --config ... [--policies auto,lm,...]  run the Rust optimiser (rust/)
-nlfit-mde gate    build | run [--tier quick] [--policies ...]  fixed dev/test gate for Rust changes
+  nlfit-mde run CONFIG [--rust]     fit every problem with every solver, then report
+  nlfit-mde report CONFIG [--rust]  rebuild the report from saved records
+  nlfit-mde inspect CONFIG          validate a config and preview its problems
+  nlfit-mde gate build | run        fixed dev/test cases for changes to the Rust optimiser
+
+CONFIG is a TOML path or a config name, e.g. `nist_strd` for configs/benchmarks/nist_strd.toml.
+Results go to results/<name>/ (Python solvers) or results/<name>_rust/ (Rust optimiser, merged
+with the Python records when they exist).
 """
 
 from __future__ import annotations
@@ -15,13 +18,17 @@ import time
 from pathlib import Path
 
 T_INVOCATION = time.perf_counter()
-DEFAULT_CONFIG = Path("configs/mde_synthetic.toml")
+CONFIG_DIRS = [Path("configs/benchmarks"), Path("configs/examples"), Path("configs")]
 
 
-def _out_dir(args, name: str) -> Path:
-    out = args.out_dir or Path("results") / name
-    out.mkdir(parents=True, exist_ok=True)
-    return out
+def resolve_config(name: str) -> Path:
+    path = Path(name)
+    if path.exists():
+        return path
+    for d in CONFIG_DIRS:
+        if (d / f"{name}.toml").exists():
+            return d / f"{name}.toml"
+    sys.exit(f"no config {name!r} (a path, or a name in {', '.join(map(str, CONFIG_DIRS))})")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -29,48 +36,35 @@ def main(argv: list[str] | None = None) -> None:
         prog="nlfit-mde", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("run", "report", "inspect", "rust"):
+    for name in ("run", "report", "inspect"):
         sp = sub.add_parser(name)
-        sp.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+        sp.add_argument("config", help="TOML path or config name")
         if name != "inspect":
-            sp.add_argument(
-                "--out-dir", type=Path, default=None, help="default: results/<experiment name>"
-            )
+            sp.add_argument("--rust", action="store_true", help="the Rust optimiser (rust/)")
+            sp.add_argument("--out", type=Path, default=None, help="default: results/<name>")
             sp.add_argument("--no-plot", action="store_true")
-        if name == "rust":
-            sp.add_argument(
-                "--policies",
-                default="auto,lm,gn,gn_lm,varpro_lm,varpro_gn,varpro_gn_lm",
-                help="comma-separated Rust policies (auto = V0 VarPro+LM)",
-            )
-            sp.add_argument(
-                "--merge", type=Path, default=None, help="Python records.jsonl of the same config"
-            )
-            sp.add_argument("--rebuild", action="store_true", help="cargo build before running")
-    gp = sub.add_parser("gate", help="fixed dev/test case sets for Rust optimiser changes")
+    gp = sub.add_parser("gate")
     gp.add_argument("action", choices=["build", "run"])
     gp.add_argument("--tier", choices=["quick", "dev", "test"], default="quick")
     gp.add_argument("--policies", default="auto", help="comma-separated Rust policies")
     gp.add_argument("--baseline", default="auto", help="policy the others are compared with")
-    gp.add_argument("--rebuild", action="store_true", help="cargo build before running")
-    gp.add_argument("--out", type=Path, default=None, help="default: results/gate/<tier>_<time>")
     args = ap.parse_args(argv)
 
     if args.cmd == "gate":
         from .rust_bridge import gate
 
-        if args.action == "build":
-            gate.build()
-        else:
-            gate.run(args.tier, args.policies, args.baseline, args.rebuild, args.out)
+        gate.build() if args.action == "build" else gate.run(
+            args.tier, args.policies, args.baseline
+        )
         return
 
     from .experiment import load_config  # validates the TOML before spawning anything
 
+    path = resolve_config(args.config)
     try:
-        cfg = load_config(args.config)
+        cfg = load_config(path)
     except Exception as exc:  # show config errors without a traceback
-        sys.exit(f"config error in {args.config}:\n{exc}")
+        sys.exit(f"config error in {path}:\n{exc}")
 
     if args.cmd == "inspect":
         from .inspect_cmd import inspect
@@ -78,19 +72,28 @@ def main(argv: list[str] | None = None) -> None:
         inspect(cfg)
         return
 
-    if args.cmd == "rust":
+    plot = not args.no_plot
+    if args.rust:
+        from .report import build_report
         from .rust_bridge.run import run
 
-        run(args, cfg, T_INVOCATION)
+        out = args.out or Path("results") / f"{cfg.name}_rust"
+        if args.cmd == "run":
+            run(cfg, out, Path("results") / cfg.name / "records.jsonl", plot, T_INVOCATION)
+        else:
+            merged = out / "records.jsonl"
+            records = merged if merged.exists() else out / "records_rust.jsonl"
+            build_report(records, out, run_info=None, t_invocation=T_INVOCATION, plot=plot)
         return
 
-    out_dir = _out_dir(args, cfg.name)
-    records = out_dir / "records.jsonl"
+    out = args.out or Path("results") / cfg.name
+    out.mkdir(parents=True, exist_ok=True)
+    records = out / "records.jsonl"
     run_info = None
     if args.cmd == "run":
         from .watchdog import run_worker  # numpy is loaded only in the worker
 
-        outcome = run_worker(args.config, records, cfg.watchdog_s)
+        outcome = run_worker(path, records, cfg.watchdog_s)
         run_info = {
             "worker_wall_s": outcome.wall_s,
             "killed_by_watchdog": outcome.killed,
@@ -101,9 +104,7 @@ def main(argv: list[str] | None = None) -> None:
 
     from .report import build_report  # heavy imports (pandas) after the timed run
 
-    build_report(
-        records, out_dir, run_info=run_info, t_invocation=T_INVOCATION, plot=not args.no_plot
-    )
+    build_report(records, out, run_info=run_info, t_invocation=T_INVOCATION, plot=plot)
 
 
 if __name__ == "__main__":

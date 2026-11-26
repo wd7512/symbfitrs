@@ -1,4 +1,4 @@
-# Priority 4 — SAGE-Fit Structure-Progress Bank: 20 problems x 10 candidate equations.
+# SAGE-Fit Structure-Progress Bank: 20 problems x 10 candidate equations.
 # Ranking quality (Kendall tau, top-1, lost rate). Target 2.0 relative <=> NMSE <= 3 S_ref
 # (SAGE-Fit's "lost" threshold). Data: uv run python scripts/fetch_benchmarks.py sagefit
 name = "sagefit_spb"

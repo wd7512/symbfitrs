@@ -37,13 +37,18 @@ def test_long_layout_with_curves_and_sigma(tmp_path):
     assert pbs[1].loss_at(np.array([2.0, 1.0])) < 1e-30
 
 
-def test_wide_layout_npz_and_parquet(tmp_path):
+def test_wide_layout_npz(tmp_path):
     x = np.linspace(0, 1, 8)
     np.savez(tmp_path / "w.npz", x=x, y1=np.exp(-x), y2=2 * np.exp(-x))
     cfg = _cfg(
         kind="table", name="w", path=str(tmp_path / "w.npz"), layout="wide", x="x", models=[MODEL]
     )
     assert [p.curve for p in build_problems(cfg, np.random.default_rng(0))] == ["y1", "y2"]
+
+
+def test_parquet(tmp_path):
+    pytest.importorskip("pyarrow")
+    x = np.linspace(0, 1, 8)
     pd.DataFrame({"x": x, "y": np.exp(-x)}).to_parquet(tmp_path / "p.parquet")
     cfg = _cfg(
         kind="table", name="p", path=str(tmp_path / "p.parquet"), x="x", y="y", models=[MODEL]

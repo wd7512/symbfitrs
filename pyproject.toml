@@ -1,11 +1,11 @@
 [project]
 name = "nlfit-mde"
 version = "0.1.0"
-description = "Minimum decisive experiment: CPU nonlinear equation fitting under a tiny time budget."
+description = "Benchmark nonlinear least-squares optimisers on millisecond CPU budgets."
 readme = "README.md"
-authors = [
-    { name = "William Dennis", email = "wwdennis.home@gmail.com" }
-]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "William Dennis" }]
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.0",
@@ -17,6 +17,9 @@ dependencies = [
     "sympy>=1.13",
     "pydantic>=2.7",
 ]
+
+[project.urls]
+Repository = "https://github.com/wd7512/nonlinear-fitting-mde"
 
 [project.scripts]
 nlfit-mde = "nlfit_mde.cli:main"
@@ -34,6 +37,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["docs"]
 target-version = "py312"
 
 [tool.ruff.lint]

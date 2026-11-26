@@ -2,7 +2,8 @@
 name = "nlfit-core"
 version = "0.1.0"
 edition = "2021"
-description = "Fast CPU nonlinear least-squares inner optimiser (VarPro+LM default, GN fast paths)"
+description = "Single-threaded nonlinear least-squares optimiser (VarPro + LM) for nlfit-mde"
+license = "MIT"
 publish = false
 
 [lib]

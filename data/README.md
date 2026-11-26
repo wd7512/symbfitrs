@@ -87,7 +87,7 @@ starts.n_random = 2                  # uniform draws from bounds (also sets Adam
 Check a new config before running it:
 
 ```bash
-uv run nlfit-mde inspect --config configs/my_experiment.toml
+uv run nlfit-mde inspect configs/my_experiment.toml
 ```
 
 It validates the file, prints each model (parameters, detected linear parameters),
@@ -106,6 +106,7 @@ dataset `kind` usable in any config (see `configs/benchmarks/`):
 | `sagefit_spb` | `path` (SAGE-Fit checkout), `split` (train/test/ood_test), `max_problems`, `random_starts` |
 | `fitbenchmarking` | `path` (…/examples/benchmark_problems), `sets` (sub-folders), `use_errors` |
 | `synthetic` | `families`, `param_counts` (any p ≥ 2; odd p adds a constant offset), `n_curves` |
+| `stringer2019_gratings` | `path` (gratings.npz), `max_cells`, `cell_sample`, `equations`, `n_perturbed` |
 
 Top-level options for these: `success` = "absolute" | "relative" | "reduction",
-`relative_floor`, and per-dataset `loss_norm` = "mean_square" | "variance" | "sum_of_squares".
+`relative_floor`, and per-dataset `loss_norm` = "mean_square" | "variance" | "sum_of_squares" | "mse".

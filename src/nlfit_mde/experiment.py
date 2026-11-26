@@ -143,7 +143,7 @@ class Stringer2019Dataset(_Strict):
 
     kind: Literal["stringer2019_gratings"]
     name: str = "stringer2019"
-    path: Path  # gratings.npz from scripts/export_stringer2019.py
+    path: Path  # gratings.npz from scripts/fetch_benchmarks.py
     max_cells: int | None = None  # None = all cells
     cell_sample: Literal["first", "random"] = "random"
     equations: list[str] | Literal["all"] = "all"
