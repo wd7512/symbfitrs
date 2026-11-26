@@ -45,7 +45,41 @@ def _np_expwerfc(a, b):
     return np.where(b >= 0, pos, neg)
 
 
-MODULES = [{"expwerfc": _np_expwerfc}, "numpy", "scipy"]
+class wrap(sp.Function):  # noqa: N801 - SymPy function name
+    is_extended_real = True
+    is_real = True
+    """Angle wrapped to (-pi, pi]: atan2(sin d, cos d). Derivative 1 (away from the cut)."""
+
+    nargs = 1
+
+    def fdiff(self, argindex=1):
+        return sp.Integer(1)
+
+
+class step(sp.Function):  # noqa: N801 - SymPy function name
+    is_extended_real = True
+    is_real = True
+    """1 if d >= 0 else 0 (selects left/right widths); derivative 0 (away from 0)."""
+
+    nargs = 1
+
+    def fdiff(self, argindex=1):
+        return sp.Integer(0)
+
+
+def _np_wrap(d):
+    return np.arctan2(np.sin(d), np.cos(d))
+
+
+def _np_step(d):
+    return (np.asarray(d) >= 0).astype(float)
+
+
+MODULES = [
+    {"expwerfc": _np_expwerfc, "wrap": _np_wrap, "step": _np_step},
+    "numpy",
+    "scipy",
+]
 
 
 @dataclass(frozen=True)
@@ -96,6 +130,7 @@ class SymbolicModel(Model):
         self.compiled = compiled or compile_expression(expr, tuple(params), tuple(variables))
         super().__init__(name, x2, params)
         self.expr = expr
+        self.variables = list(variables)
         self._cols = [x2[:, j] for j in range(x2.shape[1])]
         if linear is None:
             self.set_linear(self.detect_linear())
@@ -132,6 +167,7 @@ class VectorResidualModel(Model):
         center: np.ndarray | None = None,
     ):
         self.residuals = residuals
+        self.psyms = list(psyms)
         self._f = sp.lambdify(psyms, residuals, modules=MODULES, cse=True)
         J = sp.Matrix(residuals).jacobian(psyms)
         self._J = sp.lambdify(psyms, J, modules=MODULES, cse=True)

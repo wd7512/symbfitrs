@@ -91,7 +91,7 @@ class SyntheticDataset(_Strict):
     param_counts: list[int] = list(defaults.PARAM_COUNTS)
     near_scale: float = defaults.NEAR_SCALE
     n_curves: int = 1  # independent curves (true parameters) per family x p
-    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "mean_square"
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
 
 
 class NistDataset(_Strict):
@@ -102,7 +102,7 @@ class NistDataset(_Strict):
     path: Path  # directory with the 27 .dat files (scripts/fetch_benchmarks.py)
     problems: list[str] | Literal["all"] = "all"
     reference: Literal["certified", "best_found"] = "certified"
-    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "mean_square"
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
 
 
 class MghDataset(_Strict):
@@ -123,7 +123,7 @@ class SageFitDataset(_Strict):
     split: Literal["train", "test", "ood_test"] = "train"
     max_problems: int | None = None
     random_starts: int = 0  # extra uniform starts in [-2, 2] besides the cold start (ones)
-    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "variance"
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "variance"
 
 
 class FitBenchmarkingDataset(_Strict):
@@ -134,7 +134,22 @@ class FitBenchmarkingDataset(_Strict):
     path: Path  # fitbenchmarking/examples/benchmark_problems
     sets: list[str]  # sub-folders, e.g. ["Neutron", "Muon", "simple_tests"]
     use_errors: bool = True  # weighted least squares with the data's error column
-    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "mean_square"
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
+
+
+class EdgarDataset(_Strict):
+    """EDGAR orientation-tuning cells x candidate tuning equations (reference = best found)."""
+
+    kind: Literal["edgar"]
+    name: str = "edgar"
+    path: Path  # tuning.npz from scripts/export_edgar.py
+    split: Literal["discovery", "selection", "locked_test", "all"] = "discovery"
+    max_cells: int | None = 50
+    cell_sample: Literal["first", "random"] = "random"
+    equations: list[str] | Literal["all"] = "all"
+    n_perturbed: int = 1  # extra starts: estimate + perturb_scale * max(|theta|, 0.1) * N(0, 1)
+    perturb_scale: float = 0.5
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
 
 
 class TableDataset(_Strict):
@@ -154,7 +169,7 @@ class TableDataset(_Strict):
     max_curves: int | None = None
     curve_sample: Literal["first", "random"] = "first"
     reference: Literal["auto", "given", "best_found", "none"] = "auto"
-    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "mean_square"
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
     models: list[ModelSpec]
 
     @field_validator("x", mode="before")
@@ -177,10 +192,11 @@ Dataset = Annotated[
     | NistDataset
     | MghDataset
     | SageFitDataset
-    | FitBenchmarkingDataset,
+    | FitBenchmarkingDataset
+    | EdgarDataset,
     Field(discriminator="kind"),
 ]
-PATH_DATASETS = (TableDataset, NistDataset, SageFitDataset, FitBenchmarkingDataset)
+PATH_DATASETS = (TableDataset, NistDataset, SageFitDataset, FitBenchmarkingDataset, EdgarDataset)
 
 
 class ExperimentConfig(_Strict):

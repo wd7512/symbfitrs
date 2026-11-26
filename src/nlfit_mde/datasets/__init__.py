@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..benchmarks import fitbenchmarking, mgh, nist, sagefit
+from ..benchmarks import edgar, fitbenchmarking, mgh, nist, sagefit
 from ..experiment import (
+    EdgarDataset,
     ExperimentConfig,
     FitBenchmarkingDataset,
     MghDataset,
@@ -89,6 +90,7 @@ def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Prob
         MghDataset: mgh.build,
         SageFitDataset: sagefit.build,
         FitBenchmarkingDataset: fitbenchmarking.build,
+        EdgarDataset: edgar.build,
     }
     for ds in cfg.datasets:
         problems += builders[type(ds)](ds, rng)

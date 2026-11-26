@@ -422,4 +422,4 @@ def build_report(
 def _solvers(names):
     from .solvers import SOLVERS
 
-    return [SOLVERS[s] for s in names]
+    return [SOLVERS[s] for s in names if s in SOLVERS]  # Rust policies have no Python solver

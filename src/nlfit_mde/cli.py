@@ -3,6 +3,7 @@
 nlfit-mde run     [--config configs/mde_synthetic.toml]   benchmark + report
 nlfit-mde report  [--config ...]                          re-summarise saved records
 nlfit-mde inspect --config ...                            validate a config, list problems
+nlfit-mde rust    --config ... [--policies auto,lm,...]  run the Rust optimiser (rust/)
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ def main(argv: list[str] | None = None) -> None:
         prog="nlfit-mde", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("run", "report", "inspect"):
+    for name in ("run", "report", "inspect", "rust"):
         sp = sub.add_parser(name)
         sp.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
         if name != "inspect":
@@ -35,6 +36,16 @@ def main(argv: list[str] | None = None) -> None:
                 "--out-dir", type=Path, default=None, help="default: results/<experiment name>"
             )
             sp.add_argument("--no-plot", action="store_true")
+        if name == "rust":
+            sp.add_argument(
+                "--policies",
+                default="auto,lm,gn,gn_lm,varpro_lm,varpro_gn,varpro_gn_lm",
+                help="comma-separated Rust policies (auto = V0 VarPro+LM)",
+            )
+            sp.add_argument(
+                "--merge", type=Path, default=None, help="Python records.jsonl of the same config"
+            )
+            sp.add_argument("--rebuild", action="store_true", help="cargo build before running")
     args = ap.parse_args(argv)
 
     from .experiment import load_config  # validates the TOML before spawning anything
@@ -48,6 +59,12 @@ def main(argv: list[str] | None = None) -> None:
         from .inspect_cmd import inspect
 
         inspect(cfg)
+        return
+
+    if args.cmd == "rust":
+        from .rust_bridge.run import run
+
+        run(args, cfg, T_INVOCATION)
         return
 
     out_dir = _out_dir(args, cfg.name)

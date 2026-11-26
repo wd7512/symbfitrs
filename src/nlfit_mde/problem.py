@@ -8,7 +8,7 @@ import numpy as np
 
 from .models import Model
 
-LOSS_NORMS = ("mean_square", "variance", "sum_of_squares")
+LOSS_NORMS = ("mean_square", "variance", "sum_of_squares", "mse")
 
 
 def loss_denominator(y_eff: np.ndarray, norm: str) -> float:
@@ -17,7 +17,10 @@ def loss_denominator(y_eff: np.ndarray, norm: str) -> float:
     mean_square     mean(y^2)   (MDE default: normalised MSE)
     variance        var(y)      (NMSE as used by SRBench / SAGE-Fit)
     sum_of_squares  1/m         (loss = plain sum of squares; residual-only problems, MGH)
+    mse             1           (plain mean squared error, in the data's units)
     """
+    if norm == "mse":
+        return 1.0
     if norm == "sum_of_squares":
         return 1.0 / y_eff.size
     if norm == "variance":
