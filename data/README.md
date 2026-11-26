@@ -93,3 +93,19 @@ uv run nlfit-mde inspect --config configs/my_experiment.toml
 It validates the file, prints each model (parameters, detected linear parameters),
 curve counts, start losses, the reference and the worst-case run time. If it warns
 that the run may be cut short, raise `worker_deadline_s`/`watchdog_s` or use `max_curves`.
+
+## Built-in benchmark datasets
+
+`scripts/fetch_benchmarks.py` downloads these into `data/external/` (git-ignored). Each is a
+dataset `kind` usable in any config (see `configs/benchmarks/`):
+
+| kind | keys |
+|---|---|
+| `nist` | `path` (dir of .dat files), `problems` ("all" or names), `reference` ("certified" / "best_found") |
+| `mgh` | `problems` ("all", names or numbers), `scales` (starts = scale × x0; default [1, 10, 100]) |
+| `sagefit_spb` | `path` (SAGE-Fit checkout), `split` (train/test/ood_test), `max_problems`, `random_starts` |
+| `fitbenchmarking` | `path` (…/examples/benchmark_problems), `sets` (sub-folders), `use_errors` |
+| `synthetic` | `families`, `param_counts` (any p ≥ 2; odd p adds a constant offset), `n_curves` |
+
+Top-level options for these: `success` = "absolute" | "relative" | "reduction",
+`relative_floor`, and per-dataset `loss_norm` = "mean_square" | "variance" | "sum_of_squares".

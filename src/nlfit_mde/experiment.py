@@ -90,6 +90,51 @@ class SyntheticDataset(_Strict):
     families: list[str] = list(defaults.FAMILIES)
     param_counts: list[int] = list(defaults.PARAM_COUNTS)
     near_scale: float = defaults.NEAR_SCALE
+    n_curves: int = 1  # independent curves (true parameters) per family x p
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "mean_square"
+
+
+class NistDataset(_Strict):
+    """NIST StRD nonlinear regression (.dat files with certified values)."""
+
+    kind: Literal["nist"]
+    name: str = "nist"
+    path: Path  # directory with the 27 .dat files (scripts/fetch_benchmarks.py)
+    problems: list[str] | Literal["all"] = "all"
+    reference: Literal["certified", "best_found"] = "certified"
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "mean_square"
+
+
+class MghDataset(_Strict):
+    """More, Garbow & Hillstrom (1981) unconstrained least-squares test problems."""
+
+    kind: Literal["mgh"]
+    name: str = "mgh"
+    problems: list[str] | Literal["all"] = "all"
+    scales: list[float] = [1.0, 10.0, 100.0]  # starts: x0, 10 x0, 100 x0 (MGH convention)
+
+
+class SageFitDataset(_Strict):
+    """SAGE-Fit Structure-Progress Bank: 20 problems x 10 candidate equations."""
+
+    kind: Literal["sagefit_spb"]
+    name: str = "spb"
+    path: Path  # root of the CAS-CLab/SAGE-Fit checkout
+    split: Literal["train", "test", "ood_test"] = "train"
+    max_problems: int | None = None
+    random_starts: int = 0  # extra uniform starts in [-2, 2] besides the cold start (ones)
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "variance"
+
+
+class FitBenchmarkingDataset(_Strict):
+    """FitBenchmarking problem definition files whose Mantid functions are reimplemented here."""
+
+    kind: Literal["fitbenchmarking"]
+    name: str = "fitbenchmarking"
+    path: Path  # fitbenchmarking/examples/benchmark_problems
+    sets: list[str]  # sub-folders, e.g. ["Neutron", "Muon", "simple_tests"]
+    use_errors: bool = True  # weighted least squares with the data's error column
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "mean_square"
 
 
 class TableDataset(_Strict):
@@ -109,6 +154,7 @@ class TableDataset(_Strict):
     max_curves: int | None = None
     curve_sample: Literal["first", "random"] = "first"
     reference: Literal["auto", "given", "best_found", "none"] = "auto"
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares"] = "mean_square"
     models: list[ModelSpec]
 
     @field_validator("x", mode="before")
@@ -125,7 +171,16 @@ class TableDataset(_Strict):
         return self
 
 
-Dataset = Annotated[SyntheticDataset | TableDataset, Field(discriminator="kind")]
+Dataset = Annotated[
+    SyntheticDataset
+    | TableDataset
+    | NistDataset
+    | MghDataset
+    | SageFitDataset
+    | FitBenchmarkingDataset,
+    Field(discriminator="kind"),
+]
+PATH_DATASETS = (TableDataset, NistDataset, SageFitDataset, FitBenchmarkingDataset)
 
 
 class ExperimentConfig(_Strict):
@@ -136,6 +191,13 @@ class ExperimentConfig(_Strict):
     targets: list[float] = list(defaults.TARGETS)
     worker_deadline_s: float = defaults.WORKER_DEADLINE_S
     watchdog_s: float = defaults.WATCHDOG_S
+    # Success at a checkpoint (L = best loss so far, R = reference, L0 = initial loss):
+    #   absolute   L - R <= target
+    #   relative   L - R <= target * max(R, relative_floor)
+    #   reduction  L - R <= target * (L0 - R)        (More & Wild 2009 convergence test)
+    success: Literal["absolute", "relative", "reduction"] = "absolute"
+    relative_floor: float = 1e-20
+    full_history: bool = False  # save every finite trial instead of first + improvements
     datasets: list[Dataset]
 
     @field_validator("solvers")
@@ -166,7 +228,7 @@ def load_config(path: str | Path) -> ExperimentConfig:
     cfg = ExperimentConfig.model_validate(raw)
     datasets = [
         d.model_copy(update={"path": _resolve(d.path, path.parent)})
-        if isinstance(d, TableDataset)
+        if isinstance(d, PATH_DATASETS)
         else d
         for d in cfg.datasets
     ]

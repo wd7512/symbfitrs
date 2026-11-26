@@ -29,35 +29,40 @@ def _stratified(rng, lo, hi, k, log):
     return lo + u * (hi - lo)
 
 
+OFFSET = (-0.5, 0.5)  # constant term of odd-p mixtures
+
+
 def _box(family: str, p: int) -> tuple[np.ndarray, np.ndarray]:
-    k = p // 2
-    if family == "exp_mixture":
-        return np.r_[np.full(k, EXP_A[0]), np.full(k, EXP_B[0])], np.r_[
-            np.full(k, EXP_A[1]), np.full(k, EXP_B[1])
-        ]
-    if family == "sin_mixture":
-        return np.r_[np.full(k, -SIN_A[1]), np.full(k, SIN_B[0])], np.r_[
-            np.full(k, SIN_A[1]), np.full(k, SIN_B[1])
-        ]
-    return np.full(p, COUPLED[0]), np.full(p, COUPLED[1])
+    k, odd = p // 2, p % 2
+    if family == "coupled_tanh":
+        return np.full(p, COUPLED[0]), np.full(p, COUPLED[1])
+    a, b = (EXP_A, EXP_B) if family == "exp_mixture" else ((-SIN_A[1], SIN_A[1]), SIN_B)
+    lo = np.r_[np.full(k, a[0]), np.full(k, b[0]), [OFFSET[0]] * odd]
+    hi = np.r_[np.full(k, a[1]), np.full(k, b[1]), [OFFSET[1]] * odd]
+    return lo, hi
 
 
 def _true_params(family, p, rng):
-    k = p // 2
+    k, odd = p // 2, p % 2
+    if family == "coupled_tanh":
+        return rng.uniform(*COUPLED, size=p)
     if family == "exp_mixture":
-        return np.r_[rng.uniform(*EXP_A, size=k), _stratified(rng, *EXP_B, k, log=True)]
-    if family == "sin_mixture":
+        theta = np.r_[rng.uniform(*EXP_A, size=k), _stratified(rng, *EXP_B, k, log=True)]
+    else:
         a = rng.choice([-1.0, 1.0], size=k) * rng.uniform(*SIN_A, size=k)
-        return np.r_[a, _stratified(rng, *SIN_B, k, log=False)]
-    return rng.uniform(*COUPLED, size=p)
+        theta = np.r_[a, _stratified(rng, *SIN_B, k, log=False)]
+    return np.r_[theta, rng.uniform(*OFFSET, size=odd)]
 
 
 def _starts(theta_true, lo, hi, family, rng, near_scale):
     near = theta_true + near_scale * (hi - lo) * rng.standard_normal(theta_true.size)
     if family == "exp_mixture":  # far: independent draw from the box (log-uniform rates)
         k = theta_true.size // 2
+        a, b, c = slice(0, k), slice(k, 2 * k), slice(2 * k, None)
         far = np.r_[
-            rng.uniform(lo[:k], hi[:k]), np.exp(rng.uniform(np.log(lo[k:]), np.log(hi[k:])))
+            rng.uniform(lo[a], hi[a]),
+            np.exp(rng.uniform(np.log(lo[b]), np.log(hi[b]))),
+            rng.uniform(lo[c], hi[c]),  # offset (odd p only; draws nothing for even p)
         ]
     else:
         far = rng.uniform(lo, hi)
@@ -70,6 +75,8 @@ def make_problem(
     rng: np.random.Generator,
     dataset: str = "synthetic",
     near_scale: float = config.NEAR_SCALE,
+    curve: int | None = None,
+    loss_norm: str = "mean_square",
 ) -> Problem:
     x = np.linspace(0.0, 1.0, max(64, 4 * p))
     lo, hi = _box(family, p)
@@ -79,28 +86,34 @@ def make_problem(
     if not np.all(np.isfinite(y)):
         raise RuntimeError(f"non-finite fixture for {family} p={p}")
     high_order = family != "coupled_tanh" and p >= config.HIGH_ORDER_MIXTURE_P
+    suffix = "" if curve is None else f"/{curve}"
     return Problem(
-        pid=f"{dataset}/{family}_p{p}",
+        pid=f"{dataset}/{family}_p{p}{suffix}",
         dataset=dataset,
         model_name=family,
-        curve="0",
+        curve=f"{family}_p{p}{suffix}",  # one model per curve: no candidate ranking
         model=model,
         y=y,
         starts=_starts(theta_true, lo, hi, family, rng, near_scale),
         param_scale=np.maximum(np.abs(lo), np.abs(hi)),
         ref_loss=0.0,
         ref_mode="zero",
-        tags={"family": family, "regime": "high-order mixture" if high_order else "well-posed"},
         ref_params=theta_true,
+        loss_norm=loss_norm,
+        tags={"family": family, "regime": "high-order mixture" if high_order else "well-posed"},
     )
 
 
 def build(spec, rng: np.random.Generator) -> list[Problem]:
-    return [
-        make_problem(f, p, rng, spec.name, spec.near_scale)
-        for f in spec.families
-        for p in spec.param_counts
-    ]
+    out = []
+    for f in spec.families:
+        for p in spec.param_counts:
+            for c in range(spec.n_curves):
+                curve = None if spec.n_curves == 1 else c
+                out.append(
+                    make_problem(f, p, rng, spec.name, spec.near_scale, curve, spec.loss_norm)
+                )
+    return out
 
 
 def make_warmup_fixture() -> Problem:

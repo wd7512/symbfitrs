@@ -1,7 +1,18 @@
-"""Model kernels: built-in families and symbolic (expression-string) models."""
+"""Model kernels: built-in families, SymPy expression / residual models, Python callables."""
 
 from .base import Model
 from .families import FAMILIES, make_family
-from .symbolic import SymbolicModel, compile_expression
+from .python_function import FiniteDifferenceModel, python_function_model
+from .symbolic import SymbolicModel, VectorResidualModel, compile_expression, compile_sympy
 
-__all__ = ["FAMILIES", "Model", "SymbolicModel", "compile_expression", "make_family"]
+__all__ = [
+    "FAMILIES",
+    "FiniteDifferenceModel",
+    "Model",
+    "SymbolicModel",
+    "VectorResidualModel",
+    "compile_expression",
+    "compile_sympy",
+    "make_family",
+    "python_function_model",
+]

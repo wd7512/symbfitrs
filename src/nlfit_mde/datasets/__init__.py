@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..experiment import ExperimentConfig, ModelSpec, SyntheticDataset, TableDataset
+from ..benchmarks import fitbenchmarking, mgh, nist, sagefit
+from ..experiment import (
+    ExperimentConfig,
+    FitBenchmarkingDataset,
+    MghDataset,
+    ModelSpec,
+    NistDataset,
+    SageFitDataset,
+    SyntheticDataset,
+    TableDataset,
+)
 from ..models import Model, SymbolicModel, make_family
 from ..problem import Problem, default_param_scale
 from . import synthetic
@@ -45,6 +55,7 @@ def _table_problems(ds: TableDataset, rng: np.random.Generator) -> list[Problem]
                 param_scale=default_param_scale(starts, bounds_arrays(ms.starts, names)),
                 weights=weights,
                 ref_params=ref_params,
+                loss_norm=ds.loss_norm,
             )
             mode = ds.reference
             if mode in ("auto", "given") and ref is not None:
@@ -71,11 +82,16 @@ def _table_problems(ds: TableDataset, rng: np.random.Generator) -> list[Problem]
 
 def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Problem]:
     problems: list[Problem] = []
+    builders = {
+        SyntheticDataset: synthetic.build,
+        TableDataset: _table_problems,
+        NistDataset: nist.build,
+        MghDataset: mgh.build,
+        SageFitDataset: sagefit.build,
+        FitBenchmarkingDataset: fitbenchmarking.build,
+    }
     for ds in cfg.datasets:
-        if isinstance(ds, SyntheticDataset):
-            problems += synthetic.build(ds, rng)
-        else:
-            problems += _table_problems(ds, rng)
+        problems += builders[type(ds)](ds, rng)
     if len({p.pid for p in problems}) != len(problems):
         raise ValueError("duplicate problem ids: give datasets/models unique names")
     return problems

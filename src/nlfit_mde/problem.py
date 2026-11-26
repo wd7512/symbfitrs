@@ -8,11 +8,21 @@ import numpy as np
 
 from .models import Model
 
+LOSS_NORMS = ("mean_square", "variance", "sum_of_squares")
 
-def normalised_loss(r: np.ndarray, y_eff: np.ndarray) -> float:
-    """mean(r^2) / max(mean(y^2), 1e-12), with r and y already weighted."""
-    with np.errstate(all="ignore"):
-        return float(np.dot(r, r)) / r.size / max(float(np.mean(y_eff * y_eff)), 1e-12)
+
+def loss_denominator(y_eff: np.ndarray, norm: str) -> float:
+    """Denominator of the loss: loss = sum(r^2) / m / denominator.
+
+    mean_square     mean(y^2)   (MDE default: normalised MSE)
+    variance        var(y)      (NMSE as used by SRBench / SAGE-Fit)
+    sum_of_squares  1/m         (loss = plain sum of squares; residual-only problems, MGH)
+    """
+    if norm == "sum_of_squares":
+        return 1.0 / y_eff.size
+    if norm == "variance":
+        return max(float(np.var(y_eff)), 1e-30)
+    return max(float(np.mean(y_eff * y_eff)), 1e-12)
 
 
 @dataclass
@@ -26,9 +36,10 @@ class Problem:
     starts: dict[str, np.ndarray]
     param_scale: np.ndarray  # typical |theta| per parameter (Adam / L-BFGS scaling)
     weights: np.ndarray | None = None
-    ref_loss: float | None = None  # known minimum normalised loss, if any
-    ref_mode: str = "none"  # zero | given | best_found | none
-    ref_params: np.ndarray | None = None  # parameters known to reach ref_loss
+    ref_loss: float | None = None  # known minimum loss, if any
+    ref_mode: str = "none"  # zero | given | best_found | given_or_best | none
+    ref_params: np.ndarray | None = None  # parameters known to reach ref_loss (e.g. certified)
+    loss_norm: str = "mean_square"
     tags: dict = field(default_factory=dict)
 
     @property
@@ -39,12 +50,23 @@ class Problem:
     def m(self) -> int:
         return self.model.m
 
+    @property
+    def y_eff(self) -> np.ndarray:
+        return self.y if self.weights is None else self.weights * self.y
+
+    @property
+    def denom(self) -> float:
+        return loss_denominator(self.y_eff, self.loss_norm)
+
     def loss_at(self, theta: np.ndarray) -> float:
         w = 1.0 if self.weights is None else self.weights
-        return normalised_loss(w * (self.model.predict(theta) - self.y), w * self.y)
+        with np.errstate(all="ignore"):
+            r = w * (self.model.predict(theta) - self.y)
+            return float(np.dot(r, r)) / self.m / self.denom
 
     def loss_from_sse(self, sse: float) -> float:
-        return sse / self.m / max(float(np.mean(self.y * self.y)), 1e-12)
+        """Loss for an (unweighted or weighted, matching the problem) residual sum of squares."""
+        return sse / self.m / self.denom
 
 
 def default_param_scale(starts: dict[str, np.ndarray], bounds: tuple | None = None) -> np.ndarray:

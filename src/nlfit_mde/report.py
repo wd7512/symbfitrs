@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
-from .scoring import ok_col, score
+from .scoring import ok_col, score, target_label
 
 MAX_MD_ROWS = 200  # larger per-run tables go to CSV only
 
@@ -41,10 +41,18 @@ def _pct(x: float) -> str:
 
 class Report:
     def __init__(
-        self, df: pd.DataFrame, budgets: list[float], targets: list[float], solvers: list[str]
+        self,
+        df: pd.DataFrame,
+        budgets: list[float],
+        targets: list[float],
+        solvers: list[str],
+        mode: str = "absolute",
     ):
-        self.df, self.budgets, self.targets = df, budgets, targets
+        self.df, self.budgets, self.targets, self.mode = df, budgets, targets, mode
         self.solvers = [s for s in solvers if s in set(df.solver)]
+
+    def lab(self, tg: float) -> str:
+        return target_label(tg, self.mode)
 
     def _ordered(self, t: pd.DataFrame) -> pd.DataFrame:
         return t.reindex(self.solvers)
@@ -62,7 +70,7 @@ class Report:
         parts = []
         for tg in self.targets:
             t = self.success(None, tg)
-            t.columns = [f"≤{tg:.0e} @ {c}" for c in t.columns]
+            t.columns = [f"{self.lab(tg)} @ {c}" for c in t.columns]
             parts.append(t)
         return pd.concat(parts, axis=1)
 
@@ -74,7 +82,7 @@ class Report:
         for tg in self.targets:
             for b in self.budgets:
                 per = self.df.groupby(["solver", "problem"])[ok_col(tg, b)].any()
-                out[f"≤{tg:.0e} @ {label}{b:g} ms"] = per.groupby("solver").mean()
+                out[f"{self.lab(tg)} @ {label}{b:g} ms"] = per.groupby("solver").mean()
         return self._ordered(pd.DataFrame(out))
 
     def outcomes(self) -> pd.DataFrame:
@@ -92,7 +100,7 @@ class Report:
         for s, g in self.df.groupby("solver"):
             iters = np.concatenate([np.asarray(x, float) for x in g.iter_ms] + [np.array([])])
             row = {
-                f"success ≤{tg:.0e} @{last:g}ms": _pct(g[ok_col(tg, last)].mean())
+                f"success {self.lab(tg)} @{last:g}ms": _pct(g[ok_col(tg, last)].mean())
                 for tg in self.targets
             }
             row |= {
@@ -125,6 +133,75 @@ class Report:
         t = t[[s for s in self.solvers if s in t.columns]]
         return t.map(lambda v: "inf" if not np.isfinite(v) else f"{v:.2e}")
 
+    def ranking(self) -> pd.DataFrame | None:
+        """Candidate-equation ranking quality (curves fitted by >= 2 models, e.g. SAGE-Fit SPB).
+
+        Truth: candidates ordered by their reference loss (best found by any solver/start).
+        Each solver's ordering uses its best loss over starts at the checkpoint. Reports the
+        mean Kendall tau, top-1 accuracy (picked the truly best candidate) and the lost rate
+        (share of candidates with loss > 3 x reference, as in SAGE-Fit)."""
+        from scipy.stats import kendalltau
+
+        df = self.df
+        n_models = df.groupby(["dataset", "curve"]).model.transform("nunique")
+        sub = df[n_models >= 2]
+        if sub.empty:
+            return None
+        rows = {}
+        for b in self.budgets:
+            col = f"best_{b:g}ms"
+            per = sub.groupby(["solver", "dataset", "curve", "model"]).agg(
+                L=(col, "min"), R=("ref", "first")
+            )
+            for s, g in per.groupby(level="solver"):
+                taus, top1 = [], []
+                for _, c in g.groupby(level=["dataset", "curve"]):
+                    L = c.L.replace([np.inf, -np.inf], np.nan).fillna(np.finfo(float).max)
+                    if c.R.nunique() > 1:
+                        tau = kendalltau(c.R, L).statistic
+                        taus.append(0.0 if np.isnan(tau) else tau)
+                    top1.append(L.idxmin() == c.R.idxmin())
+                lost = (g.L > 3 * g.R).mean()
+                rows.setdefault(s, {})
+                rows[s][f"Kendall τ @ {b:g} ms"] = f"{np.mean(taus):.3f}"
+                rows[s][f"top-1 @ {b:g} ms"] = _pct(np.mean(top1))
+                rows[s][f"lost rate @ {b:g} ms"] = f"{lost:.3f}"
+        t = pd.DataFrame(rows).T
+        order = [
+            c for kind in ("Kendall", "top-1", "lost") for c in t.columns if c.startswith(kind)
+        ]
+        return self._ordered(t[order])
+
+    def parameter_accuracy(self) -> pd.DataFrame | None:
+        """Log relative error (correct significant digits, capped at 11) of the parameters at
+        each checkpoint versus known reference parameters (e.g. NIST certified values);
+        reported as min over parameters, then the share of runs with LRE >= 4 and >= 6."""
+        from .benchmarks.nist import lre
+
+        df = self.df
+        sel = df.ref_mode.isin(["given", "given_or_best"]) & df.ref_params.notna()
+        if "theta_at" not in df or not sel.any():
+            return None
+        sub = df[sel]
+        rows = {}
+        for i, b in enumerate(self.budgets):
+            vals = [
+                np.nan if th is None or th[i] is None else lre(th[i], rp).min()
+                for th, rp in zip(sub.theta_at, sub.ref_params, strict=True)
+            ]
+            v = pd.Series(vals, index=sub.index).fillna(0.0)
+            g = v.groupby(sub.solver)
+            for s in g.groups:
+                rows.setdefault(s, {})
+                rows[s][f"median LRE @ {b:g} ms"] = f"{g.get_group(s).median():.1f}"
+                rows[s][f"LRE≥4 @ {b:g} ms"] = _pct((g.get_group(s) >= 4).mean())
+                rows[s][f"LRE≥6 @ {b:g} ms"] = _pct((g.get_group(s) >= 6).mean())
+        t = pd.DataFrame(rows).T
+        order = [
+            c for kind in ("median", "LRE≥4", "LRE≥6") for c in t.columns if c.startswith(kind)
+        ]
+        return self._ordered(t[order])
+
     def decide(self, costs: pd.DataFrame) -> list[str]:
         tg = self.targets[0]
         last = max(self.budgets)
@@ -144,7 +221,7 @@ class Report:
         rank = rank.sort_values(["score", "iter", "fps"], ascending=[False, True, False])
         mids = "/".join(f"{b:g}" for b in mid)
         lines = [
-            f"Ranking by mean success (≤{tg:.0e}) over the {mids} ms checkpoints "
+            f"Ranking by mean success ({self.lab(tg)}) over the {mids} ms checkpoints "
             "(tie-breaks: median iteration time, then throughput):",
             "",
         ]
@@ -156,7 +233,7 @@ class Report:
             "",
             f"**Preferred method: `{rank.index[0]}`.**",
             "",
-            f"Per-group (mean success ≤{tg:.0e} over {mids} ms):",
+            f"Per-group (mean success {self.lab(tg)} over {mids} ms):",
         ]
         for grp, gf in self.df.groupby("group"):
             sc = (
@@ -187,8 +264,9 @@ def build_report(
     budgets = cfg.get("budgets_ms", list(config.BUDGETS_MS))
     targets = cfg.get("targets", list(config.TARGETS))
     solvers = cfg.get("solvers", list(config.SOLVER_NAMES))
-    df = score(fits, budgets, targets)
-    rep = Report(df, budgets, targets, solvers)
+    mode = cfg.get("success", "absolute")
+    df = score(fits, budgets, targets, mode, cfg.get("relative_floor", 1e-20))
+    rep = Report(df, budgets, targets, solvers, mode)
     n_expected = meta.get("n_jobs", len(df))
     complete = len(df) == n_expected
     costs = rep.costs()
@@ -226,18 +304,25 @@ def build_report(
 
     sections.append(("Success rate (pooled)", rep.pooled().map(_pct).to_markdown()))
     group_bys = [("group", "dataset/model"), ("p", "parameter count")]
-    if "tag_regime" in df and df.tag_regime.notna().any():
-        group_bys.append(("tag_regime", "regime"))
+    for col in sorted(c for c in df.columns if c.startswith("tag_")):
+        if df[col].dtype == object and 2 <= df[col].nunique() <= 30:
+            group_bys.append((col, col.removeprefix("tag_")))
     for by, title in group_bys:
-        if df[by].nunique() < 2 and by != "group":
+        if by != "group" and not 2 <= df[by].nunique() <= 30:
             continue
         for tg in targets:
             sections.append(
-                (f"Success ≤{tg:.0e} by {title}", rep.success(by, tg).map(_pct).to_markdown())
+                (f"Success {rep.lab(tg)} by {title}", rep.success(by, tg).map(_pct).to_markdown())
             )
     sections.append(
         ("Multi-start (best over starts, budgets added)", rep.multistart().map(_pct).to_markdown())
     )
+    if (rk := rep.ranking()) is not None:
+        sections.append(
+            ("Candidate ranking (curves with several candidate equations)", rk.to_markdown())
+        )
+    if (pa := rep.parameter_accuracy()) is not None:
+        sections.append(("Parameter accuracy vs reference parameters (LRE)", pa.to_markdown()))
     sections.append(("Outcomes (termination status counts)", rep.outcomes().to_markdown()))
     sections.append(
         (
@@ -262,11 +347,26 @@ def build_report(
     for label in sorted(df.loc[df.solver_label != df.solver, "solver_label"].unique()):
         grps = sorted(df.loc[df.solver_label == label, "group"].unique())
         notes.append(f"`{label}` on: {', '.join(grps)}.")
+    notes.append(
+        {
+            "absolute": "Success: best loss − reference ≤ target.",
+            "relative": f"Success: best loss − R ≤ target · max(R, {cfg.get('relative_floor', 1e-20):g}).",
+            "reduction": "Success (Moré & Wild 2009): best loss − R ≤ target · (L0 − R), L0 = loss at the start.",
+        }[mode]
+    )
     modes = df.groupby("group").ref_mode.first()
+    if (modes == "given_or_best").any():
+        notes.append(
+            "Reference = min(published/certified value, best loss found) for: "
+            + ", ".join(modes[modes == "given_or_best"].index[:20])
+            + (" …" if (modes == "given_or_best").sum() > 20 else "")
+            + "."
+        )
     if (modes == "best_found").any():
         notes.append(
             "Reference = best loss found by any solver/start (no known minimum) for: "
-            + ", ".join(modes[modes == "best_found"].index)
+            + ", ".join(modes[modes == "best_found"].index[:20])
+            + (" …" if (modes == "best_found").sum() > 20 else "")
             + ". Success there means 'matched the best found'."
         )
     if (modes == "none").any():
@@ -275,7 +375,7 @@ def build_report(
         )
     if not complete:
         notes.append("Coverage is incomplete: missing runs are NOT counted as failures.")
-    if "tag_regime" in df:
+    if "tag_regime" in df and df.tag_regime.notna().any():
         notes.append(
             "High-order synthetic mixtures (p ≥ 32) are deliberately poorly identifiable; see the regime tables."
         )
@@ -288,19 +388,22 @@ def build_report(
         md += [f"## {title}", "", body, ""]
     md += ["## Notes", ""] + [f"- {n}" for n in notes]
     (out_dir / "summary.md").write_text("\n".join(md) + "\n")
-    df.drop(columns=["hist_t_ms", "hist_loss", "iter_ms"]).to_csv(
-        out_dir / "records.csv", index=False
-    )
+    listy = ["hist_t_ms", "hist_loss", "iter_ms", "theta_at", "best_theta", "ref_params"]
+    df.drop(columns=[c for c in listy if c in df]).to_csv(out_dir / "records.csv", index=False)
 
     if plot:
         from .plotting import plot_success_vs_time
 
-        plot_success_vs_time(df, out_dir, budgets, targets, rep.solvers)
+        plot_success_vs_time(
+            df, out_dir, budgets, targets, rep.solvers, mode, cfg.get("relative_floor", 1e-20)
+        )
 
     show = (
         "Invocation",
         "Success rate (pooled)",
-        f"Success ≤{targets[0]:.0e} by",
+        f"Success {rep.lab(targets[0])} by",
+        "Candidate ranking",
+        "Parameter accuracy",
         "Multi-start",
         "Outcomes",
         "Cost",

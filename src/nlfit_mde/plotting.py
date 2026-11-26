@@ -12,7 +12,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from . import config  # noqa: E402
-from .scoring import best_so_far_curve  # noqa: E402
+from .scoring import best_so_far_curve, target_label, tolerance  # noqa: E402
 
 # Validated categorical palette, fixed slot order (light surface).
 COLORS = dict(
@@ -53,7 +53,14 @@ def _style(ax, title: str, budgets) -> None:
 
 
 def plot_success_vs_time(
-    df: pd.DataFrame, out_dir: Path, budgets, targets, solvers, max_groups: int = 6
+    df: pd.DataFrame,
+    out_dir: Path,
+    budgets,
+    targets,
+    solvers,
+    mode: str = "absolute",
+    floor: float = 1e-20,
+    max_groups: int = 6,
 ) -> Path:
     """Pooled panels (one per target) + one panel per dataset/model group (first target)."""
     grid = np.logspace(-1, np.log10(max(budgets)), 300)
@@ -77,17 +84,23 @@ def plot_success_vs_time(
         grp, tg = panels[i]
         sub = df if grp is None else df[df.group == grp]
         curves = _curves(sub, grid)
+        sub = sub.assign(_tol=tolerance(sub, tg, mode, floor))
         refs = sub.groupby("solver").ref.apply(lambda r: r.to_numpy()[:, None])
+        tols = sub.groupby("solver")._tol.apply(lambda r: r.to_numpy()[:, None])
         for s in solvers:
             if s in curves:
                 ax.plot(
                     grid,
-                    ((curves[s] - refs[s]) <= tg).mean(axis=0),
+                    ((curves[s] - refs[s]) <= tols[s]).mean(axis=0),
                     color=COLORS[s],
                     linewidth=2,
                     label=s,
                 )
-        _style(ax, f"{'All problems' if grp is None else grp} — excess loss ≤ {tg:.0e}", budgets)
+        _style(
+            ax,
+            f"{'All problems' if grp is None else grp} — excess {target_label(tg, mode)}",
+            budgets,
+        )
     handles, labels = flat[0].get_legend_handles_labels()
     (legend_ax or flat[0]).legend(
         handles,

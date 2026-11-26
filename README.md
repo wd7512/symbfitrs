@@ -21,6 +21,27 @@ Each run writes `results/<experiment>/` (git-ignored): `records.jsonl` (every fi
 its full loss history, streamed), `records.csv`, `summary.md` (all tables and the
 decision) and `success_vs_time.png`.
 
+## Benchmark suites
+
+```bash
+uv run python scripts/fetch_benchmarks.py           # NIST .dat files + pinned FitBenchmarking & SAGE-Fit clones -> data/external/
+uv run nlfit-mde run --config configs/benchmarks/<name>.toml
+```
+
+| Config | Suite | Tests | Success criterion |
+|---|---|---|---|
+| `nist_strd` | [NIST StRD](https://www.itl.nist.gov/div898/strd/nls/nls_main.shtml), 27 problems × 2 official starts | certified accuracy | relative: L − R ≤ τ·R, plus parameter LRE vs certified values |
+| `mgh` | Moré–Garbow–Hillstrom (1981), 35 problems × x0/10x0/100x0 | difficulty, scaling | Moré–Wild reduction: L − R ≤ τ(L0 − R) |
+| `synthetic_scale` | built-in families, p ∈ {2, 8, 32, 64, 99}, 1,005 curves | size scaling | absolute (noise-free, R = 0) |
+| `sagefit_spb` | [SAGE-Fit](https://github.com/CAS-CLab/SAGE-Fit) Structure-Progress Bank, 20 × 10 candidates | ranking candidates | NMSE ≤ 3·S_ref; Kendall τ, top-1, lost rate |
+| `fitbenchmarking` | [FitBenchmarking](https://github.com/fitbenchmarking/fitbenchmarking) Mantid problems (69 of 75) | real data | relative to best found |
+
+Transcriptions are tested (`tests/test_benchmarks.py`): every NIST model reproduces its
+certified RSS, every MGH problem reaches its published f* (two known local minima
+excepted), Mantid functions are checked against finite differences.
+FitBenchmarking problems using BSpline, DynamicKuboToyabe, IkedaCarpenterPV or ties
+are skipped; non-Mantid sets (SASView, Horace, CUTEst, ...) are out of scope.
+
 ## Using your own data
 
 Put files in `data/`, write a config in `configs/`, run `inspect`, then `run`. Any
@@ -34,11 +55,12 @@ written as expression strings. See [`data/README.md`](data/README.md).
 configs/                 experiment TOML files (mde_synthetic + examples/)
 data/                    datasets (git-ignored except README and examples/)
 docs/MDE.md              the experiment specification
-scripts/                 helper scripts (example data generation)
+scripts/                 example data generation; fetch_benchmarks.py
 src/nlfit_mde/
   experiment.py          config schema (pydantic) + loader
   problem.py             Problem: model + curve + starts + reference
-  models/                Model interface; built-in families; SymPy expression models
+  models/                Model interface; families; SymPy expression / residual models; Python candidates
+  benchmarks/            NIST StRD, MGH, SAGE-Fit SPB, FitBenchmarking loaders
   datasets/              synthetic fixtures; table readers; start generation
   evaluator.py           TimedEvaluator: deadlines, timing, counts, loss history
   solvers/               adam, lbfgs, gauss_newton, lm/trf (SciPy), varpro_lm
@@ -53,17 +75,23 @@ tests/
 
 ## Method notes
 
-- **Loss:** weighted residual `r = w (f - y)`; `loss = mean(r^2) / max(mean((w y)^2), 1e-12)`.
-  Success = `loss - reference <= target`. Prediction loss, not parameter error.
+- **Loss:** weighted residual `r = w (f - y)`; `loss = mean(r^2) / D` with
+  `loss_norm` = `mean_square` (D = mean((w y)²), default), `variance` (D = var(w y), the
+  SRBench/SAGE-Fit NMSE) or `sum_of_squares` (loss = Σr², MGH).
+  Success (`success =`): `absolute` L − R ≤ τ, `relative` L − R ≤ τ·max(R, floor), or
+  `reduction` L − R ≤ τ(L0 − R). Prediction loss, not parameter error (LRE is reported
+  separately when reference parameters are known).
 - **Timing:** `perf_counter_ns`. Every finite trial loss is timestamped when available;
   checkpoint B credits only `t <= B`. Overruns are logged, never back-credited.
   Coverage cut short by a deadline is reported, never counted as failure.
 - **Solver defaults are fixed, not tuned** (`config.py`): Adam lr 0.01 and L-BFGS on
   θ/scale; GN = SVD `lstsq` step + up to 30 halvings; LM/TRF/VarPro tolerances 1e-14.
 - **Models:** expressions are parsed, differentiated and lambdified once with SymPy
-  (shared across all curves). Conditionally linear parameters are detected
-  automatically, so VarPro works on any model of the form `Phi(beta) @ alpha + c(beta)`.
+  (shared across all curves). Python candidate functions (`def equation(t, P, params)`)
+  are traced to SymPy when possible, otherwise run as-is with a finite-difference
+  Jacobian. Conditionally linear parameters are detected numerically near the start,
+  so VarPro works on any model of the form `Phi(beta) @ alpha + c(beta)`.
   Without linear parameters it falls back to plain LM, labelled `varpro_lm (LM fallback)`.
 - **Threads:** BLAS env vars are set to 1 before the worker imports NumPy, plus
   `threadpoolctl`. On macOS NumPy uses Accelerate, governed by `VECLIB_MAXIMUM_THREADS`.
-- Expressions are parsed with SymPy, which evaluates Python: only run configs you trust.
+- Expressions (SymPy) and candidate functions (`exec`) run Python: only use configs and data you trust.

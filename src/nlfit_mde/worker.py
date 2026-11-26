@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> None:
         warm = make_warmup_fixture()
         for name in cfg.solvers:
             for start in warm.starts:
-                run_job(warm, start, name, cfg.run_deadline_ms)
+                run_job(warm, start, name, cfg.run_deadline_ms, cfg.budgets_ms)
         t_warmup = time.perf_counter() - t0
 
         jobs = [(pb, s, a) for pb in problems for s in pb.starts for a in cfg.solvers]
@@ -96,7 +96,9 @@ def main(argv: list[str] | None = None) -> None:
             if time.perf_counter() - T_START >= cfg.worker_deadline_s:
                 emit({"type": "truncated", "completed": done, "n_jobs": len(jobs)})
                 break
-            emit(run_job(problem, start, name, cfg.run_deadline_ms))
+            emit(
+                run_job(problem, start, name, cfg.run_deadline_ms, cfg.budgets_ms, cfg.full_history)
+            )
             done += 1
         emit(
             {

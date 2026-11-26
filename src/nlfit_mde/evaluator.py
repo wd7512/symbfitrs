@@ -38,7 +38,7 @@ class Counters:
 
 
 class TimedEvaluator:
-    def __init__(self, problem, deadline_ms: float):
+    def __init__(self, problem, deadline_ms: float, snapshot_ms=()):
         self.problem = problem
         self.model = problem.model
         self.param_scale = problem.param_scale
@@ -46,13 +46,16 @@ class TimedEvaluator:
         self.y = problem.y
         self.y_eff = self.y if self.w is None else self.w * self.y
         self.m = self.y.size
-        self.inv_scale = 1.0 / max(float(np.mean(self.y_eff * self.y_eff)), 1e-12)
+        self.inv_scale = 1.0 / problem.denom
         self.deadline_ns = int(deadline_ms * 1e6)
         self.counters = Counters()
         self.hist_t_ns: list[int] = []
         self.hist_loss: list[float] = []
         self.best_loss = np.inf
         self.best_theta: np.ndarray | None = None
+        # best parameters available at each checkpoint (no late credit)
+        self._snap_ns = [int(b * 1e6) for b in sorted(snapshot_ms)]
+        self.snapshots: list[np.ndarray | None] = []
         self.t0 = clock_ns()
         self._last_iter_mark = self.t0
 
@@ -97,7 +100,12 @@ class TimedEvaluator:
         """Record the loss of a full-parameter residual. Returns the loss (may be inf/nan)."""
         loss = self.loss_of(r)
         if np.isfinite(loss):
-            self.hist_t_ns.append(clock_ns() - self.t0)
+            t = clock_ns() - self.t0
+            while (
+                len(self.snapshots) < len(self._snap_ns) and t > self._snap_ns[len(self.snapshots)]
+            ):
+                self.snapshots.append(self.best_theta)
+            self.hist_t_ns.append(t)
             self.hist_loss.append(loss)
             if loss < self.best_loss:
                 self.best_loss = loss
@@ -132,3 +140,8 @@ class TimedEvaluator:
         with np.errstate(all="ignore"):
             g = (2.0 / self.m * self.inv_scale) * (J.T @ r)
         return loss, g
+
+    def snapshot_thetas(self) -> list[np.ndarray | None]:
+        """Best theta at each checkpoint. A checkpoint no later record crossed saw no change
+        after it, so the final best is exactly what was available then."""
+        return self.snapshots + [self.best_theta] * (len(self._snap_ns) - len(self.snapshots))

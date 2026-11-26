@@ -20,6 +20,7 @@ class Model:
         self.name = name
         self.x = np.asarray(x, dtype=float)
         self.param_names = list(param_names)
+        self.auto_linear = False  # linear set found by detect_linear (re-run near real starts)
         self.linear_idx = np.asarray(sorted(linear_idx), dtype=int)
         mask = np.ones(self.p, bool)
         mask[self.linear_idx] = False
@@ -63,6 +64,54 @@ class Model:
     def nonlinear_jacobian(self, alpha: np.ndarray, beta: np.ndarray) -> np.ndarray:
         """df/dbeta at (alpha, beta), shape (m, n_nonlinear)."""
         return self.jacobian(self.join(alpha, beta))[:, self.nonlinear_idx]
+
+    def detect_linear(
+        self, center: np.ndarray | None = None, trials: int = 3, rtol: float = 1e-8
+    ) -> list[int]:
+        """Greedy set L of parameters in which f is jointly affine, tested numerically:
+        f is affine in L  <=>  every column dF/dtheta_j (j in L) is unchanged when theta_L moves.
+
+        Evaluated at ``trials`` random points near ``center`` (use a real starting point:
+        at arbitrary points columns can underflow to 0, which proves nothing). Each column
+        is compared relative to its own norm; zero or non-finite columns reject (conservative).
+        """
+        rng = np.random.default_rng(12345)
+        c = np.ones(self.p) if center is None else np.asarray(center, float)
+        c = np.where(c != 0, c, 1.0)
+        base = [c * rng.uniform(0.8, 1.2, self.p) for _ in range(trials)]
+        moved = [b * rng.uniform(0.5, 1.5, self.p) for b in base]
+        with np.errstate(all="ignore"):
+            J0 = [self.jacobian(b) for b in base]
+        chosen: list[int] = []
+        for j in range(self.p):
+            cand = [*chosen, j]
+            if all(
+                self._unchanged(b, mv, J, cand, rtol)
+                for b, mv, J in zip(base, moved, J0, strict=True)
+            ):
+                chosen.append(j)
+        self.auto_linear = True
+        return chosen
+
+    def _unchanged(self, b, mv, J, cand, rtol) -> bool:
+        th = b.copy()
+        th[cand] = mv[cand]
+        with np.errstate(all="ignore"):
+            J1 = self.jacobian(th)
+        for k in cand:
+            u, v = J[:, k], J1[:, k]
+            if not (np.all(np.isfinite(u)) and np.all(np.isfinite(v))):
+                return False
+            nu, nv = np.linalg.norm(u), np.linalg.norm(v)
+            if min(nu, nv) < 1e-200 or np.linalg.norm(u - v) > rtol * max(nu, nv):
+                return False
+        return True
+
+    def set_linear(self, idx) -> None:
+        self.linear_idx = np.asarray(sorted(idx), dtype=int)
+        mask = np.ones(self.p, bool)
+        mask[self.linear_idx] = False
+        self.nonlinear_idx = np.flatnonzero(mask)
 
     def describe(self) -> str:
         lin = [self.param_names[i] for i in self.linear_idx]
