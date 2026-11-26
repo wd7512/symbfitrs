@@ -21,7 +21,7 @@ class Adam(Solver):
         self.eps = eps or d["eps"]
 
     def run(self, theta0, ev):
-        s = ev.model.param_scale
+        s = ev.param_scale
         u = theta0 / s
         m1 = np.zeros_like(u)
         m2 = np.zeros_like(u)

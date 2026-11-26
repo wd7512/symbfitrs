@@ -1,6 +1,7 @@
 import numpy as np
+import pandas as pd
 
-from nlfit_mde.scoring import best_at, best_so_far_curve, time_to_target
+from nlfit_mde.scoring import best_at, best_so_far_curve, fill_reference, time_to_target
 
 
 def test_late_results_not_credited_early():
@@ -13,8 +14,20 @@ def test_late_results_not_credited_early():
 
 
 def test_best_so_far_curve():
-    t = np.array([1.0, 2.0, 3.0])
-    loss = np.array([5.0, 7.0, 1.0])
-    out = best_so_far_curve(t, loss, np.array([0.5, 1.0, 2.5, 10.0]))
+    out = best_so_far_curve(
+        np.array([1.0, 2.0, 3.0]), np.array([5.0, 7.0, 1.0]), np.array([0.5, 1.0, 2.5, 10.0])
+    )
     assert np.isinf(out[0])
     np.testing.assert_array_equal(out[1:], [5.0, 5.0, 1.0])
+
+
+def test_reference_modes():
+    df = pd.DataFrame(
+        {
+            "problem": ["a", "a", "b", "c"],
+            "ref_mode": ["best_found", "best_found", "given", "none"],
+            "ref_loss": [None, None, 0.5, None],
+            "best_loss": [0.3, 0.2, 0.7, 0.9],
+        }
+    )
+    assert fill_reference(df).ref.tolist() == [0.2, 0.2, 0.5, 0.0]

@@ -37,12 +37,12 @@ def _curves(df: pd.DataFrame, grid: np.ndarray) -> dict[str, np.ndarray]:
     }
 
 
-def _style(ax, title: str) -> None:
+def _style(ax, title: str, budgets) -> None:
     ax.set_xscale("log")
     ax.set_ylim(-0.02, 1.02)
     ax.set_title(title, color=TEXT, fontsize=10, loc="left")
     ax.grid(True, color=GRID, linewidth=0.8)
-    for b in config.BUDGETS_MS:
+    for b in budgets:
         ax.axvline(b, color=MUTED, linewidth=0.6, linestyle=":")
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
@@ -52,24 +52,44 @@ def _style(ax, title: str) -> None:
     ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
 
 
-def plot_success_vs_time(df: pd.DataFrame, out_dir: Path) -> Path:
-    grid = np.logspace(-1, np.log10(max(config.BUDGETS_MS)), 300)
-    families = list(config.FAMILIES)
-    fig, axes = plt.subplots(2, 3, figsize=(13, 7.5), sharex=True, sharey=True)
-    panels = [(None, tg) for tg in config.TARGETS] + [(f, config.TARGETS[0]) for f in families]
-    panels = panels[:2] + [(None, None)] + panels[2:]
-    for ax, (fam, tg) in zip(axes.flat, panels, strict=True):
-        if tg is None:
+def plot_success_vs_time(
+    df: pd.DataFrame, out_dir: Path, budgets, targets, solvers, max_groups: int = 6
+) -> Path:
+    """Pooled panels (one per target) + one panel per dataset/model group (first target)."""
+    grid = np.logspace(-1, np.log10(max(budgets)), 300)
+    groups = list(df.group.unique())[:max_groups]
+    panels = [(None, tg) for tg in targets]
+    panels += [(None, None)] * (-len(panels) % 3)  # legend slot(s) to finish the first row
+    if len(groups) > 1:
+        panels += [(g, targets[0]) for g in groups]
+    ncols = 3
+    nrows = -(-len(panels) // ncols)
+    fig, axes = plt.subplots(
+        nrows, ncols, figsize=(13, 3.8 * nrows), sharex=True, sharey=True, squeeze=False
+    )
+    flat = list(axes.flat)
+    legend_ax = None
+    for i, ax in enumerate(flat):
+        if i >= len(panels) or panels[i][1] is None:
             ax.axis("off")
+            legend_ax = legend_ax or (ax if i < len(panels) else None)
             continue
-        sub = df if fam is None else df[df.family == fam]
+        grp, tg = panels[i]
+        sub = df if grp is None else df[df.group == grp]
         curves = _curves(sub, grid)
-        for s in config.SOLVER_NAMES:
+        refs = sub.groupby("solver").ref.apply(lambda r: r.to_numpy()[:, None])
+        for s in solvers:
             if s in curves:
-                ax.plot(grid, (curves[s] <= tg).mean(axis=0), color=COLORS[s], linewidth=2, label=s)
-        _style(ax, f"{'All problems' if fam is None else fam} — loss ≤ {tg:.0e}")
-    handles, labels = axes.flat[0].get_legend_handles_labels()
-    axes.flat[2].legend(
+                ax.plot(
+                    grid,
+                    ((curves[s] - refs[s]) <= tg).mean(axis=0),
+                    color=COLORS[s],
+                    linewidth=2,
+                    label=s,
+                )
+        _style(ax, f"{'All problems' if grp is None else grp} — excess loss ≤ {tg:.0e}", budgets)
+    handles, labels = flat[0].get_legend_handles_labels()
+    (legend_ax or flat[0]).legend(
         handles,
         labels,
         loc="center",
@@ -83,8 +103,9 @@ def plot_success_vs_time(df: pd.DataFrame, out_dir: Path) -> Path:
         ax.set_xlabel("wall-clock time per run (ms, log)", color=MUTED, fontsize=9)
     for ax in axes[:, 0]:
         ax.set_ylabel("share of runs at target", color=MUTED, fontsize=9)
+    marks = ", ".join(f"{b:g}" for b in budgets)
     fig.suptitle(
-        "Success rate vs time budget (dotted lines: 1, 5, 10, 25 ms checkpoints)",
+        f"Success rate vs time budget (dotted lines: {marks} ms checkpoints)",
         color=TEXT,
         fontsize=12,
         x=0.01,

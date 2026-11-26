@@ -1,51 +1,69 @@
 # nlfit-mde
 
-Minimum decisive experiment (spec: [`docs/MDE.md`](docs/MDE.md)): which optimiser most
-reliably fits smooth nonlinear equations (< 100 parameters) under a ~25 ms CPU budget?
+Benchmark of CPU nonlinear least-squares optimisers under tiny time budgets
+(per-fit milliseconds), built from the minimum decisive experiment in
+[`docs/MDE.md`](docs/MDE.md). Solvers: Adam, L-BFGS, Gauss–Newton, Levenberg–Marquardt,
+trust-region reflective and variable projection + LM.
 
-6 solvers × 3 equation families × 4 parameter counts (2, 8, 32, 96) × 2 starts (near / far)
-= 144 single-threaded FP64 fits, one invocation in ~3 s.
-
-## Run
+## Quick start
 
 ```bash
-uv sync
-uv run nlfit-mde run          # benchmark (worker under 9 s watchdog) + report
-uv run nlfit-mde report       # re-summarise an existing results/records.jsonl
-uv run pytest                 # Jacobian FD checks, scoring, solver smoke tests
+uv sync                                   # add --extra parquet for Parquet/Feather input
+uv run nlfit-mde run                      # the synthetic MDE (configs/mde_synthetic.toml), ~3 s
+uv run nlfit-mde run --config configs/examples/nist_misra1a.toml
+uv run nlfit-mde run --config configs/examples/damped_curves.toml
+uv run nlfit-mde inspect --config <cfg>   # validate a config and preview problems, no timing
+uv run nlfit-mde report --config <cfg>    # rebuild the report from saved records
+uv run pytest
 ```
 
-Outputs in `results/`: `records.jsonl` (every run, full loss history, streamed),
-`records.csv` (flat), `summary.md` (all tables + decision), `success_vs_time.png`.
+Each run writes `results/<experiment>/` (git-ignored): `records.jsonl` (every fit with
+its full loss history, streamed), `records.csv`, `summary.md` (all tables and the
+decision) and `success_vs_time.png`.
+
+## Using your own data
+
+Put files in `data/`, write a config in `configs/`, run `inspect`, then `run`. Any
+tabular format (CSV/TSV/text/Parquet/Feather/JSON/NPZ), long or wide layout, many
+curves per file, optional per-point sigma, several candidate equations per dataset
+written as expression strings. See [`data/README.md`](data/README.md).
 
 ## Layout
 
-| Module | Role |
-|---|---|
-| `config.py` | Seed, grid, budgets, targets, fixed solver defaults, thread env |
-| `models.py` | Equation families with analytic Jacobians; separable basis kernels for VarPro |
-| `problems.py` | Deterministic fixtures, bounded true parameters, near/far starts |
-| `evaluator.py` | `TimedEvaluator`: deadline checks, eval timing/counting, loss history, best θ |
-| `solvers/` | `adam`, `lbfgs` (SciPy L-BFGS-B), `gauss_newton`, `lm` / `trf` (SciPy `least_squares`), `varpro_lm` |
-| `runner.py` | One fit → one self-contained record (failures kept) |
-| `worker.py` | Setup, warm-up, seeded shuffle, streamed JSONL, cooperative global deadline |
-| `watchdog.py` / `cli.py` | Parent process: single-thread env, kill at 9 s, then report |
-| `scoring.py` | Checkpoint scoring (no late credit), time-to-target, best-so-far curves |
-| `report.py` / `plotting.py` | Tables, multi-start view, decision rule, plot |
+```
+configs/                 experiment TOML files (mde_synthetic + examples/)
+data/                    datasets (git-ignored except README and examples/)
+docs/MDE.md              the experiment specification
+scripts/                 helper scripts (example data generation)
+src/nlfit_mde/
+  experiment.py          config schema (pydantic) + loader
+  problem.py             Problem: model + curve + starts + reference
+  models/                Model interface; built-in families; SymPy expression models
+  datasets/              synthetic fixtures; table readers; start generation
+  evaluator.py           TimedEvaluator: deadlines, timing, counts, loss history
+  solvers/               adam, lbfgs, gauss_newton, lm/trf (SciPy), varpro_lm
+  runner.py              one fit -> one record
+  worker.py              setup, warm-up, seeded shuffle, streamed JSONL
+  watchdog.py, cli.py    parent process: single-thread env, hard kill, report
+  scoring.py             checkpoint scoring (no late credit), references
+  report.py, plotting.py tables, decision rule, plot
+  inspect_cmd.py         `nlfit-mde inspect`
+tests/
+```
 
-## Design notes
+## Method notes
 
-- **Loss:** `mean((f-y)^2) / max(mean(y^2), 1e-12)`; prediction loss, not parameter error.
-- **Timing:** `perf_counter_ns`; each finite trial loss is time-stamped when it becomes
-  available; checkpoint B credits only losses with `t <= B` (native overruns are logged,
-  never back-credited).
-- **Defaults (untuned):** Adam lr 0.01 on θ/scale (scale = box max |θ|); L-BFGS on the same
-  scaling; GN = SVD `lstsq` step + up to 30 halvings; LM/TRF/VarPro tolerances 1e-14.
-- **VarPro:** SVD inner solve (rank-revealing, no inverse), Kaufman Jacobian, outer MINPACK
-  LM; it scores the reconstructed full θ. On `coupled_tanh` (no linear params) it runs as
-  plain LM and is labelled `varpro_lm (LM fallback)`.
-- **Iterations** are solver-defined (see `summary.md`); for SciPy `lm`/`trf` an iteration is
-  the interval between Jacobian evaluations.
-- **Threads:** BLAS env vars set to 1 before the worker imports NumPy, plus `threadpoolctl`.
-  On macOS NumPy uses Accelerate, which threadpoolctl can't see; `VECLIB_MAXIMUM_THREADS=1`
-  governs it.
+- **Loss:** weighted residual `r = w (f - y)`; `loss = mean(r^2) / max(mean((w y)^2), 1e-12)`.
+  Success = `loss - reference <= target`. Prediction loss, not parameter error.
+- **Timing:** `perf_counter_ns`. Every finite trial loss is timestamped when available;
+  checkpoint B credits only `t <= B`. Overruns are logged, never back-credited.
+  Coverage cut short by a deadline is reported, never counted as failure.
+- **Solver defaults are fixed, not tuned** (`config.py`): Adam lr 0.01 and L-BFGS on
+  θ/scale; GN = SVD `lstsq` step + up to 30 halvings; LM/TRF/VarPro tolerances 1e-14.
+- **Models:** expressions are parsed, differentiated and lambdified once with SymPy
+  (shared across all curves). Conditionally linear parameters are detected
+  automatically, so VarPro works on any model of the form `Phi(beta) @ alpha + c(beta)`.
+  Without linear parameters it falls back to plain LM, labelled `varpro_lm (LM fallback)`.
+- **Threads:** BLAS env vars are set to 1 before the worker imports NumPy, plus
+  `threadpoolctl`. On macOS NumPy uses Accelerate, governed by `VECLIB_MAXIMUM_THREADS`.
+- Expressions are parsed with SymPy, which evaluates Python: only run configs you trust.

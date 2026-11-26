@@ -20,14 +20,25 @@ import scipy  # noqa: E402
 from threadpoolctl import threadpool_info, threadpool_limits  # noqa: E402
 
 from . import config  # noqa: E402
-from .problems import make_benchmark, make_warmup_fixture  # noqa: E402
+from .datasets import build_problems  # noqa: E402
+from .datasets.synthetic import make_warmup_fixture  # noqa: E402
+from .experiment import load_config  # noqa: E402
 from .runner import run_job  # noqa: E402
+
+
+def _prepare(problems) -> None:
+    """Evaluate every model once (first-call costs, shape checks) outside the timed loop."""
+    for pb in problems:
+        theta = next(iter(pb.starts.values()))
+        f, J = pb.model.predict(theta), pb.model.jacobian(theta)
+        if f.shape != (pb.m,) or J.shape != (pb.m, pb.p):
+            raise ValueError(f"{pb.pid}: bad kernel shapes {f.shape}, {J.shape}")
 
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--deadline-s", type=float, default=config.WORKER_DEADLINE_S)
     args = ap.parse_args(argv)
     threadpool_limits(1)  # belt and braces on top of the env vars
     t_import = time.perf_counter() - T_START
@@ -40,27 +51,29 @@ def main(argv: list[str] | None = None) -> None:
 
         # --- setup (reported separately) ---
         t0 = time.perf_counter()
-        rng = np.random.default_rng(config.SEED)
-        problems = make_benchmark(rng)
+        cfg = load_config(args.config)
+        rng = np.random.default_rng(cfg.seed)
+        problems = build_problems(cfg, rng)
+        _prepare(problems)
         t_problems = time.perf_counter() - t0
 
         t0 = time.perf_counter()
         warm = make_warmup_fixture()
-        for name in config.SOLVER_NAMES:
-            for start in config.START_KINDS:
-                run_job(warm, start, name)
+        for name in cfg.solvers:
+            for start in warm.starts:
+                run_job(warm, start, name, cfg.run_deadline_ms)
         t_warmup = time.perf_counter() - t0
 
-        jobs = [
-            (pb, s, a) for pb in problems for s in config.START_KINDS for a in config.SOLVER_NAMES
-        ]
-        order = rng.permutation(len(jobs))
-        jobs = [jobs[i] for i in order]
+        jobs = [(pb, s, a) for pb in problems for s in pb.starts for a in cfg.solvers]
+        jobs = [jobs[i] for i in rng.permutation(len(jobs))]
 
         emit(
             {
                 "type": "meta",
+                "experiment": cfg.name,
+                "config": cfg.model_dump(mode="json"),
                 "n_jobs": len(jobs),
+                "n_problems": len(problems),
                 "import_s": t_import,
                 "problem_setup_s": t_problems,
                 "warmup_s": t_warmup,
@@ -73,8 +86,6 @@ def main(argv: list[str] | None = None) -> None:
                     for d in threadpool_info()
                 ],
                 "thread_env": {k: os.environ.get(k) for k in config.SINGLE_THREAD_ENV},
-                "budgets_ms": config.BUDGETS_MS,
-                "targets": config.TARGETS,
             }
         )
 
@@ -82,10 +93,10 @@ def main(argv: list[str] | None = None) -> None:
         t_loop = time.perf_counter()
         done = 0
         for problem, start, name in jobs:
-            if time.perf_counter() - T_START >= args.deadline_s:
+            if time.perf_counter() - T_START >= cfg.worker_deadline_s:
                 emit({"type": "truncated", "completed": done, "n_jobs": len(jobs)})
                 break
-            emit(run_job(problem, start, name))
+            emit(run_job(problem, start, name, cfg.run_deadline_ms))
             done += 1
         emit(
             {

@@ -21,9 +21,17 @@ class WorkerOutcome:
     returncode: int | None
 
 
-def run_worker(records_path: Path, watchdog_s: float = config.WATCHDOG_S) -> WorkerOutcome:
+def run_worker(config_path: Path, records_path: Path, watchdog_s: float) -> WorkerOutcome:
     env = {**os.environ, **config.SINGLE_THREAD_ENV}
-    cmd = [sys.executable, "-m", "nlfit_mde.worker", "--out", str(records_path)]
+    cmd = [
+        sys.executable,
+        "-m",
+        "nlfit_mde.worker",
+        "--config",
+        str(config_path),
+        "--out",
+        str(records_path),
+    ]
     t0 = time.perf_counter()
     proc = subprocess.Popen(cmd, env=env)
     killed = False

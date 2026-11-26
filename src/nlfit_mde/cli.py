@@ -1,46 +1,74 @@
-"""Command line: ``nlfit-mde run`` (benchmark + report) or ``nlfit-mde report``."""
+"""nlfit-mde: run, report and inspect fitting benchmarks.
+
+nlfit-mde run     [--config configs/mde_synthetic.toml]   benchmark + report
+nlfit-mde report  [--config ...]                          re-summarise saved records
+nlfit-mde inspect --config ...                            validate a config, list problems
+"""
 
 from __future__ import annotations
 
 import argparse
+import sys
 import time
 from pathlib import Path
 
 T_INVOCATION = time.perf_counter()
+DEFAULT_CONFIG = Path("configs/mde_synthetic.toml")
+
+
+def _out_dir(args, name: str) -> Path:
+    out = args.out_dir or Path("results") / name
+    out.mkdir(parents=True, exist_ok=True)
+    return out
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(prog="nlfit-mde", description=__doc__)
-    sub = ap.add_subparsers(dest="cmd")
-    for name in ("run", "report"):
+    ap = argparse.ArgumentParser(
+        prog="nlfit-mde", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("run", "report", "inspect"):
         sp = sub.add_parser(name)
-        sp.add_argument("--out-dir", type=Path, default=Path("results"))
-        sp.add_argument("--no-plot", action="store_true")
+        sp.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+        if name != "inspect":
+            sp.add_argument(
+                "--out-dir", type=Path, default=None, help="default: results/<experiment name>"
+            )
+            sp.add_argument("--no-plot", action="store_true")
     args = ap.parse_args(argv)
-    cmd = args.cmd or "run"
-    out_dir: Path = getattr(args, "out_dir", Path("results"))
-    out_dir.mkdir(parents=True, exist_ok=True)
+
+    from .experiment import load_config  # validates the TOML before spawning anything
+
+    try:
+        cfg = load_config(args.config)
+    except Exception as exc:  # show config errors without a traceback
+        sys.exit(f"config error in {args.config}:\n{exc}")
+
+    if args.cmd == "inspect":
+        from .inspect_cmd import inspect
+
+        inspect(cfg)
+        return
+
+    out_dir = _out_dir(args, cfg.name)
     records = out_dir / "records.jsonl"
-
     run_info = None
-    if cmd == "run":
-        from .watchdog import run_worker  # light import: numpy is loaded only in the worker
+    if args.cmd == "run":
+        from .watchdog import run_worker  # numpy is loaded only in the worker
 
-        outcome = run_worker(records)
+        outcome = run_worker(args.config, records, cfg.watchdog_s)
         run_info = {
             "worker_wall_s": outcome.wall_s,
             "killed_by_watchdog": outcome.killed,
             "returncode": outcome.returncode,
         }
+        if outcome.returncode not in (0, None) and not outcome.killed:
+            print(f"worker exited with code {outcome.returncode}", file=sys.stderr)
 
     from .report import build_report  # heavy imports (pandas) after the timed run
 
     build_report(
-        records,
-        out_dir,
-        run_info=run_info,
-        t_invocation=T_INVOCATION,
-        plot=not getattr(args, "no_plot", False),
+        records, out_dir, run_info=run_info, t_invocation=T_INVOCATION, plot=not args.no_plot
     )
 
 

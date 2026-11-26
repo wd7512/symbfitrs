@@ -14,10 +14,17 @@ dependencies = [
     "pandas>=2.2",
     "tabulate>=0.9",
     "matplotlib>=3.9",
+    "sympy>=1.13",
+    "pydantic>=2.7",
 ]
 
 [project.scripts]
 nlfit-mde = "nlfit_mde.cli:main"
+
+[project.optional-dependencies]
+parquet = [
+    "pyarrow>=16",
+]
 
 [dependency-groups]
 dev = [

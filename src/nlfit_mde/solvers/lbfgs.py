@@ -13,7 +13,7 @@ class LBFGS(Solver):
     iteration_meaning = "one L-BFGS iteration (SciPy callback; may include several fevs)"
 
     def run(self, theta0, ev):
-        s = ev.model.param_scale
+        s = ev.param_scale
 
         def fun(u):
             loss, g = ev.loss_and_grad(u * s)

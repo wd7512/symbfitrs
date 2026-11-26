@@ -38,11 +38,15 @@ class Counters:
 
 
 class TimedEvaluator:
-    def __init__(self, model, y: np.ndarray, deadline_ms: float):
-        self.model = model
-        self.y = y
-        self.m = y.size
-        self.inv_scale = 1.0 / max(float(np.mean(y * y)), 1e-12)
+    def __init__(self, problem, deadline_ms: float):
+        self.problem = problem
+        self.model = problem.model
+        self.param_scale = problem.param_scale
+        self.w = problem.weights  # residual weights (1/sigma) or None
+        self.y = problem.y
+        self.y_eff = self.y if self.w is None else self.w * self.y
+        self.m = self.y.size
+        self.inv_scale = 1.0 / max(float(np.mean(self.y_eff * self.y_eff)), 1e-12)
         self.deadline_ns = int(deadline_ms * 1e6)
         self.counters = Counters()
         self.hist_t_ns: list[int] = []
@@ -106,12 +110,16 @@ class TimedEvaluator:
     def residual(self, theta: np.ndarray) -> np.ndarray:
         with self.timed("fev"):
             r = self.model.predict(theta) - self.y
+            if self.w is not None:
+                r = self.w * r
             self.record(theta, r)
         return r
 
     def jacobian(self, theta: np.ndarray) -> np.ndarray:
         with self.timed("jev"):
             J = self.model.jacobian(theta)
+            if self.w is not None:
+                J = self.w[:, None] * J
         return J
 
     def loss_and_grad(self, theta: np.ndarray) -> tuple[float, np.ndarray]:
