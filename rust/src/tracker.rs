@@ -72,6 +72,15 @@ impl Tracker {
         (self.deadline_ns as f64 - self.elapsed_ns() as f64) / 1e6
     }
 
+    /// Limit a phase against the original fit clock, without resetting bookkeeping.
+    pub(crate) fn with_phase_deadline<T>(&mut self, limit_ns: u64, f: impl FnOnce(&mut Self) -> T) -> T {
+        let deadline = self.deadline_ns;
+        self.deadline_ns = deadline.min(limit_ns);
+        let result = f(self);
+        self.deadline_ns = deadline;
+        result
+    }
+
     /// Cooperative deadline check, done before starting any evaluation.
     #[inline]
     pub fn check(&self) -> Res<()> {
@@ -154,5 +163,24 @@ impl Tracker {
     /// 1 / (m · denom): converts a residual sum of squares to the normalised loss.
     pub fn inv_scale(&self) -> f64 {
         self.inv_scale
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phase_limit_preserves_outer_deadline_and_best_fit() {
+        let mut tr = Tracker::new(1000.0, &[5.0], 1.0);
+        tr.record(&[2.0], 4.0);
+        let original = tr.deadline_ns;
+        tr.with_phase_deadline(0, |tr| {
+            assert_eq!(tr.check(), Err(Stop::Deadline));
+            assert_eq!(tr.best_loss, 4.0);
+        });
+        assert_eq!(tr.deadline_ns, original);
+        tr.with_phase_deadline(u64::MAX, |tr| assert_eq!(tr.deadline_ns, original));
+        assert_eq!(tr.best_theta, Some(vec![2.0]));
     }
 }

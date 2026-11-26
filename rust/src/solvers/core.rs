@@ -28,13 +28,46 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    match run(f, x0, o) {
+    finish(run::<F, false, false>(f, x0, o, Watch::None))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Watch {
+    None,
+    Progress,
+    Rejections,
+    Both,
+}
+
+impl Watch {
+    fn progress(self) -> bool {
+        matches!(self, Self::Progress | Self::Both)
+    }
+
+    fn rejections(self) -> bool {
+        matches!(self, Self::Rejections | Self::Both)
+    }
+}
+
+pub(crate) fn solve_watched<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts, watch: Watch) -> Status {
+    finish(run::<F, false, true>(f, x0, o, watch))
+}
+
+pub(crate) fn solve_in_place<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
+    finish(run::<F, true, false>(f, x0, o, Watch::None))
+}
+
+fn finish(result: Result<Status, Stop>) -> Status {
+    match result {
         Ok(s) => s,
         Err(Stop::Deadline) => Status::Deadline,
     }
 }
 
-fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
+// Compile the extra branches out of incumbent policies.
+fn run<F: Lsq, const IN_PLACE: bool, const WATCH: bool>(
+    f: &mut F, x0: &DVector<f64>, o: &Opts, watch: Watch,
+) -> Result<Status, Stop> {
     let (m, n) = (f.m(), f.n());
     let mut x = x0.clone();
     let mut r = DVector::zeros(m);
@@ -51,6 +84,8 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
+    let mut grad_buf = if IN_PLACE { DVector::zeros(n) } else { DVector::zeros(0) };
+    let mut weak_steps = 0;
     let mut gn = o.mode != Mode::Lm;
     let mut lam = -1.0; // initialised from the first factorisation that needs it
     let mut nu = 2.0;
@@ -66,11 +101,24 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         for j in 0..n {
             let cn = jac.column(j).norm();
             d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
-            js.column_mut(j).copy_from(&(jac.column(j) / d[j]));
+            if IN_PLACE {
+                let mut col = js.column_mut(j);
+                col.copy_from(&jac.column(j));
+                col.unscale_mut(d[j]);
+            } else {
+                js.column_mut(j).copy_from(&(jac.column(j) / d[j]));
+            }
         }
         // gradient (cosine) test on the scaled problem
         let rn = r.norm();
-        let grad = js.tr_mul(&r);
+        let grad_owned;
+        let grad = if IN_PLACE {
+            js.tr_mul_to(&r, &mut grad_buf);
+            &grad_buf
+        } else {
+            grad_owned = js.tr_mul(&r);
+            &grad_owned
+        };
         let gmax: f64 = (0..n)
             .map(|j| {
                 let cn = js.column(j).norm();
@@ -120,19 +168,33 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             if lam < 0.0 {
                 lam = o.tau * fac.smax * fac.smax;
             }
+            let mut rejections = 0;
             loop {
                 pred = fac.step(lam, &mut step);
                 if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                     return Ok(Status::Converged);
                 }
-                delta.copy_from(&step.component_div(&d));
-                xt.copy_from(&(&x + &delta));
+                if IN_PLACE {
+                    for i in 0..n {
+                        xt[i] = x[i] + step[i] / d[i];
+                    }
+                } else {
+                    delta.copy_from(&step.component_div(&d));
+                    xt.copy_from(&(&x + &delta));
+                }
                 sse_t = f.residual(&xt, &mut rt)?;
                 if sse_t.is_finite() && sse_t < sse {
                     let rho = (sse - sse_t) / pred;
                     lam *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
                     nu = 2.0;
                     break;
+                }
+                if WATCH && watch.rejections() {
+                    rejections += 1;
+                    if rejections >= 4 && f.tracker().elapsed_ns() >= 500_000 {
+                        f.tracker().event("phase-rejected-steps");
+                        return Ok(Status::Stalled);
+                    }
                 }
                 lam *= nu;
                 nu *= 2.0;
@@ -143,6 +205,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         }
         // accepted
         let actual = sse - sse_t;
+        if WATCH && watch.progress() {
+            weak_steps = if actual <= 1e-3 * sse { weak_steps + 1 } else { 0 };
+        }
         let small_f = actual <= o.ftol * sse && pred <= o.ftol * sse;
         let small_x = step.norm() <= o.xtol * (o.xtol + xs_norm);
         std::mem::swap(&mut x, &mut xt);
@@ -150,8 +215,12 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         sse = sse_t;
         f.accept();
         f.tracker().mark_iteration();
-        if small_f || small_x {
+        if small_f || small_x || (WATCH && sse <= floor) {
             return Ok(Status::Converged);
+        }
+        if WATCH && watch.progress() && weak_steps >= 3 && f.tracker().elapsed_ns() >= 500_000 {
+            f.tracker().event("phase-low-progress");
+            return Ok(Status::Stalled);
         }
     }
 }
