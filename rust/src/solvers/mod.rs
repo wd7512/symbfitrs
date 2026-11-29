@@ -26,6 +26,17 @@ pub trait Lsq {
     fn accept(&mut self) {}
     /// Jacobian at the current (last accepted) iterate; Ok(false) if non-finite.
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool>;
+    /// Residual (recorded as a trial, like [`residual`](Self::residual)) and Jacobian at `x`:
+    /// returns (Σ r², Jacobian finite). Solvers that need both at every point use this; the
+    /// default evaluates them separately.
+    fn residual_jacobian(&mut self, x: &DVector<f64>, r: &mut DVector<f64>, j: &mut DMatrix<f64>) -> Res<(f64, bool)> {
+        let sse = self.residual(x, r)?;
+        if !sse.is_finite() {
+            return Ok((sse, false));
+        }
+        self.accept();
+        Ok((sse, self.jacobian(x, j)?))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

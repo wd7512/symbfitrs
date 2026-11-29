@@ -315,3 +315,23 @@ def test_adam_option():
     assert all(abs(f["a"] - 3) < 1e-2 for f in many)
     with pytest.raises(ValueError, match="unknown method"):
         m.fit(X, Y, method="sgd")
+
+
+def test_adam_matches_torch():
+    """Step for step, the same trajectory as torch.optim.Adam (float64, default betas/eps)."""
+    torch = pytest.importorskip("torch")
+    theta0, lr, steps = [1.5, 0.5, 0.0], 0.01, 300
+    r = sf.compile("a*exp(-b*x) + c").fit(
+        X, Y, p0=theta0, method="adam", lr=lr, max_steps=steps, trace=True, budget_ms=5000
+    )
+    xt, yt = torch.tensor(X), torch.tensor(Y)
+    th = torch.tensor(theta0, dtype=torch.float64, requires_grad=True)
+    opt = torch.optim.Adam([th], lr=lr)
+    ref = [th.detach().numpy().copy()]
+    for _ in range(steps):
+        opt.zero_grad()
+        ((th[0] * torch.exp(-th[1] * xt) + th[2] - yt) ** 2).mean().backward()
+        opt.step()
+        ref.append(th.detach().numpy().copy())
+    assert r.trace.shape == (steps + 1, 3)
+    np.testing.assert_allclose(r.trace, np.array(ref), rtol=1e-12, atol=1e-14)

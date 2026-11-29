@@ -1,7 +1,7 @@
 //! Adam (Kingma & Ba 2015) on the loss L(θ) = inv_scale · Σ r(θ)², written out by hand.
 //!
-//! Each step evaluates the residual (recorded as a trial) and the exact Jacobian from the
-//! model's derivative tape, takes the gradient g = 2 · inv_scale · Jᵀ r and applies
+//! Each step evaluates the residual (recorded as a trial) and the exact Jacobian in one pass of
+//! the model's derivative tape, takes the gradient g = 2 · inv_scale · Jᵀ r and applies
 //!
 //!   m ← β₁ m + (1 − β₁) g,   v ← β₂ v + (1 − β₂) g²,
 //!   θ ← θ − lr · m̂ / (√v̂ + ε),   m̂ = m / (1 − β₁ᵗ),  v̂ = v / (1 − β₂ᵗ).
@@ -54,7 +54,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts, a: &AdamOpts) -> Result<S
     let mut x = x0.clone();
     project(&mut x);
     let mut r = DVector::zeros(m);
-    let sse0 = f.residual(&x, &mut r)?;
+    let mut jac = DMatrix::zeros(m, n);
+    // one pass of the derivative tape gives r and J together at every point
+    let (sse0, jac_ok) = f.residual_jacobian(&x, &mut r, &mut jac)?;
     if !sse0.is_finite() {
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
@@ -64,8 +66,8 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts, a: &AdamOpts) -> Result<S
     }
     let scale = 2.0 * f.tracker().inv_scale();
     let floor = o.loss_floor / f.tracker().inv_scale();
-    let mut sse = sse0;
-    let mut jac = DMatrix::zeros(m, n);
+    let (mut sse, mut jac_ok) = (sse0, jac_ok);
+    let mut g: DVector<f64> = DVector::zeros(n);
     let mut mom: DVector<f64> = DVector::zeros(n); // first moment
     let mut vel: DVector<f64> = DVector::zeros(n); // second moment
     let (mut b1t, mut b2t) = (1.0, 1.0); // β₁ᵗ, β₂ᵗ
@@ -76,15 +78,16 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts, a: &AdamOpts) -> Result<S
         if sse <= floor {
             return Ok(Status::Converged);
         }
-        if !f.jacobian(&x, &mut jac)? {
+        if !jac_ok {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
-        let g = jac.tr_mul(&r) * scale;
+        g.gemv_tr(scale, &jac, &r, 0.0); // ∇L = 2 · inv_scale · Jᵀ r
         if g.iter().all(|&v| v == 0.0) {
             return Ok(Status::Converged);
         }
         b1t *= a.beta1;
         b2t *= a.beta2;
+        let (c1, c2) = (1.0 / (1.0 - b1t), 1.0 / (1.0 - b2t));
         for j in 0..n {
             mom[j] = a.beta1 * mom[j] + (1.0 - a.beta1) * g[j];
             vel[j] = a.beta2 * vel[j] + (1.0 - a.beta2) * g[j] * g[j];
@@ -92,14 +95,12 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts, a: &AdamOpts) -> Result<S
         x_prev.copy_from(&x);
         loop {
             for j in 0..n {
-                let mhat = mom[j] / (1.0 - b1t);
-                let vhat = vel[j] / (1.0 - b2t);
-                x[j] = x_prev[j] - lr * mhat / (vhat.sqrt() + a.eps);
+                x[j] = x_prev[j] - lr * (mom[j] * c1) / ((vel[j] * c2).sqrt() + a.eps);
             }
             project(&mut x);
-            let sse_t = f.residual(&x, &mut r)?;
+            let (sse_t, ok) = f.residual_jacobian(&x, &mut r, &mut jac)?;
             if sse_t.is_finite() {
-                sse = sse_t;
+                (sse, jac_ok) = (sse_t, ok);
                 break;
             }
             halvings += 1; // undo the step, halve the rate and retry from the same moments
