@@ -418,6 +418,10 @@ def figure(recs: list[dict], out: Path = Path("docs")) -> None:
             ax.set_yscale("log")
             ax.set_xticks(ns, [str(n) for n in ns])
             ax.minorticks_off()
+            lo_y, hi_y = ax.get_ylim()
+            if hi_y / lo_y < 30:  # a narrow log range (Stringer): label 1, 1.5, 2, 3, ...
+                ticks = [t for t in (1, 1.2, 1.5, 2, 3, 4, 5, 7) if lo_y <= t <= hi_y]
+                ax.set_yticks(ticks, [f"{t:g}" for t in ticks])
             ax.grid(True, axis="y", color=theme["grid"], linewidth=0.8)
             for side in ("top", "right", "left"):
                 ax.spines[side].set_visible(False)
@@ -440,7 +444,7 @@ def figure(recs: list[dict], out: Path = Path("docs")) -> None:
         fig.text(0.01, 0.99, "Error of the fitted curves when each curve is short or noisy (lower is"
                  " better; median over curves, band = range over three repeats)",
                  color=theme["text"], fontsize=10, va="top")  # fmt: skip
-        fig.tight_layout(rect=(0, 0.13, 1, 0.95))
+        fig.tight_layout(rect=(0, 0.17, 1, 0.95))
         fig.savefig(out / f"benchmark-eb-{mode}.png", dpi=200, facecolor=theme["surface"])
         plt.close(fig)
 

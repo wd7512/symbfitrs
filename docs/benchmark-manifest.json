@@ -39,5 +39,10 @@
     "fitbenchmarking",
     "synthetic_scale",
     "stringer2019_gratings"
-  ]
+  ],
+  "empirical_bayes": {
+    "run": "python -m bench.eb run (taskset -c 0)",
+    "finished": "2026-11-29T23:0xZ",
+    "commit": "a7e76eb"
+  }
 }
