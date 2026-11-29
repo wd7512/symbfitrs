@@ -410,6 +410,7 @@ def _torch_residual(problem):
         "expwerfc": expwerfc,
         "wrap": lambda d: torch.atan2(torch.sin(d), torch.cos(d)),
         "step": lambda d: (d >= 0).to(d.dtype),
+        "sqrt": lambda v: torch.sqrt(torch.as_tensor(v, dtype=torch.float64)),  # sqrt(32) too
         "erf": torch.erf, "erfc": torch.erfc, "Abs": torch.abs, "sign": torch.sign,
         "Max": torch.maximum, "Min": torch.minimum, "atan2": torch.atan2,
     }  # fmt: skip
