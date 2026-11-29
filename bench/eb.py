@@ -42,6 +42,7 @@ curves and the spread over repeats.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import time
 from dataclasses import dataclass
@@ -146,10 +147,15 @@ def fit_two_stage(model, curves, theta, max_iter=500, tol=1e-8):
     n, p = theta.shape
     covs = np.empty((n, p, p))
     for i, (x, y) in enumerate(curves):
-        jac = model.jacobian(x, theta[i])
-        r = model.predict(x, theta[i]) - y
+        covs[i] = np.nan  # no usable standard errors: the curve takes the population estimate
+        with np.errstate(all="ignore"):
+            jac = model.jacobian(x, theta[i])
+            r = model.predict(x, theta[i]) - y
+        if not (np.all(np.isfinite(jac)) and np.all(np.isfinite(r))):
+            continue
         s2 = float(r @ r) / max(len(y) - p, 1)
-        covs[i] = s2 * np.linalg.pinv(jac.T @ jac) + 1e-12 * np.eye(p)
+        with contextlib.suppress(np.linalg.LinAlgError):
+            covs[i] = s2 * np.linalg.pinv(jac.T @ jac) + 1e-12 * np.eye(p)
     good = np.all(np.isfinite(theta), axis=1) & np.all(np.isfinite(covs), axis=(1, 2))
     mu = np.median(theta[good], axis=0)
     sig = np.cov(theta[good], rowvar=False) + 1e-9 * np.eye(p)
