@@ -15,7 +15,10 @@ SKIP = {
     "sagefit": (not SAGEFIT.is_dir(), "bench.fetch sagefit"),
     "torch_adam": (not HAS_TORCH, "torch not installed"),
 }
-NAMES = [pytest.param(n, marks=pytest.mark.skipif(*SKIP[n])) if n in SKIP else n for n in BASELINES]
+NAMES = [
+    pytest.param(n, marks=pytest.mark.skipif(SKIP[n][0], reason=SKIP[n][1])) if n in SKIP else n
+    for n in BASELINES
+]
 
 
 @pytest.mark.parametrize("name", NAMES)
