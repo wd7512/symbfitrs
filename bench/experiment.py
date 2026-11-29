@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import config as defaults
-from .baselines import BASELINES
+from .baselines import BASELINES, available_baselines
 
 
 class _Strict(BaseModel):
@@ -107,7 +107,8 @@ PATH_DATASETS = (
 class ExperimentConfig(_Strict):
     name: str
     seed: int = defaults.SEED
-    solvers: list[str] = list(BASELINES)  # registered baselines
+    # registered baselines whose optional libraries are installed (name any to require it)
+    solvers: list[str] = Field(default_factory=available_baselines)
     budgets_ms: list[float] = list(defaults.BUDGETS_MS)
     targets: list[float] = list(defaults.TARGETS)
     worker_deadline_s: float = defaults.WORKER_DEADLINE_S

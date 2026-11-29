@@ -41,6 +41,8 @@ baselines = [
     "optimistix>=0.1.0; python_version >= '3.12'",
     "pyceres>=2.6",
     "varpropy",
+    "iminuit>=2.30",
+    "lmfit>=1.3",
 ]
 dev = [
     "pytest>=8",

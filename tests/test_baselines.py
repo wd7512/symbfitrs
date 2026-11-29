@@ -1,22 +1,18 @@
 import contextlib
-import importlib.util
 
 import numpy as np
 import pytest
 
-from bench.baselines import BASELINES, SAGEFIT, baseline
+from bench.baselines import BASELINES, baseline, missing
 from bench.models import SymbolicModel
 from bench.problem import Problem
 from bench.runner import run_job
 from bench.suites.synthetic import make_problem
 
-HAS_TORCH = importlib.util.find_spec("torch") is not None
-SKIP = {
-    "sagefit": (not SAGEFIT.is_dir(), "bench.fetch sagefit"),
-    "torch_adam": (not HAS_TORCH, "torch not installed"),
-}
 NAMES = [
-    pytest.param(n, marks=pytest.mark.skipif(SKIP[n][0], reason=SKIP[n][1])) if n in SKIP else n
+    pytest.param(n, marks=pytest.mark.skipif(True, reason=f"needs {', '.join(missing(n))}"))
+    if missing(n)
+    else n
     for n in BASELINES
 ]
 

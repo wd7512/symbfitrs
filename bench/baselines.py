@@ -48,11 +48,41 @@ class Job:
 
 
 BASELINES: dict[str, Callable[[Job], Any]] = {}
+# optional libraries a baseline needs: Python modules, or "cmd:<program>" on PATH
+REQUIRES: dict[str, tuple[str, ...]] = {
+    "iminuit_migrad": ("iminuit",),
+    "iminuit_tight": ("iminuit",),
+    "lmfit_leastsq": ("lmfit",),
+    "gsl_lm": ("cmd:cc", "cmd:gsl-config"),  # the shim is compiled against the system GSL
+    "torch_adam": ("torch", "sympy"),
+}
 
 
 def baseline(fn):
     BASELINES[fn.__name__] = fn
     return fn
+
+
+def missing(name: str) -> list[str]:
+    """What baseline ``name`` needs and this machine lacks (empty: it can run)."""
+    import importlib.util
+    import shutil
+
+    out = []
+    for req in REQUIRES.get(name, ()):
+        if req.startswith("cmd:"):
+            if shutil.which(req[4:]) is None:
+                out.append(req[4:])
+        elif importlib.util.find_spec(req) is None:
+            out.append(req)
+    if name == "sagefit" and not SAGEFIT.is_dir():
+        out.append("bench.fetch sagefit")
+    return out
+
+
+def available_baselines() -> list[str]:
+    """The registered baselines whose optional libraries are installed."""
+    return [n for n in BASELINES if not missing(n)]
 
 
 def fd_jacobian(f, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
