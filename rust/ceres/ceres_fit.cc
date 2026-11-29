@@ -160,7 +160,8 @@ struct Functor {
   template <typename T>
   bool operator()(T const* const* params, T* residuals) const {
     const int n = t->n, m = t->m;
-    std::vector<T> reg(n);
+    thread_local std::vector<T> reg;
+    reg.resize(n);
     auto get = [&](int32_t j, int r) -> T {
       return is_dyn[j] ? reg[j] : T(sv[static_cast<size_t>(j) * m + (is_vec[j] ? r : 0)]);
     };
@@ -221,6 +222,14 @@ class Abort : public ceres::IterationCallback {
   const bool* stop_;
 };
 
+template <int Stride>
+ceres::CostFunction* MakeAutoDiff(const Tape* tape) {
+  auto* ad = new ceres::DynamicAutoDiffCostFunction<Functor, Stride>(new Functor(tape));
+  ad->AddParameterBlock(tape->p);
+  ad->SetNumResiduals(tape->m);
+  return ad;
+}
+
 }  // namespace
 
 // Returns 0 converged, 1 no convergence (iteration limit), 2 stopped by the callbacks,
@@ -236,10 +245,13 @@ extern "C" int symbfitrs_ceres_fit(int32_t n, const int32_t* code, const int32_t
   (void)quiet;
   (void)n_vars;
   Tape tape{n, m, p, out, code, a, b, c, x, y, w};
-  auto* functor = new Functor(&tape);
-  auto* ad = new ceres::DynamicAutoDiffCostFunction<Functor, 4>(functor);
-  ad->AddParameterBlock(p);
-  ad->SetNumResiduals(m);
+  // Jet stride: each Jacobian takes ceil(p / stride) passes over the tape, so wider jets
+  // for more parameters (the passes, not the jet width, dominate an interpreted tape).
+  ceres::CostFunction* ad;
+  if (p <= 4) ad = MakeAutoDiff<4>(&tape);
+  else if (p <= 8) ad = MakeAutoDiff<8>(&tape);
+  else if (p <= 16) ad = MakeAutoDiff<16>(&tape);
+  else ad = MakeAutoDiff<32>(&tape);
   bool stop = false;
   ceres::Problem problem;
   problem.AddResidualBlock(new Recorded(ad, m, p, ctx, before, after, &stop), nullptr, theta);
