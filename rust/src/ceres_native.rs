@@ -3,7 +3,8 @@
 //!
 //! `ceres_rs` runs Ceres's default `Solver::Options` (Levenberg–Marquardt, DENSE_QR,
 //! 50 iterations, function tolerance 1e-6); `ceres_rs_tight` sets every tolerance to 1e-15
-//! and allows 1000 iterations. Every residual (and residual + Jacobian) evaluation is timed
+//! and allows 1000 iterations. Setup (the functor, cost function and `ceres::Problem`) is
+//! untimed: the tracker's clock restarts just before `ceres::Solve`. Every residual (and residual + Jacobian) evaluation is timed
 //! and recorded through the tracker, as for the other baselines; at the deadline the
 //! evaluation fails and the solve aborts.
 
@@ -85,6 +86,7 @@ pub fn encode(prog: &Program) -> Result<Encoded, String> {
 
 type BeforeFn = extern "C" fn(*mut c_void) -> i32;
 type AfterFn = extern "C" fn(*mut c_void, *const f64, f64) -> i32;
+type ReadyFn = extern "C" fn(*mut c_void);
 
 extern "C" {
     #[allow(clippy::too_many_arguments)]
@@ -104,6 +106,7 @@ extern "C" {
         theta: *mut f64,
         tight: i32,
         ctx: *mut c_void,
+        ready: ReadyFn,
         before: BeforeFn,
         after: AfterFn,
     ) -> i32;
@@ -113,6 +116,11 @@ struct Ctx<'a> {
     tr: &'a mut Tracker,
     p: usize,
     t: Option<Instant>,
+}
+
+extern "C" fn ready(ctx: *mut c_void) {
+    let ctx = unsafe { &mut *(ctx as *mut Ctx) };
+    ctx.tr.restart();
 }
 
 extern "C" fn before(ctx: *mut c_void) -> i32 {
@@ -168,6 +176,7 @@ pub fn fit(
             theta.as_mut_ptr(),
             i32::from(tight),
             &mut ctx as *mut Ctx as *mut c_void,
+            ready,
             before,
             after,
         )

@@ -6,8 +6,11 @@
 // DynamicAutoDiffCostFunction (one residual block, m residuals). Data-only registers are
 // evaluated once per row up front, like constants a C++ compiler would fold.
 //
-// Every evaluation is reported to Rust (deadline check before it, timing and loss after it);
-// once the deadline passes, the evaluation fails and an iteration callback aborts the solve.
+// Setup (the functor's data-only registers, the cost function, the ceres::Problem) is not
+// timed: `ready` restarts the fit's clock just before ceres::Solve, as symbfitrs binds its data
+// before its clock starts. Every evaluation is reported to Rust (deadline check before it,
+// timing and loss after it); once the deadline passes, the evaluation fails and an iteration
+// callback aborts the solve.
 
 #include <ceres/ceres.h>
 #include <glog/logging.h>
@@ -28,6 +31,7 @@ enum Code : int32_t {
 // before(ctx) != 0: stop (deadline). after(ctx, theta, sse) != 0: stop.
 typedef int (*BeforeFn)(void* ctx);
 typedef int (*AfterFn)(void* ctx, const double* theta, double sse);
+typedef void (*ReadyFn)(void* ctx);
 
 struct Tape {
   int32_t n, m, p, out;
@@ -240,7 +244,7 @@ extern "C" int symbfitrs_ceres_fit(int32_t n, const int32_t* code, const int32_t
                                    const int32_t* b, const double* c, int32_t out, int32_t m,
                                    int32_t p, int32_t n_vars, const double* const* x,
                                    const double* y, const double* w, double* theta, int tight,
-                                   void* ctx, BeforeFn before, AfterFn after) {
+                                   void* ctx, ReadyFn ready, BeforeFn before, AfterFn after) {
   static bool quiet = [] { FLAGS_minloglevel = 2; return true; }();  // no "step failed" spam
   (void)quiet;
   (void)n_vars;
@@ -269,6 +273,7 @@ extern "C" int symbfitrs_ceres_fit(int32_t n, const int32_t* code, const int32_t
   Abort abort_cb(&stop);
   opt.callbacks.push_back(&abort_cb);
   ceres::Solver::Summary summary;
+  ready(ctx);  // the fit's clock starts here
   ceres::Solve(opt, &problem, &summary);
   if (stop) return 2;
   switch (summary.termination_type) {

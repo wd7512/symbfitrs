@@ -80,6 +80,13 @@ impl Tracker {
         self.t0.elapsed().as_nanos() as u64
     }
 
+    /// Restart the clock (and the deadline with it) before anything is recorded: lets a
+    /// benchmark baseline leave its untimed setup out of the fit.
+    pub fn restart(&mut self) {
+        debug_assert!(self.nfev == 0 && self.hist_loss.is_empty());
+        self.t0 = Instant::now();
+    }
+
     pub fn elapsed_ms(&self) -> f64 {
         self.elapsed_ns() as f64 / 1e6
     }
