@@ -1,10 +1,12 @@
 //! Least-squares solvers over a generic residual function ([`Lsq`]).
 //!
 //! * [`core::solve`] — Levenberg–Marquardt
+//! * [`adam::solve`] — Adam (first-order, exact gradients), an alternative to LM
 //! * [`full::FullLsq`] — the model's own residual and Jacobian
 //! * [`varpro::VarPro`] — variable projection (Golub–Pereyra, Kaufman Jacobian): linear
 //!   parameters are eliminated by a rank-revealing solve inside every residual evaluation
 
+pub mod adam;
 pub mod core;
 pub mod full;
 pub mod varpro;

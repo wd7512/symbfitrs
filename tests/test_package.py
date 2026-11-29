@@ -298,3 +298,20 @@ def test_profile_takes_bounds_and_several_starts():
     # a 2-D p0 gives every grid point several starts (fixed entries ignored)
     prof = m.profile(x, y, fix={"b": [0.7]}, p0=[[1, 0, 0], [2, 0, 0.3]])
     assert prof.loss[0] < 1e-20
+
+
+def test_adam_option():
+    m = sf.compile("a*exp(-b*x) + c")
+    r = m.fit(X, Y, p0=[1.5, 0.5, 0.0], method="adam", lr=0.01, max_steps=20_000, budget_ms=2000)
+    assert r.status in ("max_steps", "converged") and r.steps > 1000
+    np.testing.assert_allclose(r.params, [2.0, 0.7, 0.3], atol=5e-3)
+    assert r.loss < 1e-10
+    r = m.fit(X, Y, method="adam", max_steps=500, bounds={"b": (0.0, 0.6)}, budget_ms=500)
+    assert 0.0 <= r["b"] <= 0.6
+    many = sf.Pool(threads=2).fit_many(
+        [("a*x + b", X, 3 * X + 1)] * 2, method="adam", lr=0.05, max_steps=3000,
+        budget_ms=1000, progress=False,
+    )  # fmt: skip
+    assert all(abs(f["a"] - 3) < 1e-2 for f in many)
+    with pytest.raises(ValueError, match="unknown method"):
+        m.fit(X, Y, method="sgd")

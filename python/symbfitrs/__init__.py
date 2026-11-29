@@ -229,6 +229,8 @@ class Model:
         trace: bool = False,
         max_steps: int | None = None,
         bounds: Bounds | None = None,
+        method: str = "lm",
+        lr: float | None = None,
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
@@ -246,7 +248,13 @@ class Model:
 
         `trace=True` also returns θ at step 0 (the start) and after every accepted update;
         `max_steps` stops after that many accepted updates (status "max_steps"). With several
-        starts, the status, steps and trace are the best start's."""
+        starts, the status, steps and trace are the best start's.
+
+        `method="adam"` runs Adam (exact gradients, bias-corrected moments, β = 0.9 / 0.999,
+        ε = 1e-8) on every parameter instead of Levenberg–Marquardt with variable projection;
+        `lr` is its learning rate (default 1e-3). Every Adam update counts as a step. It is far
+        slower to converge than LM on least squares; it is there for comparison and for losses
+        where a first-order method is wanted."""
         _, more = _starts(p0)
         lower, upper = _bounds(self.params, bounds)
         raw = self._core.fit(
@@ -257,6 +265,8 @@ class Model:
             more,
             lower,
             upper,
+            method,
+            lr,
         )
         return _result(raw)
 
@@ -359,6 +369,8 @@ class Pool:
         trace: bool = False,
         max_steps: int | None = None,
         bounds: Bounds | None = None,
+        method: str = "lm",
+        lr: float | None = None,
     ) -> list[FitResult]:
         """Each job is (model, x, y), (model, x, y, p0) or (model, x, y, p0, weights), where
         model is a compiled Model or an expression over `variables`. Results come back in job
@@ -367,7 +379,8 @@ class Pool:
         A 2-D `p0` gives that job several starts, as in `Model.fit`. `trace`, `max_steps` and
         `bounds` apply to every job; each job uses the entries of `bounds` that name its model's
         parameters, so one mapping serves a batch of different expressions. A name in `bounds`
-        that is a parameter of no job's model raises ValueError (it is most likely a typo)."""
+        that is a parameter of no job's model raises ValueError (it is most likely a typo).
+        `method` and `lr` choose the solver for every job, as in `Model.fit`."""
         variables = list(variables)
         raw, errors = [], {}
         params_of: dict[tuple, list[str]] = {}
@@ -402,7 +415,14 @@ class Pool:
             bar = tqdm(total=len(raw), unit="fit")
         try:
             out = _core.fit_many(
-                raw, float(budget_ms), self.threads, bar.update if bar else None, trace, max_steps
+                raw,
+                float(budget_ms),
+                self.threads,
+                bar.update if bar else None,
+                trace,
+                max_steps,
+                method,
+                lr,
             )
         finally:
             if bar is not None:

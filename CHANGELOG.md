@@ -5,6 +5,12 @@ not listed here.
 
 ## Unreleased
 
+- `Model.fit` and `Pool.fit_many` take `method="adam"` (default `"lm"`) and `lr=` (default
+  1e-3): a hand-written Adam (bias-corrected moments, β₁ = 0.9, β₂ = 0.999, ε = 1e-8) on every
+  parameter, with exact gradients from the model's derivative tape. Every update counts as a
+  step; bounds are kept by projecting each iterate into the box; a step that reaches a
+  non-finite loss is undone and the learning rate halved. It stops on a zero gradient, the loss
+  floor, `max_steps` or the budget. Variable projection is not used with Adam.
 - `Model.fit` and `Pool.fit_many` take `bounds={name: (lo, hi)}` (`None` = unbounded on that
   side). An active-set Levenberg–Marquardt step keeps every iterate inside the box: a parameter on
   a bound is held there while its gradient points out of the box and released when it turns

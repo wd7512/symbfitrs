@@ -9,7 +9,8 @@ use std::time::Instant;
 use crate::expr::Compiled;
 use crate::fit::fit_with;
 use crate::problem::Problem;
-use crate::solvers::core::Opts;
+use crate::solvers::adam::AdamOpts;
+use crate::solvers::core::{Method, Opts};
 use crate::solvers::Status;
 use crate::tape::Bound;
 use crate::tracker::Tracker;
@@ -31,6 +32,10 @@ pub struct Data {
     /// and each start is first moved into the box.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// The solver: LM (default) or Adam.
+    pub method: Method,
+    /// Adam's learning rate (default 1e-3); ignored by LM.
+    pub lr: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -114,7 +119,8 @@ pub fn fit_one(c: &Compiled, data: Data, budget_ms: f64) -> Result<Outcome, Stri
             }
         }
     }
-    let opts = Opts { lower: data.lower.clone(), upper: data.upper.clone(), ..Opts::default() };
+    let adam = AdamOpts { lr: data.lr.unwrap_or(AdamOpts::default().lr), ..AdamOpts::default() };
+    let opts = Opts { method: data.method, adam, lower: data.lower.clone(), upper: data.upper.clone(), ..Opts::default() };
     // bound once: the problem holds only evaluation buffers, so every start reuses it
     let mut prob = Problem::new(c, &data.x, data.y, data.w)?;
     let k = starts.len();

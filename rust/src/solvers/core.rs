@@ -6,12 +6,35 @@
 
 use nalgebra::{DMatrix, DVector};
 
+use super::adam::AdamOpts;
 use super::{Lsq, Status};
 use crate::linalg::factor;
 use crate::tracker::Stop;
 
+/// Which solver `fit` runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Method {
+    /// Levenberg–Marquardt with variable projection (the default).
+    #[default]
+    Lm,
+    /// Adam on all parameters (no variable projection); see [`super::adam`].
+    Adam,
+}
+
+impl Method {
+    pub fn parse(s: &str) -> Result<Method, String> {
+        match s {
+            "lm" => Ok(Method::Lm),
+            "adam" => Ok(Method::Adam),
+            _ => Err(format!("unknown method {s:?}: use \"lm\" or \"adam\"")),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Opts {
+    pub method: Method,
+    pub adam: AdamOpts,
     pub ftol: f64,
     pub xtol: f64,
     pub gtol: f64,
@@ -26,7 +49,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-3, loss_floor: 1e-32, lower: None, upper: None }
+        Opts { method: Method::Lm, adam: AdamOpts::default(), ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-3, loss_floor: 1e-32, lower: None, upper: None }
     }
 }
 
