@@ -28,8 +28,7 @@ use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
 use symbfitrs::tracker::Tracker;
 
-const USAGE: &str =
-    "usage: symbfitrs-bench bench --problems P.json --out records.jsonl [--solver S]
+const USAGE: &str = "usage: symbfitrs-bench bench --problems P.json --out records.jsonl [--solver S]
                 [--budgets 1,5,10,25] [--deadline-ms 25] [--max-wall-s 600] [--seed 42]
        symbfitrs-bench solvers";
 
@@ -93,11 +92,7 @@ fn parse_args() -> Result<Args, String> {
         return Err("--problems and --out are required".into());
     }
     if !solvers().contains(&a.solver.as_str()) {
-        return Err(format!(
-            "unknown solver {:?}; this build has {:?}",
-            a.solver,
-            solvers()
-        ));
+        return Err(format!("unknown solver {:?}; this build has {:?}", a.solver, solvers()));
     }
     Ok(a)
 }
@@ -126,10 +121,7 @@ fn f64s(v: &Value, what: &str) -> Result<Vec<f64>, String> {
     v.as_array()
         .ok_or_else(|| format!("{what} must be a list"))?
         .iter()
-        .map(|x| {
-            x.as_f64()
-                .ok_or_else(|| format!("{what}: non-numeric entry"))
-        })
+        .map(|x| x.as_f64().ok_or_else(|| format!("{what}: non-numeric entry")))
         .collect()
 }
 
@@ -137,11 +129,7 @@ fn strings(v: &Value, what: &str) -> Result<Vec<String>, String> {
     v.as_array()
         .ok_or_else(|| format!("{what} must be a list"))?
         .iter()
-        .map(|s| {
-            s.as_str()
-                .map(String::from)
-                .ok_or_else(|| format!("{what}: non-string entry"))
-        })
+        .map(|s| s.as_str().map(String::from).ok_or_else(|| format!("{what}: non-string entry")))
         .collect()
 }
 
@@ -163,14 +151,7 @@ fn fit(solver: &str, bp: &mut BenchProblem, theta0: &[f64], tr: &mut Tracker) ->
         #[cfg(feature = "ceres")]
         ceres_native::NAME | ceres_native::NAME_TIGHT => {
             let (tape, x) = &bp.native;
-            ceres_native::fit(
-                &bp.pb,
-                tape,
-                x,
-                theta0,
-                solver == ceres_native::NAME_TIGHT,
-                tr,
-            )
+            ceres_native::fit(&bp.pb, tape, x, theta0, solver == ceres_native::NAME_TIGHT, tr)
         }
         _ => varpro_crate::fit(&mut bp.pb, theta0, tr),
     }
@@ -182,10 +163,7 @@ fn load(v: &Value, models: &mut HashMap<Key, Compiled>) -> Result<BenchProblem, 
     let pid = v["pid"].as_str().unwrap_or("?").to_string();
     let err = |e: String| format!("{pid}: {e}");
     let key: Key = (
-        v["expr"]
-            .as_str()
-            .ok_or_else(|| err("expr missing".into()))?
-            .to_string(),
+        v["expr"].as_str().ok_or_else(|| err("expr missing".into()))?.to_string(),
         strings(&v["variables"], "variables").map_err(err)?,
         strings(&v["params"], "params").map_err(err)?,
     );
@@ -201,14 +179,8 @@ fn load(v: &Value, models: &mut HashMap<Key, Compiled>) -> Result<BenchProblem, 
         .collect::<Result<_, _>>()
         .map_err(err)?;
     let y = f64s(&v["y"], "y").map_err(err)?;
-    let w = if v["w"].is_null() {
-        None
-    } else {
-        Some(f64s(&v["w"], "w").map_err(err)?)
-    };
-    let denom = v["denom"]
-        .as_f64()
-        .ok_or_else(|| err("denom missing".into()))?;
+    let w = if v["w"].is_null() { None } else { Some(f64s(&v["w"], "w").map_err(err)?) };
+    let denom = v["denom"].as_f64().ok_or_else(|| err("denom missing".into()))?;
     let mut pb = Problem::new(&models[&key], &x, y, w).map_err(err)?;
     pb.inv_scale = 1.0 / (pb.m as f64 * denom);
     #[cfg(feature = "ceres")]
@@ -217,12 +189,7 @@ fn load(v: &Value, models: &mut HashMap<Key, Compiled>) -> Result<BenchProblem, 
         .as_array()
         .ok_or_else(|| err("starts missing".into()))?
         .iter()
-        .map(|s| {
-            Ok((
-                s[0].as_str().unwrap_or("?").to_string(),
-                f64s(&s[1], "start")?,
-            ))
-        })
+        .map(|s| Ok((s[0].as_str().unwrap_or("?").to_string(), f64s(&s[1], "start")?)))
         .collect::<Result<Vec<_>, String>>()
         .map_err(err)?;
     Ok(BenchProblem {
@@ -253,8 +220,7 @@ fn bench(args: Args) -> Result<(), String> {
     let t_start = Instant::now();
     // ---- load + compile + bind (setup, reported separately) ----
     let t0 = Instant::now();
-    let text =
-        std::fs::read_to_string(&args.problems).map_err(|e| format!("{}: {e}", args.problems))?;
+    let text = std::fs::read_to_string(&args.problems).map_err(|e| format!("{}: {e}", args.problems))?;
     let doc: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let t_parse = t0.elapsed().as_secs_f64();
     let t0 = Instant::now();
@@ -272,9 +238,7 @@ fn bench(args: Args) -> Result<(), String> {
     let t_bind = t0.elapsed().as_secs_f64();
     let mut meta = doc["meta"].clone();
     let budgets = args.budgets.clone();
-    let deadline_ms = args
-        .deadline_ms
-        .unwrap_or_else(|| budgets.iter().cloned().fold(0.0, f64::max));
+    let deadline_ms = args.deadline_ms.unwrap_or_else(|| budgets.iter().cloned().fold(0.0, f64::max));
 
     // ---- warm-up: one fit of the first problem (caches, page faults) ----
     let t0 = Instant::now();
@@ -326,10 +290,7 @@ fn bench(args: Args) -> Result<(), String> {
     let mut done = 0usize;
     for &(i, s) in &jobs {
         if t_start.elapsed().as_secs_f64() >= args.max_wall_s {
-            emit(
-                &json!({"type": "truncated", "completed": done, "n_jobs": jobs.len()}),
-                &mut out,
-            );
+            emit(&json!({"type": "truncated", "completed": done, "n_jobs": jobs.len()}), &mut out);
             break;
         }
         let bp = &mut problems[i];
@@ -359,51 +320,19 @@ fn bench(args: Args) -> Result<(), String> {
             ("p", json!(pb.p)),
             ("m", json!(pb.m)),
             ("n_linear", json!(pb.lin.len())),
-            (
-                "loss0",
-                if loss0.is_finite() {
-                    json!(loss0)
-                } else {
-                    Value::Null
-                },
-            ),
+            ("loss0", if loss0.is_finite() { json!(loss0) } else { Value::Null }),
             ("start", json!(start_name)),
             ("solver", json!(args.solver)),
             ("solver_label", json!(args.solver)),
             ("status", json!(status.kind())),
-            (
-                "error",
-                if let Status::Failure(e) = &status {
-                    json!(e)
-                } else {
-                    Value::Null
-                },
-            ),
+            ("error", if let Status::Failure(e) = &status { json!(e) } else { Value::Null }),
             ("elapsed_ms", json!(elapsed_ms)),
             ("job_wall_ms", json!(job_wall_ms)),
-            (
-                "best_loss",
-                if tr.best_loss.is_finite() {
-                    json!(tr.best_loss)
-                } else {
-                    json!(f64::MAX)
-                },
-            ),
-            (
-                "best_theta",
-                if small {
-                    opt_vec(&tr.best_theta)
-                } else {
-                    Value::Null
-                },
-            ),
+            ("best_loss", if tr.best_loss.is_finite() { json!(tr.best_loss) } else { json!(f64::MAX) }),
+            ("best_theta", if small { opt_vec(&tr.best_theta) } else { Value::Null }),
             (
                 "theta_at",
-                if small {
-                    json!(tr.snapshot_thetas().iter().map(opt_vec).collect::<Vec<_>>())
-                } else {
-                    Value::Null
-                },
+                if small { json!(tr.snapshot_thetas().iter().map(opt_vec).collect::<Vec<_>>()) } else { Value::Null },
             ),
             ("nfev", json!(tr.nfev)),
             ("fev_ms", json!(tr.fev_ns as f64 / 1e6)),
