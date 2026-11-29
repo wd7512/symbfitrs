@@ -14,9 +14,9 @@ pub mod expr;
 pub mod fit;
 pub mod linalg;
 pub mod problem;
+#[cfg(feature = "python")]
+mod python;
 pub mod solvers;
 pub mod special;
 pub mod tape;
 pub mod tracker;
-#[cfg(feature = "python")]
-mod python;

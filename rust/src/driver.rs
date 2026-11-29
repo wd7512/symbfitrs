@@ -63,10 +63,17 @@ pub struct Outcome {
 pub fn predict(c: &Compiled, x: &[Vec<f64>], theta: &[f64]) -> Result<Vec<f64>, String> {
     let p = c.params.len();
     if theta.len() != p {
-        return Err(format!("params has {} values, the model has {p} parameters", theta.len()));
+        return Err(format!(
+            "params has {} values, the model has {p} parameters",
+            theta.len()
+        ));
     }
     if x.len() != c.variables.len() {
-        return Err(format!("expected {} variable columns, got {}", c.variables.len(), x.len()));
+        return Err(format!(
+            "expected {} variable columns, got {}",
+            c.variables.len(),
+            x.len()
+        ));
     }
     let m = x.first().map_or(1, Vec::len);
     if x.iter().any(|col| col.len() != m) {
@@ -86,22 +93,35 @@ pub fn fit_one(c: &Compiled, data: Data, budget_ms: f64) -> Result<Outcome, Stri
     let t0 = Instant::now();
     let p = c.params.len();
     let mut starts = vec![match data.p0 {
-        Some(ref p0) if p0.len() != p => return Err(format!("p0 has {} values, the model has {p} parameters", p0.len())),
+        Some(ref p0) if p0.len() != p => {
+            return Err(format!(
+                "p0 has {} values, the model has {p} parameters",
+                p0.len()
+            ))
+        }
         Some(ref p0) => p0.clone(),
         None => vec![1.0; p],
     }];
     for s in &data.more_starts {
         if s.len() != p {
-            return Err(format!("a start has {} values, the model has {p} parameters", s.len()));
+            return Err(format!(
+                "a start has {} values, the model has {p} parameters",
+                s.len()
+            ));
         }
         starts.push(s.clone());
     }
     for (name, b) in [("lower", &data.lower), ("upper", &data.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
-            return Err(format!("{name} bounds must have {p} values, one per parameter"));
+            return Err(format!(
+                "{name} bounds must have {p} values, one per parameter"
+            ));
         }
     }
-    let lo = data.lower.clone().unwrap_or_else(|| vec![f64::NEG_INFINITY; p]);
+    let lo = data
+        .lower
+        .clone()
+        .unwrap_or_else(|| vec![f64::NEG_INFINITY; p]);
     let hi = data.upper.clone().unwrap_or_else(|| vec![f64::INFINITY; p]);
     if (0..p).any(|j| !(lo[j] <= hi[j] && lo[j] < f64::INFINITY && hi[j] > f64::NEG_INFINITY)) {
         return Err("bounds must have lower <= upper, lower < +inf and upper > -inf".into());
@@ -114,7 +134,11 @@ pub fn fit_one(c: &Compiled, data: Data, budget_ms: f64) -> Result<Outcome, Stri
             }
         }
     }
-    let opts = Opts { lower: data.lower.clone(), upper: data.upper.clone(), ..Opts::default() };
+    let opts = Opts {
+        lower: data.lower.clone(),
+        upper: data.upper.clone(),
+        ..Opts::default()
+    };
     // bound once: the problem holds only evaluation buffers, so every start reuses it
     let mut prob = Problem::new(c, &data.x, data.y, data.w)?;
     let k = starts.len();
@@ -126,16 +150,25 @@ pub fn fit_one(c: &Compiled, data: Data, budget_ms: f64) -> Result<Outcome, Stri
         let share = (budget_ms - begun_ms) / (k - s) as f64;
         let mut tr = Tracker::new(share, &[], prob.inv_scale);
         tr.enable_trace(data.trace, data.max_steps);
-        let status = match catch_unwind(AssertUnwindSafe(|| fit_with(&mut prob, &theta0, &mut tr, &opts).0)) {
+        let status = match catch_unwind(AssertUnwindSafe(|| {
+            fit_with(&mut prob, &theta0, &mut tr, &opts).0
+        })) {
             Ok(s) => s,
             Err(e) => {
-                let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned());
+                let msg = e
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| e.downcast_ref::<String>().cloned());
                 Status::Failure(format!("panicked: {}", msg.unwrap_or_default()))
             }
         };
         nfev += tr.nfev;
         n_nonfinite += tr.n_nonfinite;
-        let loss = if tr.best_theta.is_some() { tr.best_loss } else { f64::NAN };
+        let loss = if tr.best_theta.is_some() {
+            tr.best_loss
+        } else {
+            f64::NAN
+        };
         let params = tr.best_theta.clone().unwrap_or(theta0);
         start_losses.push(loss);
         start_params.push(params.clone());
@@ -191,7 +224,9 @@ pub fn fit_many(
 ) -> Vec<Result<Outcome, String>> {
     let n = jobs.len();
     let slots: Vec<Mutex<Option<Job>>> = jobs.into_iter().map(|j| Mutex::new(Some(j))).collect();
-    let results: Vec<Mutex<Result<Outcome, String>>> = (0..n).map(|_| Mutex::new(Err("cancelled".into()))).collect();
+    let results: Vec<Mutex<Result<Outcome, String>>> = (0..n)
+        .map(|_| Mutex::new(Err("cancelled".into())))
+        .collect();
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
         for _ in 0..threads.clamp(1, n.max(1)) {
@@ -203,14 +238,21 @@ pub fn fit_many(
                 if i >= n {
                     return;
                 }
-                let (model, data) = slots[i].lock().unwrap().take().expect("each job is taken once");
+                let (model, data) = slots[i]
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .expect("each job is taken once");
                 let r = model.and_then(|c| fit_one(&c, data, budget_ms));
                 *results[i].lock().unwrap() = r;
                 done.fetch_add(1, Ordering::Relaxed);
             });
         }
     });
-    results.into_iter().map(|r| r.into_inner().unwrap()).collect()
+    results
+        .into_iter()
+        .map(|r| r.into_inner().unwrap())
+        .collect()
 }
 
 #[cfg(test)]
@@ -221,7 +263,11 @@ mod tests {
     fn exp_data(a: f64, b: f64, c: f64) -> Data {
         let x: Vec<f64> = (0..50).map(|i| i as f64 * 0.1).collect();
         let y = x.iter().map(|t| a * (-b * t).exp() + c).collect();
-        Data { x: vec![x], y, ..Default::default() }
+        Data {
+            x: vec![x],
+            y,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -258,9 +304,15 @@ mod tests {
         d2.trace = true;
         d2.max_steps = Some(0);
         let z = fit_one(&c, d2, 100.0).unwrap();
-        assert_eq!((z.status, z.steps, z.trace.as_ref().map(Vec::len)), ("max_steps", 0, Some(1)));
+        assert_eq!(
+            (z.status, z.steps, z.trace.as_ref().map(Vec::len)),
+            ("max_steps", 0, Some(1))
+        );
         // tracing off: nothing recorded
-        assert!(fit_one(&c, exp_data(2.0, 0.7, 0.3), 100.0).unwrap().trace.is_none());
+        assert!(fit_one(&c, exp_data(2.0, 0.7, 0.3), 100.0)
+            .unwrap()
+            .trace
+            .is_none());
     }
 
     #[test]
@@ -269,21 +321,45 @@ mod tests {
         let c = compile("a*sin(c*x)", &["x".into()], None).unwrap();
         let x: Vec<f64> = (0..200).map(|i| i as f64 * 0.05).collect();
         let y: Vec<f64> = x.iter().map(|t| 1.5 * (3.0 * t).sin()).collect();
-        let far = Data { x: vec![x.clone()], y: y.clone(), p0: Some(vec![1.0, 0.5]), ..Default::default() };
+        let far = Data {
+            x: vec![x.clone()],
+            y: y.clone(),
+            p0: Some(vec![1.0, 0.5]),
+            ..Default::default()
+        };
         let one = fit_one(&c, far.clone(), 200.0).unwrap();
         assert!(one.loss > 1e-3, "the far start alone should miss: {one:?}");
         assert_eq!((one.start_losses.len(), one.start_params.len()), (1, 1));
-        let d = Data { more_starts: vec![vec![1.0, 2.9], vec![1.0, 9.0]], trace: true, ..far };
+        let d = Data {
+            more_starts: vec![vec![1.0, 2.9], vec![1.0, 9.0]],
+            trace: true,
+            ..far
+        };
         let o = fit_one(&c, d, 300.0).unwrap();
         assert!(o.loss < 1e-20 && (o.params[1] - 3.0).abs() < 1e-8, "{o:?}");
         assert_eq!(o.start_losses.len(), 3);
         assert_eq!(o.start_losses[1], o.loss);
         assert_eq!(o.start_params[1], o.params);
-        assert_eq!(o.start_losses[0], one.loss, "the first start is fitted exactly as on its own");
-        assert_eq!(o.trace.unwrap()[0][1], 2.9, "the trace is the winning start's (a, linear, is solved at step 0)");
+        assert_eq!(
+            o.start_losses[0], one.loss,
+            "the first start is fitted exactly as on its own"
+        );
+        assert_eq!(
+            o.trace.unwrap()[0][1],
+            2.9,
+            "the trace is the winning start's (a, linear, is solved at step 0)"
+        );
         assert!(o.nfev > one.nfev);
-        let bad = Data { more_starts: vec![vec![1.0]], ..exp_data(1.0, 1.0, 1.0) };
-        assert!(fit_one(&compile("a*exp(-b*x) + c", &["x".into()], None).unwrap(), bad, 100.0).is_err());
+        let bad = Data {
+            more_starts: vec![vec![1.0]],
+            ..exp_data(1.0, 1.0, 1.0)
+        };
+        assert!(fit_one(
+            &compile("a*exp(-b*x) + c", &["x".into()], None).unwrap(),
+            bad,
+            100.0
+        )
+        .is_err());
     }
 
     #[test]
@@ -330,7 +406,10 @@ mod tests {
         assert!(fit_one(&c, d, 100.0).is_err());
         let mut d = exp_data(2.0, 0.7, 0.3);
         d.lower = Some(vec![f64::INFINITY; 3]);
-        assert!(fit_one(&c, d, 100.0).is_err(), "a lower bound of +inf leaves no point in the box");
+        assert!(
+            fit_one(&c, d, 100.0).is_err(),
+            "a lower bound of +inf leaves no point in the box"
+        );
     }
 
     #[test]
@@ -342,7 +421,10 @@ mod tests {
         d.lower = Some(vec![f64::NEG_INFINITY, 0.0, f64::NEG_INFINITY]);
         d.upper = Some(vec![f64::INFINITY, 0.5, f64::INFINITY]);
         let o = fit_one(&c, d, 300.0).unwrap();
-        assert!(o.start_params.iter().all(|t| (0.0..=0.5).contains(&t[1])), "{o:?}");
+        assert!(
+            o.start_params.iter().all(|t| (0.0..=0.5).contains(&t[1])),
+            "{o:?}"
+        );
         assert!((o.params[1] - 0.5).abs() < 1e-12, "{o:?}");
     }
 
@@ -362,7 +444,14 @@ mod tests {
             (model("a*exp(-b*x) + c"), exp_data(2.0, 0.7, 0.3)),
             (model("a*exp(-b*x) +"), exp_data(1.0, 1.0, 1.0)),
             (model("a*exp(-b*x) + c"), exp_data(-1.0, 0.2, 5.0)),
-            (model("a*x + c"), Data { x: vec![vec![1.0, 2.0]], y: vec![1.0], ..Default::default() }),
+            (
+                model("a*x + c"),
+                Data {
+                    x: vec![vec![1.0, 2.0]],
+                    y: vec![1.0],
+                    ..Default::default()
+                },
+            ),
         ];
         let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
         let r = fit_many(jobs, 100.0, 3, &done, &cancel);

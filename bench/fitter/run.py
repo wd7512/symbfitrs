@@ -35,8 +35,29 @@ def ensure_binary() -> Path:
 
     if override := os.environ.get("SYMBFITRS_BENCH_BIN"):  # prebuilt variant binary
         return Path(override)
-    subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=RUST_DIR, check=True)
+    features = ["--features", "ceres"] if ceres_available() else []
+    subprocess.run(["cargo", "build", "--release", "--quiet", *features], cwd=RUST_DIR, check=True)
     return BINARY
+
+
+def ceres_available() -> bool:
+    """Build the native Ceres baseline: SYMBFITRS_CERES=1/0 forces it on or off; by default it
+    is built when the Ceres headers are installed (e.g. apt install libceres-dev)."""
+    import os
+
+    flag = os.environ.get("SYMBFITRS_CERES")
+    if flag is not None:
+        return flag == "1"
+    return (
+        Path("/usr/include/ceres/ceres.h").is_file()
+        or Path("/usr/local/include/ceres/ceres.h").is_file()
+    )
+
+
+def native_solvers(binary: Path) -> list[str]:
+    """The native baselines the binary was built with."""
+    out = subprocess.run([str(binary), "solvers"], capture_output=True, text=True, check=True)
+    return out.stdout.split()
 
 
 def local_package():
@@ -234,12 +255,13 @@ def bench_varpro_rs(
     extra: tuple[str, ...] = (),
     jobs: int = 1,
     timeout: float | None = None,
+    solver: str = "varpro_rs",
 ) -> None:
     """Run ``symbfitrs-bench bench``; with ``jobs`` > 1, one process per share of the problems."""
     binary = str(ensure_binary())
 
     def cmd(problems: Path, out: Path) -> list[str]:
-        return [binary, "bench", "--problems", str(problems), "--out", str(out),
+        return [binary, "bench", "--problems", str(problems), "--out", str(out), "--solver", solver,
                 "--budgets", ",".join(f"{b:g}" for b in budgets),
                 *extra]  # fmt: skip
 
@@ -306,10 +328,14 @@ def run(
     )
     ours = out_dir / "records_symbfitrs.jsonl"
     bench_package(problems_json, ours, cfg.budgets_ms, jobs, cfg.seed, cfg.worker_deadline_s)
-    native = out_dir / "records_varpro_rs.jsonl"
     extra = ("--seed", str(cfg.seed), "--max-wall-s", str(cfg.worker_deadline_s))
-    bench_varpro_rs(problems_json, native, cfg.budgets_ms, extra, jobs, cfg.watchdog_s + 60)
-    parts = [ours, native] + ([python_records] if python_records.exists() else [])
+    natives = []
+    for solver in native_solvers(ensure_binary()):  # varpro_rs, and ceres_rs* when built
+        natives.append(out_dir / f"records_{solver}.jsonl")
+        bench_varpro_rs(
+            problems_json, natives[-1], cfg.budgets_ms, extra, jobs, cfg.watchdog_s + 60, solver
+        )
+    parts = [ours, *natives] + ([python_records] if python_records.exists() else [])
     final = out_dir / "records.jsonl"
     merge_records(parts, final)
     build_report(final, out_dir, run_info=None, t_invocation=t_invocation, plot=plot)

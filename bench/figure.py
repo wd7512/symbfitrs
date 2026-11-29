@@ -27,6 +27,7 @@ LABELS = {  # display names; * marks the separable-only solvers
     "optx_dogleg": "Optimistix dogleg", "optx_gauss_newton": "Optimistix Gauss–Newton",
     "ceres_lm": "Ceres LM", "sagefit": "SAGE-Fit",
     "varpropy": "VarProPy *", "varpro_rs": "varpro crate (Rust) *",
+    "ceres_rs": "Ceres native autodiff", "ceres_rs_tight": "Ceres native autodiff (tight)",
     "lmfit_leastsq": "lmfit", "gsl_lm": "GSL LM",
     "iminuit_migrad": "iminuit Migrad", "iminuit_tight": "iminuit Migrad (tol 1e-6)",
 }  # fmt: skip
@@ -38,6 +39,7 @@ STYLE = {
     "optx_lm": (2, "-"), "optx_indirect_lm": (2, "--"), "optx_dogleg": (2, ":"),
     "optx_gauss_newton": (2, "-."),
     "ceres_lm": (3, "-"), "sagefit": (4, "-"), "varpro_rs": (5, "-"), "varpropy": (5, "--"),
+    "ceres_rs": (3, "--"), "ceres_rs_tight": (3, ":"),
     "lmfit_leastsq": (1, "-."),  # MINPACK through SciPy
     "gsl_lm": (6, "-"), "iminuit_migrad": (7, "-"), "iminuit_tight": (7, "--"),
 }  # fmt: skip

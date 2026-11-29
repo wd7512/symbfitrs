@@ -304,7 +304,8 @@ impl Graph {
             Un::Sign | Un::Step => self.c(0.0),
             Un::Wrap => self.c(1.0),
             Un::Erf | Un::Erfc => {
-                let k = self.c(if op == Un::Erf { 1.0 } else { -1.0 } * 2.0 / std::f64::consts::PI.sqrt());
+                let k = self
+                    .c(if op == Un::Erf { 1.0 } else { -1.0 } * 2.0 / std::f64::consts::PI.sqrt());
                 let a2 = self.powi(a, 2);
                 let na2 = self.neg(a2);
                 let e = self.un(Un::Exp, na2);
@@ -372,7 +373,11 @@ impl Graph {
             }
             Bin::Max | Bin::Min => {
                 // step(a - b) picks a for max; step(b - a) for min
-                let d = if op == Bin::Max { self.bin(Bin::Sub, a, b) } else { self.bin(Bin::Sub, b, a) };
+                let d = if op == Bin::Max {
+                    self.bin(Bin::Sub, a, b)
+                } else {
+                    self.bin(Bin::Sub, b, a)
+                };
                 let s = self.un(Un::Step, d);
                 let one = self.c(1.0);
                 let t = self.bin(Bin::Sub, one, s);
@@ -419,7 +424,10 @@ impl Graph {
                 Node::Param(k) => d[k as usize / 64] |= 1 << (k % 64),
                 Node::Un(_, a) | Node::PowI(a, _) => d.copy_from_slice(&deps[a as usize]),
                 Node::Bin(_, a, b) => {
-                    for (w, (x, y)) in d.iter_mut().zip(deps[a as usize].iter().zip(&deps[b as usize])) {
+                    for (w, (x, y)) in d
+                        .iter_mut()
+                        .zip(deps[a as usize].iter().zip(&deps[b as usize]))
+                    {
                         *w = x | y;
                     }
                 }
@@ -498,7 +506,10 @@ impl Graph {
             reg[i] = ops.len() as u32;
             ops.push(op);
         }
-        Program { ops, outputs: outputs.iter().map(|&o| vec![reg[o as usize]]).collect() }
+        Program {
+            ops,
+            outputs: outputs.iter().map(|&o| vec![reg[o as usize]]).collect(),
+        }
     }
 }
 
@@ -519,7 +530,9 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
         let ch = c[i];
         if ch.is_whitespace() {
             i += 1;
-        } else if ch.is_ascii_digit() || (ch == '.' && c.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+        } else if ch.is_ascii_digit()
+            || (ch == '.' && c.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
+        {
             let start = i;
             while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.') {
                 i += 1;
@@ -537,7 +550,9 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 }
             }
             let t: String = c[start..i].iter().collect();
-            out.push(Tok::Num(t.parse().map_err(|_| format!("bad number {t:?}"))?));
+            out.push(Tok::Num(
+                t.parse().map_err(|_| format!("bad number {t:?}"))?,
+            ));
         } else if ch.is_alphabetic() || ch == '_' {
             let start = i;
             while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
@@ -711,7 +726,9 @@ impl Parser<'_> {
                 if name == "pi" {
                     return Ok(self.g.c(std::f64::consts::PI));
                 }
-                if FUNCS.iter().any(|(f, _)| *f == name) || BIN_FUNCS.iter().any(|(f, _)| *f == name) {
+                if FUNCS.iter().any(|(f, _)| *f == name)
+                    || BIN_FUNCS.iter().any(|(f, _)| *f == name)
+                {
                     return Err(format!("{name} is a function: write {name}(...)"));
                 }
                 if self.fixed_params {
@@ -766,7 +783,11 @@ pub struct Compiled {
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
 /// every name that is not a variable is a parameter, in order of first appearance.
-pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> Result<Compiled, String> {
+pub fn compile(
+    expr: &str,
+    variables: &[String],
+    params: Option<&[String]>,
+) -> Result<Compiled, String> {
     let mut g = Graph::default();
     let toks = lex(expr)?;
     if let Some(p) = params {
@@ -791,7 +812,9 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
     if n == 0 {
         return Err("the expression has no parameters".into());
     }
-    let grads: Vec<Id> = (0..n as u32).map(|j| g.diff(f, j, &mut HashMap::new())).collect();
+    let grads: Vec<Id> = (0..n as u32)
+        .map(|j| g.diff(f, j, &mut HashMap::new()))
+        .collect();
 
     // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
     let deps = g.depends(n);
@@ -906,7 +929,10 @@ mod tests {
                 let (fp, fm) = (eval(&c.f, &x, &tp), eval(&c.f, &x, &tm));
                 for i in 0..x.len() {
                     let fd = (fp[0][i] - fm[0][i]) / (2.0 * h);
-                    assert!((base[1 + j][i] - fd).abs() < 1e-6 * (1.0 + fd.abs()), "{e} ∂{j} at {i}");
+                    assert!(
+                        (base[1 + j][i] - fd).abs() < 1e-6 * (1.0 + fd.abs()),
+                        "{e} ∂{j} at {i}"
+                    );
                 }
             }
         }
