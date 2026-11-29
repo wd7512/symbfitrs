@@ -11,6 +11,9 @@ the truth? Two suites:
   parameters drawn from a correlated Gaussian population, 6 to 50 points per curve, noise
   known to the scorer only. Scored on the error of the fitted function on a dense grid (in units
   of the noise variance) and on the parameter error (in units of the population spread).
+Positive scale parameters (peak widths) are fitted on a log scale, as usual with Gaussian
+population priors: a width that enters squared is otherwise sign-symmetric.
+
 * ``stringer``: 300 V1 cells of Stringer et al. (2019), each fitted with a two-peak orientation
   tuning curve (angles aligned to a peak estimated from the training trials) on 12 to 400
   randomly drawn trials, scored on the mean squared error on held-out trials, relative to the
@@ -79,9 +82,12 @@ POPULATIONS = (
     Population("exp_decay", "a*exp(-k*x) + c", {"a": 2.0, "k": 0.8, "c": 0.5},
                {"a": 0.4, "k": 0.2, "c": 0.15}, 0.4, (0.0, 4.0), 0.15,
                {"a": 1.0, "k": 1.0, "c": 0.0}),
-    Population("gaussian_peak", "h*exp(-((x - mu)/w)^2) + c",
-               {"h": 3.0, "mu": 5.0, "w": 1.2, "c": 0.5}, {"h": 0.6, "mu": 0.5, "w": 0.25, "c": 0.2},
-               0.3, (0.0, 10.0), 0.4, {"h": 2.0, "mu": 4.5, "w": 1.0, "c": 0.0}),
+    # the width on a log scale: with w itself, w and -w give the same curve and a Gaussian
+    # population prior over both signs pulls the width to zero (tall spikes between points)
+    Population("gaussian_peak", "h*exp(-((x - mu)*exp(-lw))^2) + c",
+               {"h": 3.0, "mu": 5.0, "lw": 0.18, "c": 0.5},
+               {"h": 0.6, "mu": 0.5, "lw": 0.2, "c": 0.2},
+               0.3, (0.0, 10.0), 0.4, {"h": 2.0, "mu": 4.5, "lw": 0.0, "c": 0.0}),
     Population("logistic", "L/(1 + exp(-k*(x - x0))) + c",
                {"L": 4.0, "k": 1.5, "x0": 3.0, "c": 0.3}, {"L": 0.7, "k": 0.4, "x0": 0.6, "c": 0.2},
                -0.3, (0.0, 6.0), 0.35, {"L": 3.0, "k": 1.0, "x0": 3.0, "c": 0.0}),
@@ -243,7 +249,10 @@ def synthetic(quick: bool, threads: int, skip=frozenset()):
                     }  # fmt: skip
 
 
-STRINGER_EXPR = "b + a1*exp(-0.5*(wrap(t - m)/s)^2) + a2*exp(-0.5*(wrap(t - m - pi)/s)^2)"
+# width on a log scale (ls = log s), for the same reason as the synthetic Gaussian peak
+STRINGER_EXPR = (
+    "b + a1*exp(-0.5*(wrap(t - m)*exp(-ls))^2) + a2*exp(-0.5*(wrap(t - m - pi)*exp(-ls))^2)"
+)
 STRINGER_TRAIN = (12, 25, 50, 100, 200, 400)
 STRINGER_CELLS = 300
 
@@ -287,7 +296,7 @@ def stringer(
                 curves.append((align(tr), y_all[c, tr]))
                 tests.append((align(test_idx), y_all[c, test_idx]))
                 full.append((align(pool_idx), y_all[c, pool_idx]))
-                v = {"b": pk.b, "a1": pk.a1, "a2": pk.a2, "m": 0.0, "s": 0.5}
+                v = {"b": pk.b, "a1": pk.a1, "a2": pk.a2, "m": 0.0, "ls": np.log(0.5)}
                 starts.append(np.array([v[n] for n in names]))
             start = np.median(starts, axis=0)  # one generic start, as in the synthetic suite
             fits, times = run_methods(model, curves, start, threads)

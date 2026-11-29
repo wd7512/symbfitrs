@@ -9,6 +9,7 @@ eb = symbfitrs.empirical_bayes(model, [(x1, y1), (x2, y2), ...])  # many curves,
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -541,7 +542,8 @@ def empirical_bayes(
        is estimated as σ² = SSE / (m − p) and the curve is weighted by 1/σ from then on;
     2. the prior starts at the median of the independent estimates, with a diagonal covariance
        from their median absolute deviations (robust to the curves whose fits wander off);
-    3. EM: every curve is refitted to its MAP estimate under the prior (E step, warm-started),
+    3. EM: every curve is refitted to its MAP estimate under the prior (E step, from both its
+       previous estimate and the prior mean, keeping the better),
        with Laplace posterior covariance C_i = (J_iᵀ W_i J_i + cov⁻¹)⁻¹; then
        mean = avg θ_i and cov = avg[(θ_i − mean)(θ_i − mean)ᵀ + C_i] (M step), plus
        `ridge` · trace(cov)/p on the diagonal to keep it positive definite;
@@ -553,6 +555,10 @@ def empirical_bayes(
     spike through a few points), which would anchor the prior and make σ far too small. It
     over-shrinks curves that are well determined on their own, since the pooled residuals
     include the real differences between curves (`bench/eb.py` measures both).
+
+    The prior is Gaussian, so write positive or sign-symmetric parameters (a width that enters
+    squared, a rate that must stay positive) on a log scale, e.g. `exp(-((x - mu)*exp(-lw))^2)`:
+    with `w` itself, fits that land on `w` and `-w` pull the prior's width towards zero.
 
     Every fit gets `budget_ms` and runs on a `Pool(threads)`. Shrinkage helps most when single
     curves are noisy or barely identify their parameters; with plenty of clean data the prior is
@@ -626,17 +632,21 @@ def empirical_bayes(
     iterations = 0
     for _ in range(max_iter):
         iterations += 1
-        fits = fit_all(theta, weights, (mean, cov))
+        # two starts per curve, its previous estimate and the prior mean, the lower MAP objective
+        # kept: a curve stuck on a flat, far-off region (an overflowed width) comes back
+        fits = fit_all([np.vstack([t, mean]) for t in theta], weights, (mean, cov))
         prec = np.linalg.inv(cov)
         for i, r in enumerate(fits):
-            if np.all(np.isfinite(r.params)):
-                theta[i] = r.params
-            jac = model.jacobian(xs[i], theta[i]) * weights[i][:, None]
-            h = jac.T @ jac + prec
-            try:
-                post[i] = np.linalg.inv(h)
-            except np.linalg.LinAlgError:
-                post[i] = cov
+            if np.all(np.isfinite(r.params)) and np.isfinite(r.loss):
+                theta[i] = r.params  # otherwise the curve keeps its previous estimate
+            with np.errstate(all="ignore"):
+                jac = model.jacobian(xs[i], theta[i]) * weights[i][:, None]
+            post[i] = cov  # the prior, where the data say nothing usable (overflow, singular)
+            if np.all(np.isfinite(jac)):
+                with contextlib.suppress(np.linalg.LinAlgError):
+                    c = np.linalg.inv(jac.T @ jac + prec)
+                    if np.all(np.isfinite(c)):
+                        post[i] = c
         d = theta[used] - theta[used].mean(axis=0)
         new_mean = theta[used].mean(axis=0)
         new_cov = regularise((d.T @ d + post[used].sum(axis=0)) / used.sum())

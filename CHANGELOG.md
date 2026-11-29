@@ -16,6 +16,11 @@ not listed here.
 - `empirical_bayes(..., init="pooled")` starts the prior, every MAP refit and each curve's noise
   level from one fit to all curves together: better when single curves are so short that their
   own fits are degenerate, worse when they are well determined (see `bench/eb.py`).
+- `empirical_bayes` is robust to curves whose fits run off: each MAP refit starts from both the
+  curve's previous estimate and the prior mean (the lower MAP objective is kept), and a curve
+  whose Jacobian overflows takes the prior as its posterior covariance instead of poisoning the
+  update with NaN. The docstring advises putting positive or sign-symmetric parameters (widths)
+  on a log scale.
 - `Model.fit` and `Pool.fit_many` take `prior=(mean, cov)`: a Gaussian prior as extra residual
   rows, giving the MAP estimate (with LM or Adam); variable projection is off with a prior.
 - `Model.jacobian(x, params)`: ∂f/∂θ at every data point.
