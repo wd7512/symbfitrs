@@ -44,5 +44,17 @@
     "run": "python -m bench.eb run (taskset -c 0)",
     "finished": "2026-11-29T23:0xZ",
     "commit": "a7e76eb"
-  }
+  },
+  "reruns": [
+    {
+      "suites": [
+        "nist_strd",
+        "mgh",
+        "fitbenchmarking"
+      ],
+      "when": "2026-11-29T22:58Z",
+      "pinning": "taskset -c 0",
+      "why": "varpropy's first fit per worker was charged ~0.5 s of import (fixed in e5e66ff after these suites had run in the sweep)"
+    }
+  ]
 }
