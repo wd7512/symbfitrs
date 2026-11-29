@@ -37,32 +37,18 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         let u = if want_u { Some(qr.q() * &ur) } else { None };
         (svd.singular_values, vt.transpose(), g, u)
     } else {
-        let svd = a
-            .clone()
-            .try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
+        let svd = a.clone().try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
         let u = svd.u?;
         let vt = svd.v_t?;
         let g = u.tr_mul(b);
-        (
-            svd.singular_values,
-            vt.transpose(),
-            g,
-            if want_u { Some(u) } else { None },
-        )
+        (svd.singular_values, vt.transpose(), g, if want_u { Some(u) } else { None })
     };
     if !s.iter().all(|x| x.is_finite()) {
         return None;
     }
     let smax = s.iter().cloned().fold(0.0, f64::max);
     let tol = smax * (m.max(n) as f64) * f64::EPSILON;
-    Some(Factor {
-        s,
-        v,
-        g,
-        u,
-        smax,
-        tol,
-    })
+    Some(Factor { s, v, g, u, smax, tol })
 }
 
 impl Factor {

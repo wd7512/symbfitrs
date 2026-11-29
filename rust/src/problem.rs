@@ -24,25 +24,13 @@ pub struct Problem {
 
 impl Problem {
     /// Bind a compiled model to data: `x` holds one column per variable; loss = mean of r².
-    pub fn new(
-        c: &Compiled,
-        x: &[Vec<f64>],
-        y: Vec<f64>,
-        w: Option<Vec<f64>>,
-    ) -> Result<Problem, String> {
+    pub fn new(c: &Compiled, x: &[Vec<f64>], y: Vec<f64>, w: Option<Vec<f64>>) -> Result<Problem, String> {
         let (m, p) = (y.len(), c.params.len());
         if x.len() != c.variables.len() {
-            return Err(format!(
-                "expected {} variable columns, got {}",
-                c.variables.len(),
-                x.len()
-            ));
+            return Err(format!("expected {} variable columns, got {}", c.variables.len(), x.len()));
         }
         if let Some(col) = x.iter().find(|col| col.len() != m) {
-            return Err(format!(
-                "x has a column of length {}, y has length {m}",
-                col.len()
-            ));
+            return Err(format!("x has a column of length {}, y has length {m}", col.len()));
         }
         if w.as_ref().is_some_and(|w| w.len() != m) {
             return Err(format!("weights must have length {m}"));
@@ -129,10 +117,7 @@ impl Problem {
     /// Weighted separable parts at θ (α ignored): c → `c`, Φ → `phi` (m × k).
     pub fn separable(&mut self, theta: &[f64], c: &mut [f64], phi: &mut DMatrix<f64>) {
         let m = self.m;
-        let sep = self
-            .sep
-            .as_mut()
-            .expect("separable() on a model without linear params");
+        let sep = self.sep.as_mut().expect("separable() on a model without linear params");
         sep.eval(theta);
         sep.output_into(0, c);
         let s = phi.as_mut_slice();

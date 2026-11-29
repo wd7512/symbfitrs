@@ -40,13 +40,7 @@ type Job<'py> = (
 );
 
 fn data((x, y, w, p0): RawData) -> PyResult<Data> {
-    Ok(Data {
-        x: columns(&x)?,
-        y: f64s(&y)?,
-        w: w.map(|w| f64s(&w)).transpose()?,
-        p0,
-        ..Default::default()
-    })
+    Ok(Data { x: columns(&x)?, y: f64s(&y)?, w: w.map(|w| f64s(&w)).transpose()?, p0, ..Default::default() })
 }
 
 /// (names, params, loss, status, message, nfev, n_nonfinite, time_ms, history_ms, history_loss,
@@ -106,8 +100,7 @@ impl Model {
     fn predict(&self, py: Python<'_>, x: Vec<Vec<u8>>, params: Vec<f64>) -> PyResult<Vec<f64>> {
         let x = columns(&x)?;
         let c = self.0.clone();
-        py.detach(move || driver::predict(&c, &x, &params))
-            .map_err(PyValueError::new_err)
+        py.detach(move || driver::predict(&c, &x, &params)).map_err(PyValueError::new_err)
     }
 
     #[pyo3(signature = (x, y, w, p0, budget_ms, trace=false, max_steps=None, more_starts=Vec::new(), lower=None, upper=None))]
@@ -126,27 +119,16 @@ impl Model {
         lower: Option<Vec<f64>>,
         upper: Option<Vec<f64>>,
     ) -> PyResult<PyOutcome> {
-        let d = Data {
-            trace,
-            max_steps,
-            more_starts,
-            lower,
-            upper,
-            ..data((x, y, w, p0))?
-        };
+        let d = Data { trace, max_steps, more_starts, lower, upper, ..data((x, y, w, p0))? };
         let c = self.0.clone();
-        py.detach(move || driver::fit_one(&c, d, budget_ms))
-            .map(out)
-            .map_err(PyValueError::new_err)
+        py.detach(move || driver::fit_one(&c, d, budget_ms)).map(out).map_err(PyValueError::new_err)
     }
 }
 
 #[pyfunction]
 #[pyo3(signature = (expr, variables, params=None))]
 fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> PyResult<Model> {
-    expr::compile(expr, &variables, params.as_deref())
-        .map(|c| Model(Arc::new(c)))
-        .map_err(PyValueError::new_err)
+    expr::compile(expr, &variables, params.as_deref()).map(|c| Model(Arc::new(c))).map_err(PyValueError::new_err)
 }
 
 /// Jobs are (model or expression, variables, x, y, w, p0, more_starts, (lower, upper)); an
@@ -165,8 +147,7 @@ fn fit_many<'py>(
     max_steps: Option<usize>,
 ) -> PyResult<Vec<(Option<PyOutcome>, String)>> {
     let n = jobs.len();
-    let mut compiled: HashMap<(String, Vec<String>), Result<Arc<Compiled>, String>> =
-        HashMap::new();
+    let mut compiled: HashMap<(String, Vec<String>), Result<Arc<Compiled>, String>> = HashMap::new();
     let mut batch = Vec::with_capacity(n);
     for (src, variables, x, y, w, p0, more_starts, (lower, upper)) in jobs {
         let model = match src.extract::<PyRef<Model>>() {
@@ -179,17 +160,7 @@ fn fit_many<'py>(
                     .clone()
             }
         };
-        batch.push((
-            model,
-            Data {
-                trace,
-                max_steps,
-                more_starts,
-                lower,
-                upper,
-                ..data((x, y, w, p0))?
-            },
-        ));
+        batch.push((model, Data { trace, max_steps, more_starts, lower, upper, ..data((x, y, w, p0))? }));
     }
     let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
     let mut interrupt: Option<PyErr> = None;

@@ -46,10 +46,7 @@ impl<'a> VarPro<'a> {
     }
 
     pub fn beta_of(&self, theta: &[f64]) -> DVector<f64> {
-        DVector::from_iterator(
-            self.prob.nonlin.len(),
-            self.prob.nonlin.iter().map(|&i| theta[i]),
-        )
+        DVector::from_iterator(self.prob.nonlin.len(), self.prob.nonlin.iter().map(|&i| theta[i]))
     }
 
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
@@ -91,10 +88,7 @@ impl<'a> VarPro<'a> {
         } else {
             // keep only the numerically independent directions of range(Φ)
             let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-            basis
-                .columns(0, fac.s.len())
-                .into_owned()
-                .select_columns(&keep)
+            basis.columns(0, fac.s.len()).into_owned().select_columns(&keep)
         };
         self.trial = Some(Proj { alpha, u });
         r.norm_squared()
@@ -133,10 +127,7 @@ impl Lsq for VarPro<'_> {
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         self.tr.check()?;
-        let cur = self
-            .current
-            .as_ref()
-            .expect("jacobian before an accepted residual");
+        let cur = self.current.as_ref().expect("jacobian before an accepted residual");
         let prob = &mut *self.prob;
         // nonlin and lin indices partition theta, so every entry is overwritten
         let theta = &mut self.theta;

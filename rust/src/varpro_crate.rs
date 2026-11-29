@@ -116,8 +116,7 @@ impl SeparableNonlinearModel for Model<'_, '_> {
             let (m, k, q) = (pb.m, pb.lin.len(), pb.nonlin.len());
             let lin = pb.lin.clone();
             let mut th = theta.clone();
-            let mut jac =
-                |th: &[f64], out: &mut Mat35<f64>| tr.timed(|| pb.jacobian_nonlinear(th, out));
+            let mut jac = |th: &[f64], out: &mut Mat35<f64>| tr.timed(|| pb.jacobian_nonlinear(th, out));
             for &i in &lin {
                 th[i] = 0.0;
             }
@@ -132,11 +131,7 @@ impl SeparableNonlinearModel for Model<'_, '_> {
             if !ok {
                 stop(DEADLINE);
             }
-            if !base
-                .iter()
-                .chain(cols.iter().flatten())
-                .all(|v| v.is_finite())
-            {
+            if !base.iter().chain(cols.iter().flatten()).all(|v| v.is_finite()) {
                 stop(NONFINITE);
             }
             // derivs[j][:, kk] = ∂Φ_kk/∂β_j
@@ -157,20 +152,12 @@ pub fn fit(pb: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
     let (m, k) = (pb.m, pb.lin.len());
     let mut c0 = vec![0.0; m];
     let mut phi = Mat35::zeros(m, k);
-    if tr
-        .timed(|| pb.separable(theta0, &mut c0, &mut phi))
-        .is_err()
-    {
+    if tr.timed(|| pb.separable(theta0, &mut c0, &mut phi)).is_err() {
         return Status::Deadline;
     }
     let y = DVector::from_iterator(m, pb.y_eff.iter().zip(&c0).map(|(y, c)| y - c));
     let beta0: Vec<f64> = pb.nonlin.iter().map(|&i| theta0[i]).collect();
-    let state = RefCell::new(State {
-        pb,
-        tr,
-        theta: theta0.to_vec(),
-        derivs: None,
-    });
+    let state = RefCell::new(State { pb, tr, theta: theta0.to_vec(), derivs: None });
     state.borrow_mut().set_beta(&beta0);
     let model = Model { s: &state, c0 };
     let problem = match SeparableProblemBuilder::new(model).observations(y).build() {
@@ -182,9 +169,7 @@ pub fn fit(pb: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
             Ok(r) => (r, true),
             Err(r) => (r, false),
         };
-        let alpha = res
-            .linear_coefficients()
-            .map(|a| a.iter().copied().collect::<Vec<_>>());
+        let alpha = res.linear_coefficients().map(|a| a.iter().copied().collect::<Vec<_>>());
         (alpha, res.nonlinear_parameters(), converged)
     }));
     let State { pb, tr, .. } = state.into_inner();
@@ -193,13 +178,11 @@ pub fn fit(pb: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
             Ok(h) if h.0 == DEADLINE => Status::Deadline,
             Ok(h) => Status::Failure(h.0),
             // the crate's own panic (nalgebra: "Singular value was NaN"): its failure, not ours
-            Err(e) => Status::Failure(
-                match (e.downcast_ref::<&str>(), e.downcast_ref::<String>()) {
-                    (Some(m), _) => format!("panicked: {m}"),
-                    (_, Some(m)) => format!("panicked: {m}"),
-                    _ => "panicked".into(),
-                },
-            ),
+            Err(e) => Status::Failure(match (e.downcast_ref::<&str>(), e.downcast_ref::<String>()) {
+                (Some(m), _) => format!("panicked: {m}"),
+                (_, Some(m)) => format!("panicked: {m}"),
+                _ => "panicked".into(),
+            }),
         },
         Ok((None, _, _)) => Status::Failure("no linear coefficients".into()),
         Ok((Some(alpha), beta, converged)) => {

@@ -55,35 +55,11 @@ impl Op {
         use Op::*;
         match *self {
             Const(_) | Var(_) | Param(_) => (None, None),
-            Add(a, b)
-            | Sub(a, b)
-            | Mul(a, b)
-            | Div(a, b)
-            | PowF(a, b)
-            | Max(a, b)
-            | Min(a, b)
-            | ExpWErfc(a, b)
-            | Atan2(a, b) => (Some(a), Some(b)),
-            PowI(a, _)
-            | Neg(a)
-            | Sqrt(a)
-            | Exp(a)
-            | Log(a)
-            | Sin(a)
-            | Cos(a)
-            | Tan(a)
-            | Tanh(a)
-            | Sinh(a)
-            | Cosh(a)
-            | Atan(a)
-            | Asin(a)
-            | Acos(a)
-            | Abs(a)
-            | Sign(a)
-            | Erf(a)
-            | Erfc(a)
-            | Wrap(a)
-            | Step(a) => (Some(a), None),
+            Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | PowF(a, b) | Max(a, b) | Min(a, b)
+            | ExpWErfc(a, b) | Atan2(a, b) => (Some(a), Some(b)),
+            PowI(a, _) | Neg(a) | Sqrt(a) | Exp(a) | Log(a) | Sin(a) | Cos(a) | Tan(a)
+            | Tanh(a) | Sinh(a) | Cosh(a) | Atan(a) | Asin(a) | Acos(a) | Abs(a) | Sign(a)
+            | Erf(a) | Erfc(a) | Wrap(a) | Step(a) => (Some(a), None),
         }
     }
 }
@@ -162,12 +138,7 @@ fn sign(x: f64) -> f64 {
 
 impl Bound {
     /// Bind `prog` to data columns (each of length `m`); `n_params` checks parameter indices.
-    pub fn new(
-        prog: &Program,
-        vars: &[Vec<f64>],
-        m: usize,
-        n_params: usize,
-    ) -> Result<Bound, String> {
+    pub fn new(prog: &Program, vars: &[Vec<f64>], m: usize, n_params: usize) -> Result<Bound, String> {
         let n = prog.ops.len();
         let mut width = vec![1usize; n];
         let mut is_dyn = vec![false; n];
@@ -222,10 +193,7 @@ impl Bound {
         }
         for o in &bound.outputs {
             if o.len() != 1 && o.len() != m {
-                return Err(format!(
-                    "output has {} registers, expected 1 or {m}",
-                    o.len()
-                ));
+                return Err(format!("output has {} registers, expected 1 or {m}", o.len()));
             }
             if o.len() > 1 && o.iter().any(|&r| bound.width[r as usize] != 1) {
                 return Err("row-wise outputs must be scalar registers".into());
@@ -286,15 +254,7 @@ impl Bound {
             Erf(a) => unary(buf, o, at(a).0, w, libm::erf),
             Erfc(a) => unary(buf, o, at(a).0, w, libm::erfc),
             Wrap(a) => unary(buf, o, at(a).0, w, |x| x.sin().atan2(x.cos())),
-            Step(a) => unary(buf, o, at(a).0, w, |x| {
-                if x >= 0.0 {
-                    1.0
-                } else if x < 0.0 {
-                    0.0
-                } else {
-                    f64::NAN
-                }
-            }),
+            Step(a) => unary(buf, o, at(a).0, w, |x| if x >= 0.0 { 1.0 } else if x < 0.0 { 0.0 } else { f64::NAN }),
         }
     }
 
@@ -338,18 +298,7 @@ mod tests {
         // f = b1 * exp(-b2 * x)
         use Op::*;
         let p = Program {
-            ops: vec![
-                Param(0),
-                Param(1),
-                Var(0),
-                Mul(1, 2),
-                Neg(3),
-                Exp(4),
-                Mul(0, 5),
-                Const(2.0),
-                Var(0),
-                Mul(7, 8),
-            ],
+            ops: vec![Param(0), Param(1), Var(0), Mul(1, 2), Neg(3), Exp(4), Mul(0, 5), Const(2.0), Var(0), Mul(7, 8)],
             outputs: vec![vec![6], vec![9], vec![0]],
         };
         let x = vec![0.0, 1.0, 2.0];
