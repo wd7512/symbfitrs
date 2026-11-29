@@ -117,9 +117,14 @@ def covariance(pop: Population, model: sf.Model) -> tuple[np.ndarray, np.ndarray
 # ---- methods -----------------------------------------------------------------------------
 
 
+def rows(results, p: int) -> np.ndarray:
+    """Parameters per curve; a failed fit (no parameters) is a NaN row, scored as infinite error."""
+    return np.array([r.params if r.params.shape == (p,) else np.full(p, np.nan) for r in results])
+
+
 def fit_independent(model, curves, start, pool):
     jobs = [(model, x, y, start) for x, y in curves]
-    return np.array([r.params for r in pool.fit_many(jobs, budget_ms=BUDGET_MS, progress=False)])
+    return rows(pool.fit_many(jobs, budget_ms=BUDGET_MS, progress=False), len(model.params))
 
 
 def fit_scipy(model, curves, start):
@@ -193,7 +198,7 @@ def fit_eb(model, curves, start, pool_threads, init="independent"):
 def fit_oracle(model, curves, start, prior, noise, pool):
     jobs = [(model, x, y, start, np.full(len(y), 1.0 / noise)) for x, y in curves]
     res = pool.fit_many(jobs, budget_ms=BUDGET_MS, progress=False, prior=prior)
-    return np.array([r.params for r in res])
+    return rows(res, len(model.params))
 
 
 def run_methods(model, curves, start, threads, prior=None, noise=None) -> dict:
@@ -344,6 +349,9 @@ def stringer(
             def test_mse(est, tests=tests):
                 out = []
                 for th, (xt, yt) in zip(est, tests, strict=True):
+                    if not np.all(np.isfinite(th)):
+                        out.append(np.inf)
+                        continue
                     with np.errstate(all="ignore"):
                         e = np.mean((model.predict(xt, th) - yt) ** 2)
                     out.append(e if np.isfinite(e) else np.inf)
