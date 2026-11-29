@@ -14,6 +14,8 @@ the truth? Two suites:
 Positive scale parameters (peak widths) are fitted on a log scale, as usual with Gaussian
 population priors: a width that enters squared is otherwise sign-symmetric.
 
+* ``stringer_all`` (``--suites stringer_all``): all ten candidate equations of the Stringer
+  suite, written as that suite writes them, on 150 cells and 12 to 400 training trials.
 * ``stringer``: 300 V1 cells of Stringer et al. (2019), each fitted with a two-peak orientation
   tuning curve (angles aligned to a peak estimated from the training trials) on 12 to 400
   randomly drawn trials, scored on the mean squared error on held-out trials, relative to the
@@ -255,6 +257,32 @@ STRINGER_EXPR = (
 )
 STRINGER_TRAIN = (12, 25, 50, 100, 200, 400)
 STRINGER_CELLS = 300
+# every candidate equation of the Stringer suite, as that suite defines them (raw widths)
+STRINGER_ALL_TRAIN = (12, 25, 50, 100, 400)
+STRINGER_ALL_CELLS = 150
+
+
+def stringer_model(equation: str | None):
+    """(model, start builder) for the log-width double Gaussian (None) or a suite equation."""
+    from .suites.stringer2019 import EQUATIONS, Peaks, initial_params, symbolic
+
+    if equation is None:
+        model = sf.compile(STRINGER_EXPR, variables=["t"])
+
+        def start(pk):
+            v = {"b": pk.b, "a1": pk.a1, "a2": pk.a2, "m": 0.0, "ls": np.log(0.5)}
+            return np.array([v[n] for n in model.params])
+
+        return model, start
+    from .fitter.export import to_expr
+
+    names = EQUATIONS[equation][0]
+    model = sf.compile(to_expr(symbolic(equation)[0]), variables=["theta"], params=names)
+
+    def start(pk):  # the suite's own neutral start, at the aligned peak (angle 0)
+        return initial_params(equation, Peaks(b=pk.b, a1=pk.a1, a2=pk.a2, m=0.0))
+
+    return model, start
 
 
 def stringer(
@@ -262,18 +290,22 @@ def stringer(
     threads: int,
     skip=frozenset(),
     path=Path("data/external/stringer2019/gratings.npz"),
+    equation: str | None = None,
 ):
     from .suites.stringer2019 import estimate_peaks
+
+    suite = "stringer" if equation is None else "stringer_all"
+    setting = "double_gaussian" if equation is None else equation
 
     if not path.exists():
         print(f"skipping stringer: {path} missing (uv run python -m bench.fetch stringer2019)")
         return
     d = np.load(path)
     x_all, y_all = d["x"], d["y"]
-    model = sf.compile(STRINGER_EXPR, variables=["t"])
-    names = model.params
+    model, make_start = stringer_model(equation)
+    n_cells = 60 if quick else (STRINGER_CELLS if equation is None else STRINGER_ALL_CELLS)
     rng0 = np.random.default_rng(2019)
-    cells = np.sort(rng0.choice(len(y_all), 60 if quick else STRINGER_CELLS, replace=False))
+    cells = np.sort(rng0.choice(len(y_all), n_cells, replace=False))
     # a fixed split per cell: half the trials are the test set, the other half the training pool
     split = {c: rng0.permutation(x_all.shape[1]) for c in cells}
     half = x_all.shape[1] // 2
@@ -281,9 +313,10 @@ def stringer(
     def wrap(a):
         return np.mod(a + np.pi, 2 * np.pi) - np.pi
 
-    for n_train in STRINGER_TRAIN[:2] if quick else STRINGER_TRAIN:
+    train = STRINGER_TRAIN if equation is None else STRINGER_ALL_TRAIN
+    for n_train in train[:2] if quick else train:
         for seed in SEEDS[:1] if quick else SEEDS:
-            if ("stringer", "double_gaussian", n_train, seed) in skip:
+            if (suite, setting, n_train, seed) in skip:
                 continue
             rng = np.random.default_rng([seed, n_train])
             curves, tests, full, starts = [], [], [], []
@@ -296,8 +329,7 @@ def stringer(
                 curves.append((align(tr), y_all[c, tr]))
                 tests.append((align(test_idx), y_all[c, test_idx]))
                 full.append((align(pool_idx), y_all[c, pool_idx]))
-                v = {"b": pk.b, "a1": pk.a1, "a2": pk.a2, "m": 0.0, "ls": np.log(0.5)}
-                starts.append(np.array([v[n] for n in names]))
+                starts.append(make_start(pk))
             start = np.median(starts, axis=0)  # one generic start, as in the synthetic suite
             fits, times = run_methods(model, curves, start, threads)
             pool = sf.Pool(threads)
@@ -315,7 +347,7 @@ def stringer(
             for method, est in fits.items():
                 rel = test_mse(est) / base
                 yield {
-                    "suite": "stringer", "setting": "double_gaussian", "n": n_train,
+                    "suite": suite, "setting": setting, "n": n_train,
                     "seed": seed, "method": method, "n_curves": len(cells),
                     "time_s": times[method], "func_median": float(np.median(rel)),
                     "func_mean": float(np.mean(rel)), "func_p90": float(np.quantile(rel, 0.9)),
@@ -337,6 +369,11 @@ def summary(recs: list[dict]) -> str:
         ("synthetic", "func_median", "function error / σ² (median over curves)"),
         ("synthetic", "param_median", "parameter error / population sd (median over curves)"),
         ("stringer", "func_median", "held-out MSE / held-out MSE of the all-trials fit (median)"),
+        (
+            "stringer_all",
+            "func_median",
+            "every Stringer equation (raw widths): held-out MSE / all-trials fit (median)",
+        ),
     ):
         rs = [r for r in recs if r["suite"] == suite]
         if not rs:
@@ -449,6 +486,67 @@ def figure(recs: list[dict], out: Path = Path("docs")) -> None:
         plt.close(fig)
 
 
+def figure_all(recs: list[dict], out: Path = Path("docs")) -> None:
+    """One panel per Stringer equation (raw widths): held-out MSE against training trials."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from .figure import THEMES
+
+    rs_all = [r for r in recs if r["suite"] == "stringer_all"]
+    eqs = sorted({r["setting"] for r in rs_all})
+    if not eqs:
+        return
+    cols = 5
+    rows = -(-len(eqs) // cols)
+    for mode, theme in THEMES.items():
+        fig, axes = plt.subplots(rows, cols, figsize=(3.2 * cols, 2.9 * rows + 0.9),
+                                 squeeze=False, sharex=True)  # fmt: skip
+        fig.patch.set_facecolor(theme["surface"])
+        for k, ax in enumerate(axes.flat):
+            ax.set_facecolor(theme["surface"])
+            if k >= len(eqs):
+                ax.set_visible(False)
+                continue
+            rs = [r for r in rs_all if r["setting"] == eqs[k]]
+            ns = sorted({r["n"] for r in rs})
+            for m in METHODS:
+                v = [[r["func_median"] for r in rs if r["method"] == m and r["n"] == n] for n in ns]
+                if not all(v):
+                    continue
+                slot, dash = STYLE[m]
+                top = m == "empirical_bayes"
+                ax.plot(ns, [np.mean(x) for x in v], color=theme["series"][slot], linestyle=dash,
+                        linewidth=2.2 if top else 1.3, marker="o", markersize=2.5,
+                        label=LABELS[m], zorder=3 if top else 2)  # fmt: skip
+            ax.set_xscale("log")
+            ax.set_yscale("log")
+            ax.set_xticks(ns, [str(n) for n in ns])
+            ax.minorticks_off()
+            lo_y, hi_y = ax.get_ylim()
+            ticks = [t for t in (1, 1.2, 1.5, 2, 3, 5, 10, 30, 100) if lo_y <= t <= hi_y]
+            ax.set_yticks(ticks, [f"{t:g}" for t in ticks])
+            ax.grid(True, axis="y", color=theme["grid"], linewidth=0.8)
+            for side in ("top", "right", "left"):
+                ax.spines[side].set_visible(False)
+            ax.spines["bottom"].set_color(theme["muted"])
+            ax.tick_params(colors=theme["muted"], labelsize=7.5, length=0)
+            ax.set_title(eqs[k], loc="left", color=theme["text"], fontsize=9, pad=4)
+        handles, labels = axes.flat[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="lower center", ncol=3, frameon=False, fontsize=9,
+                   labelcolor=theme["text"], handlelength=2.6)  # fmt: skip
+        fig.text(0.01, 0.995, "Stringer 2019, every candidate equation (widths as the suite defines"
+                 " them): held-out MSE ÷ the same cell's fit on all training trials, against"
+                 " training trials per cell (median over 150 cells, mean over three repeats)",
+                 color=theme["text"], fontsize=9.5, va="top")  # fmt: skip
+        fig.tight_layout(rect=(0, 0.1, 1, 0.96))
+        fig.savefig(out / f"benchmark-eb-stringer-{mode}.png", dpi=200,
+                    facecolor=theme["surface"])  # fmt: skip
+        plt.close(fig)
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="python -m bench.eb", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
@@ -457,22 +555,37 @@ def main(argv=None) -> None:
     ap.add_argument("--threads", type=int, default=1, help="Pool threads for symbfitrs fits")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--resume", action="store_true", help="keep finished settings, run the rest")
+    ap.add_argument("--suites", nargs="+", default=["synthetic", "stringer"],
+                    choices=["synthetic", "stringer", "stringer_all"])  # fmt: skip
+    ap.add_argument("--equations", nargs="+", default=None,
+                    help="stringer_all: equations to run (default: all ten)")  # fmt: skip
     args = ap.parse_args(argv)
     if args.action == "figure":
-        figure(load(args.out / "records.jsonl"))
+        recs = load(args.out / "records.jsonl")
+        figure(recs)
+        figure_all(recs)
         return
+    from .suites.stringer2019 import EQUATIONS
+
+    runs = []
+    for name in args.suites:
+        if name == "stringer_all":
+            for eq in args.equations or list(EQUATIONS):
+                runs.append(lambda q, t, sk, eq=eq: stringer(q, t, sk, equation=eq))
+        else:
+            runs.append({"synthetic": synthetic, "stringer": stringer}[name])
     args.out.mkdir(parents=True, exist_ok=True)
     path = args.out / "records.jsonl"
     recs = load(path) if args.resume and path.exists() else []
     done = {(r["suite"], r["setting"], r["n"], r["seed"]) for r in recs}
     complete = {k for k in done
                 if {r["method"] for r in recs if (r["suite"], r["setting"], r["n"], r["seed"]) == k}
-                >= set(METHODS) - ({"oracle"} if k[0] == "stringer" else set())}  # fmt: skip
+                >= set(METHODS) - ({"oracle"} if k[0].startswith("stringer") else set())}  # fmt: skip
     recs = [r for r in recs if (r["suite"], r["setting"], r["n"], r["seed"]) in complete]
     with open(path, "w") as fh:
         for r in recs:
             fh.write(json.dumps(r) + "\n")
-        for suite in (synthetic, stringer):
+        for suite in runs:
             for r in suite(args.quick, args.threads, complete):
                 recs.append(r)
                 fh.write(json.dumps(r) + "\n")
