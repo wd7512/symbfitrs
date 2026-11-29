@@ -7,6 +7,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::adam::AdamOpts;
+use super::full::Prior;
 use super::{Lsq, Status};
 use crate::linalg::factor;
 use crate::tracker::Stop;
@@ -35,6 +36,8 @@ impl Method {
 pub struct Opts {
     pub method: Method,
     pub adam: AdamOpts,
+    /// A Gaussian prior on the parameters (MAP fit; turns variable projection off).
+    pub prior: Option<Prior>,
     pub ftol: f64,
     pub xtol: f64,
     pub gtol: f64,
@@ -49,7 +52,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { method: Method::Lm, adam: AdamOpts::default(), ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-3, loss_floor: 1e-32, lower: None, upper: None }
+        Opts { method: Method::Lm, adam: AdamOpts::default(), prior: None, ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-3, loss_floor: 1e-32, lower: None, upper: None }
     }
 }
 

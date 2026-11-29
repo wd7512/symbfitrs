@@ -133,7 +133,7 @@ mod tests {
         let mut tr = Tracker::new(2000.0, &[], prob.inv_scale);
         tr.enable_trace(false, Some(20_000));
         let a = AdamOpts { lr: 0.01, ..AdamOpts::default() };
-        let st = solve(&mut FullLsq { prob: &mut prob, tr: &mut tr }, &DVector::from_vec(vec![0.0, 0.0]), &Opts::default(), &a);
+        let st = solve(&mut FullLsq::new(&mut prob, &mut tr, None), &DVector::from_vec(vec![0.0, 0.0]), &Opts::default(), &a);
         assert!(matches!(st, Status::MaxSteps | Status::Converged), "{st:?}");
         assert!(tr.best_loss < 1e-8, "{}", tr.best_loss);
         let b = tr.best_theta.clone().unwrap();
@@ -142,7 +142,7 @@ mod tests {
         let mut tr = Tracker::new(2000.0, &[], prob.inv_scale);
         tr.enable_trace(false, Some(5_000));
         let o = Opts { lower: Some(vec![f64::NEG_INFINITY, 0.0]), ..Opts::default() };
-        solve(&mut FullLsq { prob: &mut prob, tr: &mut tr }, &DVector::from_vec(vec![0.0, 1.0]), &o, &a);
+        solve(&mut FullLsq::new(&mut prob, &mut tr, None), &DVector::from_vec(vec![0.0, 1.0]), &o, &a);
         assert!(tr.best_theta.unwrap()[1] >= 0.0);
     }
 }

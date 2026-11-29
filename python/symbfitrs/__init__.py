@@ -4,6 +4,7 @@ model = symbfitrs.compile("a*exp(-b*x) + c")
 result = model.fit(x, y, budget_ms=5)
 
 results = symbfitrs.Pool(threads=8).fit_many([(expr_or_model, x, y), ...], budget_ms=5)
+eb = symbfitrs.empirical_bayes(model, [(x1, y1), (x2, y2), ...])  # many curves, shared prior
 """
 
 from __future__ import annotations
@@ -17,7 +18,15 @@ import numpy as np
 
 from . import _core
 
-__all__ = ["FitResult", "Model", "Pool", "ProfileResult", "compile"]
+__all__ = [
+    "EmpiricalBayesResult",
+    "FitResult",
+    "Model",
+    "Pool",
+    "ProfileResult",
+    "compile",
+    "empirical_bayes",
+]
 __version__ = version("symbfitrs")
 
 
@@ -157,6 +166,22 @@ def _bounds(params: Sequence[str], bounds: Bounds | None, strict: bool = True):
     return lo, hi
 
 
+def _prior(p: int, prior):
+    """(mean, cov) -> (mean, L row-major) with Lᵀ L = cov⁻¹, for the Rust side; None stays None."""
+    if prior is None:
+        return None
+    mean, cov = prior
+    mean = np.asarray(mean, dtype=float).ravel()
+    cov = np.atleast_2d(np.asarray(cov, dtype=float))
+    if mean.shape != (p,) or cov.shape != (p, p):
+        raise ValueError(f"prior must be (mean of {p} values, {p} x {p} covariance)")
+    try:
+        c = np.linalg.cholesky(np.linalg.inv(0.5 * (cov + cov.T)))  # cov⁻¹ = C Cᵀ, L = Cᵀ
+    except np.linalg.LinAlgError as e:
+        raise ValueError("the prior covariance must be symmetric positive definite") from e
+    return (mean.tolist(), np.ascontiguousarray(c.T).ravel().tolist())
+
+
 def _result(raw) -> FitResult:
     (
         names,
@@ -218,6 +243,14 @@ class Model:
         xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(self.variables, cols, strict=True)]
         return np.array(self._core.predict(xs, [float(v) for v in params]))
 
+    def jacobian(self, x, params) -> np.ndarray:
+        """∂f/∂θ at every data point, shape (m, p), columns in `params` order."""
+        cols = _columns(x, self.variables)
+        m = np.asarray(cols[0]).size if cols else 1
+        xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(self.variables, cols, strict=True)]
+        flat = self._core.jacobian(xs, [float(v) for v in params])
+        return np.array(flat).reshape(-1, len(self.params))
+
     def fit(
         self,
         x,
@@ -231,6 +264,7 @@ class Model:
         bounds: Bounds | None = None,
         method: str = "lm",
         lr: float | None = None,
+        prior=None,
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
@@ -254,7 +288,12 @@ class Model:
         ε = 1e-8) on every parameter instead of Levenberg–Marquardt with variable projection;
         `lr` is its learning rate (default 1e-3). Every Adam update counts as a step. It is far
         slower to converge than LM on least squares; it is there for comparison and for losses
-        where a first-order method is wanted."""
+        where a first-order method is wanted.
+
+        `prior=(mean, cov)` adds a Gaussian prior N(mean, cov) on the parameters (in `params`
+        order): the fit minimises Σ (w (f − y))² + (θ − mean)ᵀ cov⁻¹ (θ − mean), the MAP estimate
+        when `weights` are 1/σ. `loss` then includes the prior term. Variable projection is
+        turned off. See `empirical_bayes` for estimating the prior from many curves."""
         _, more = _starts(p0)
         lower, upper = _bounds(self.params, bounds)
         raw = self._core.fit(
@@ -267,6 +306,7 @@ class Model:
             upper,
             method,
             lr,
+            _prior(len(self.params), prior),
         )
         return _result(raw)
 
@@ -371,6 +411,7 @@ class Pool:
         bounds: Bounds | None = None,
         method: str = "lm",
         lr: float | None = None,
+        prior=None,
     ) -> list[FitResult]:
         """Each job is (model, x, y), (model, x, y, p0) or (model, x, y, p0, weights), where
         model is a compiled Model or an expression over `variables`. Results come back in job
@@ -380,7 +421,8 @@ class Pool:
         `bounds` apply to every job; each job uses the entries of `bounds` that name its model's
         parameters, so one mapping serves a batch of different expressions. A name in `bounds`
         that is a parameter of no job's model raises ValueError (it is most likely a typo).
-        `method` and `lr` choose the solver for every job, as in `Model.fit`."""
+        `method` and `lr` choose the solver for every job, as in `Model.fit`. `prior=(mean, cov)`
+        applies one Gaussian prior to every job (whose models must all have its p parameters)."""
         variables = list(variables)
         raw, errors = [], {}
         params_of: dict[tuple, list[str]] = {}
@@ -402,10 +444,14 @@ class Pool:
                     seen.update(params)
                     lower, upper = _bounds(params, bounds, strict=False)
                 _, more = _starts(p0)
-                raw.append((src, names, *_args(names, x, y, weights, p0), more, (lower, upper)))
+                pr = None
+                if prior is not None:
+                    n_params = len(params) if params is not None else len(prior[0])
+                    pr = _prior(n_params, prior)
+                raw.append((src, names, *_args(names, x, y, weights, p0), more, (lower, upper, pr)))
             except ValueError as e:
                 errors[i] = str(e)
-                raw.append(("", variables, [], b"", None, None, [], (None, None)))  # placeholder
+                raw.append(("", variables, [], b"", None, None, [], (None, None, None)))
         if bounds and seen and (unused := [n for n in bounds if n not in seen]):
             raise ValueError(f"bounds for parameters that no job's model has: {unused}")
         bar = None
@@ -433,3 +479,141 @@ class Pool:
             else FitResult((), np.array([]), float("nan"), "error", errors.get(i, err))
             for i, (ok, err) in enumerate(out)
         ]
+
+
+@dataclass(frozen=True)
+class EmpiricalBayesResult:
+    """A population prior N(`mean`, `cov`) estimated from many curves, and each curve's fit.
+
+    `fits` are the MAP fits under the final prior (their `loss` includes the prior term);
+    `independent` are the first, unregularised fits. `sigma` is each curve's noise level
+    (estimated from its independent fit unless weights were given), `posterior_cov` each curve's
+    Laplace posterior covariance at its MAP fit, `history` the (mean, cov) after each EM
+    iteration and `converged` whether the prior stopped changing within `tol`. Curves whose
+    independent fit failed are left out of the estimate (`used` marks the ones kept); they still
+    get a MAP fit."""
+
+    names: tuple[str, ...]
+    mean: np.ndarray
+    cov: np.ndarray
+    fits: list[FitResult]
+    independent: list[FitResult]
+    sigma: np.ndarray
+    posterior_cov: np.ndarray
+    used: np.ndarray
+    iterations: int
+    converged: bool
+    history: list[tuple[np.ndarray, np.ndarray]] = field(repr=False)
+
+    @property
+    def params(self) -> np.ndarray:
+        """MAP parameters, one row per curve."""
+        return np.array([f.params for f in self.fits])
+
+
+def empirical_bayes(
+    model,
+    curves: Sequence[tuple],
+    *,
+    variables: Sequence[str] = ("x",),
+    p0=None,
+    budget_ms: float = 20.0,
+    threads: int | None = None,
+    max_iter: int = 20,
+    tol: float = 1e-4,
+    ridge: float = 1e-9,
+    progress: bool = False,
+) -> EmpiricalBayesResult:
+    """Fit one model to many curves with a shared Gaussian prior estimated from the curves
+    themselves (empirical Bayes; Laplace-approximation EM).
+
+    `curves` holds (x, y) or (x, y, weights) per curve, with weights 1/σ if the noise is known.
+    Steps:
+
+    1. every curve is fitted on its own (from `p0`, default all ones); without weights its noise
+       is estimated as σ² = SSE / (m − p) and the curve is weighted by 1/σ from then on;
+    2. the prior starts at the median of the independent estimates, with a diagonal covariance
+       from their median absolute deviations (robust to the curves whose fits wander off);
+    3. EM: every curve is refitted to its MAP estimate under the prior (E step, warm-started),
+       with Laplace posterior covariance C_i = (J_iᵀ W_i J_i + cov⁻¹)⁻¹; then
+       mean = avg θ_i and cov = avg[(θ_i − mean)(θ_i − mean)ᵀ + C_i] (M step), plus
+       `ridge` · trace(cov)/p on the diagonal to keep it positive definite;
+    4. stop when mean and cov change by less than `tol` (relative) or after `max_iter` rounds.
+
+    Every fit gets `budget_ms` and runs on a `Pool(threads)`. Shrinkage helps most when single
+    curves are noisy or barely identify their parameters; with plenty of clean data the prior is
+    broad and the MAP fits match the independent ones."""
+    if not isinstance(model, Model):
+        model = compile(model, variables)
+    p = len(model.params)
+    pool = Pool(threads)
+    xs, ys, ws = [], [], []
+    for c in curves:
+        x, y, *rest = c
+        xs.append(x)
+        ys.append(np.asarray(y, dtype=float))
+        ws.append(None if not rest or rest[0] is None else np.asarray(rest[0], dtype=float))
+    n = len(ys)
+    if n < 2:
+        raise ValueError("empirical Bayes needs at least two curves")
+    start = np.ones(p) if p0 is None else np.asarray(p0, dtype=float)
+
+    def fit_all(theta, weights, prior):
+        jobs = [(model, xs[i], ys[i], theta[i], weights[i]) for i in range(n)]
+        return pool.fit_many(jobs, budget_ms=budget_ms, progress=progress, prior=prior)
+
+    independent = fit_all([start] * n, ws, None)
+    sigma = np.ones(n)
+    for i, r in enumerate(independent):
+        if ws[i] is None:
+            dof = max(ys[i].size - p, 1)
+            sse = r.loss * ys[i].size  # loss is the mean of the squared residuals
+            sigma[i] = np.sqrt(sse / dof) if np.isfinite(sse) and sse > 0 else 1.0
+    weights = [
+        ws[i] if ws[i] is not None else np.full(ys[i].size, 1.0 / max(sigma[i], 1e-300))
+        for i in range(n)
+    ]
+    used = np.array([np.all(np.isfinite(r.params)) and np.isfinite(r.loss) for r in independent])
+    if used.sum() < 2:
+        raise ValueError("fewer than two curves could be fitted on their own")
+    theta = np.array([r.params if used[i] else start for i, r in enumerate(independent)])
+
+    def regularise(cov):
+        cov = 0.5 * (cov + cov.T)
+        return cov + ridge * max(np.trace(cov) / p, 1e-300) * np.eye(p)
+
+    # robust start (median, MAD): a few independent fits that wander off would otherwise make the
+    # first prior so broad that EM needs many rounds to tighten it
+    mean = np.median(theta[used], axis=0)
+    mad = 1.4826 * np.median(np.abs(theta[used] - mean), axis=0)
+    cov = regularise(np.diag(np.maximum(mad, 1e-12 * np.maximum(np.abs(mean), 1.0)) ** 2))
+    history, converged, fits, post = [], False, independent, np.zeros((n, p, p))
+    iterations = 0
+    for _ in range(max_iter):
+        iterations += 1
+        fits = fit_all(theta, weights, (mean, cov))
+        prec = np.linalg.inv(cov)
+        for i, r in enumerate(fits):
+            if np.all(np.isfinite(r.params)):
+                theta[i] = r.params
+            jac = model.jacobian(xs[i], theta[i]) * weights[i][:, None]
+            h = jac.T @ jac + prec
+            try:
+                post[i] = np.linalg.inv(h)
+            except np.linalg.LinAlgError:
+                post[i] = cov
+        d = theta[used] - theta[used].mean(axis=0)
+        new_mean = theta[used].mean(axis=0)
+        new_cov = regularise((d.T @ d + post[used].sum(axis=0)) / used.sum())
+        dm = np.linalg.norm(new_mean - mean) / max(np.linalg.norm(mean), 1e-300)
+        dc = np.linalg.norm(new_cov - cov) / max(np.linalg.norm(cov), 1e-300)
+        mean, cov = new_mean, new_cov
+        history.append((mean.copy(), cov.copy()))
+        if dm < tol and dc < tol:
+            converged = True
+            break
+    fits = fit_all(theta, weights, (mean, cov))  # final MAP fits under the final prior
+    return EmpiricalBayesResult(
+        tuple(model.params), mean, cov, fits, independent, sigma, post, used, iterations, converged,
+        history,
+    )  # fmt: skip

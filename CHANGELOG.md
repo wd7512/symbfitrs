@@ -5,6 +5,17 @@ not listed here.
 
 ## Unreleased
 
+- `symbfitrs.empirical_bayes(model, curves)`: fits one model to many curves with a shared Gaussian
+  prior estimated from the curves (Laplace-approximation EM). Each curve is first fitted on its
+  own (noise σ² = SSE / (m − p) unless weights are given); the prior starts from the median and
+  MAD of those fits; then MAP refits (warm-started, on a `Pool`) alternate with updates of the
+  prior's mean and covariance (including each curve's Laplace posterior covariance) until they
+  settle. Returns `EmpiricalBayesResult` (prior, MAP fits, independent fits, σ, posterior
+  covariances). The Laplace approximation overestimates the prior's spread when single curves
+  barely identify their parameters.
+- `Model.fit` and `Pool.fit_many` take `prior=(mean, cov)`: a Gaussian prior as extra residual
+  rows, giving the MAP estimate (with LM or Adam); variable projection is off with a prior.
+- `Model.jacobian(x, params)`: ∂f/∂θ at every data point.
 - `Model.fit` and `Pool.fit_many` take `method="adam"` (default `"lm"`) and `lr=` (default
   1e-3): a hand-written Adam (bias-corrected moments, β₁ = 0.9, β₂ = 0.999, ε = 1e-8) on every
   parameter, with exact gradients from the model's derivative tape. Every update counts as a

@@ -335,3 +335,58 @@ def test_adam_matches_torch():
         ref.append(th.detach().numpy().copy())
     assert r.trace.shape == (steps + 1, 3)
     np.testing.assert_allclose(r.trace, np.array(ref), rtol=1e-12, atol=1e-14)
+
+
+def test_jacobian_matches_finite_differences():
+    m = sf.compile("a*exp(-b*x) + c")
+    th = np.array([2.0, 0.7, 0.3])
+    jac = m.jacobian(X, th)
+    h = 1e-7
+    fd = np.column_stack(
+        [(m.predict(X, th + h * e) - m.predict(X, th - h * e)) / (2 * h) for e in np.eye(3)]
+    )
+    assert jac.shape == (X.size, 3)
+    np.testing.assert_allclose(jac, fd, rtol=1e-6, atol=1e-8)
+
+
+def test_prior_gives_the_map_estimate():
+    m = sf.compile("a*x + b")
+    x = np.linspace(0, 1, 20)
+    y = 3 * x + 1 + np.random.default_rng(0).normal(0, 0.1, x.size)
+    w = np.full(x.size, 10.0)  # 1 / sigma
+    mean, cov = np.array([2.0, 0.0]), np.diag([0.5, 0.2]) ** 2
+    r = m.fit(x, y, weights=w, prior=(mean, cov), budget_ms=100)
+    # linear model + Gaussian prior: the MAP estimate is the ridge solution
+    a = np.column_stack([x, np.ones_like(x)]) * w[:, None]
+    prec = np.linalg.inv(cov)
+    exact = np.linalg.solve(a.T @ a + prec, a.T @ (w * y) + prec @ mean)
+    np.testing.assert_allclose(r.params, exact, rtol=1e-8)
+    tight = m.fit(x, y, weights=w, prior=(mean, np.eye(2) * 1e-12), budget_ms=100)
+    np.testing.assert_allclose(tight.params, mean, atol=1e-4)
+    for adam in (False, True):  # the prior applies to Adam and to Pool.fit_many too
+        kw = {"method": "adam", "lr": 0.01, "max_steps": 20_000} if adam else {}
+        res = sf.Pool(threads=2).fit_many(
+            [(m, x, y, None, w)], prior=(mean, cov), budget_ms=2000, progress=False, **kw
+        )[0]
+        np.testing.assert_allclose(res.params, exact, rtol=1e-3 if adam else 1e-8)
+    with pytest.raises(ValueError, match="positive definite"):
+        m.fit(x, y, prior=(mean, -np.eye(2)))
+
+
+def test_empirical_bayes_recovers_the_population_and_shrinks():
+    rng = np.random.default_rng(1)
+    m = sf.compile("a + b*x")
+    mu, sd = np.array([1.0, 2.0]), np.array([0.3, 0.2])
+    x = np.linspace(0, 3, 8)
+    truth = mu + sd * rng.standard_normal((300, 2))
+    curves = [(x, m.predict(x, t) + 0.5 * rng.standard_normal(x.size)) for t in truth]
+    eb = sf.empirical_bayes(m, curves, max_iter=300)
+    assert eb.converged and eb.used.all() and eb.params.shape == (300, 2)
+    np.testing.assert_allclose(eb.mean, mu, atol=0.1)
+    np.testing.assert_allclose(np.sqrt(np.diag(eb.cov)), sd, rtol=0.25)
+    rmse = lambda a: np.sqrt(np.mean((a - truth) ** 2))  # noqa: E731
+    independent = np.array([f.params for f in eb.independent])
+    assert rmse(eb.params) < 0.85 * rmse(independent)  # shrinkage helps on noisy curves
+    np.testing.assert_allclose(np.median(eb.sigma), 0.5, rtol=0.1)
+    with pytest.raises(ValueError, match="two curves"):
+        sf.empirical_bayes(m, curves[:1])
