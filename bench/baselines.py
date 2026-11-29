@@ -296,6 +296,10 @@ def varpropy(job):
     return theta
 
 
+# the first import of varpropy takes about half a second: untimed, like every other library's
+varpropy.prepare = lambda m, p: __import__("varpropy")
+
+
 # ---- iminuit (MINUIT2 Migrad) -----------------------------------------------------------
 
 
