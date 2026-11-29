@@ -390,3 +390,16 @@ def test_empirical_bayes_recovers_the_population_and_shrinks():
     np.testing.assert_allclose(np.median(eb.sigma), 0.5, rtol=0.1)
     with pytest.raises(ValueError, match="two curves"):
         sf.empirical_bayes(m, curves[:1])
+
+
+def test_empirical_bayes_pooled_init():
+    rng = np.random.default_rng(2)
+    m = sf.compile("a + b*x")
+    x = np.linspace(0, 3, 8)
+    truth = np.array([1.0, 2.0]) + np.array([0.3, 0.2]) * rng.standard_normal((100, 2))
+    curves = [(x, m.predict(x, t) + 0.5 * rng.standard_normal(x.size)) for t in truth]
+    eb = sf.empirical_bayes(m, curves, init="pooled", max_iter=300)
+    np.testing.assert_allclose(eb.mean, [1.0, 2.0], atol=0.15)
+    assert eb.params.shape == (100, 2)
+    with pytest.raises(ValueError, match="init"):
+        sf.empirical_bayes(m, curves, init="nope")

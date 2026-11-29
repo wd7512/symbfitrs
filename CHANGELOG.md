@@ -13,6 +13,9 @@ not listed here.
   settle. Returns `EmpiricalBayesResult` (prior, MAP fits, independent fits, σ, posterior
   covariances). The Laplace approximation overestimates the prior's spread when single curves
   barely identify their parameters.
+- `empirical_bayes(..., init="pooled")` starts the prior, every MAP refit and each curve's noise
+  level from one fit to all curves together: better when single curves are so short that their
+  own fits are degenerate, worse when they are well determined (see `bench/eb.py`).
 - `Model.fit` and `Pool.fit_many` take `prior=(mean, cov)`: a Gaussian prior as extra residual
   rows, giving the MAP estimate (with LM or Adam); variable projection is off with a prior.
 - `Model.jacobian(x, params)`: ∂f/∂θ at every data point.

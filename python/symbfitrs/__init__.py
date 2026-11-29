@@ -182,6 +182,12 @@ def _prior(p: int, prior):
     return (mean.tolist(), np.ascontiguousarray(c.T).ravel().tolist())
 
 
+def _stack_columns(per_curve: list) -> list:
+    """Concatenate each variable's column over curves (columns as returned by `_columns`)."""
+    return [np.concatenate([np.asarray(c[j], dtype=float) for c in per_curve])
+            for j in range(len(per_curve[0]))]  # fmt: skip
+
+
 def _result(raw) -> FitResult:
     (
         names,
@@ -523,6 +529,7 @@ def empirical_bayes(
     tol: float = 1e-4,
     ridge: float = 1e-9,
     progress: bool = False,
+    init: str = "independent",
 ) -> EmpiricalBayesResult:
     """Fit one model to many curves with a shared Gaussian prior estimated from the curves
     themselves (empirical Bayes; Laplace-approximation EM).
@@ -539,6 +546,13 @@ def empirical_bayes(
        mean = avg θ_i and cov = avg[(θ_i − mean)(θ_i − mean)ᵀ + C_i] (M step), plus
        `ridge` · trace(cov)/p on the diagonal to keep it positive definite;
     4. stop when mean and cov change by less than `tol` (relative) or after `max_iter` rounds.
+
+    `init="pooled"` starts instead from one fit to all curves' data together: every MAP refit
+    starts from it, and (without weights) each curve's noise is its mean squared residual under
+    it. Better when single curves are so short that most independent fits are degenerate (a
+    spike through a few points), which would anchor the prior and make σ far too small. It
+    over-shrinks curves that are well determined on their own, since the pooled residuals
+    include the real differences between curves (`bench/eb.py` measures both).
 
     Every fit gets `budget_ms` and runs on a `Pool(threads)`. Shrinkage helps most when single
     curves are noisy or barely identify their parameters; with plenty of clean data the prior is
@@ -582,10 +596,31 @@ def empirical_bayes(
         cov = 0.5 * (cov + cov.T)
         return cov + ridge * max(np.trace(cov) / p, 1e-300) * np.eye(p)
 
-    # robust start (median, MAD): a few independent fits that wander off would otherwise make the
-    # first prior so broad that EM needs many rounds to tighten it
-    mean = np.median(theta[used], axis=0)
-    mad = 1.4826 * np.median(np.abs(theta[used] - mean), axis=0)
+    if init == "pooled":
+        # one fit to every curve's (weighted) data: the population's typical shape, even when
+        # single curves are too short to fit; every MAP refit then starts from it
+        xs_all = _stack_columns([_columns(x, model.variables) for x in xs])
+        r = model.fit(xs_all, np.concatenate(ys), p0=start, weights=np.concatenate(weights),
+                      budget_ms=budget_ms * 10)  # fmt: skip
+        if np.all(np.isfinite(r.params)):
+            theta[:] = r.params
+            for i in range(n):  # noise from the pooled fit, which cannot overfit one short curve
+                if ws[i] is None:
+                    res = model.predict(xs[i], r.params) - ys[i]
+                    s2 = float(np.mean(res * res)) if np.all(np.isfinite(res)) else np.nan
+                    if np.isfinite(s2) and s2 > 0:
+                        sigma[i] = np.sqrt(s2)
+                        weights[i] = np.full(ys[i].size, 1.0 / sigma[i])
+        mean = theta[0].copy()
+        spread = np.array([f.params for f, u in zip(independent, used, strict=True) if u])
+    elif init == "independent":
+        # robust start (median, MAD): a few independent fits that wander off would otherwise
+        # make the first prior so broad that EM needs many rounds to tighten it
+        mean = np.median(theta[used], axis=0)
+        spread = theta[used]
+    else:
+        raise ValueError(f"init must be 'independent' or 'pooled', not {init!r}")
+    mad = 1.4826 * np.median(np.abs(spread - mean), axis=0)
     cov = regularise(np.diag(np.maximum(mad, 1e-12 * np.maximum(np.abs(mean), 1.0)) ** 2))
     history, converged, fits, post = [], False, independent, np.zeros((n, p, p))
     iterations = 0
