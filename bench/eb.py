@@ -147,14 +147,14 @@ def fit_two_stage(model, curves, theta, max_iter=500, tol=1e-8):
     sig = np.cov(theta[good], rowvar=False) + 1e-9 * np.eye(p)
     post = theta.copy()
     for _ in range(max_iter):
-        prec = np.linalg.inv(sig)
+        prec = np.linalg.pinv(sig)
         vs = np.empty((n, p, p))
         for i in range(n):
             if not good[i]:
                 post[i], vs[i] = mu, sig
                 continue
-            ci = np.linalg.inv(covs[i])
-            vs[i] = np.linalg.inv(prec + ci)
+            ci = np.linalg.pinv(covs[i])  # a rank-deficient fit carries no information there
+            vs[i] = np.linalg.pinv(prec + ci)
             post[i] = vs[i] @ (prec @ mu + ci @ theta[i])
         new_mu = post[good].mean(axis=0)
         d = post[good] - new_mu
@@ -207,7 +207,7 @@ def run_methods(model, curves, start, threads, prior=None, noise=None) -> dict:
 # ---- suites ------------------------------------------------------------------------------
 
 
-def synthetic(quick: bool, threads: int):
+def synthetic(quick: bool, threads: int, skip=frozenset()):
     for pop in POPULATIONS[:1] if quick else POPULATIONS:
         model = sf.compile(pop.expr)
         mean, cov = covariance(pop, model)
@@ -216,6 +216,8 @@ def synthetic(quick: bool, threads: int):
         xg = np.linspace(*pop.x, GRID)
         for npts in N_POINTS[:2] if quick else N_POINTS:
             for seed in SEEDS[:1] if quick else SEEDS:
+                if ("synthetic", pop.name, npts, seed) in skip:
+                    continue
                 rng = np.random.default_rng([seed, npts, len(pop.name)])
                 n = 60 if quick else N_CURVES
                 truth = rng.multivariate_normal(mean, cov, n)
@@ -246,7 +248,12 @@ STRINGER_TRAIN = (12, 25, 50, 100, 200, 400)
 STRINGER_CELLS = 300
 
 
-def stringer(quick: bool, threads: int, path=Path("data/external/stringer2019/gratings.npz")):
+def stringer(
+    quick: bool,
+    threads: int,
+    skip=frozenset(),
+    path=Path("data/external/stringer2019/gratings.npz"),
+):
     from .suites.stringer2019 import estimate_peaks
 
     if not path.exists():
@@ -267,6 +274,8 @@ def stringer(quick: bool, threads: int, path=Path("data/external/stringer2019/gr
 
     for n_train in STRINGER_TRAIN[:2] if quick else STRINGER_TRAIN:
         for seed in SEEDS[:1] if quick else SEEDS:
+            if ("stringer", "double_gaussian", n_train, seed) in skip:
+                continue
             rng = np.random.default_rng([seed, n_train])
             curves, tests, full, starts = [], [], [], []
             for c in cells:
@@ -359,7 +368,7 @@ LABELS = {
     "oracle": "true prior (upper bound)",
 }
 STYLE = {  # colour slot, dash
-    "independent": (0, (4, 2)), "scipy_independent": (1, (4, 2)), "pooled": (7, ":"),
+    "independent": (0, (0, (4, 2))), "scipy_independent": (1, (0, (4, 2))), "pooled": (7, ":"),
     "two_stage": (2, "-"), "empirical_bayes": (0, "-"), "empirical_bayes_pooled": (3, "-"),
     "oracle": (7, "-"),
 }  # fmt: skip
@@ -434,15 +443,24 @@ def main(argv=None) -> None:
     ap.add_argument("--quick", action="store_true", help="one equation, few curves (seconds)")
     ap.add_argument("--threads", type=int, default=1, help="Pool threads for symbfitrs fits")
     ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--resume", action="store_true", help="keep finished settings, run the rest")
     args = ap.parse_args(argv)
     if args.action == "figure":
         figure(load(args.out / "records.jsonl"))
         return
     args.out.mkdir(parents=True, exist_ok=True)
-    recs = []
-    with open(args.out / "records.jsonl", "w") as fh:
+    path = args.out / "records.jsonl"
+    recs = load(path) if args.resume and path.exists() else []
+    done = {(r["suite"], r["setting"], r["n"], r["seed"]) for r in recs}
+    complete = {k for k in done
+                if {r["method"] for r in recs if (r["suite"], r["setting"], r["n"], r["seed"]) == k}
+                >= set(METHODS) - ({"oracle"} if k[0] == "stringer" else set())}  # fmt: skip
+    recs = [r for r in recs if (r["suite"], r["setting"], r["n"], r["seed"]) in complete]
+    with open(path, "w") as fh:
+        for r in recs:
+            fh.write(json.dumps(r) + "\n")
         for suite in (synthetic, stringer):
-            for r in suite(args.quick, args.threads):
+            for r in suite(args.quick, args.threads, complete):
                 recs.append(r)
                 fh.write(json.dumps(r) + "\n")
                 fh.flush()
