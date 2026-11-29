@@ -1,4 +1,5 @@
 import contextlib
+import importlib.util
 
 import numpy as np
 import pytest
@@ -9,12 +10,12 @@ from bench.problem import Problem
 from bench.runner import run_job
 from bench.suites.synthetic import make_problem
 
-NAMES = [
-    pytest.param(n, marks=pytest.mark.skipif(not SAGEFIT.is_dir(), reason="bench.fetch sagefit"))
-    if n == "sagefit"
-    else n
-    for n in BASELINES
-]
+HAS_TORCH = importlib.util.find_spec("torch") is not None
+SKIP = {
+    "sagefit": (not SAGEFIT.is_dir(), "bench.fetch sagefit"),
+    "torch_adam": (not HAS_TORCH, "torch not installed"),
+}
+NAMES = [pytest.param(n, marks=pytest.mark.skipif(*SKIP[n])) if n in SKIP else n for n in BASELINES]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -26,9 +27,14 @@ def test_baselines_fit_an_easy_problem(name, weighted):
     w = np.linspace(1, 3, 50) if weighted else None
     pb = Problem("t/d/0", "t", "d", "0", model, y, {"s": np.array([1.0, 0.4, 0.0])}, weights=w)
     rec = run_job(pb, "s", name, deadline_ms=500, budgets_ms=[500])
-    assert rec["status"] == "returned", rec["error"]
+    # Adam has no stopping rule: it runs to the deadline, and the best point seen is scored
+    assert rec["status"] == ("deadline" if name == "torch_adam" else "returned"), rec["error"]
     # Migrad stops on its estimated distance to the minimum (EDM < 2e-3 * tol), not near zero
-    assert rec["best_loss"] < {"iminuit_migrad": 1e-3, "iminuit_tight": 1e-8}.get(name, 1e-12)
+    assert rec["best_loss"] < {
+        "iminuit_migrad": 1e-3,
+        "iminuit_tight": 1e-8,
+        "torch_adam": 1e-3,
+    }.get(name, 1e-12)
     assert rec["hist_t_ms"] == sorted(rec["hist_t_ms"])
 
 

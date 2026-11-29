@@ -15,11 +15,15 @@ problems without both linear and nonlinear parameters or whose offset depends on
 ones, and is credited only with the parameters it returns.
 
 A baseline may carry ``fn.prepare(m, p)``: untimed setup per problem shape, called before the
-clock starts (JAX's compile, like the Rust fitter's build, is not charged to the fit).
+clock starts (JAX's compile, like the Rust fitter's build, is not charged to the fit), and
+``fn.prepare_problem(problem)``: untimed setup per problem (``torch_adam`` builds the model's
+PyTorch function there). ``job.problem`` is the problem itself, for baselines that differentiate
+the model on their own instead of using the residual alone.
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 from collections.abc import Callable
@@ -40,6 +44,7 @@ class Job:
     linear_idx: tuple[int, ...] = ()  # parameters the model is linear in
     # theta -> (r0, Phi) with residual = r0(beta) + Phi(beta) @ theta[linear_idx]; timed, no loss
     separable: Callable[[Any], Any] | None = None
+    problem: Any = None  # bench.problem.Problem, for baselines with their own differentiation
 
 
 BASELINES: dict[str, Callable[[Job], Any]] = {}
@@ -377,3 +382,115 @@ def gsl_lm(job):
 
 
 gsl_lm.prepare = lambda m, p: _gsl_lib()  # compiles the shim once
+
+
+# ---- PyTorch Adam ------------------------------------------------------------------------
+
+_TORCH: dict[int, Any] = {}  # problem id -> torch residual function, prepared once per problem
+_TORCH_STATE: dict[str, Any] = {}
+
+
+def _torch_residual(problem):
+    """theta (torch, float64) -> weighted residual w * (f - y), built from the model's SymPy
+    expression so that PyTorch's autograd differentiates the model itself."""
+    import sympy as sp
+    import torch
+
+    from .fitter.export import _family_expr
+    from .models.families import CoupledTanh, ExpMixture, SinMixture
+    from .models.symbolic import SymbolicModel, VectorResidualModel
+
+    def expwerfc(a, b):  # exp(a) erfc(b), stable for large b (as the NumPy kernel)
+        bp = torch.clamp(b, min=0.0)
+        return torch.where(
+            b >= 0, torch.exp(a - bp * bp) * torch.special.erfcx(bp), torch.exp(a) * torch.erfc(b)
+        )
+
+    funcs = {
+        "expwerfc": expwerfc,
+        "wrap": lambda d: torch.atan2(torch.sin(d), torch.cos(d)),
+        "step": lambda d: (d >= 0).to(d.dtype),
+        "erf": torch.erf, "erfc": torch.erfc, "Abs": torch.abs, "sign": torch.sign,
+        "Max": torch.maximum, "Min": torch.minimum, "atan2": torch.atan2,
+    }  # fmt: skip
+    model = problem.model
+    y = torch.tensor(problem.y, dtype=torch.float64)
+    w = None if problem.weights is None else torch.tensor(problem.weights, dtype=torch.float64)
+    if isinstance(model, SymbolicModel):
+        psyms = [sp.Symbol(n, real=True) for n in model.param_names]
+        vsyms = [sp.Symbol(n, real=True) for n in model.variables]
+        f = sp.lambdify([*vsyms, *psyms], model.compiled.expr, modules=[funcs, torch])
+        cols = [torch.tensor(c, dtype=torch.float64) for c in model._cols]
+
+        def predict(theta):
+            return f(*cols, *theta.unbind()) * torch.ones_like(y)
+
+    elif isinstance(model, ExpMixture | SinMixture | CoupledTanh):  # the synthetic families
+        expr = _family_expr(model)
+        psyms = [sp.Symbol(n, real=True) for n in model.param_names]
+        f = sp.lambdify([sp.Symbol("x", real=True), *psyms], expr, modules=[funcs, torch])
+        xcol = torch.tensor(np.ravel(model.x), dtype=torch.float64)
+
+        def predict(theta):
+            return f(xcol, *theta.unbind()) * torch.ones_like(y)
+
+    elif isinstance(model, VectorResidualModel):
+        f = sp.lambdify(model.psyms, model.residuals, modules=[funcs, torch])
+
+        def predict(theta):
+            return torch.stack([torch.as_tensor(v, dtype=torch.float64) * torch.ones(())
+                                for v in f(*theta.unbind())])  # fmt: skip
+
+    else:
+        raise TypeError(f"no symbolic form for {type(model).__name__}")
+
+    def residual(theta):
+        r = predict(theta) - y
+        return r if w is None else w * r
+
+    return residual
+
+
+@baseline
+def torch_adam(job):
+    """torch.optim.Adam at its defaults (lr 1e-3, betas 0.9/0.999, eps 1e-8) on the mean of the
+    squared residuals, float64, autograd through the model's own expression; one step per
+    iteration until the deadline. Each step's θ goes through ``job.residual`` so the harness
+    records its loss and stops the run at the deadline (that evaluation is timed too)."""
+    import torch
+
+    resid = _TORCH.get(id(job.problem)) or _torch_residual(job.problem)
+    theta = torch.tensor(np.asarray(job.p0, float), dtype=torch.float64, requires_grad=True)
+    opt = torch.optim.Adam([theta], lr=1e-3)
+    while True:
+        opt.zero_grad()
+        r = resid(theta)
+        loss = (r * r).mean()
+        if not torch.isfinite(loss):
+            break
+        loss.backward()
+        opt.step()
+        job.residual(theta.detach().numpy().copy())  # records the step; raises at the deadline
+    return theta.detach().numpy().copy()
+
+
+def _torch_prepare(m, p):
+    import torch
+
+    torch.set_num_threads(1)  # one thread per fit, like every other solver
+    if "warm" not in _TORCH_STATE:  # the first optimizer step pays one-off imports
+        t = torch.zeros(p, dtype=torch.float64, requires_grad=True)
+        opt = torch.optim.Adam([t], lr=1e-3)
+        (t * t).sum().backward()
+        opt.step()
+        _TORCH_STATE["warm"] = True
+
+
+def _torch_prepare_problem(problem):
+    _TORCH.clear()  # one problem at a time
+    with contextlib.suppress(Exception):  # a model without a symbolic form fails in the fit
+        _TORCH[id(problem)] = _torch_residual(problem)
+
+
+torch_adam.prepare = _torch_prepare
+torch_adam.prepare_problem = _torch_prepare_problem

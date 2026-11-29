@@ -6,8 +6,8 @@
 The main figure is a data profile per suite (Moré & Wild 2009): the share of fits that reach
 the target by each time per fit, one column per suite, the suite's loose target in the top row
 and its strict target in the bottom row. Each library appears once, at its best setting
-(``MAIN``); solid lines are native (compiled model, exact derivatives), dashed lines call a
-Python residual with finite differences. Suites without results are left out.
+(``MAIN``); solid lines are native (compiled model, exact derivatives), dashed lines are driven
+from Python (finite differences, except PyTorch, which uses its own autograd). Suites without results are left out.
 
 Reads ``results/<suite>_rust/records.jsonl`` (fitter and baseline records merged) and judges each
 suite by its own targets and success rule. Writes a light and a dark PNG to ``docs/``.
@@ -37,6 +37,8 @@ MAIN = {
     "lmfit_leastsq": ("lmfit", 4, False),
     "optx_lm": ("Optimistix LM (JAX)", 2, False),
     "iminuit_tight": ("iminuit Migrad (tol 1e-6)", 5, False),
+    "symbfitrs_adam": ("symbfitrs Adam (lr 1e-3)", 7, True),
+    "torch_adam": ("PyTorch Adam (lr 1e-3)", 7, False),
 }
 SUITE_TITLES = {
     "nist_strd": "NIST StRD", "mgh": "Moré–Garbow–Hillstrom", "fitbenchmarking": "FitBenchmarking",
@@ -207,8 +209,8 @@ def draw_panels(panels: dict, path: Path, theme: dict) -> None:
     fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False, fontsize=9,
                labelcolor=theme["text"], handlelength=2.6)  # fmt: skip
     fig.text(0.01, 0.995, "Share of fits that reach the target by each time per fit, one thread"
-             " per fit. Solid: native, exact derivatives. Dashed: Python residual,"
-             " finite differences.", color=theme["text"], fontsize=10, va="top")  # fmt: skip
+             " per fit. Solid: native, exact derivatives. Dashed: driven from Python"
+             " (finite differences; PyTorch: autograd).", color=theme["text"], fontsize=10, va="top")  # fmt: skip
     fig.tight_layout(rect=(0, 0.09, 1, 0.965))
     fig.savefig(path, dpi=200, facecolor=theme["surface"])
     plt.close(fig)

@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RUST_DIR = ROOT / "rust"
 BINARY = RUST_DIR / "target" / "release" / "symbfitrs-bench"
 FITTER = "symbfitrs"
+# further package runs: solver label -> fit options (Adam at its defaults, lr 1e-3)
+VARIANTS = {"symbfitrs_adam": {"method": "adam"}}
 CHUNK = 2000  # fits per fit_many call, so the wall-time cap is checked between chunks
 
 
@@ -132,12 +134,16 @@ def bench_package(
     threads: int | dict[str, int] = 1,
     seed: int = 42,
     max_wall_s: float = float("inf"),
+    options: dict[str, dict] | None = None,
 ) -> list[dict]:
     """Fit every (problem, start) with ``symbfitrs.Pool(threads).fit_many``; records follow the
     Python harness schema. ``threads`` is a thread count, or {solver label: thread count} to run
     the same jobs once per entry. Each fit gets the largest budget; ``theta_at`` (parameters at
     each checkpoint, for problems with reference parameters) comes from refits at the smaller
-    ones. ``wall_s`` in the meta record is the time spent in ``fit_many`` per thread count."""
+    ones. ``wall_s`` in the meta record is the time spent in ``fit_many`` per thread count.
+    ``options`` gives fit options per solver label (``{"symbfitrs_adam": {"method": "adam"}}``)
+    for labels added to ``threads``."""
+    options = options or {}
     runs = {FITTER: threads} if isinstance(threads, int) else threads
     t_start = time.perf_counter()
     sf, pkg = local_package()
@@ -205,10 +211,10 @@ def bench_package(
             pb, model, x, y, w = probs[0]
             pool.fit_many([(model, x, y, pb["starts"][0][1], w)], budget_ms=5.0, progress=False)
 
-        def fit_jobs(batch, budget, pool=pool):
+        def fit_jobs(batch, budget, pool=pool, solver=solver):
             spec = [(probs[i][1], *probs[i][2:4], probs[i][0]["starts"][s][1], probs[i][4])
                     for i, s in batch]  # fmt: skip
-            return pool.fit_many(spec, budget_ms=budget, progress=False)
+            return pool.fit_many(spec, budget_ms=budget, progress=False, **options.get(solver, {}))
 
         fit_s = 0.0
         for c in range(0, len(jobs), CHUNK):
@@ -232,7 +238,10 @@ def bench_package(
                 out.append(_fit_record(pb, model, pb["starts"][s][0], losses0[c + k], r,
                                        theta_at, solver))  # fmt: skip
                 done += 1
-        meta["wall_s"][n] = fit_s
+        if solver in options:  # a variant: wall_s stays per thread count for the throughput chart
+            meta.setdefault("variant_wall_s", {})[solver] = fit_s
+        else:
+            meta["wall_s"][n] = fit_s
         if out[-1]["type"] == "truncated":
             break
         print(f"{solver}: {len(jobs)} fits on {n} thread(s), {fit_s:.2f} s in fit_many")
@@ -327,7 +336,10 @@ def run(
         + (f"; skipped {len(info['skipped'])} (no symbolic form)" if info["skipped"] else "")
     )
     ours = out_dir / "records_symbfitrs.jsonl"
-    bench_package(problems_json, ours, cfg.budgets_ms, jobs, cfg.seed, cfg.worker_deadline_s)
+    runs = {FITTER: jobs, **dict.fromkeys(VARIANTS, jobs)}
+    bench_package(
+        problems_json, ours, cfg.budgets_ms, runs, cfg.seed, cfg.worker_deadline_s, VARIANTS
+    )
     extra = ("--seed", str(cfg.seed), "--max-wall-s", str(cfg.worker_deadline_s))
     natives = []
     for solver in native_solvers(ensure_binary()):  # varpro_rs, and ceres_rs* when built
