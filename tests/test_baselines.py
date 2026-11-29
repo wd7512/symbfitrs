@@ -27,7 +27,8 @@ def test_baselines_fit_an_easy_problem(name, weighted):
     pb = Problem("t/d/0", "t", "d", "0", model, y, {"s": np.array([1.0, 0.4, 0.0])}, weights=w)
     rec = run_job(pb, "s", name, deadline_ms=500, budgets_ms=[500])
     assert rec["status"] == "returned", rec["error"]
-    assert rec["best_loss"] < 1e-12
+    # Migrad stops on its estimated distance to the minimum (EDM < 2e-3 * tol), not near zero
+    assert rec["best_loss"] < {"iminuit_migrad": 1e-3, "iminuit_tight": 1e-8}.get(name, 1e-12)
     assert rec["hist_t_ms"] == sorted(rec["hist_t_ms"])
 
 

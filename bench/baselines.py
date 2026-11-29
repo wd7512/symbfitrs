@@ -259,3 +259,121 @@ def varpropy(job):
     theta = p0.copy()
     theta[nl], theta[lin] = beta, alpha
     return theta
+
+
+# ---- iminuit (MINUIT2 Migrad) -----------------------------------------------------------
+
+
+def _iminuit(name: str, tol: float | None):
+    def fit(job):
+        from iminuit import Minuit
+
+        def fcn(theta):
+            r = job.residual(np.asarray(theta, float))
+            return float(r @ r)
+
+        m = Minuit(fcn, np.asarray(job.p0, float))
+        m.errordef = Minuit.LEAST_SQUARES
+        if tol is not None:
+            m.tol = tol
+        m.migrad()
+        return np.array(m.values)
+
+    fit.__name__ = name
+    fit.prepare = lambda m, p: __import__("iminuit")  # the import is not charged to the fit
+    return baseline(fit)
+
+
+# Migrad on the sum of squares (errordef 1) with Minuit's own numerical gradient. At its
+# defaults it stops once EDM < 2e-4, a statistical criterion; the second variant asks for
+# EDM < 2e-9 (tol = 1e-6), closer to the other solvers' numerical tolerances.
+iminuit_migrad = _iminuit("iminuit_migrad", None)
+iminuit_tight = _iminuit("iminuit_tight", 1e-6)
+
+
+# ---- lmfit ------------------------------------------------------------------------------
+
+
+@baseline
+def lmfit_leastsq(job):
+    """lmfit.minimize at its default method (``leastsq``: MINPACK through SciPy)."""
+    import lmfit
+
+    p0 = np.asarray(job.p0, float)
+    names = [f"p{k}" for k in range(p0.size)]
+    params = lmfit.Parameters()
+    for n, v in zip(names, p0, strict=True):
+        params.add(n, value=float(v))
+    out = lmfit.minimize(lambda ps: job.residual(np.array([ps[n].value for n in names])), params)
+    return np.array([out.params[n].value for n in names])
+
+
+lmfit_leastsq.prepare = lambda m, p: __import__("lmfit")
+
+
+# ---- GSL (multifit_nlinear, trust-region LM) --------------------------------------------
+
+_GSL: dict[str, Any] = {}
+GSL_SRC = Path(__file__).resolve().parent / "native/gsl_fit.c"
+
+
+def _gsl_lib():
+    if "lib" not in _GSL:
+        import ctypes
+        import subprocess
+        import tempfile
+
+        so = Path(tempfile.gettempdir()) / f"symbfitrs_gsl_fit_{GSL_SRC.stat().st_mtime_ns}.so"
+        if not so.exists():
+            tmp = so.with_suffix(f".{np.random.randint(1 << 30)}.tmp")
+            subprocess.run(
+                ["cc", "-O2", "-shared", "-fPIC", str(GSL_SRC), "-o", str(tmp), "-lgsl", "-lgslcblas", "-lm"],
+                check=True,
+            )  # fmt: skip
+            tmp.replace(so)
+        lib = ctypes.CDLL(str(so))
+        cb = ctypes.CFUNCTYPE(
+            ctypes.c_int, ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double)
+        )
+        lib.gsl_lm_fit.argtypes = [
+            ctypes.c_size_t, ctypes.c_size_t, ctypes.POINTER(ctypes.c_double), cb,
+            ctypes.c_size_t, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+        ]  # fmt: skip
+        lib.gsl_lm_fit.restype = ctypes.c_int
+        _GSL.update(lib=lib, cb=cb, ctypes=ctypes)
+    return _GSL
+
+
+@baseline
+def gsl_lm(job):
+    """GSL's default trust-region solver (LM), forward-difference Jacobian, the tolerances of
+    GSL's documented example (xtol = gtol = 1e-8, ftol = 0) and up to 1000 iterations."""
+    g = _gsl_lib()
+    ct = g["ctypes"]
+    x = np.array(job.p0, dtype=float)
+    m = job.residual(x).size
+    stop: list[BaseException] = []
+
+    def resid(xp, fp):
+        try:
+            r = job.residual(np.ctypeslib.as_array(xp, (x.size,)).copy())
+            if not np.all(np.isfinite(r)):
+                return 1
+            np.ctypeslib.as_array(fp, (m,))[:] = r
+            return 0
+        except BaseException as exc:  # noqa: BLE001 - re-raised after GSL returns
+            stop.append(exc)
+            return 1
+
+    cb = g["cb"](resid)
+    status = g["lib"].gsl_lm_fit(
+        m, x.size, x.ctypes.data_as(ct.POINTER(ct.c_double)), cb, 1000, 1e-8, 1e-8, 0.0
+    )
+    if stop:
+        raise stop[0]
+    if status not in (0, 11, 27):  # success, max iterations, no progress: a usable iterate
+        raise RuntimeError(f"GSL status {status}")
+    return x
+
+
+gsl_lm.prepare = lambda m, p: _gsl_lib()  # compiles the shim once

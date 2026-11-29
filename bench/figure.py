@@ -27,6 +27,8 @@ LABELS = {  # display names; * marks the separable-only solvers
     "optx_dogleg": "Optimistix dogleg", "optx_gauss_newton": "Optimistix Gauss–Newton",
     "ceres_lm": "Ceres LM", "sagefit": "SAGE-Fit",
     "varpropy": "VarProPy *", "varpro_rs": "varpro crate (Rust) *",
+    "lmfit_leastsq": "lmfit", "gsl_lm": "GSL LM",
+    "iminuit_migrad": "iminuit Migrad", "iminuit_tight": "iminuit Migrad (tol 1e-6)",
 }  # fmt: skip
 BUDGETS = (1, 5, 25)  # ms, tabulated
 # colour = library (categorical slot), dash = solver within it
@@ -36,13 +38,17 @@ STYLE = {
     "optx_lm": (2, "-"), "optx_indirect_lm": (2, "--"), "optx_dogleg": (2, ":"),
     "optx_gauss_newton": (2, "-."),
     "ceres_lm": (3, "-"), "sagefit": (4, "-"), "varpro_rs": (5, "-"), "varpropy": (5, "--"),
+    "lmfit_leastsq": (1, "-."),  # MINPACK through SciPy
+    "gsl_lm": (6, "-"), "iminuit_migrad": (7, "-"), "iminuit_tight": (7, "--"),
 }  # fmt: skip
 GRID = np.logspace(-1, np.log10(25), 300)  # ms; 25 ms is a checkpoint in every suite
 # categorical slots (blue, orange, aqua, yellow, magenta, violet) and text inks, per mode
 THEMES = {
-    "light": dict(series=["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2"],
+    "light": dict(series=["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2",
+                          "#8c6d3f", "#5a6b7d"],
                   surface="#ffffff", text="#191919", muted="#666666", grid="#e6e6e6"),
-    "dark": dict(series=["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#9887ef"],
+    "dark": dict(series=["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#9887ef",
+                         "#b08d5a", "#8a9bb0"],
                  surface="#0d1117", text="#efefef", muted="#9c9c9c", grid="#30363d"),
 }  # fmt: skip
 
