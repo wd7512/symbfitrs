@@ -806,11 +806,13 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
         }
     }
     let nonlin: Vec<usize> = (0..n).filter(|j| !linear.contains(j)).collect();
-    let fj_nonlin = if linear.is_empty() {
-        None
-    } else {
+    // A second tape pays off when it can drop several linear-derivative outputs; for one or
+    // two linear parameters the full `fj` tape is cheaper to bind and just as fast.
+    let fj_nonlin = if linear.len() >= 4 && !nonlin.is_empty() {
         let outs: Vec<Id> = nonlin.iter().map(|&j| grads[j]).collect();
         Some(g.program(&outs))
+    } else {
+        None
     };
     let sep = if linear.is_empty() {
         None
