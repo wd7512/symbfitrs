@@ -80,7 +80,9 @@ tens of microseconds.
 - `quick-micro` builds `rust/examples/quickbench` with the `quick` cargo profile and times
   `fit_with` directly. It reports median/min ms, `nfev`, steps, final loss and status per case.
 - `quick-package` runs `symbfitrs.Pool(1).fit_many` through `bench.fitter.run.bench_package` on
-  a fixed problems JSON and scores it with `bench.scoring.score`.
+  a fixed problems JSON and scores it with `bench.scoring.score`. It runs the whole suite once
+  untimed first, because a fresh worktree's first run pays for imports, page faults and CPU
+  ramp-up; still prefer two or three alternating rounds for package timings.
 - `cmd` runs an arbitrary argv in the submitted tree (used by `tests/test_queue.py`). It receives
   `JOB_DIR`, `OUT` and `JOB_ID` in the environment.
 
