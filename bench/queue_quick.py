@@ -115,6 +115,14 @@ def run_package(args, code: Path, out: Path) -> dict:
     targets = list(args.targets)
     records = Path(args.records) if args.records else out.with_suffix(".records.jsonl")
     reps = max(1, args.reps)
+    # A fresh worktree's first package run pays for imports, page faults and CPU ramp-up.
+    # Run the whole suite once untimed so the A/B timing only sees steady-state fits.
+    warmup_s = 0.0
+    if args.warmup:
+        warm = records.with_name(records.stem + ".warmup.jsonl")
+        t_warm = time.perf_counter()
+        bench_package(problems, warm, budgets, threads=1, seed=max(0, args.seed - 1))
+        warmup_s = time.perf_counter() - t_warm
     t0 = time.perf_counter()
     runs = []
     for r in range(reps):
@@ -141,6 +149,7 @@ def run_package(args, code: Path, out: Path) -> dict:
         summary["runs"] = runs
     summary.update(
         total_s=total_s,
+        warmup_s=warmup_s,
         git={"head": _git(code, "rev-parse", "HEAD"), "dirty": bool(_git(code, "status", "--porcelain"))},
     )
     _json_write(out, summary)
@@ -166,6 +175,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--suite", choices=["quick-micro", "quick-package"])
     ap.add_argument("--out", type=Path, help="summary JSON path")
     ap.add_argument("--reps", type=int, default=21)
+    ap.add_argument("--warmup", type=int, default=1, help="untimed package-suite warmup runs")
     ap.add_argument("--profile", default=DEFAULT_PROFILE, help="cargo profile for quick-micro")
     ap.add_argument("--budget-ms", type=float, default=10_000.0)
     ap.add_argument("--case", default=None)
