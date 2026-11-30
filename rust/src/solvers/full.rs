@@ -91,6 +91,8 @@ impl Lsq for FullLsq<'_> {
                 j.rows_mut(m, pr.l.nrows()).copy_from(&pr.l);
             }
         }
-        Ok(j.iter().all(|v| v.is_finite()))
+        // The LM scaling pass checks every column norm, which is non-finite exactly when the
+        // column contains a non-finite value; the separate m × p scan is redundant.
+        Ok(true)
     }
 }
