@@ -514,6 +514,22 @@ def cmd_compare(args, conn) -> None:
         raise SystemExit(1)
 
 
+def cmd_wait_idle(args, conn) -> None:
+    """Block until the queue has no queued or running job.
+
+    Subagents use this before a build/test so their compiler work does not overlap a timed job.
+    """
+    deadline = time.time() + args.timeout
+    while True:
+        busy = conn.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
+        if not busy:
+            print("queue idle")
+            return
+        if time.time() >= deadline:
+            raise SystemExit(f"queue still busy after {args.timeout:.0f}s ({busy} job(s))")
+        time.sleep(0.25)
+
+
 def cmd_reap(args, conn) -> None:
     n = reap(conn, args.older_than)
     print(f"reaped {n} stale job(s)")
@@ -600,6 +616,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--strict", action="store_true", help="exit 1 on a regression")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_compare)
+
+    sp = sub.add_parser("wait-idle", parents=[db_parent])
+    sp.add_argument("--timeout", type=float, default=3600)
+    sp.set_defaults(func=cmd_wait_idle)
 
     sp = sub.add_parser("reap", parents=[db_parent])
     sp.add_argument("--older-than", type=float, default=300.0)

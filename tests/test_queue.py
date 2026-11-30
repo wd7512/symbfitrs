@@ -159,6 +159,12 @@ def test_submit_dedup_and_compare(tmp_path, capsys):
     assert "1.000 -> 0.500 ms: 2.000x" in text
 
 
+def test_wait_idle_returns_when_queue_is_empty(tmp_path, capsys):
+    db = tmp_path / "q.db"
+    jq.main(["wait-idle", "--db", str(db), "--timeout", "1"])
+    assert "queue idle" in capsys.readouterr().out
+
+
 def test_compare_flags_slowdown(tmp_path):
     repo = make_repo(tmp_path)
     db = tmp_path / "q.db"

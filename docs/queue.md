@@ -43,7 +43,9 @@ uv run python -m bench.jobqueue submit --label idea-core-pkg --suite quick-packa
 ```
 
 `submit` prints the job id and the tree hash. `wait <id>` blocks until the job finishes and
-prints its summary path; `status` lists recent jobs.
+prints its summary path; `status` lists recent jobs. Before running a local `cargo test` or
+build, `wait-idle` blocks until no timing job is queued or running, so compiler work does not
+steal CPU from a measurement.
 
 ## Compare
 
