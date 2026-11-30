@@ -14,13 +14,14 @@ not listed here.
   triangular factor. The fast path needs a Cholesky pivot spread above 1e-6 (roughly
   cond(A) ≲ 1e6); anything worse, wide or rank-deficient keeps the rank-revealing QR→SVD path.
   Variable-projection linear coefficients get one step of iterative refinement against `A`.
-  The LM loop also drops redundant finiteness scans, reuses `Aᵀr`, the scaled column norms and
-  `√SSE`, and varpro binds a nonlinear-only Jacobian tape with four or more linear parameters.
-- Measured against `dev` (same machine, interleaved runs): about 2–5× less time per evaluation
-  on the quick microbenchmark at unchanged evaluation counts; NIST stays at 100% success with
-  median time-to-1e-10 0.080 → 0.051 ms; FitBenchmarking keeps 99%/97% success with
-  time-to-1e-8 0.146 → 0.080 ms; MGH success 90%/83% → 91%/83%. One trajectory-sensitive start
-  (NIST MGH17 start 1) now reaches a different local minimum (parameter LRE ≥ 4: 100% → 98%).
+  Varpro also binds a nonlinear-only Jacobian tape with four or more linear parameters, and
+  the full-solver LM loop checks Jacobian finiteness in its scaling pass instead of rescanning.
+- Measured against `dev` (same machine, interleaved): the normal path is almost all of the gain,
+  about 2–5× per case on the quick microbenchmark at unchanged evaluation counts; the
+  nonlinear tape adds ~25% on `sin8`, the single-pass Jacobian check ~18% on `tanh32`. NIST
+  keeps 100% success (median time-to-1e-10 0.080 → 0.051 ms), FitBenchmarking keeps 99%/97%
+  (time-to-1e-8 0.146 → 0.077 ms), MGH success 90%/83% → 91%/83%. One trajectory-sensitive
+  start (NIST MGH17 start 1) now reaches a different local minimum (LRE ≥ 4: 100% → 98%).
 
 ## 0.1.2 (2026-11-30)
 

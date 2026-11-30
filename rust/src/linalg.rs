@@ -57,26 +57,14 @@ pub struct Factor {
 }
 
 pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor> {
-    factor_with_g(a, b, want_u, None)
-}
-
-/// Like [`factor`], but reuses a caller-computed `Aᵀb` (the normal path's `g`) when it is
-/// already available, skipping a second `m × n` product. The hint must be `Aᵀb` for this `a`.
-pub fn factor_with_g(
-    a: &DMatrix<f64>,
-    b: &DVector<f64>,
-    want_u: bool,
-    g_hint: Option<&DVector<f64>>,
-) -> Option<Factor> {
     let (m, n) = a.shape();
     if n == 0 {
         return None;
     }
-    // The normal path already rejects non-finite input: a non-finite `a` makes `AᵀA`
-    // non-finite, and a non-finite `b` makes `Aᵀb` non-finite. Scan only when falling
-    // through to the SVD path, which has no such check.
-    if m > n && n >= 1 {
-        if let Some(f) = normal_factor(a, b, g_hint) {
+    // The normal path rejects non-finite input itself (it poisons `AᵀA` or `Aᵀb`), so the
+    // finiteness scan is only needed before the SVD path.
+    if m > n {
+        if let Some(f) = normal_factor(a, b) {
             return Some(f);
         }
     }
@@ -103,35 +91,18 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
 
 /// The normal-equations fast path: `None` sends the caller to QR→SVD. It keeps no basis, so
 /// `want_u` does not apply; [`Factor::project`] works from `A` directly.
-fn normal_factor(
-    a: &DMatrix<f64>,
-    b: &DVector<f64>,
-    g_hint: Option<&DVector<f64>>,
-) -> Option<Factor> {
+fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Factor> {
     let n = a.ncols();
     let ata = gram(a);
-    // A non-finite `AᵀA` cannot pass the Cholesky factorisation: a non-finite off-diagonal
-    // poisons a later pivot through the column updates, and a non-finite pivot fails the
-    // finite test below. The separate n × n scan is redundant.
+    // A non-finite `AᵀA` either fails the factorisation or leaves a non-finite pivot, which
+    // the pivot-spread test below rejects (NaN compares false).
     let chol = Cholesky::new(ata.clone())?;
-    let l = chol.l_dirty();
-    let mut lo = f64::INFINITY;
-    let mut hi = 0.0_f64;
-    for i in 0..n {
-        let d = l[(i, i)];
-        if !d.is_finite() {
-            return None;
-        }
-        lo = lo.min(d);
-        hi = hi.max(d);
-    }
-    if !lo.is_finite() || lo <= 0.0 || lo <= hi * NORMAL_PIVOT_RATIO {
+    let pivots = chol.l_dirty().diagonal();
+    let (lo, hi) = (pivots.min(), pivots.max());
+    if !(lo > hi * NORMAL_PIVOT_RATIO && hi.is_finite()) {
         return None;
     }
-    let g = match g_hint {
-        Some(h) if h.len() == n => h.clone(),
-        _ => a.tr_mul(b),
-    };
+    let g = a.tr_mul(b);
     if !g.iter().all(|v| v.is_finite()) {
         return None;
     }
@@ -224,7 +195,7 @@ impl Factor {
             nz.chol.solve_mut(out);
             // Always refine: these are the linear coefficients behind the reported loss, so
             // the squared condition number of the normal equations must not reach the fit.
-            refine(&nz.chol, a, &self.g, out);
+            refine(&nz.chol, a, 0.0, &self.g, out);
             if !out.iter().all(|v| v.is_finite()) {
                 out.fill(0.0);
             }
@@ -309,10 +280,14 @@ impl Factor {
 }
 
 
-/// One step of iterative refinement for a normal-equations solve, using the original `A`.
-fn refine(chol: &Cholesky<f64, Dyn>, a: &DMatrix<f64>, b: &DVector<f64>, x: &mut DVector<f64>) {
-    let t = a * &*x;
-    let mut r = b - a.tr_mul(&t);
+/// Factors with fewer columns than this also refine each damped step: their fits are short,
+/// and the extra `m n` products are what recover the certified NIST solutions.
+const REFINE_BELOW: usize = 4;
+
+/// One step of iterative refinement of `(AᵀA + λI) x = b`, using the original `A` so that the
+/// residual is not computed through the squared system.
+fn refine(chol: &Cholesky<f64, Dyn>, a: &DMatrix<f64>, lam: f64, b: &DVector<f64>, x: &mut DVector<f64>) {
+    let mut r = b - a.tr_mul(&(a * &*x)) - &*x * lam;
     chol.solve_mut(&mut r);
     *x += r;
 }
@@ -324,39 +299,26 @@ impl Normal {
         for i in 0..n {
             damped[(i, i)] += lam;
         }
-        let d = match Cholesky::new(damped) {
-            Some(ch) => {
-                let mut d = -g;
-                ch.solve_mut(&mut d);
-                if n < 4 {
-                    let t = a * &d;
-                    let mut r = -g - a.tr_mul(&t) - &d * lam;
-                    ch.solve_mut(&mut r);
-                    d += r;
-                }
-                d
-            }
-            // Unreachable for a factor accepted above and λ ≥ 0: the undamped matrix already
-            // factorised, and adding λI only raises its eigenvalues. Give up on this λ.
-            None => {
-                out.fill(0.0);
-                return 0.0;
-            }
+        // Cannot fail for λ ≥ 0 once the undamped matrix factorised; give up on this λ if it
+        // ever does.
+        let Some(ch) = Cholesky::new(damped) else {
+            out.fill(0.0);
+            return 0.0;
         };
-        if !d.iter().all(|v| v.is_finite()) {
+        let mut d = -g;
+        ch.solve_mut(&mut d);
+        if n < REFINE_BELOW {
+            refine(&ch, a, lam, &-g, &mut d);
+        }
+        // ‖b‖² − ‖b + Aδ‖² for (AᵀA + λI)δ = −g, the same reduction the SVD path reports.
+        // Non-finite δ makes it non-finite too.
+        let pred = -g.dot(&d) + lam * d.norm_squared();
+        if !pred.is_finite() {
             out.fill(0.0);
             return 0.0;
         }
-        // ‖b‖² − ‖b + Aδ‖² for (AᵀA + λI)δ = −g: −g·δ + λ‖δ‖², the same reduction the
-        // SVD path reports.
-        let pred = -g.dot(&d) + lam * d.norm_squared();
         out.copy_from(&d);
-        if pred.is_finite() {
-            pred
-        } else {
-            out.fill(0.0);
-            0.0
-        }
+        pred
     }
 }
 
@@ -395,25 +357,6 @@ mod tests {
             let f = factor(&a, &b, false).unwrap();
             assert!(f.is_normal(), "n={n} should use the normal path");
         }
-    }
-
-    #[test]
-    fn g_hint_is_the_same_gram_vector() {
-        let (m, n) = (64, 6);
-        let a = tall(m, n);
-        let b = DVector::from_iterator(m, (0..m).map(|i| (0.3 * i as f64).cos()));
-        let hint = a.tr_mul(&b);
-        let f = factor(&a, &b, false).unwrap();
-        let g = factor_with_g(&a, &b, false, Some(&hint)).unwrap();
-        assert!(f.is_normal() && g.is_normal());
-        assert_eq!(f.g, hint);
-        assert_eq!(g.g, hint);
-        assert_eq!(f.smax.to_bits(), g.smax.to_bits());
-        let (mut d0, mut d1) = (DVector::zeros(n), DVector::zeros(n));
-        let p0 = f.step(&a, 0.37, &mut d0);
-        let p1 = g.step(&a, 0.37, &mut d1);
-        assert_eq!(d0, d1);
-        assert_eq!(p0.to_bits(), p1.to_bits());
     }
 
     #[test]

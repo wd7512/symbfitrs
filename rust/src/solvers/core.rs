@@ -9,7 +9,7 @@ use nalgebra::{DMatrix, DVector};
 use super::adam::AdamOpts;
 use super::full::Prior;
 use super::{Lsq, Status};
-use crate::linalg::factor_with_g;
+use crate::linalg::factor;
 use crate::tracker::Stop;
 
 /// Which solver `fit` runs.
@@ -160,14 +160,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             jf = js.select_columns(free.iter());
             &jf
         };
-        let gfree;
-        let g_hint = if all_free {
-            Some(&grad)
-        } else {
-            gfree = grad.select_rows(&free);
-            Some(&gfree)
-        };
-        let Some(fac) = factor_with_g(jsr, &r, false, g_hint) else {
+        let Some(fac) = factor(jsr, &r, false) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let mut stepf = if all_free { DVector::zeros(0) } else { DVector::zeros(free.len()) };
