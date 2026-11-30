@@ -69,12 +69,18 @@ acceptance rule is no success drop beyond `--max-success-drop`.
 2. Compare each candidate round with the matching baseline round; require the total speedup to
    be consistent, not just the best round.
 3. Check loss and status parity before believing a speedup.
-4. Re-run the winner with `--profile release` (or the `quick-package` suite) and then the full
-   `python -m bench gate run --tier quick`.
+4. Re-run the winner with `--profile release` (or the `quick-package` suite), then on the full
+   suite that the change targets — NIST, MGH, FitBenchmarking or the synthetic sweep. Use
+   `python -m bench gate run --tier quick` only when `data/gate/quick.json` matches the current
+   fixture format; otherwise run the suites directly.
 
-Same-code calibration on this machine gives a total-time ratio of about 0.995–1.001; the
-per-case geomean of the same code varies by roughly ±5% because the two smallest cases run for
-tens of microseconds.
+Same-code calibration on this machine gives a total-time ratio of about 0.995–1.001 at 21
+repetitions; at 101 repetitions repeated same-code rounds were 0.99–1.04 (median 0.997) for
+`quick-micro` and 0.998–1.02 for `quick-package`. The per-case geomean of the same code varies
+by roughly ±5% because the two smallest cases run for tens of microseconds. A freshly built
+candidate's first round can be 5–15% slower from cold code pages and CPU ramp-up, so discard
+round 1 when either tree was just compiled, and judge an effect by the median of at least three
+alternating rounds rather than a single pair.
 
 ## Suites
 
