@@ -24,7 +24,14 @@ struct Proj {
 const DIRECT_Q_THRESHOLD: usize = 8;
 
 /// J = (I − U Uᵀ) D, reusing the separable basis buffer for the m × r matrix U.
-fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scratch: &mut DMatrix<f64>) {
+fn project_jacobian(
+    fac: &Factor,
+    dnl: &DMatrix<f64>,
+    j: &mut DMatrix<f64>,
+    scratch: &mut DMatrix<f64>,
+    utd: &mut DMatrix<f64>,
+    keep: &mut Vec<usize>,
+) {
     let rank = fac.rank();
     let mut u = scratch.columns_mut(0, rank);
     match fac.basis.as_ref().expect("u requested") {
@@ -33,8 +40,9 @@ fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scra
             let ur = if rank == ur.ncols() {
                 ur
             } else {
-                let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-                selected = ur.select_columns(&keep);
+                keep.clear();
+                keep.extend((0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol));
+                selected = ur.select_columns(keep.iter());
                 &selected
             };
             if ur.nrows() >= DIRECT_Q_THRESHOLD {
@@ -57,14 +65,18 @@ fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scra
             if rank == basis.ncols() {
                 u.copy_from(basis);
             } else {
-                let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-                u.copy_from(&basis.select_columns(&keep));
+                keep.clear();
+                keep.extend((0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol));
+                u.copy_from(&basis.select_columns(keep.iter()));
             }
         }
     }
-    let utd = u.tr_mul(dnl);
+    if utd.shape() != (rank, dnl.ncols()) {
+        *utd = DMatrix::zeros(rank, dnl.ncols());
+    }
+    utd.gemm(1.0, &u.adjoint(), dnl, 0.0);
     j.copy_from(dnl);
-    j.gemm(-1.0, &u, &utd, 1.0);
+    j.gemm(-1.0, &u, utd, 1.0);
 }
 
 pub struct VarPro<'a> {
@@ -75,6 +87,12 @@ pub struct VarPro<'a> {
     phi: DMatrix<f64>,
     target: DVector<f64>,
     dnl: DMatrix<f64>,
+    /// recycled linear coefficients (handed to the next trial, then taken back)
+    alpha: DVector<f64>,
+    /// recycled Uᵀ D from the projected Jacobian
+    utd: DMatrix<f64>,
+    /// recycled column selection for a rank-deficient basis
+    keep: Vec<usize>,
     trial: Option<Proj>,
     current: Option<Proj>,
 }
@@ -88,6 +106,9 @@ impl<'a> VarPro<'a> {
             phi: DMatrix::zeros(m, k),
             target: DVector::zeros(m),
             dnl: DMatrix::zeros(m, p - k),
+            alpha: DVector::zeros(k),
+            utd: DMatrix::zeros(k, p - k),
+            keep: Vec::new(),
             trial: None,
             current: None,
             prob,
@@ -117,7 +138,10 @@ impl<'a> VarPro<'a> {
             r.fill(f64::INFINITY);
             return f64::INFINITY;
         };
-        let mut alpha = DVector::zeros(prob.lin.len());
+        let mut alpha = std::mem::take(&mut self.alpha);
+        if alpha.len() != prob.lin.len() {
+            alpha = DVector::zeros(prob.lin.len());
+        }
         fac.solve_with_g(&mut alpha);
         // r = Φ α − target
         r.copy_from(&self.target);
@@ -125,7 +149,9 @@ impl<'a> VarPro<'a> {
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
         }
-        self.trial = Some(Proj { alpha, fac });
+        if let Some(old) = self.trial.replace(Proj { alpha, fac }) {
+            self.alpha = old.alpha;
+        }
         r.norm_squared()
     }
 }
@@ -173,7 +199,7 @@ impl Lsq for VarPro<'_> {
             theta[i] = a;
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
-        project_jacobian(&cur.fac, &self.dnl, j, &mut self.phi);
+        project_jacobian(&cur.fac, &self.dnl, j, &mut self.phi, &mut self.utd, &mut self.keep);
         Ok(j.iter().all(|v| v.is_finite()))
     }
 }
@@ -200,7 +226,9 @@ mod tests {
         let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
         let mut j = DMatrix::zeros(m, 3);
         let mut scratch = DMatrix::zeros(m, k);
-        project_jacobian(&fac, &dnl, &mut j, &mut scratch);
+        let mut utd = DMatrix::zeros(k, 3);
+        let mut keep = Vec::new();
+        project_jacobian(&fac, &dnl, &mut j, &mut scratch, &mut utd, &mut keep);
 
         let full_u = fac.u().unwrap();
         let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
