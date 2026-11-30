@@ -95,3 +95,14 @@ alternating rounds rather than a single pair.
 
 The worker applies single-thread BLAS environment variables to every job and records the
 machine's load average in `meta.json`.
+
+## Worked example
+
+The normal-equations fast path and its follow-up micro-optimisations were developed through
+this queue: 460 `quick-micro` and 258 `quick-package` jobs, with one worker. The final paired
+medians against the pre-change tree were 21× on `quick-micro` (66.8 ms → 3.1 ms; 2241 → 752
+evaluations) and 1.7× on `quick-package` total fit time (median fit 0.70 ms → 0.24 ms). The
+same tree kept NIST at 100% success and 10.4 median LRE, left MGH's 97%/94% multi-start success
+unchanged, and raised FitBenchmarking and synthetic throughput by 1.2× and 2.2×. Loss, status
+and success were unchanged in the final paired comparisons, and every final micro,
+release-profile and package pair passed `compare --strict`.
