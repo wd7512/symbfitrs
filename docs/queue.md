@@ -61,7 +61,9 @@ also gives a per-case geomean, per-case speedups and loss/status/`nfev` parity. 
 
 For `quick-package` it reports the success delta, the total-time ratio (the primary number,
 because a single hard start can move the median) and the median-time ratio at each budget; the
-acceptance rule is no success drop beyond `--max-success-drop`.
+acceptance rule is no success drop beyond `--max-success-drop`. Package ratios are
+candidate ÷ baseline, so **below 1.0 is faster**. Micro totals are the other way round
+(baseline ÷ candidate), so **above 1.0 is faster** there.
 
 ## Protocol for A/B runs
 
