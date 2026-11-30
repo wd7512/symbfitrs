@@ -61,6 +61,10 @@ uv run python -m bench.figure
 uv run python -m bench.eb run && uv run python -m bench.eb figure  # empirical Bayes
 ```
 
+For iterating on the fitter itself, `python -m bench.jobqueue` is a local queue of quick
+`quick-micro` / `quick-package` runs: one worker executes timing jobs one at a time, so
+parallel ideas cannot confound each other. See [docs/queue.md](docs/queue.md).
+
 ## Licence
 
 MIT; downloaded benchmark data keeps its own.
