@@ -102,6 +102,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
+    // Scaled column norms from the MINPACK pass, reused by the cosine test so it does not
+    // rescan every Jacobian column.
+    let mut cnorm = DVector::zeros(n);
     let mut lam = -1.0; // initialised from the first factorisation that needs it
     let mut nu = 2.0;
     loop {
@@ -120,6 +123,8 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
                 return Ok(Status::Failure("non-finite Jacobian".into()));
             }
             d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
+            // ‖J_j / d_j‖; an overflowing (but finite-entry) column scales to zero.
+            cnorm[j] = if cn > 0.0 && cn.is_finite() { cn / d[j] } else { 0.0 };
             if bounded {
                 let mut col = js.column_mut(j);
                 col.copy_from(&jac.column(j));
@@ -130,7 +135,8 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         }
         let js: &DMatrix<f64> = if bounded { &js } else { &jac };
         // gradient (cosine) test on the scaled problem
-        let rn = r.norm();
+        // r is the residual vector behind sse, so ‖r‖ = √sse; no second pass over r.
+        let rn = sse.sqrt();
         let grad = js.tr_mul(&r);
         // variables held fixed this iteration: on a bound with the descent direction pointing
         // outward (unbounded fits skip this, with no allocation per iteration)
@@ -140,7 +146,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         let gmax: f64 = (0..n)
             .filter(|&j| !held(j))
             .map(|j| {
-                let cn = js.column(j).norm();
+                let cn = cnorm[j];
                 if cn > 0.0 { grad[j].abs() / (cn * rn) } else { 0.0_f64 }
             })
             .fold(0.0, f64::max);
