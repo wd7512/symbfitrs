@@ -101,10 +101,10 @@ machine's load average in `meta.json`.
 ## Worked example
 
 The normal-equations fast path and its follow-up micro-optimisations were developed through
-this queue: more than 700 `quick-micro` and `quick-package` jobs, with one worker. The final
+this queue: more than 1,000 `quick-micro` and `quick-package` jobs, with one worker. The final
 paired medians against the pre-change tree were 24× on `quick-micro` (≈70 ms → 2.9 ms; 2241 →
-759 evaluations) and 2.0× on `quick-package` total fit time (median fit 0.66 ms → 0.22 ms,
-3.0×). The same tree kept NIST at 100% success (10.1 median LRE), raised MGH's multi-start
+747 evaluations) and 1.7× on `quick-package` total fit time (median fit 0.66 ms → 0.21 ms,
+3.2×). The same tree kept NIST at 100% success (10.1 median LRE), raised MGH's multi-start
 success from 97%/94% to 100%/100%, and raised FitBenchmarking and synthetic throughput by about 1.6×
 each. Loss, status and success were unchanged in the final paired comparisons, and every
 final micro, release-profile and package pair passed `compare --strict`.

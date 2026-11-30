@@ -24,8 +24,8 @@ not listed here.
   also binds a nonlinear-only Jacobian tape, so its Jacobian no longer evaluates the full-model
   and linear-derivative outputs.
 - Against the pre-change tree the nine-case quick microbenchmark drops from about 70 ms to
-  2.9 ms (24×; 8× per evaluation, 2241 → 759 evaluations), and the 18-fit quick package suite
-  from 14.1 ms to 7.1 ms of total fit time (2.0×; median fit 0.66 ms → 0.22 ms, 3.0×). On the real
+  2.9 ms (24×; 7.6–8.0× per evaluation, 2241 → 747 evaluations), and the 18-fit quick package
+  suite from 14.1 ms to 8.4 ms of total fit time (1.7×; median fit 0.66 ms → 0.21 ms, 3.2×). On the real
   suites: NIST stays at 100% success with median LRE 10.1 and 1.9× the fits/s; MGH multi-start
   success rises from 97%/94% to 100%/100%; FitBenchmarking reaches 99%/97% success with 1.6× the
   fits/s; the large synthetic sweep clears 1.6× as many fits per second (≈300 → 470), and its
