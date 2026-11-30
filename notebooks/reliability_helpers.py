@@ -305,7 +305,7 @@ def score_split_halves(D: Data, fits: dict, method: str) -> pd.DataFrame:
 
 def equation_table(df: pd.DataFrame) -> pd.DataFrame:
     """Per-equation medians across cells, in plain words."""
-    best = df.loc[df.groupby("cell").heldout.idxmin()].eq.value_counts()
+    best = df.loc[df.groupby("cell").heldout.idxmin()]["eq"].value_counts()
     t = df.groupby("eq").agg(**{
         "parameters": ("n_params", "first"),
         "held-out error ÷ histogram": ("heldout", "median"),
@@ -498,7 +498,7 @@ def plot_per_cell(df: pd.DataFrame, order):
     fig, axes = plt.subplots(1, 2, figsize=(14, 4.5))
     for ax, col, lab, lim in [(axes[0], "vs_best", "held-out error ÷ best equation's for that cell", (0.998, 1.06)),
                               (axes[1], "pref_shift", "preferred-direction shift between halves (°)", (0, 40))]:
-        data = [df[df.eq == eq][col].dropna() for eq in order]
+        data = [df[df["eq"] == eq][col].dropna() for eq in order]
         ax.boxplot(data, showfliers=False, patch_artist=True, boxprops=dict(facecolor="#cfe2f3"))
         ax.set_xticks(range(1, len(order) + 1))
         ax.set_xticklabels(order, rotation=45, ha="right")
