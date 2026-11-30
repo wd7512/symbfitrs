@@ -5,66 +5,18 @@
 //! scored on the original residual. Jacobian (Kaufman): J = (I − U Uᵀ) ∂f/∂β at (α(β), β),
 //! with U an orthonormal basis of range(Φ).
 
-use nalgebra::geometry::Reflection;
-use nalgebra::{DMatrix, DVector, Unit};
+use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::{factor, Basis, Factor};
+use crate::linalg::{factor, Factor};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
 struct Proj {
     alpha: DVector<f64>,
-    /// Φ's factorisation, kept so that U is formed only if a Jacobian is taken here (most trial
-    /// points are rejected or end the fit).
+    /// Φ's factorisation, kept so that the projection basis is formed only if a Jacobian is
+    /// taken here (most trial points are rejected or end the fit).
     fac: Factor,
-}
-
-/// Below this basis size, forming Q and using GEMM is faster than applying each reflector.
-const DIRECT_Q_THRESHOLD: usize = 8;
-
-/// J = (I − U Uᵀ) D, reusing the separable basis buffer for the m × r matrix U.
-fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scratch: &mut DMatrix<f64>) {
-    let rank = fac.rank();
-    let mut u = scratch.columns_mut(0, rank);
-    match fac.basis.as_ref().expect("u requested") {
-        Basis::Tall(qr, ur) => {
-            let selected;
-            let ur = if rank == ur.ncols() {
-                ur
-            } else {
-                let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-                selected = ur.select_columns(&keep);
-                &selected
-            };
-            if ur.nrows() >= DIRECT_Q_THRESHOLD {
-                // For larger bases, apply Q's Householder reflectors directly to U_r. This
-                // avoids an m × k temporary Q and the GEMM that would form Q U_r.
-                u.fill(0.0);
-                u.rows_mut(0, ur.nrows()).copy_from(ur);
-                let packed = qr.qr_internal();
-                for i in (0..ur.nrows()).rev() {
-                    let axis = packed.view_range(i.., i);
-                    let reflection = Reflection::new(Unit::new_unchecked(axis), 0.0);
-                    reflection.reflect(&mut u.rows_range_mut(i..));
-                }
-            } else {
-                let q = qr.q();
-                u.gemm(1.0, &q, ur, 0.0);
-            }
-        }
-        Basis::Wide(basis) => {
-            if rank == basis.ncols() {
-                u.copy_from(basis);
-            } else {
-                let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-                u.copy_from(&basis.select_columns(&keep));
-            }
-        }
-    }
-    let utd = u.tr_mul(dnl);
-    j.copy_from(dnl);
-    j.gemm(-1.0, &u, &utd, 1.0);
 }
 
 pub struct VarPro<'a> {
@@ -173,7 +125,7 @@ impl Lsq for VarPro<'_> {
             theta[i] = a;
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
-        project_jacobian(&cur.fac, &self.dnl, j, &mut self.phi);
+        cur.fac.project(&self.dnl, j);
         Ok(j.iter().all(|v| v.is_finite()))
     }
 }
@@ -187,7 +139,9 @@ mod tests {
         let mut phi = DMatrix::zeros(m, k);
         for i in 0..m {
             for j in 0..k {
-                phi[(i, j)] = ((i * 17 + j * 13) % 23) as f64 - 11.0 + 0.01 * i as f64;
+                // well-separated frequencies: the tall, full-rank case takes the normal path
+                let x = (i as f64 + 0.5) / m as f64;
+                phi[(i, j)] = ((j + 1) as f64 * std::f64::consts::PI * x).sin();
             }
         }
         if deficient {
@@ -197,16 +151,19 @@ mod tests {
         }
         let target = DVector::from_iterator(m, (0..m).map(|i| (i as f64 * 0.3).sin()));
         let fac = factor(&phi, &target, true).unwrap();
+        assert_eq!(fac.is_normal(), m > k && k >= 2 && !deficient);
         let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
         let mut j = DMatrix::zeros(m, 3);
-        let mut scratch = DMatrix::zeros(m, k);
-        project_jacobian(&fac, &dnl, &mut j, &mut scratch);
+        fac.project(&dnl, &mut j);
 
-        let full_u = fac.u().unwrap();
-        let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-        let u = if keep.len() == full_u.ncols() { full_u } else { full_u.select_columns(&keep) };
+        // The same projection from an independent thin SVD of the first `rank` columns, which
+        // span range(Φ) by construction here (a duplicate column is appended last).
+        let sub = phi.columns(0, fac.rank()).into_owned();
+        let svd = sub.try_svd_unordered(true, false, f64::EPSILON, 10_000).unwrap();
+        let u = svd.u.unwrap();
         let expected = &dnl - &(&u * &u.tr_mul(&dnl));
-        assert!((&j - &expected).norm() < 1e-10, "k={k}, deficient={deficient}");
+        let err = (&j - &expected).norm();
+        assert!(err < 1e-10, "m={m}, k={k}, deficient={deficient}: {err:.3e}");
     }
 
     #[test]
