@@ -110,9 +110,9 @@ fn normal_factor(
 ) -> Option<Factor> {
     let n = a.ncols();
     let ata = gram(a);
-    if !ata.iter().all(|v| v.is_finite()) {
-        return None;
-    }
+    // A non-finite `AᵀA` cannot pass the Cholesky factorisation: a non-finite off-diagonal
+    // poisons a later pivot through the column updates, and a non-finite pivot fails the
+    // finite test below. The separate n × n scan is redundant.
     let chol = Cholesky::new(ata.clone())?;
     let l = chol.l_dirty();
     let mut lo = f64::INFINITY;
