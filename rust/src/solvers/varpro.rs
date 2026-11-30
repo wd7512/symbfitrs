@@ -23,6 +23,11 @@ struct Proj {
 /// Below this basis size, forming Q and using GEMM is faster than applying each reflector.
 const DIRECT_Q_THRESHOLD: usize = 8;
 
+/// The reflector/U_r projection loses accuracy on (near-)deficient bases, which can make LM
+/// take more steps on degenerate mixtures. Only use it when the retained basis is well
+/// conditioned; otherwise fall back to forming Q explicitly.
+const CONDITION_FLOOR: f64 = 1e-8;
+
 /// J = (I − U Uᵀ) D. For a tall basis U = Q U_r, so J = D − Q [U_r (U_rᵀ (Qᵀ D))]: the
 /// Householder reflectors of Q are applied to D directly and the projection is done in the
 /// small U_r space, avoiding the m × r matrix U (and the GEMMs that form and apply it).
@@ -30,8 +35,9 @@ fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scra
     let rank = fac.rank();
     match fac.basis.as_ref().expect("u requested") {
         Basis::Tall(qr, ur) => {
+            let full_rank = rank == ur.ncols();
             let selected;
-            let ur = if rank == ur.ncols() {
+            let ur = if full_rank {
                 ur
             } else {
                 let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
@@ -39,7 +45,8 @@ fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scra
                 &selected
             };
             let k = ur.nrows();
-            if k >= DIRECT_Q_THRESHOLD {
+            let s_min = fac.s.iter().copied().filter(|&s| s > fac.tol).fold(f64::INFINITY, f64::min);
+            if k >= DIRECT_Q_THRESHOLD && full_rank && s_min > CONDITION_FLOOR * fac.smax {
                 let packed = qr.qr_internal();
                 // j ← Qᵀ D (reflectors applied in increasing order)
                 j.copy_from(dnl);
