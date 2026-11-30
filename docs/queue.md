@@ -1,0 +1,86 @@
+# The benchmark job queue
+
+`python -m bench.jobqueue` is a small local queue for fitter experiments. Subagents (or people)
+submit a code tree and a suite; one worker runs jobs **one at a time**, so two ideas never time
+each other and the numbers stay comparable.
+
+The queue stores jobs in SQLite and writes each run's artifacts next to the database:
+
+```
+$SYMBFITRS_QUEUE_DB   default ~/.cache/symbfitrs-bench/queue.db
+<db dir>/results/<id>/
+    meta.json       the submitted tree, config and machine at claim time
+    summary.json    the suite's machine-readable result
+    stdout.log
+    stderr.log
+```
+
+## Set up once
+
+```bash
+# synthetic-only fixture: 9 problems, 18 starts, no downloaded benchmark data
+uv run python -m bench.jobqueue fixture --out data/quick.json
+
+# one worker (leave this running in its own terminal)
+uv run python -m bench.jobqueue run
+```
+
+`run --once` executes a single job and exits; `run --idle-timeout 2` exits after two idle
+seconds. A second worker refuses to start while the first holds the lock.
+
+## Run an experiment
+
+From a candidate worktree:
+
+```bash
+# the pure-Rust hot path: cargo example, 9 cases, ~2 s for 21 repetitions
+uv run python -m bench.jobqueue submit --label idea-core --suite quick-micro --reps 21
+uv run python -m bench.jobqueue wait 12
+
+# the public API: fixed problems file, success at 1/5/10/25 ms
+uv run python -m bench.jobqueue submit --label idea-core-pkg --suite quick-package \
+    --problems data/quick.json --reps 1
+```
+
+`submit` prints the job id and the tree hash. `wait <id>` blocks until the job finishes and
+prints its summary path; `status` lists recent jobs.
+
+## Compare
+
+```bash
+uv run python -m bench.jobqueue compare <baseline-id> <candidate-id>
+```
+
+For `quick-micro` the important number is **total milliseconds** (the sum of per-case medians):
+tiny cases have high relative timing noise, while the large cases carry the time. The table
+also gives a per-case geomean, per-case speedups and loss/status/`nfev` parity. `--strict` exits
+1 on a loss regression, a slowdown above `--max-slowdown`, or a total speedup below
+`--min-speedup`.
+
+For `quick-package` it reports the success delta and median-time ratio at each budget; the
+acceptance rule is no success drop beyond `--max-success-drop`.
+
+## Protocol for A/B runs
+
+1. Submit the baseline and the candidate **alternately**, at least three rounds each.
+2. Compare each candidate round with the matching baseline round; require the total speedup to
+   be consistent, not just the best round.
+3. Check loss and status parity before believing a speedup.
+4. Re-run the winner with `--profile release` (or the `quick-package` suite) and then the full
+   `python -m bench gate run --tier quick`.
+
+Same-code calibration on this machine gives a total-time ratio of about 0.995–1.001; the
+per-case geomean of the same code varies by roughly ±5% because the two smallest cases run for
+tens of microseconds.
+
+## Suites
+
+- `quick-micro` builds `rust/examples/quickbench` with the `quick` cargo profile and times
+  `fit_with` directly. It reports median/min ms, `nfev`, steps, final loss and status per case.
+- `quick-package` runs `symbfitrs.Pool(1).fit_many` through `bench.fitter.run.bench_package` on
+  a fixed problems JSON and scores it with `bench.scoring.score`.
+- `cmd` runs an arbitrary argv in the submitted tree (used by `tests/test_queue.py`). It receives
+  `JOB_DIR`, `OUT` and `JOB_ID` in the environment.
+
+The worker applies single-thread BLAS environment variables to every job and records the
+machine's load average in `meta.json`.
