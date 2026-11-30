@@ -19,8 +19,8 @@ pub enum Basis {
 pub struct Factor {
     /// singular values (any order)
     pub s: DVector<f64>,
-    /// right singular vectors as columns, n × r
-    pub v: DMatrix<f64>,
+    /// right singular vectors as rows, n × r (Vᵀ; kept untransposed to avoid a per-eval copy)
+    pub vt: DMatrix<f64>,
     /// Uᵀ b
     pub g: DVector<f64>,
     /// left singular vectors, m × r, formed by [`Factor::u`] (only if requested)
@@ -35,7 +35,7 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let (s, v, g, basis) = if m > n {
+    let (s, vt, g, basis) = if m > n {
         let qr = a.clone().qr();
         let r = qr.r();
         let mut qtb = b.clone();
@@ -45,13 +45,13 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         let vt = svd.v_t?;
         let g = ur.tr_mul(&qtb.rows(0, n));
         let basis = if want_u { Some(Basis::Tall(qr, ur)) } else { None };
-        (svd.singular_values, vt.transpose(), g, basis)
+        (svd.singular_values, vt, g, basis)
     } else {
         let svd = a.clone().try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
         let u = svd.u?;
         let vt = svd.v_t?;
         let g = u.tr_mul(b);
-        (svd.singular_values, vt.transpose(), g, if want_u { Some(Basis::Wide(u)) } else { None })
+        (svd.singular_values, vt, g, if want_u { Some(Basis::Wide(u)) } else { None })
     };
     let mut smax = 0.0_f64;
     for &x in s.iter() {
@@ -61,7 +61,7 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         smax = smax.max(x);
     }
     let tol = smax * (m.max(n) as f64) * f64::EPSILON;
-    Some(Factor { s, v, g, basis, smax, tol })
+    Some(Factor { s, vt, g, basis, smax, tol })
 }
 
 impl Factor {
@@ -76,7 +76,7 @@ impl Factor {
                 continue;
             }
             let coef = s / (s * s + lam);
-            out.axpy(-coef * g, &self.v.column(i), 1.0);
+            out.axpy(-coef * g, &self.vt.row(i).transpose(), 1.0);
             let resid = g * lam / (s * s + lam);
             pred += g * g - resid * resid;
         }
@@ -88,7 +88,7 @@ impl Factor {
         out.fill(0.0);
         for i in 0..self.s.len() {
             if self.s[i] > self.tol {
-                out.axpy(self.g[i] / self.s[i], &self.v.column(i), 1.0);
+                out.axpy(self.g[i] / self.s[i], &self.vt.row(i).transpose(), 1.0);
             }
         }
     }
