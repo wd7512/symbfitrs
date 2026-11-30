@@ -73,7 +73,11 @@ CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state, priority DESC, id);
 
 
 def default_db() -> Path:
-    return Path(os.environ.get("SYMBFITRS_QUEUE_DB", Path.home() / ".cache" / "symbfitrs-bench" / "queue.db"))
+    return Path(
+        os.environ.get(
+            "SYMBFITRS_QUEUE_DB", Path.home() / ".cache" / "symbfitrs-bench" / "queue.db"
+        )
+    )
 
 
 def connect(db: Path) -> sqlite3.Connection:
@@ -86,9 +90,7 @@ def connect(db: Path) -> sqlite3.Connection:
 
 
 def _git_bytes(code: Path, *args: str) -> bytes:
-    return subprocess.run(
-        ["git", "-C", str(code), *args], capture_output=True, check=True
-    ).stdout
+    return subprocess.run(["git", "-C", str(code), *args], capture_output=True, check=True).stdout
 
 
 def tree_hash(code: Path) -> str:
@@ -134,8 +136,15 @@ def job_dir(db: Path, job_id: int) -> Path:
     return Path(db).expanduser().parent / "results" / str(job_id)
 
 
-def submit(conn: sqlite3.Connection, label: str, code: Path, suite: str, config: dict,
-           priority: int = 0, dedup: bool = False) -> int:
+def submit(
+    conn: sqlite3.Connection,
+    label: str,
+    code: Path,
+    suite: str,
+    config: dict,
+    priority: int = 0,
+    dedup: bool = False,
+) -> int:
     code = Path(code).expanduser().resolve()
     tree = tree_hash(code)
     cfg = json.dumps(config, sort_keys=True)
@@ -163,7 +172,9 @@ def get_job(conn: sqlite3.Connection, ref: str) -> sqlite3.Row | None:
         ref = ref[1:]
     if ref.isdigit():
         return conn.execute("SELECT * FROM jobs WHERE id=?", (int(ref),)).fetchone()
-    return conn.execute("SELECT * FROM jobs WHERE label=? ORDER BY id DESC LIMIT 1", (ref,)).fetchone()
+    return conn.execute(
+        "SELECT * FROM jobs WHERE label=? ORDER BY id DESC LIMIT 1", (ref,)
+    ).fetchone()
 
 
 def claim(conn: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
@@ -192,12 +203,25 @@ def claim(conn: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
         raise
 
 
-def finish(conn: sqlite3.Connection, job_id: int, state: str, exit_code: int | None,
-           summary: dict | None, error: str | None) -> None:
+def finish(
+    conn: sqlite3.Connection,
+    job_id: int,
+    state: str,
+    exit_code: int | None,
+    summary: dict | None,
+    error: str | None,
+) -> None:
     conn.execute(
         "UPDATE jobs SET state=?, finished_at=?, heartbeat_at=?, exit_code=?, summary=?, error=? WHERE id=?",
-        (state, time.time(), time.time(), exit_code,
-         None if summary is None else json.dumps(summary, sort_keys=True), error, job_id),
+        (
+            state,
+            time.time(),
+            time.time(),
+            exit_code,
+            None if summary is None else json.dumps(summary, sort_keys=True),
+            error,
+            job_id,
+        ),
     )
     conn.commit()
 
@@ -206,7 +230,10 @@ def _heartbeat(db: Path, job_id: int, stop: threading.Event, every: float = 5.0)
     conn = connect(db)
     try:
         while not stop.wait(every):
-            conn.execute("UPDATE jobs SET heartbeat_at=? WHERE id=? AND state='running'", (time.time(), job_id))
+            conn.execute(
+                "UPDATE jobs SET heartbeat_at=? WHERE id=? AND state='running'",
+                (time.time(), job_id),
+            )
             conn.commit()
     finally:
         conn.close()
@@ -221,19 +248,33 @@ def _command(job: sqlite3.Row, summary: Path) -> list[str]:
     if job["suite"] == "quick-package":
         # Use the candidate tree's own environment and its freshly built extension.
         base = [
-            "uv", "run", "--project", str(code), "--no-default-groups", "--group", "bench", "python",
+            "uv",
+            "run",
+            "--project",
+            str(code),
+            "--no-default-groups",
+            "--group",
+            "bench",
+            "python",
         ]
     cmd = base + [
-        "-m", "bench.queue_quick",
-        "--suite", job["suite"],
-        "--out", str(summary),
-        "--reps", str(cfg.get("reps", 21)),
-        "--seed", str(cfg.get("seed", 42)),
+        "-m",
+        "bench.queue_quick",
+        "--suite",
+        job["suite"],
+        "--out",
+        str(summary),
+        "--reps",
+        str(cfg.get("reps", 21)),
+        "--seed",
+        str(cfg.get("seed", 42)),
     ]
     if job["suite"] == "quick-micro":
         cmd += [
-            "--profile", str(cfg.get("profile", "quick")),
-            "--budget-ms", str(cfg.get("budget_ms", 10000.0)),
+            "--profile",
+            str(cfg.get("profile", "quick")),
+            "--budget-ms",
+            str(cfg.get("budget_ms", 10000.0)),
         ]
         if cfg.get("case"):
             cmd += ["--case", str(cfg["case"])]
@@ -241,9 +282,12 @@ def _command(job: sqlite3.Row, summary: Path) -> list[str]:
             cmd.append("--binding")
     else:
         cmd += [
-            "--problems", str(cfg["problems"]),
-            "--budgets", ",".join(f"{b:g}" for b in cfg.get("budgets", [1, 5, 10, 25])),
-            "--targets", ",".join(f"{t:g}" for t in cfg.get("targets", [1e-6, 1e-10])),
+            "--problems",
+            str(cfg["problems"]),
+            "--budgets",
+            ",".join(f"{b:g}" for b in cfg.get("budgets", [1, 5, 10, 25])),
+            "--targets",
+            ",".join(f"{t:g}" for t in cfg.get("targets", [1e-6, 1e-10])),
         ]
     return cmd
 
@@ -254,11 +298,20 @@ def execute(conn: sqlite3.Connection, db: Path, job: sqlite3.Row) -> None:
     outdir = job_dir(db, job_id)
     outdir.mkdir(parents=True, exist_ok=True)
     summary_path = outdir / "summary.json"
-    (outdir / "meta.json").write_text(json.dumps({**dict(job), "config": cfg, "machine": _machine()}, indent=2) + "\n")
+    (outdir / "meta.json").write_text(
+        json.dumps({**dict(job), "config": cfg, "machine": _machine()}, indent=2) + "\n"
+    )
     cmd = _command(job, summary_path)
     env = os.environ.copy()
     env.update(SINGLE_THREAD_ENV)
-    env.update({"PYTHONUNBUFFERED": "1", "JOB_ID": str(job_id), "JOB_DIR": str(outdir), "OUT": str(summary_path)})
+    env.update(
+        {
+            "PYTHONUNBUFFERED": "1",
+            "JOB_ID": str(job_id),
+            "JOB_DIR": str(outdir),
+            "OUT": str(summary_path),
+        }
+    )
     timeout = float(cfg.get("timeout_s", 1800))
     print(f"[{job_id}] {job['label']} ({job['suite']}) in {job['code']}", flush=True)
     t0 = time.time()
@@ -294,12 +347,16 @@ def execute(conn: sqlite3.Connection, db: Path, job: sqlite3.Row) -> None:
     state = "done" if code == 0 and summary is not None and not timed_out else "failed"
     error = None
     if state != "done":
-        error = ("timeout" if timed_out else f"exit {code}") + (": " + stderr.strip()[-1000:] if stderr.strip() else "")
+        error = ("timeout" if timed_out else f"exit {code}") + (
+            ": " + stderr.strip()[-1000:] if stderr.strip() else ""
+        )
     finish(conn, job_id, state, code, summary, error)
     print(f"[{job_id}] {state} in {elapsed:.1f}s", flush=True)
 
 
-def run_worker(db: Path, once: bool = False, poll: float = 0.5, idle_timeout: float | None = None) -> None:
+def run_worker(
+    db: Path, once: bool = False, poll: float = 0.5, idle_timeout: float | None = None
+) -> None:
     db = Path(db).expanduser()
     db.parent.mkdir(parents=True, exist_ok=True)
     lock_path = db.with_suffix(db.suffix + ".worker.lock")
@@ -391,8 +448,10 @@ def cmd_status(args, conn) -> None:
     ).fetchall()
     print(f"{'id':>5}  {'state':8}  {'suite':13}  {'tree':10}  {'age':>7}  label")
     for r in rows:
-        age = (time.time() - (r["finished_at"] or r["started_at"] or r["created_at"]))
-        print(f"{r['id']:>5}  {r['state']:8}  {r['suite']:13}  {r['tree'][:10]:10}  {age:7.0f}s  {r['label']}")
+        age = time.time() - (r["finished_at"] or r["started_at"] or r["created_at"])
+        print(
+            f"{r['id']:>5}  {r['state']:8}  {r['suite']:13}  {r['tree'][:10]:10}  {age:7.0f}s  {r['label']}"
+        )
         if r["error"]:
             print(f"       error: {r['error'][:160]}")
 
@@ -471,8 +530,14 @@ def cmd_compare(args, conn) -> None:
             raise SystemExit(f"different cases: {sorted(set(b) ^ set(c))}")
         rows = []
         for name in sorted(b):
-            speedup = b[name]["median_ms"] / c[name]["median_ms"] if c[name]["median_ms"] else float("nan")
-            loss_ok = abs(c[name]["loss"] - b[name]["loss"]) <= 1e-9 * max(1.0, abs(b[name]["loss"]))
+            speedup = (
+                b[name]["median_ms"] / c[name]["median_ms"]
+                if c[name]["median_ms"]
+                else float("nan")
+            )
+            loss_ok = abs(c[name]["loss"] - b[name]["loss"]) <= 1e-9 * max(
+                1.0, abs(b[name]["loss"])
+            )
             status_ok = c[name]["status"] == b[name]["status"]
             nfev_ok = c[name]["nfev"] == b[name]["nfev"]
             rows.append((name, b[name]["median_ms"], c[name]["median_ms"], speedup,
@@ -490,7 +555,11 @@ def cmd_compare(args, conn) -> None:
         total = base_total / cand_total if cand_total else float("nan")
         base_nfev = sum(b[name]["nfev"] for name in b)
         cand_nfev = sum(c[name]["nfev"] for name in c)
-        per_eval = (base_total / base_nfev) / (cand_total / cand_nfev) if base_nfev and cand_nfev else float("nan")
+        per_eval = (
+            (base_total / base_nfev) / (cand_total / cand_nfev)
+            if base_nfev and cand_nfev
+            else float("nan")
+        )
         base_short = sum(r[1] for r in rows if r[1] < 1.0)
         cand_short = sum(r[2] for r in rows if r[1] < 1.0)
         short = base_short / cand_short if cand_short else float("nan")
@@ -506,8 +575,10 @@ def cmd_compare(args, conn) -> None:
         print(f"{'case':8} {'base ms':>9} {'cand ms':>9} {'speedup':>8}  loss  status  nfev")
         for name, bm, cm, sp, lo, st, nf in rows:
             print(f"{name:8} {bm:9.4f} {cm:9.4f} {sp:8.3f}x  {lo:4}  {st:6}  {nf:4}")
-        print(f"total {base_total:.3f} -> {cand_total:.3f} ms: {total:.3f}x "
-              f"(geomean {geo:.3f}x, worst case {min(r[3] for r in rows):.3f}x)")
+        print(
+            f"total {base_total:.3f} -> {cand_total:.3f} ms: {total:.3f}x "
+            f"(geomean {geo:.3f}x, worst case {min(r[3] for r in rows):.3f}x)"
+        )
         print(f"evaluations {base_nfev} -> {cand_nfev}: {per_eval:.3f}x per evaluation")
         print(f"short cases (<1 ms): {base_short:.3f} -> {cand_short:.3f} ms: {short:.3f}x")  # fmt: skip
         if args.min_speedup is not None and total < args.min_speedup:
@@ -519,8 +590,10 @@ def cmd_compare(args, conn) -> None:
         for key in sorted(b, key=float):
             if key not in c:
                 continue
-            delta = 100 * (c[key].get("success_loose_median", c[key].get("success_1e-06", 0.0))
-                           - b[key].get("success_loose_median", b[key].get("success_1e-06", 0.0)))
+            delta = 100 * (
+                c[key].get("success_loose_median", c[key].get("success_1e-06", 0.0))
+                - b[key].get("success_loose_median", b[key].get("success_1e-06", 0.0))
+            )
             b_total = b[key].get("total_ms_median", b[key].get("total_ms"))
             c_total = c[key].get("total_ms_median", c[key].get("total_ms"))
             b_med = b[key].get("median_ms_median", b[key].get("median_ms"))
@@ -550,7 +623,9 @@ def cmd_wait_idle(args, conn) -> None:
     """
     deadline = time.time() + args.timeout
     while True:
-        busy = conn.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
+        busy = conn.execute(
+            "SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')"
+        ).fetchone()[0]
         if not busy:
             print("queue idle")
             return
@@ -567,7 +642,9 @@ def cmd_reap(args, conn) -> None:
 def cmd_cancel(args, conn) -> None:
     job = _state(conn, args.job)
     if job["state"] == "queued":
-        conn.execute("UPDATE jobs SET state='cancelled', finished_at=? WHERE id=?", (time.time(), job["id"]))
+        conn.execute(
+            "UPDATE jobs SET state='cancelled', finished_at=? WHERE id=?", (time.time(), job["id"])
+        )
         conn.commit()
         print(f"cancelled {job['id']}")
     elif job["state"] == "running" and args.force and job["pid"]:
@@ -606,8 +683,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--case", default=None)
     sp.add_argument("--binding", action="store_true")
     sp.add_argument("--problems", type=Path, default=None)
-    sp.add_argument("--budgets", type=lambda s: [float(x) for x in s.split(",")], default=[1, 5, 10, 25])
-    sp.add_argument("--targets", type=lambda s: [float(x) for x in s.split(",")], default=[1e-6, 1e-10])
+    sp.add_argument(
+        "--budgets", type=lambda s: [float(x) for x in s.split(",")], default=[1, 5, 10, 25]
+    )
+    sp.add_argument(
+        "--targets", type=lambda s: [float(x) for x in s.split(",")], default=[1e-6, 1e-10]
+    )
     sp.add_argument("--seed", type=int, default=42)
     sp.add_argument("--argv", nargs="+", default=None, help="argv for the cmd suite")
     sp.add_argument("--config-json", default=None)
@@ -623,6 +704,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def _run(args):
         run_worker(args.db, args.once, args.poll, args.idle_timeout)
+
     sp.set_defaults(func=_run)
 
     sp = sub.add_parser("status", parents=[db_parent])
@@ -644,7 +726,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("base")
     sp.add_argument("candidate")
     sp.add_argument("--max-slowdown", type=float, default=0.05, help="allowed per-case slowdown")
-    sp.add_argument("--min-case-ms", type=float, default=0.5, help="ignore noise on cases below this")
+    sp.add_argument(
+        "--min-case-ms", type=float, default=0.5, help="ignore noise on cases below this"
+    )
     sp.add_argument("--max-success-drop", type=float, default=0.005, help="allowed success drop")
     sp.add_argument("--min-speedup", type=float, default=None)
     sp.add_argument("--strict", action="store_true", help="exit 1 on a regression")
@@ -665,7 +749,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_cancel)
 
     sp = sub.add_parser("fixture", parents=[db_parent])
-    sp.add_argument("--config", default=str(Path(__file__).resolve().parent / "configs" / "quick.toml"))
+    sp.add_argument(
+        "--config", default=str(Path(__file__).resolve().parent / "configs" / "quick.toml")
+    )
     sp.add_argument("--out", type=Path, default=Path("data") / "quick.json")
     sp.set_defaults(func=cmd_fixture)
     return ap

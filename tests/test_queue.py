@@ -19,7 +19,15 @@ from bench import jobqueue as jq
 SUMMARY = {
     "suite": "quick-micro",
     "cases": [
-        {"name": "exp2", "median_ms": 1.0, "min_ms": 0.9, "nfev": 3, "steps": 2, "loss": 0.0, "status": "Converged"},
+        {
+            "name": "exp2",
+            "median_ms": 1.0,
+            "min_ms": 0.9,
+            "nfev": 3,
+            "steps": 2,
+            "loss": 0.0,
+            "status": "Converged",
+        },
     ],
 }
 
@@ -201,7 +209,11 @@ def test_force_cancel_stops_the_job_not_the_worker(tmp_path):
     try:
         while True:  # wait until the worker has recorded the job's own pid
             job = jq.get_job(conn, str(jid))
-            if job["state"] == "running" and job["pid"] and (jq.job_dir(db, jid) / "stdout.log").exists():
+            if (
+                job["state"] == "running"
+                and job["pid"]
+                and (jq.job_dir(db, jid) / "stdout.log").exists()
+            ):
                 break
             assert time.time() - t0 < 10
             time.sleep(0.05)

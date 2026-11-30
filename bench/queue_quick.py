@@ -50,7 +50,14 @@ def run_micro(args, code: Path, out: Path) -> dict:
     build_s = time.perf_counter() - t0
     if proc.returncode:
         raise SystemExit(f"cargo build failed:\n{proc.stderr[-4000:]}")
-    run_cmd = [str(binary), "--reps", str(args.reps), "--budget-ms", f"{args.budget_ms:g}", "--json"]
+    run_cmd = [
+        str(binary),
+        "--reps",
+        str(args.reps),
+        "--budget-ms",
+        f"{args.budget_ms:g}",
+        "--json",
+    ]
     if args.case:
         run_cmd += ["--case", args.case]
     if args.binding:
@@ -70,7 +77,10 @@ def run_micro(args, code: Path, out: Path) -> dict:
         binding=args.binding,
         build_s=build_s,
         run_s=run_s,
-        git={"head": _git(code, "rev-parse", "HEAD"), "dirty": bool(_git(code, "status", "--porcelain"))},
+        git={
+            "head": _git(code, "rev-parse", "HEAD"),
+            "dirty": bool(_git(code, "status", "--porcelain")),
+        },
     )
     _json_write(out, doc)
     return doc
@@ -156,7 +166,10 @@ def run_package(args, code: Path, out: Path) -> dict:
     summary.update(
         total_s=total_s,
         warmup_s=warmup_s,
-        git={"head": _git(code, "rev-parse", "HEAD"), "dirty": bool(_git(code, "status", "--porcelain"))},
+        git={
+            "head": _git(code, "rev-parse", "HEAD"),
+            "dirty": bool(_git(code, "status", "--porcelain")),
+        },
     )
     _json_write(out, summary)
     return summary
