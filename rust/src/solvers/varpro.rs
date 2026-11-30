@@ -134,42 +134,73 @@ mod tests {
     use super::*;
     use crate::linalg::factor;
 
-    fn check_projection(m: usize, k: usize, deficient: bool) {
-        let mut phi = DMatrix::zeros(m, k);
-        for i in 0..m {
-            for j in 0..k {
-                // well-separated frequencies: the tall, full-rank case takes the normal path
-                let x = (i as f64 + 0.5) / m as f64;
-                phi[(i, j)] = ((j + 1) as f64 * std::f64::consts::PI * x).sin();
+    #[derive(Clone, Copy, Debug)]
+    enum Defect {
+        None,
+        /// last column duplicates the first: range(R) stays spanned by leading unit vectors
+        DupLast,
+        /// a middle column is a combination of others: a near-zero diagonal of R mid-matrix
+        DupMiddle,
+        /// an all-zero column: a zero Householder axis
+        ZeroColumn,
+    }
+
+    fn check_projection(m: usize, k: usize, defect: Defect, sign: f64) {
+        let mut phi = DMatrix::from_fn(m, k, |i, j| {
+            sign * (((i * 17 + j * 13) % 23) as f64 - 11.0
+                + 0.01 * i as f64
+                + 0.37 * ((i * j) as f64).sin())
+        });
+        match defect {
+            Defect::None => {}
+            Defect::DupLast => {
+                let c = phi.column(0).into_owned();
+                phi.set_column(k - 1, &c);
             }
-        }
-        if deficient {
-            for i in 0..m {
-                phi[(i, k - 1)] = phi[(i, 0)];
+            Defect::DupMiddle => {
+                let c = phi.column(2) - phi.column(3);
+                phi.set_column(1, &c);
             }
+            Defect::ZeroColumn => phi.column_mut(2).fill(0.0),
         }
         let target = DVector::from_iterator(m, (0..m).map(|i| (i as f64 * 0.3).sin()));
         let fac = factor(&phi, &target, true).unwrap();
-        assert_eq!(fac.is_normal(), m > k && k >= 2 && !deficient);
         let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
         let mut j = DMatrix::zeros(m, 3);
         assert!(fac.project(&phi, &dnl, &mut j));
 
-        // The same projection from an independent thin SVD of the first `rank` columns, which
-        // span range(Φ) by construction here (a duplicate column is appended last).
-        let sub = phi.columns(0, fac.rank()).into_owned();
-        let svd = sub.try_svd_unordered(true, false, f64::EPSILON, 10_000).unwrap();
-        let u = svd.u.unwrap();
-        let expected = &dnl - &(&u * &u.tr_mul(&dnl));
-        let err = (&j - &expected).norm();
-        assert!(err < 1e-10, "m={m}, k={k}, deficient={deficient}: {err:.3e}");
+        // Reference: the factor's own basis when it has one (the normal path has none and is
+        // well conditioned enough for an independent SVD), restricted to the numerical range.
+        let expected = match fac.u() {
+            Some(full) => {
+                let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
+                let u = full.select_columns(&keep);
+                &dnl - &(&u * &u.tr_mul(&dnl))
+            }
+            None => {
+                let svd = phi.clone().try_svd_unordered(true, false, f64::EPSILON, 10_000).unwrap();
+                let s = svd.singular_values;
+                let tol = s.max() * (m.max(k) as f64) * f64::EPSILON;
+                let keep: Vec<usize> = (0..s.len()).filter(|&i| s[i] > tol).collect();
+                let u = svd.u.unwrap().select_columns(&keep);
+                &dnl - &(&u * &u.tr_mul(&dnl))
+            }
+        };
+        let err = (&j - &expected).norm() / (1.0 + expected.norm());
+        assert!(err < 1e-10, "m={m} k={k} {defect:?} sign={sign}: rel err {err:e}");
+        // A sign-dropping basis still spans range(Φ) but yields a J with a Φ component.
+        let leak = (phi.tr_mul(&j)).norm() / (1.0 + phi.norm() * j.norm());
+        assert!(leak < 1e-10, "m={m} k={k} {defect:?} sign={sign}: Φᵀ J = {leak:e}");
     }
 
     #[test]
     fn projected_jacobian_matches_explicit_basis() {
-        check_projection(24, 4, false);
-        check_projection(24, 8, false);
-        check_projection(24, 8, true);
-        check_projection(4, 8, false);
+        for &(m, k) in &[(24, 4), (24, 7), (24, 8), (40, 12), (64, 20), (4, 8)] {
+            for defect in [Defect::None, Defect::DupLast, Defect::DupMiddle, Defect::ZeroColumn] {
+                for sign in [1.0, -1.0] {
+                    check_projection(m, k, defect, sign);
+                }
+            }
+        }
     }
 }

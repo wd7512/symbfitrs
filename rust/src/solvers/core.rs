@@ -155,7 +155,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         }
         let jf;
         let jsr: &DMatrix<f64> = if all_free {
-            &js
+            js
         } else {
             jf = js.select_columns(free.iter());
             &jf

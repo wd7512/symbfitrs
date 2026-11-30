@@ -5,6 +5,10 @@ not listed here.
 
 ## Unreleased
 
+- Faster variable-projection fits (about 3–10% for small and medium models, 1–3% at ~100
+  parameters): the projected Jacobian selects rank-deficient directions before forming the range
+  basis, forms `Q` with nalgebra's per-reflector signs so rank-deficient Φ keeps the correct span,
+  and unbounded Levenberg–Marquardt fits scale the Jacobian in place instead of copying it.
 - Faster tall least-squares factorisations: the LM/varpro solve forms `AᵀA`, Cholesky-factorises
   it and solves the damped system directly, instead of Householder QR followed by an SVD of the
   triangular factor. A healthy Cholesky pivot spread is required; one-, two- and three-column

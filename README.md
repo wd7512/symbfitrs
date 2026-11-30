@@ -45,6 +45,7 @@ Fits in parallel (1 to 5 at once, 4 CPUs), and the speed-up clearing a queue of 
 - **Adam:** both run at the usual defaults (lr 1e-3); symbfitrs's follows `torch.optim.Adam` step for step (`bench/adam_check.py`) at 2.6–180× less time per step.
 - **Timing:** setup (compiling, building Ceres's problem, PyTorch's first step) is not timed for any solver.
 - **Parallel charts:** rerun through the package on the four single-expression suites (not MGH); the queue uses a 100 ms budget per fit, and every fit that settles on its own gives the same loss at every worker count.
+- **Version:** symbfitrs 0.1.1 plus unreleased commits (`v0.1.1-21-g42ecd87` to `v0.1.1-30-g6b27e84`). 0.1.2 adds one fitter change after that (`6d75eee`, same results with less work per fit), so the charts were not rerun for it.
 - **Machine:** one sweep on an Intel Xeon at 2.3 GHz with 4 CPUs (single-thread runs pinned to one core), recorded in `docs/benchmark-manifest.json` with the commit and library versions.
 
 More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/baselines.py`.

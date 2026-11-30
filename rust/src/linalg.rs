@@ -276,23 +276,11 @@ impl Factor {
                     selected = ur.select_columns(&keep);
                     &selected
                 };
-                if ur.nrows() >= DIRECT_Q_THRESHOLD {
-                    // For larger bases, apply Q's Householder reflectors directly to U_r. This
-                    // avoids an m × k temporary Q and the GEMM that would form Q U_r.
-                    u.rows_mut(0, ur.nrows()).copy_from(ur);
-                    let packed = qr.qr_internal();
-                    for i in (0..ur.nrows()).rev() {
-                        let axis = packed.view_range(i.., i);
-                        let reflection = nalgebra::geometry::Reflection::new(
-                            nalgebra::Unit::new_unchecked(axis),
-                            0.0,
-                        );
-                        reflection.reflect(&mut u.rows_range_mut(i..));
-                    }
-                } else {
-                    let q = qr.q();
-                    u.gemm(1.0, &q, ur, 0.0);
-                }
+                // U = Q U_r. Applying the packed reflectors directly dropped nalgebra's
+                // per-reflector sign (QR::r() reports |diag R|), which gave the wrong span for
+                // rank-deficient Φ; forming Q folds the signs in.
+                let q = qr.q();
+                u.gemm(1.0, &q, ur, 0.0);
             }
             Basis::Wide(basis) => {
                 u.copy_from(&basis.select_columns(&keep));
@@ -320,8 +308,6 @@ impl Factor {
     }
 }
 
-/// Below this basis size, forming Q and using GEMM is faster than applying each reflector.
-const DIRECT_Q_THRESHOLD: usize = 8;
 
 /// One step of iterative refinement for a normal-equations solve, using the original `A`.
 fn refine(chol: &Cholesky<f64, Dyn>, a: &DMatrix<f64>, b: &DVector<f64>, x: &mut DVector<f64>) {
