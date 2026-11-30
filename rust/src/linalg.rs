@@ -125,7 +125,7 @@ fn normal_factor(
         lo = lo.min(d);
         hi = hi.max(d);
     }
-    if !(lo > 0.0) || lo <= hi * NORMAL_PIVOT_RATIO {
+    if !lo.is_finite() || lo <= 0.0 || lo <= hi * NORMAL_PIVOT_RATIO {
         return None;
     }
     let g = match g_hint {
