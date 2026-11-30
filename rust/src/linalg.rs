@@ -18,10 +18,11 @@ use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
 
 /// How far the Cholesky pivots (`diag(L)`) may spread before the normal-equations path is
-/// considered too ill-conditioned for its squared condition number. Conservative: the pivot
-/// spread is only a proxy, and a rejected normal factor costs the `AᵀA` it already formed, so
-/// the QR→SVD path must stay the default for degenerate bases (nearly collinear Φ columns).
-const NORMAL_PIVOT_RATIO: f64 = 1e-10;
+/// considered too ill-conditioned for its squared condition number. The pivots scale like A's
+/// singular values, so 1e-6 admits roughly cond(A) ≲ 1e6, i.e. cond(AᵀA) ≲ 1e12. A looser 1e-10
+/// admitted cond(A) ≈ 3e10 (cond(AᵀA) ≈ 1e21 > 1/ε), where the Gauss–Newton step had no
+/// correct digits; see `ill_conditioned_falls_back_to_svd`.
+const NORMAL_PIVOT_RATIO: f64 = 1e-6;
 
 /// What is needed to form the left singular vectors U on demand: forming Q explicitly is a large
 /// share of a variable-projection residual, and U is only needed where a Jacobian is taken.
@@ -75,7 +76,7 @@ pub fn factor_with_g(
     // non-finite, and a non-finite `b` makes `Aᵀb` non-finite. Scan only when falling
     // through to the SVD path, which has no such check.
     if m > n && n >= 1 {
-        if let Some(f) = normal_factor(a, b, want_u, g_hint) {
+        if let Some(f) = normal_factor(a, b, g_hint) {
             return Some(f);
         }
     }
@@ -100,12 +101,11 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     ata
 }
 
-/// The normal-equations fast path: `None` sends the caller to QR→SVD. `want_u` is unused here
-/// (the normal path keeps no basis) but shared with [`svd_factor`]'s signature.
+/// The normal-equations fast path: `None` sends the caller to QR→SVD. It keeps no basis, so
+/// `want_u` does not apply; [`Factor::project`] works from `A` directly.
 fn normal_factor(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
-    _want_u: bool,
     g_hint: Option<&DVector<f64>>,
 ) -> Option<Factor> {
     let n = a.ncols();
@@ -222,9 +222,9 @@ impl Factor {
         if let Some(nz) = self.normal.as_ref() {
             out.copy_from(&self.g);
             nz.chol.solve_mut(out);
-            if out.len() < 4 {
-                refine(&nz.chol, a, &self.g, out);
-            }
+            // Always refine: these are the linear coefficients behind the reported loss, so
+            // the squared condition number of the normal equations must not reach the fit.
+            refine(&nz.chol, a, &self.g, out);
             if !out.iter().all(|v| v.is_finite()) {
                 out.fill(0.0);
             }
@@ -336,21 +336,11 @@ impl Normal {
                 }
                 d
             }
-            // Unreachable for a factor accepted above and λ ≥ 0; keep the step finite if
-            // rounding ever makes the damped system indefinite. Rebuilding the damped matrix
-            // only happens on this path, never on the common one.
+            // Unreachable for a factor accepted above and λ ≥ 0: the undamped matrix already
+            // factorised, and adding λI only raises its eigenvalues. Give up on this λ.
             None => {
-                let mut rebuilt = self.ata.clone();
-                for i in 0..n {
-                    rebuilt[(i, i)] += lam;
-                }
-                match rebuilt.lu().solve(&(-g)) {
-                    Some(d) => d,
-                    None => {
-                        out.fill(0.0);
-                        return 0.0;
-                    }
-                }
+                out.fill(0.0);
+                return 0.0;
             }
         };
         if !d.iter().all(|v| v.is_finite()) {
@@ -398,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn small_factors_take_the_rank_revealing_path() {
+    fn small_factors_take_the_normal_path() {
         let b = DVector::from_iterator(64, (0..64).map(|i| (0.1 * i as f64).sin()));
         for n in [1, 2, 3, 4, 8] {
             let a = tall(64, n);
@@ -472,5 +462,24 @@ mod tests {
         let pred = f.step(&a, 1e-3, &mut d);
         assert!(d.iter().all(|v| v.is_finite()) && pred.is_finite());
     }
-}
 
+    #[test]
+    fn ill_conditioned_falls_back_to_svd() {
+        // Columns 1+x, x, x+εx²: cond(A) grows like 1/ε. The normal equations square it.
+        let m = 50;
+        for e in [5, 7, 9] {
+            let eps = 10f64.powi(-e);
+            let a = DMatrix::from_fn(m, 3, |i, j| {
+                let x = i as f64 / m as f64;
+                [1.0 + x, x, x + eps * x * x][j]
+            });
+            let x_true = DVector::from_vec(vec![1.0, -2.0, 3.0]);
+            let b = -(&a * &x_true);
+            let f = factor(&a, &b, false).unwrap();
+            assert!(!f.is_normal(), "eps=1e-{e} must take the rank-revealing path");
+            let mut d = DVector::zeros(3);
+            f.step(&a, 0.0, &mut d);
+            assert!((&a * &d + &b).norm() < 1e-12, "eps=1e-{e}: residual not solved");
+        }
+    }
+}

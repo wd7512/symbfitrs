@@ -11,25 +11,16 @@ not listed here.
   and unbounded Levenberg–Marquardt fits scale the Jacobian in place instead of copying it.
 - Faster tall least-squares factorisations: the LM/varpro solve forms `AᵀA`, Cholesky-factorises
   it and solves the damped system directly, instead of Householder QR followed by an SVD of the
-  triangular factor. A healthy Cholesky pivot spread is required; one-, two- and three-column
-  factors also take it, with one step of iterative refinement against the original matrix. Wide,
-  rank-deficient or poorly conditioned matrices keep the rank-revealing QR→SVD path, so
-  truncation and fallback behaviour are unchanged, and the refined small fits recover the
-  certified NIST solutions. The normal path also drops a retained copy of `A`, three redundant finiteness
-  passes and a repeated `Aᵀr` product, removes a few per-trial vector temporaries from the LM
-  loop, and lets the projected-Jacobian factorisation report finiteness instead of rescanning
-  `J`; the full-solver LM path likewise detects a non-finite Jacobian in its scaling pass, and
-  the gradient test reuses the scaled column norms and `√SSE` rather than rescanning every
-  Jacobian column and the residual. With four or more linear parameters, variable projection
-  also binds a nonlinear-only Jacobian tape, so its Jacobian no longer evaluates the full-model
-  and linear-derivative outputs.
-- Against the pre-change tree the nine-case quick microbenchmark drops from about 70 ms to
-  2.9 ms (24×; 7.6–8.0× per evaluation, 2241 → 747 evaluations), and the 18-fit quick package
-  suite from 14.1 ms to 8.4 ms of total fit time (1.7×; median fit 0.66 ms → 0.21 ms, 3.2×). On the real
-  suites: NIST stays at 100% success with median LRE 10.1 and 1.9× the fits/s; MGH multi-start
-  success rises from 97%/94% to 100%/100%; FitBenchmarking reaches 99%/97% success with 1.6× the
-  fits/s; the large synthetic sweep clears 1.6× as many fits per second (≈300 → 470), and its
-  1 ms convergence rises from 84% to 94% (97% by 5 ms).
+  triangular factor. The fast path needs a Cholesky pivot spread above 1e-6 (roughly
+  cond(A) ≲ 1e6); anything worse, wide or rank-deficient keeps the rank-revealing QR→SVD path.
+  Variable-projection linear coefficients get one step of iterative refinement against `A`.
+  The LM loop also drops redundant finiteness scans, reuses `Aᵀr`, the scaled column norms and
+  `√SSE`, and varpro binds a nonlinear-only Jacobian tape with four or more linear parameters.
+- Measured against `dev` (same machine, interleaved runs): about 2–5× less time per evaluation
+  on the quick microbenchmark at unchanged evaluation counts; NIST stays at 100% success with
+  median time-to-1e-10 0.080 → 0.051 ms; FitBenchmarking keeps 99%/97% success with
+  time-to-1e-8 0.146 → 0.080 ms; MGH success 90%/83% → 91%/83%. One trajectory-sensitive start
+  (NIST MGH17 start 1) now reaches a different local minimum (parameter LRE ≥ 4: 100% → 98%).
 
 ## 0.1.2 (2026-11-30)
 

@@ -182,3 +182,52 @@ def test_compare_flags_slowdown(tmp_path):
     with pytest.raises(SystemExit) as exc:
         jq.main(["compare", str(a), str(b), "--db", str(db), "--strict"])
     assert exc.value.code == 1
+
+
+def test_force_cancel_stops_the_job_not_the_worker(tmp_path):
+    repo = make_repo(tmp_path)
+    db = tmp_path / "q.db"
+    conn = jq.connect(db)
+    try:
+        jid = submit_cmd(conn, repo, "long", [sys.executable, "-c", "import time; time.sleep(30)"])
+    finally:
+        conn.close()
+    import threading
+
+    worker = threading.Thread(target=jq.run_worker, args=(db,), kwargs={"once": True})
+    t0 = time.time()
+    worker.start()
+    conn = jq.connect(db)
+    try:
+        while True:  # wait until the worker has recorded the job's own pid
+            job = jq.get_job(conn, str(jid))
+            if job["state"] == "running" and job["pid"] and (jq.job_dir(db, jid) / "stdout.log").exists():
+                break
+            assert time.time() - t0 < 10
+            time.sleep(0.05)
+        import os
+
+        assert job["pid"] != os.getpid()  # the worker runs in this process
+        jq.main(["cancel", str(jid), "--force", "--db", str(db)])
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+        assert time.time() - t0 < 10
+        job = jq.get_job(conn, str(jid))
+        assert job["state"] == "failed"
+    finally:
+        conn.close()
+
+
+def test_wait_on_cancelled_job_reports_without_timing(tmp_path, capsys):
+    repo = make_repo(tmp_path)
+    db = tmp_path / "q.db"
+    conn = jq.connect(db)
+    try:
+        jid = submit_cmd(conn, repo, "never", [sys.executable, "-c", "pass"])
+    finally:
+        conn.close()
+    jq.main(["cancel", str(jid), "--db", str(db)])
+    with pytest.raises(SystemExit) as exc:
+        jq.main(["wait", str(jid), "--db", str(db)])
+    assert exc.value.code == 1
+    assert "cancelled" in capsys.readouterr().out

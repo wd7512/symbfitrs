@@ -265,6 +265,10 @@ def execute(conn: sqlite3.Connection, db: Path, job: sqlite3.Row) -> None:
     with open(outdir / "stdout.log", "w") as out, open(outdir / "stderr.log", "w") as err:
         proc = subprocess.Popen(cmd, cwd=job["code"], env=env, stdout=out, stderr=err,
                                 start_new_session=True)  # fmt: skip
+        # Record the job's own process (a session leader), so `cancel --force` stops the
+        # benchmark and its children rather than the worker.
+        conn.execute("UPDATE jobs SET pid=? WHERE id=?", (proc.pid, job_id))
+        conn.commit()
         stop = threading.Event()
         beat = threading.Thread(target=_heartbeat, args=(db, job_id, stop), daemon=True)
         beat.start()
@@ -421,7 +425,12 @@ def cmd_wait(args, conn) -> None:
                 doc["summary"] = _summary_for(job)
                 print(json.dumps(doc, indent=2))
             else:
-                print(f"job {job['id']} {job['state']} in {job['finished_at'] - job['started_at']:.1f}s")
+                took = (
+                    f" in {job['finished_at'] - job['started_at']:.1f}s"
+                    if job["started_at"] is not None and job["finished_at"] is not None
+                    else ""
+                )
+                print(f"job {job['id']} {job['state']}{took}")
                 if job["error"]:
                     print(f"error: {job['error']}")
                 print(f"summary: {job_dir(args.db, job['id']) / 'summary.json'}")
@@ -562,8 +571,13 @@ def cmd_cancel(args, conn) -> None:
         conn.commit()
         print(f"cancelled {job['id']}")
     elif job["state"] == "running" and args.force and job["pid"]:
-        os.kill(job["pid"], signal.SIGTERM)
-        print(f"sent SIGTERM to {job['id']} (pid {job['pid']})")
+        # pid is the job's session leader (see `execute`); the worker records the failure.
+        try:
+            os.killpg(job["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            print(f"job {job['id']} process {job['pid']} already exited")
+            return
+        print(f"sent SIGTERM to job {job['id']} (process group {job['pid']})")
     else:
         print(f"job {job['id']} is {job['state']}; use --force to stop a running job")
 
