@@ -5,6 +5,8 @@ not listed here.
 
 ## Unreleased
 
+## 0.1.2 (2026-11-30)
+
 - `symbfitrs.empirical_bayes(model, curves)`: fits one model to many curves with a shared Gaussian
   prior estimated from the curves (Laplace-approximation EM). Each curve is first fitted on its
   own (noise σ² = SSE / (m − p) unless weights are given); the prior starts from the median and
