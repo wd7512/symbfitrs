@@ -56,12 +56,23 @@ pub struct Factor {
 }
 
 pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor> {
+    factor_with_g(a, b, want_u, None)
+}
+
+/// Like [`factor`], but reuses a caller-computed `Aᵀb` (the normal path's `g`) when it is
+/// already available, skipping a second `m × n` product. The hint must be `Aᵀb` for this `a`.
+pub fn factor_with_g(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    want_u: bool,
+    g_hint: Option<&DVector<f64>>,
+) -> Option<Factor> {
     let (m, n) = a.shape();
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
     }
     if m > n && n >= 2 {
-        if let Some(f) = normal_factor(a, b, want_u) {
+        if let Some(f) = normal_factor(a, b, want_u, g_hint) {
             return Some(f);
         }
     }
@@ -85,7 +96,12 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
 
 /// The normal-equations fast path: `None` sends the caller to QR→SVD. `want_u` is unused here
 /// (the normal path keeps no basis) but shared with [`svd_factor`]'s signature.
-fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>, _want_u: bool) -> Option<Factor> {
+fn normal_factor(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    _want_u: bool,
+    g_hint: Option<&DVector<f64>>,
+) -> Option<Factor> {
     let n = a.ncols();
     let ata = gram(a);
     if !ata.iter().all(|v| v.is_finite()) {
@@ -106,7 +122,10 @@ fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>, _want_u: bool) -> Option<Fa
     if !(lo > 0.0) || lo <= hi * NORMAL_PIVOT_RATIO {
         return None;
     }
-    let g = a.tr_mul(b);
+    let g = match g_hint {
+        Some(h) if h.len() == n => h.clone(),
+        _ => a.tr_mul(b),
+    };
     if !g.iter().all(|v| v.is_finite()) {
         return None;
     }
