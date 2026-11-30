@@ -94,7 +94,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     }
     let floor = o.loss_floor / f.tracker().inv_scale();
     let mut jac = DMatrix::zeros(m, n);
-    let mut js = DMatrix::zeros(m, n);
+    // The original Jacobian is only needed by the bounded, clipped-step path. Unbounded fits
+    // can column-scale it in place instead of allocating and copying a second m × n matrix.
+    let mut js = if bounded { DMatrix::zeros(m, n) } else { DMatrix::zeros(0, 0) };
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
@@ -113,10 +115,15 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         for j in 0..n {
             let cn = jac.column(j).norm();
             d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
-            let mut col = js.column_mut(j);
-            col.copy_from(&jac.column(j));
-            col.unscale_mut(d[j]);
+            if bounded {
+                let mut col = js.column_mut(j);
+                col.copy_from(&jac.column(j));
+                col.unscale_mut(d[j]);
+            } else {
+                jac.column_mut(j).unscale_mut(d[j]);
+            }
         }
+        let js: &DMatrix<f64> = if bounded { &js } else { &jac };
         // gradient (cosine) test on the scaled problem
         let rn = r.norm();
         let grad = js.tr_mul(&r);
