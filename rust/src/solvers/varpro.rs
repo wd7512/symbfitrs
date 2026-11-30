@@ -8,7 +8,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::{factor, Factor};
+use crate::linalg::{factor, Factor, VARPRO_PIVOT_SPREAD};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
@@ -64,7 +64,7 @@ impl<'a> VarPro<'a> {
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some(fac) = factor(&self.phi, &self.target, true) else {
+        let Some(fac) = factor(&self.phi, &self.target, true, VARPRO_PIVOT_SPREAD) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
@@ -164,7 +164,7 @@ mod tests {
             Defect::ZeroColumn => phi.column_mut(2).fill(0.0),
         }
         let target = DVector::from_iterator(m, (0..m).map(|i| (i as f64 * 0.3).sin()));
-        let fac = factor(&phi, &target, true).unwrap();
+        let fac = factor(&phi, &target, true, VARPRO_PIVOT_SPREAD).unwrap();
         let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
         let mut j = DMatrix::zeros(m, 3);
         assert!(fac.project(&phi, &dnl, &mut j));

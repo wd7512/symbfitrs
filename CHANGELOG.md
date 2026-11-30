@@ -11,17 +11,17 @@ not listed here.
   and unbounded Levenberg–Marquardt fits scale the Jacobian in place instead of copying it.
 - Faster tall least-squares factorisations: the LM/varpro solve forms `AᵀA`, Cholesky-factorises
   it and solves the damped system directly, instead of Householder QR followed by an SVD of the
-  triangular factor. The fast path needs a Cholesky pivot spread above 1e-5 (roughly
-  cond(A) ≲ 1e5); anything worse, wide or rank-deficient keeps the rank-revealing QR→SVD path.
+  triangular factor. The fast path needs a Cholesky pivot spread above 1e-5 for the
+  variable-projection basis and 1e-2 for the LM step; anything worse, wide or rank-deficient
+  keeps the rank-revealing QR→SVD path.
   Variable-projection linear coefficients get one step of iterative refinement against `A`.
   Varpro also binds a nonlinear-only Jacobian tape with four or more linear parameters, and
   the full-solver LM loop checks Jacobian finiteness in its scaling pass instead of rescanning.
 - Against `dev`: NIST, MGH and FitBenchmarking success is unchanged fit for fit (226 fits), and
-  NIST certified-parameter accuracy is unchanged (mean LRE change +0.04 digits, worst fit 6.6
-  digits on both). NIST time-to-1e-10 is 0.080 → 0.063 ms and FitBenchmarking time-to-1e-8
-  0.146 → 0.076 ms. On the quick microbenchmark the normal path gives 1.7–5.8× per case, the
-  nonlinear tape ~25% on `sin8`, the single-pass Jacobian check ~18% on `tanh32`; `exp32` is
-  0.8× (29 evaluations instead of 22).
+  NIST certified-parameter accuracy is unchanged (mean LRE change +0.05 digits, worst fit 6.6
+  digits on both). Total fit time: NIST 9.2 → 7.6 ms, MGH 83.0 → 77.1 ms, FitBenchmarking
+  37.7 → 25.7 ms. Quick microbenchmark: 1.0–5.5× per case, 32× on `sin32` (a shorter
+  trajectory); `exp8` and `sin32` end at slightly higher round-off-level losses (2e-28, 4e-22).
 
 ## 0.1.2 (2026-11-30)
 

@@ -17,13 +17,18 @@
 use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
 
-/// How far the Cholesky pivots (`diag(L)`) may spread before the normal-equations path is
-/// considered too ill-conditioned for its squared condition number. The pivots scale like A's
-/// singular values, so 1e-5 admits roughly cond(A) ≲ 1e5, i.e. cond(AᵀA) ≲ 1e10. A looser 1e-10
-/// admitted cond(A) ≈ 3e10, where the Gauss–Newton step had no correct digits (see
-/// `ill_conditioned_falls_back_to_svd`), and 1e-6 still sent NIST MGH17's variable-projection
+/// The smallest Cholesky pivot spread, min diag(L) / max diag(L), at which a caller accepts the
+/// normal-equations path. The pivots scale like A's singular values, so a spread of `t` admits
+/// roughly cond(A) ≲ 1/t, and cond(AᵀA) ≲ 1/t². Below it the rank-revealing QR→SVD path runs.
+///
+/// Variable projection's basis Φ: 1e-5. A looser 1e-10 admitted cond(A) ≈ 3e10, where the step
+/// had no correct digits (`ill_conditioned_falls_back_to_svd`); 1e-6 still sent NIST MGH17's
 /// basis down the normal path, where its first start reached a wrong local minimum.
-const NORMAL_PIVOT_RATIO: f64 = 1e-5;
+pub const VARPRO_PIVOT_SPREAD: f64 = 1e-5;
+/// The LM step's scaled Jacobian: 1e-2. Looser gates changed the LM trajectory on harder fits
+/// (the 32-parameter exponential microbenchmark took 29 evaluations instead of 22) without making
+/// the well-conditioned cases, where the gain is, any faster.
+pub const LM_PIVOT_SPREAD: f64 = 1e-2;
 
 /// What is needed to form the left singular vectors U on demand: forming Q explicitly is a large
 /// share of a variable-projection residual, and U is only needed where a Jacobian is taken.
@@ -57,7 +62,7 @@ pub struct Factor {
     normal: Option<Normal>,
 }
 
-pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor> {
+pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, min_spread: f64) -> Option<Factor> {
     let (m, n) = a.shape();
     if n == 0 {
         return None;
@@ -65,7 +70,7 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
     // The normal path rejects non-finite input itself (it poisons `AᵀA` or `Aᵀb`), so the
     // finiteness scan is only needed before the SVD path.
     if m > n {
-        if let Some(f) = normal_factor(a, b) {
+        if let Some(f) = normal_factor(a, b, min_spread) {
             return Some(f);
         }
     }
@@ -92,7 +97,7 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
 
 /// The normal-equations fast path: `None` sends the caller to QR→SVD. It keeps no basis, so
 /// `want_u` does not apply; [`Factor::project`] works from `A` directly.
-fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Factor> {
+fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>, min_spread: f64) -> Option<Factor> {
     let n = a.ncols();
     let ata = gram(a);
     // A non-finite `AᵀA` either fails the factorisation or leaves a non-finite pivot, which
@@ -100,7 +105,7 @@ fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Factor> {
     let chol = Cholesky::new(ata.clone())?;
     let pivots = chol.l_dirty().diagonal();
     let (lo, hi) = (pivots.min(), pivots.max());
-    if !(lo > hi * NORMAL_PIVOT_RATIO && hi.is_finite()) {
+    if !(lo > hi * min_spread && hi.is_finite()) {
         return None;
     }
     let g = a.tr_mul(b);
@@ -342,7 +347,7 @@ mod tests {
         let a = tall(m, n);
         let x_true = DVector::from_vec(vec![0.5, -2.0, 1.25, -0.75]);
         let r = &a * &x_true; // residual at 0 for target r: min ‖A δ − r‖ ⇒ δ = x_true
-        let f = factor(&a, &(-&r), false).unwrap();
+        let f = factor(&a, &(-&r), false, VARPRO_PIVOT_SPREAD).unwrap();
         assert!(f.is_normal());
         let mut d = DVector::zeros(n);
         let pred = f.step(&a, 0.0, &mut d);
@@ -355,7 +360,7 @@ mod tests {
         let b = DVector::from_iterator(64, (0..64).map(|i| (0.1 * i as f64).sin()));
         for n in [1, 2, 3, 4, 8] {
             let a = tall(64, n);
-            let f = factor(&a, &b, false).unwrap();
+            let f = factor(&a, &b, false, VARPRO_PIVOT_SPREAD).unwrap();
             assert!(f.is_normal(), "n={n} should use the normal path");
         }
     }
@@ -365,7 +370,7 @@ mod tests {
         let (m, n) = (60, 5);
         let a = tall(m, n);
         let b = DVector::from_iterator(m, (0..m).map(|i| (0.7 * i as f64).sin()));
-        let f = factor(&a, &b, false).unwrap();
+        let f = factor(&a, &b, false, VARPRO_PIVOT_SPREAD).unwrap();
         assert!(f.is_normal());
         let ata = a.tr_mul(&a);
         let g = a.tr_mul(&b);
@@ -398,7 +403,7 @@ mod tests {
             a[(i, n - 1)] = a[(i, 0)];
         }
         let b = DVector::from_iterator(m, (0..m).map(|i| (0.3 * i as f64).cos()));
-        let f = factor(&a, &b, true).unwrap();
+        let f = factor(&a, &b, true, VARPRO_PIVOT_SPREAD).unwrap();
         assert!(!f.is_normal());
         assert_eq!(f.rank(), n - 1);
         assert!(f.u().is_some());
@@ -419,7 +424,7 @@ mod tests {
             });
             let x_true = DVector::from_vec(vec![1.0, -2.0, 3.0]);
             let b = -(&a * &x_true);
-            let f = factor(&a, &b, false).unwrap();
+            let f = factor(&a, &b, false, VARPRO_PIVOT_SPREAD).unwrap();
             assert!(!f.is_normal(), "eps=1e-{e} must take the rank-revealing path");
             let mut d = DVector::zeros(3);
             f.step(&a, 0.0, &mut d);
