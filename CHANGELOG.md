@@ -24,8 +24,8 @@ not listed here.
   14.1 ms to 7.7 ms of total fit time (1.8×; median fit 0.70 ms → 0.25 ms, 2.8×). On the real
   suites: NIST stays at 100% success with median LRE 10.1 and 1.9× the fits/s; MGH multi-start
   success rises from 97%/94% to 100%/100%; FitBenchmarking reaches 99%/97% success with 1.6× the
-  fits/s; the large synthetic sweep clears 2.3× as many fits per second (300 → 690) with 100%
-  success at the 1 ms checkpoint (was 87%).
+  fits/s; the large synthetic sweep clears 2.3× as many fits per second (≈300 → 680), and its
+  1 ms convergence rises from 84% to 94% (97% by 5 ms).
 
 ## 0.1.2 (2026-11-30)
 
