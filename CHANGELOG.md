@@ -7,22 +7,23 @@ not listed here.
 
 - Faster tall least-squares factorisations: the LM/varpro solve forms `AᵀA`, Cholesky-factorises
   it and solves the damped system directly, instead of Householder QR followed by an SVD of the
-  triangular factor. The fast path is used only for factors with at least four columns and a
-  healthy Cholesky pivot spread; wide, small, rank-deficient or poorly conditioned matrices keep
-  the rank-revealing QR→SVD path, so truncation, fallback behaviour and small-problem accuracy
-  are unchanged. The normal path also drops a retained copy of `A`, three redundant finiteness
+  triangular factor. A healthy Cholesky pivot spread is required; two- and three-column factors
+  also take it, with one step of iterative refinement against the original matrix. Wide,
+  rank-deficient or poorly conditioned matrices keep the rank-revealing QR→SVD path, so
+  truncation and fallback behaviour are unchanged, and the refined small fits recover the
+  certified NIST solutions. The normal path also drops a retained copy of `A`, three redundant finiteness
   passes and a repeated `Aᵀr` product, removes a few per-trial vector temporaries from the LM
   loop, and lets the projected-Jacobian factorisation report finiteness instead of rescanning
   `J`; the full-solver LM path likewise detects a non-finite Jacobian in its scaling pass. With
   four or more linear parameters, variable projection also binds a nonlinear-only Jacobian tape,
   so its Jacobian no longer evaluates the full-model and linear-derivative outputs.
 - Against the pre-change tree the nine-case quick microbenchmark drops from 67 ms to 2.8 ms
-  (24×; 8× per evaluation, 2241 → 752 evaluations), and the 18-fit quick package suite from
+  (24×; 8× per evaluation, 2241 → 759 evaluations), and the 18-fit quick package suite from
   14.1 ms to 7.7 ms of total fit time (1.8×; median fit 0.70 ms → 0.25 ms, 2.8×). On the real
-  suites: NIST stays at 100% success with median LRE 10.4 and 1.3× the fits/s; MGH multi-start
-  success is unchanged at 97%/94%; FitBenchmarking reaches 99%/97% success with 1.2× the fits/s;
-  the large synthetic sweep clears 2.3× as many fits per second (300 → 687) with 100% success at
-  the 1 ms checkpoint (was 87%). The four-column minimum keeps the certified NIST MGH17 solution
+  suites: NIST stays at 100% success with median LRE 10.0 and 1.8× the fits/s; MGH multi-start
+  success rises from 97%/94% to 100%/100%; FitBenchmarking reaches 99%/97% success with 1.6× the
+  fits/s; the large synthetic sweep clears 2.3× as many fits per second (300 → 695) with 100%
+  success at the 1 ms checkpoint (was 87%). The four-column minimum keeps the certified NIST MGH17 solution
   that a normal-equations step for a three-column factor missed.
 
 ## 0.1.2 (2026-11-30)
