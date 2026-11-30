@@ -103,6 +103,6 @@ this queue: 460 `quick-micro` and 258 `quick-package` jobs, with one worker. The
 medians against the pre-change tree were 24× on `quick-micro` (67 ms → 2.8 ms; 2241 → 759
 evaluations) and 1.8× on `quick-package` total fit time (median fit 0.70 ms → 0.25 ms, 2.8×). The
 same tree kept NIST at 100% success (10.1 median LRE), raised MGH's multi-start success from
-97%/94% to 100%/100%, and raised FitBenchmarking and synthetic throughput by 1.6× and 2.35×. Loss, status
+97%/94% to 100%/100%, and raised FitBenchmarking and synthetic throughput by 1.6× and 2.3×. Loss, status
 and success were unchanged in the final paired comparisons, and every final micro,
 release-profile and package pair passed `compare --strict`.
