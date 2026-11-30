@@ -237,30 +237,29 @@ impl Factor {
     /// The projected Jacobian J = (I − U Uᵀ) D, where U is an orthonormal basis of range(A):
     /// `J = D − A (AᵀA)⁻¹ Aᵀ D` on the normal path and `J = D − U Uᵀ D` on the SVD path.
     /// `a` supplies A on the normal path; the SVD path ignores it (it kept its QR basis, so it
-    /// needs `want_u`).
-    pub fn project(&self, a: &DMatrix<f64>, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>) {
+    /// needs `want_u`). Returns whether J is finite, so callers need not rescan it.
+    pub fn project(&self, a: &DMatrix<f64>, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>) -> bool {
         if let Some(nz) = self.normal.as_ref() {
             let xtd = nz.chol.solve(&a.tr_mul(dnl));
             if xtd.iter().all(|v| v.is_finite()) {
                 j.copy_from(dnl);
                 j.gemm(-1.0, a, &xtd, 1.0);
                 if j.iter().all(|v| v.is_finite()) {
-                    return;
+                    return true;
                 }
             }
             // A pass through the squared system went non-finite (it should not for an accepted
             // normal factor): rebuild the projection from a plain SVD of A.
             if let Some(f) = svd_factor(a, &DVector::zeros(a.nrows()), true) {
-                f.project_svd(dnl, j);
-                return;
+                return f.project_svd(dnl, j);
             }
             j.copy_from(dnl);
-            return;
+            return j.iter().all(|v| v.is_finite());
         }
-        self.project_svd(dnl, j);
+        self.project_svd(dnl, j)
     }
 
-    fn project_svd(&self, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>) {
+    fn project_svd(&self, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>) -> bool {
         let keep: Vec<usize> = (0..self.s.len()).filter(|&i| self.s[i] > self.tol).collect();
         let rank = keep.len();
         let mut u = DMatrix::zeros(dnl.nrows(), rank);
@@ -298,6 +297,7 @@ impl Factor {
         let utd = u.tr_mul(dnl);
         j.copy_from(dnl);
         j.gemm(-1.0, &u, &utd, 1.0);
+        j.iter().all(|v| v.is_finite())
     }
 
     /// The left singular vectors U (m × r), if they were requested and the factor is SVD-based.
