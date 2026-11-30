@@ -19,7 +19,7 @@ not listed here.
   14.1 ms to 8.1 ms of total fit time (1.7×; median fit 0.70 ms → 0.24 ms, 2.7×). On the real
   suites: NIST stays at 100% success with median LRE 10.4 and 1.3× the fits/s; MGH multi-start
   success is unchanged at 97%/94%; FitBenchmarking reaches 99%/97% success with 1.2× the fits/s;
-  the large synthetic sweep clears 2.2× as many fits per second (310 → 680) with 100% success at
+  the large synthetic sweep clears 2.2× as many fits per second (300 → 665) with 100% success at
   the 1 ms checkpoint (was 87%). The four-column minimum keeps the certified NIST MGH17 solution
   that a normal-equations step for a three-column factor missed.
 
