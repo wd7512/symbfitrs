@@ -34,8 +34,6 @@ pub enum Basis {
 
 /// The normal-equations factorisation of a tall A.
 struct Normal {
-    /// A itself, kept only when the caller may ask for [`Factor::project`].
-    a: Option<DMatrix<f64>>,
     /// AᵀA, refactorised for each damping value λ in [`Factor::step`].
     ata: DMatrix<f64>,
     /// Cholesky factor of the undamped AᵀA, reused by the linear solve and the projection.
@@ -85,8 +83,9 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     ata
 }
 
-/// The normal-equations fast path: `None` sends the caller to QR→SVD.
-fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor> {
+/// The normal-equations fast path: `None` sends the caller to QR→SVD. `want_u` is unused here
+/// (the normal path keeps no basis) but shared with [`svd_factor`]'s signature.
+fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>, _want_u: bool) -> Option<Factor> {
     let n = a.ncols();
     let ata = gram(a);
     if !ata.iter().all(|v| v.is_finite()) {
@@ -128,7 +127,7 @@ fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Fac
         basis: None,
         smax,
         tol: 0.0,
-        normal: Some(Normal { a: if want_u { Some(a.clone()) } else { None }, ata, chol }),
+        normal: Some(Normal { ata, chol }),
     })
 }
 
@@ -212,10 +211,10 @@ impl Factor {
 
     /// The projected Jacobian J = (I − U Uᵀ) D, where U is an orthonormal basis of range(A):
     /// `J = D − A (AᵀA)⁻¹ Aᵀ D` on the normal path and `J = D − U Uᵀ D` on the SVD path.
-    /// Requires `want_u`: the normal path keeps A, the SVD path its QR basis.
-    pub fn project(&self, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>) {
+    /// `a` supplies A on the normal path; the SVD path ignores it (it kept its QR basis, so it
+    /// needs `want_u`).
+    pub fn project(&self, a: &DMatrix<f64>, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>) {
         if let Some(nz) = self.normal.as_ref() {
-            let a = nz.a.as_ref().expect("project() needs a factor built with want_u");
             let xtd = nz.chol.solve(&a.tr_mul(dnl));
             if xtd.iter().all(|v| v.is_finite()) {
                 j.copy_from(dnl);
@@ -302,21 +301,28 @@ impl Normal {
         for i in 0..n {
             damped[(i, i)] += lam;
         }
-        let d = match Cholesky::new(damped.clone()) {
+        let d = match Cholesky::new(damped) {
             Some(ch) => {
                 let mut d = -g;
                 ch.solve_mut(&mut d);
                 d
             }
             // Unreachable for a factor accepted above and λ ≥ 0; keep the step finite if
-            // rounding ever makes the damped system indefinite.
-            None => match damped.lu().solve(&(-g)) {
-                Some(d) => d,
-                None => {
-                    out.fill(0.0);
-                    return 0.0;
+            // rounding ever makes the damped system indefinite. Rebuilding the damped matrix
+            // only happens on this path, never on the common one.
+            None => {
+                let mut rebuilt = self.ata.clone();
+                for i in 0..n {
+                    rebuilt[(i, i)] += lam;
                 }
-            },
+                match rebuilt.lu().solve(&(-g)) {
+                    Some(d) => d,
+                    None => {
+                        out.fill(0.0);
+                        return 0.0;
+                    }
+                }
+            }
         };
         if !d.iter().all(|v| v.is_finite()) {
             out.fill(0.0);

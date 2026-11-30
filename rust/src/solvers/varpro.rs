@@ -125,7 +125,7 @@ impl Lsq for VarPro<'_> {
             theta[i] = a;
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
-        cur.fac.project(&self.dnl, j);
+        cur.fac.project(&self.phi, &self.dnl, j);
         Ok(j.iter().all(|v| v.is_finite()))
     }
 }
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(fac.is_normal(), m > k && k >= 2 && !deficient);
         let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
         let mut j = DMatrix::zeros(m, 3);
-        fac.project(&dnl, &mut j);
+        fac.project(&phi, &dnl, &mut j);
 
         // The same projection from an independent thin SVD of the first `rank` columns, which
         // span range(Φ) by construction here (a duplicate column is appended last).
