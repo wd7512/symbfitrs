@@ -5,6 +5,14 @@ not listed here.
 
 ## Unreleased
 
+- Faster tall, well-conditioned least-squares factorisations: the LM/varpro solve now forms
+  `AᵀA`, Cholesky-factorises it and solves the damped system directly, instead of Householder
+  QR followed by an SVD of the triangular factor. Rank-deficient, wide or poorly conditioned
+  matrices still take the rank-revealing QR→SVD path, so truncation and fallback behaviour are
+  unchanged. On the NIST suite the median time to the 1e-6 target roughly halves (0.028 ms →
+  0.016 ms) with the same 100% success and parameter accuracy; MGH success at 25 ms rises from
+  97% to 100%.
+
 ## 0.1.2 (2026-11-30)
 
 - Faster fits: the new options below cost nothing when unused, and fits with rejected steps do
