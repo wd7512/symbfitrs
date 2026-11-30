@@ -66,11 +66,17 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
 fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     let (m, n) = (f.m(), f.n());
     let bounded = o.lower.is_some() || o.upper.is_some();
-    let lo = DVector::from_vec(o.lower.clone().unwrap_or_else(|| vec![f64::NEG_INFINITY; n]));
-    let hi = DVector::from_vec(o.upper.clone().unwrap_or_else(|| vec![f64::INFINITY; n]));
-    if lo.len() != n || hi.len() != n || (0..n).any(|j| lo[j].is_nan() || hi[j].is_nan() || lo[j] > hi[j]) {
-        return Ok(Status::Failure("bounds must have one entry per parameter, with lower <= upper".into()));
-    }
+    // the box only exists when bounds were given: an unbounded fit allocates nothing for it
+    let (lo, hi) = if bounded {
+        let lo = DVector::from_vec(o.lower.clone().unwrap_or_else(|| vec![f64::NEG_INFINITY; n]));
+        let hi = DVector::from_vec(o.upper.clone().unwrap_or_else(|| vec![f64::INFINITY; n]));
+        if lo.len() != n || hi.len() != n || (0..n).any(|j| lo[j].is_nan() || hi[j].is_nan() || lo[j] > hi[j]) {
+            return Ok(Status::Failure("bounds must have one entry per parameter, with lower <= upper".into()));
+        }
+        (lo, hi)
+    } else {
+        (DVector::zeros(0), DVector::zeros(0))
+    };
     let mut x = x0.clone();
     if bounded {
         for j in 0..n {
@@ -114,14 +120,14 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         // gradient (cosine) test on the scaled problem
         let rn = r.norm();
         let grad = js.tr_mul(&r);
-        // variables held fixed this iteration: on a bound with the descent direction pointing outward
-        let free: Vec<usize> = (0..n)
-            .filter(|&j| !(bounded && ((x[j] <= lo[j] && grad[j] > 0.0) || (x[j] >= hi[j] && grad[j] < 0.0))))
-            .collect();
-        let all_free = free.len() == n;
-        let gmax: f64 = free
-            .iter()
-            .map(|&j| {
+        // variables held fixed this iteration: on a bound with the descent direction pointing
+        // outward (unbounded fits skip this, with no allocation per iteration)
+        let held = |j: usize| bounded && ((x[j] <= lo[j] && grad[j] > 0.0) || (x[j] >= hi[j] && grad[j] < 0.0));
+        let free: Vec<usize> = if bounded { (0..n).filter(|&j| !held(j)).collect() } else { Vec::new() };
+        let all_free = !bounded || free.len() == n;
+        let gmax: f64 = (0..n)
+            .filter(|&j| !held(j))
+            .map(|j| {
                 let cn = js.column(j).norm();
                 if cn > 0.0 { grad[j].abs() / (cn * rn) } else { 0.0_f64 }
             })
@@ -139,7 +145,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         let Some(fac) = factor(jsr, &r, false) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
-        let mut stepf = DVector::zeros(free.len());
+        let mut stepf = if all_free { DVector::zeros(0) } else { DVector::zeros(free.len()) };
         let xs_norm = x.component_mul(&d).norm();
         if lam < 0.0 {
             lam = o.tau * fac.smax * fac.smax;

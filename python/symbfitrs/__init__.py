@@ -121,12 +121,12 @@ def _columns(x, variables: Sequence[str]) -> list:
     raise ValueError(f"x must give {len(variables)} column(s) for variables {list(variables)}")
 
 
-def _args(variables, x, y, weights, p0):
+def _args(variables, x, y, weights, first):
+    """(x columns, y, weights) as bytes for the Rust side, plus `first`, the first start."""
     yb = _bytes(y, None, "y")
     m = len(yb) // 8
     xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
-    first, _ = _starts(p0)
     return xs, yb, w, first
 
 
@@ -134,6 +134,11 @@ def _starts(p0):
     """p0 as (first start, further starts): a 1-D p0 is one start, a 2-D one a start per row."""
     if p0 is None:
         return None, []
+    if type(p0) is list or type(p0) is tuple:  # the common case, without a round trip through NumPy
+        try:  # noqa: SIM105 (a plain try is free; contextlib.suppress is not)
+            return [float(v) for v in p0], []
+        except TypeError:  # nested (one start per row): NumPy below
+            pass
     a = np.asarray(p0, dtype=np.float64)
     if a.ndim == 1:
         return a.tolist(), []
@@ -204,22 +209,27 @@ def _result(raw) -> FitResult:
         steps,
         (trace, start_losses, start_params),
     ) = raw
-    return FitResult(
-        tuple(names),
-        np.array(params),
-        loss,
-        status,
-        message,
-        nfev,
-        time_ms,
-        n_nonfinite,
-        np.array(hist_ms),
-        np.array(hist_loss),
-        steps,
-        None if trace is None else np.array(trace, dtype=float).reshape(-1, len(names)),
-        np.array(start_losses, dtype=float),
-        np.array(start_params, dtype=float).reshape(-1, len(names)),
+    names = tuple(names)
+    # Built without FitResult.__init__: a frozen dataclass sets each of its 14 fields through
+    # object.__setattr__, which is a measurable share of a sub-millisecond fit.
+    r = object.__new__(FitResult)
+    r.__dict__.update(
+        names=names,
+        params=np.array(params, dtype=float),
+        loss=loss,
+        status=status,
+        message=message,
+        nfev=nfev,
+        time_ms=time_ms,
+        n_nonfinite=n_nonfinite,
+        history_ms=np.array(hist_ms, dtype=float),
+        history_loss=np.array(hist_loss, dtype=float),
+        steps=steps,
+        trace=None if trace is None else np.array(trace, dtype=float).reshape(-1, len(names)),
+        start_losses=np.array(start_losses, dtype=float),
+        start_params=np.array(start_params, dtype=float).reshape(len(start_losses), len(names)),
     )
+    return r
 
 
 class Model:
@@ -301,10 +311,10 @@ class Model:
         order): the fit minimises Σ (w (f − y))² + (θ − mean)ᵀ cov⁻¹ (θ − mean), the MAP estimate
         when `weights` are 1/σ. `loss` then includes the prior term. Variable projection is
         turned off. See `empirical_bayes` for estimating the prior from many curves."""
-        _, more = _starts(p0)
-        lower, upper = _bounds(self.params, bounds)
+        first, more = _starts(p0)
+        lower, upper = _bounds(self.params, bounds) if bounds else (None, None)
         raw = self._core.fit(
-            *_args(self.variables, x, y, weights, p0),
+            *_args(self.variables, x, y, weights, first),
             float(budget_ms),
             trace,
             max_steps,
@@ -313,7 +323,7 @@ class Model:
             upper,
             method,
             lr,
-            _prior(len(self.params), prior),
+            None if prior is None else _prior(len(self.params), prior),
         )
         return _result(raw)
 
@@ -450,12 +460,14 @@ class Pool:
                 if bounds:
                     seen.update(params)
                     lower, upper = _bounds(params, bounds, strict=False)
-                _, more = _starts(p0)
+                first, more = _starts(p0)
                 pr = None
                 if prior is not None:
                     n_params = len(params) if params is not None else len(prior[0])
                     pr = _prior(n_params, prior)
-                raw.append((src, names, *_args(names, x, y, weights, p0), more, (lower, upper, pr)))
+                raw.append(
+                    (src, names, *_args(names, x, y, weights, first), more, (lower, upper, pr))
+                )
             except ValueError as e:
                 errors[i] = str(e)
                 raw.append(("", variables, [], b"", None, None, [], (None, None, None)))

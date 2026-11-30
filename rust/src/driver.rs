@@ -117,31 +117,32 @@ pub fn jacobian(c: &Compiled, x: &[Vec<f64>], theta: &[f64]) -> Result<Vec<f64>,
 /// Fit `c` to `data` within `budget_ms`, timed from the call. With several starts, each start
 /// gets an equal share of what is left of the budget when it begins; the lowest loss is kept, and
 /// the result's status, steps, history and trace are that start's.
-pub fn fit_one(c: &Compiled, data: Data, budget_ms: f64) -> Result<Outcome, String> {
+pub fn fit_one(c: &Compiled, mut data: Data, budget_ms: f64) -> Result<Outcome, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let mut starts = vec![match data.p0 {
-        Some(ref p0) if p0.len() != p => return Err(format!("p0 has {} values, the model has {p} parameters", p0.len())),
-        Some(ref p0) => p0.clone(),
+    let mut starts = Vec::with_capacity(1 + data.more_starts.len());
+    starts.push(match data.p0.take() {
+        Some(p0) if p0.len() != p => return Err(format!("p0 has {} values, the model has {p} parameters", p0.len())),
+        Some(p0) => p0,
         None => vec![1.0; p],
-    }];
-    for s in &data.more_starts {
+    });
+    for s in std::mem::take(&mut data.more_starts) {
         if s.len() != p {
             return Err(format!("a start has {} values, the model has {p} parameters", s.len()));
         }
-        starts.push(s.clone());
+        starts.push(s);
     }
     for (name, b) in [("lower", &data.lower), ("upper", &data.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
             return Err(format!("{name} bounds must have {p} values, one per parameter"));
         }
     }
-    let lo = data.lower.clone().unwrap_or_else(|| vec![f64::NEG_INFINITY; p]);
-    let hi = data.upper.clone().unwrap_or_else(|| vec![f64::INFINITY; p]);
-    if (0..p).any(|j| !(lo[j] <= hi[j] && lo[j] < f64::INFINITY && hi[j] > f64::NEG_INFINITY)) {
-        return Err("bounds must have lower <= upper, lower < +inf and upper > -inf".into());
-    }
     if data.lower.is_some() || data.upper.is_some() {
+        let lo = data.lower.clone().unwrap_or_else(|| vec![f64::NEG_INFINITY; p]);
+        let hi = data.upper.clone().unwrap_or_else(|| vec![f64::INFINITY; p]);
+        if (0..p).any(|j| !(lo[j] <= hi[j] && lo[j] < f64::INFINITY && hi[j] > f64::NEG_INFINITY)) {
+            return Err("bounds must have lower <= upper, lower < +inf and upper > -inf".into());
+        }
         // every start is moved into the box, so even a fit that fails at once reports a point inside it
         for theta in &mut starts {
             for (j, t) in theta.iter_mut().enumerate() {

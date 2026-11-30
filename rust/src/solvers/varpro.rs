@@ -8,13 +8,29 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::factor;
+use crate::linalg::{factor, Factor};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
 struct Proj {
     alpha: DVector<f64>,
-    u: DMatrix<f64>,
+    /// Φ's factorisation, kept so that U is formed only if a Jacobian is taken here (most trial
+    /// points are rejected or end the fit).
+    fac: Factor,
+    u: Option<DMatrix<f64>>,
+}
+
+/// An orthonormal basis of range(Φ): the left singular vectors with nonzero singular values.
+fn range_basis(fac: &Factor) -> DMatrix<f64> {
+    let basis = fac.u().expect("u requested");
+    if fac.rank() == fac.s.len() {
+        debug_assert_eq!(basis.ncols(), fac.s.len());
+        basis
+    } else {
+        // keep only the numerically independent directions of range(Φ)
+        let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
+        basis.columns(0, fac.s.len()).into_owned().select_columns(&keep)
+    }
 }
 
 pub struct VarPro<'a> {
@@ -80,17 +96,7 @@ impl<'a> VarPro<'a> {
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
         }
-        let rank = fac.rank();
-        let basis = fac.u.expect("u requested");
-        let u = if rank == fac.s.len() {
-            debug_assert_eq!(basis.ncols(), rank);
-            basis
-        } else {
-            // keep only the numerically independent directions of range(Φ)
-            let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-            basis.columns(0, fac.s.len()).into_owned().select_columns(&keep)
-        };
-        self.trial = Some(Proj { alpha, u });
+        self.trial = Some(Proj { alpha, fac, u: None });
         r.norm_squared()
     }
 }
@@ -127,7 +133,8 @@ impl Lsq for VarPro<'_> {
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         self.tr.check()?;
-        let cur = self.current.as_ref().expect("jacobian before an accepted residual");
+        let cur = self.current.as_mut().expect("jacobian before an accepted residual");
+        let u = cur.u.get_or_insert_with(|| range_basis(&cur.fac));
         let prob = &mut *self.prob;
         // nonlin and lin indices partition theta, so every entry is overwritten
         let theta = &mut self.theta;
@@ -139,9 +146,9 @@ impl Lsq for VarPro<'_> {
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − U (Uᵀ D)
-        let utd = cur.u.tr_mul(&self.dnl);
+        let utd = u.tr_mul(&self.dnl);
         j.copy_from(&self.dnl);
-        j.gemm(-1.0, &cur.u, &utd, 1.0);
+        j.gemm(-1.0, u, &utd, 1.0);
         Ok(j.iter().all(|v| v.is_finite()))
     }
 }
