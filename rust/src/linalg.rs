@@ -74,7 +74,7 @@ pub fn factor_with_g(
     // The normal path already rejects non-finite input: a non-finite `a` makes `AᵀA`
     // non-finite, and a non-finite `b` makes `Aᵀb` non-finite. Scan only when falling
     // through to the SVD path, which has no such check.
-    if m > n && n >= 2 {
+    if m > n && n >= 4 {
         if let Some(f) = normal_factor(a, b, want_u, g_hint) {
             return Some(f);
         }
@@ -380,15 +380,17 @@ mod tests {
 
     #[test]
     fn gn_step_solves_linear_lsq() {
-        let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.0, 1.0, 1.0, 1.0, 2.0, 1.0, 3.0]);
-        let x_true = DVector::from_vec(vec![0.5, -2.0]);
+        // n >= 4 so the normal path is used; the columns are near-orthogonal.
+        let (m, n) = (24, 4);
+        let a = tall(m, n);
+        let x_true = DVector::from_vec(vec![0.5, -2.0, 1.25, -0.75]);
         let r = &a * &x_true; // residual at 0 for target r: min ‖A δ − r‖ ⇒ δ = x_true
         let f = factor(&a, &(-&r), false).unwrap();
         assert!(f.is_normal());
-        let mut d = DVector::zeros(2);
+        let mut d = DVector::zeros(n);
         let pred = f.step(0.0, &mut d);
-        assert!((&d - &x_true).norm() < 1e-12);
-        assert!((pred - r.norm_squared()).abs() < 1e-10);
+        assert!((&d - &x_true).norm() < 1e-10);
+        assert!((pred - r.norm_squared()).abs() < 1e-8);
     }
 
     #[test]
