@@ -4,7 +4,17 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::linalg::QR;
+use nalgebra::{DMatrix, DVector, Dyn};
+
+/// What is needed to form the left singular vectors U on demand: forming Q explicitly is a large
+/// share of a variable-projection residual, and U is only needed where a Jacobian is taken.
+pub enum Basis {
+    /// Tall A = Q R, R = U_r Σ Vᵀ: U = Q U_r.
+    Tall(QR<f64, Dyn, Dyn>, DMatrix<f64>),
+    /// Wide A: U from the direct SVD.
+    Wide(DMatrix<f64>),
+}
 
 pub struct Factor {
     /// singular values (any order)
@@ -13,8 +23,8 @@ pub struct Factor {
     pub v: DMatrix<f64>,
     /// Uᵀ b
     pub g: DVector<f64>,
-    /// left singular vectors, m × r (only if requested)
-    pub u: Option<DMatrix<f64>>,
+    /// left singular vectors, m × r, formed by [`Factor::u`] (only if requested)
+    pub basis: Option<Basis>,
     pub smax: f64,
     /// singular values ≤ tol are treated as zero (rank truncation)
     pub tol: f64,
@@ -25,7 +35,7 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let (s, v, g, u) = if m > n {
+    let (s, v, g, basis) = if m > n {
         let qr = a.clone().qr();
         let r = qr.r();
         let mut qtb = b.clone();
@@ -34,21 +44,21 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         let ur = svd.u?;
         let vt = svd.v_t?;
         let g = ur.tr_mul(&qtb.rows(0, n));
-        let u = if want_u { Some(qr.q() * &ur) } else { None };
-        (svd.singular_values, vt.transpose(), g, u)
+        let basis = if want_u { Some(Basis::Tall(qr, ur)) } else { None };
+        (svd.singular_values, vt.transpose(), g, basis)
     } else {
         let svd = a.clone().try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
         let u = svd.u?;
         let vt = svd.v_t?;
         let g = u.tr_mul(b);
-        (svd.singular_values, vt.transpose(), g, if want_u { Some(u) } else { None })
+        (svd.singular_values, vt.transpose(), g, if want_u { Some(Basis::Wide(u)) } else { None })
     };
     if !s.iter().all(|x| x.is_finite()) {
         return None;
     }
     let smax = s.iter().cloned().fold(0.0, f64::max);
     let tol = smax * (m.max(n) as f64) * f64::EPSILON;
-    Some(Factor { s, v, g, u, smax, tol })
+    Some(Factor { s, v, g, basis, smax, tol })
 }
 
 impl Factor {
@@ -77,6 +87,14 @@ impl Factor {
             if self.s[i] > self.tol {
                 out.axpy(self.g[i] / self.s[i], &self.v.column(i), 1.0);
             }
+        }
+    }
+
+    /// The left singular vectors U (m × r), if they were requested.
+    pub fn u(&self) -> Option<DMatrix<f64>> {
+        match self.basis.as_ref()? {
+            Basis::Tall(qr, ur) => Some(qr.q() * ur),
+            Basis::Wide(u) => Some(u.clone()),
         }
     }
 

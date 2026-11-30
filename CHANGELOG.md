@@ -5,6 +5,12 @@ not listed here.
 
 ## Unreleased
 
+- Faster fits, recovering the per-call overhead that 0.1.2's new options added and going below
+  0.1.1 where steps are rejected. Variable projection forms the basis of range(Φ) only at points
+  where a Jacobian is taken, instead of at every trial point; unbounded fits no longer allocate
+  bound vectors or active-set index lists; `Model.fit` converts a flat `p0` without NumPy, and
+  builds its `FitResult` directly. Results are unchanged.
+
 ## 0.1.2 (2026-11-30)
 
 - `symbfitrs.empirical_bayes(model, curves)`: fits one model to many curves with a shared Gaussian
