@@ -21,7 +21,7 @@ use nalgebra::{DMatrix, DVector, Dyn};
 /// considered too ill-conditioned for its squared condition number. Conservative: the pivot
 /// spread is only a proxy, and a rejected normal factor costs the `AᵀA` it already formed, so
 /// the QR→SVD path must stay the default for degenerate bases (nearly collinear Φ columns).
-const NORMAL_PIVOT_RATIO: f64 = 1e-11;
+const NORMAL_PIVOT_RATIO: f64 = 1e-12;
 
 /// What is needed to form the left singular vectors U on demand: forming Q explicitly is a large
 /// share of a variable-projection residual, and U is only needed where a Jacobian is taken.
