@@ -6,11 +6,13 @@ This example uses symbfitrs to test how reliable published-style analyses of ori
 
 > Stringer C, Michaelos M, Pachitariu M (2019). High precision coding in visual cortex. *bioRxiv* 679324. Recording: figshare, file 15479246 (CC BY-NC 4.0).
 
-**Context.** Recent work on the same recording proposes that V1 orientation tuning is *peakier* than a Gaussian, modelled with a generalised Gaussian whose exponent p sets the peak shape:
+**Context.** Tilbury et al. used LLM-driven equation discovery ([EDGAR](https://github.com/reillytilbury/EDGAR)) on this recording:
 
-> Preprint: *(title and authors to be added)*, bioRxiv [10.1101/2025.11.12.688086](https://www.biorxiv.org/content/10.1101/2025.11.12.688086v3).
+> Tilbury R, Kwon D, Haydaroğlu A, Ratliff J, Schmutz V, Carandini M, Miller K, Stachenfeld K, Harris KD (2025). AI-discovered tuning laws explain neuronal population code geometry. *bioRxiv* [10.1101/2025.11.12.688086](https://doi.org/10.1101/2025.11.12.688086) (v3).
 
-The related equation-discovery code, [EDGAR](https://github.com/reillytilbury/EDGAR), fits candidate equations with Adam in JAX: `optax.adam`, learning rate 3e-3, up to 1,000 steps, keeping the best training loss. The "paper" model in this notebook is the generalised Gaussian (BZ15 model) from the analysis notebook this example started from. That notebook fitted with Adam and early stopping on held-out data.
+* **The model.** The winning equation is the sum of two asymmetric generalised-Gaussian peaks, b + Σᵢ Aᵢ exp(−½ (|θ − φᵢ| / σᵢ±)^pᵢ), with 11 parameters per cell. This notebook's "paper" model is the same equation, with the second peak's centre written as φ₁ + π + δ.
+* **The claim.** The exponent p sets the peak shape: p < 2 is "peaky". The preprint reports that fitted min(p₁, p₂) is "centered around 1" (its Fig. 3d). This is consistent with its other finding, that the population eigenspectrum follows a power law with exponent ≈ 4, since theory gives 2(p + 1).
+* **How it was fitted.** Adam, started from an AI-generated parameter estimator. For the scientific fits, the starting p is estimated from the half-height and quarter-height widths. Fitting stops when the validation error stops improving, then reruns for that many steps on training plus validation data. This is the procedure that section 8 tests.
 
 ## Why this example exists
 
@@ -27,16 +29,21 @@ Speed is not the main point. **Research claims about fitted parameters need the 
 * **Exponents.**
   * The population-level claim holds: the typical cell's stronger peak has p ≈ **1.55** (95% interval 1.40–1.73), which is peakier than a Gaussian.
   * Per-cell exponents are not measurable from this recording. The median bootstrap 95% interval is 2.5 wide, and 76% of cells are consistent with p = 2.
-  * Per-cell exponent histograms, and the early-stopped fits behind them, should not be used for claims.
+  * Per-cell exponent histograms, such as the preprint's Fig. 3d, show the shape of the population, not measurements of individual cells. Early-stopped fits partly return their starting exponent.
 
 Key figures are in `figures/`. Every number above comes from the executed notebook.
 
 ## Not a like-for-like reproduction
 
-* **Adam settings.** This notebook's Adam runs use learning rate 1e-2 and 3,000 steps. EDGAR uses 3e-3 for 1,000 steps, keeping the best training loss.
-* **Early stopping.** Section 8 re-implements the two-validation-set procedure on trials, not angle bins. Neither run is a numerically exact copy of the published fits.
-* **Cells.** The selection matches EDGAR's thresholds: active on more than 40% of trials, concentration above 0.55. But each cell uses all of its trials, not only its active ones.
-* **Not compared with the preprint.** The notebook does not compare against the preprint's reported numbers.
+* **Early stopping.** Section 8 follows the preprint's procedure: validation-based stopping, then a refit on training plus validation data. It differs in two ways:
+  * it uses learning rate 1e-2 and up to 3,000 steps, where EDGAR's code uses `optax.adam` at 3e-3 for up to 1,000;
+  * its starting exponents are fixed (1.5, 2 or 3). The preprint uses an exponent estimated from each tuning curve, so its early-stopped values are pulled toward that estimate rather than toward a fixed number.
+* **Cells.** The preprint uses concentration ≥ 0.4 and activity ≥ 0.4. This notebook uses the stricter thresholds in EDGAR's code (concentration > 0.55, activity > 0.4) and samples 80 cells, using all of each cell's trials.
+* **The exponent's value.** The two estimates differ. The preprint's per-cell min(p) is centred around 1. Here, the start-independent fits put the population median of min(p) at about 1.45–1.65, and the stronger peak's typical exponent at 1.55 (1.40–1.73).
+  * Both estimates are below 2, so the qualitative claim agrees.
+  * The difference could come from the starting points, early stopping, cell selection, or the weaker peak's poorly determined exponent entering the minimum.
+  * This notebook does not resolve which. A preprint-style rerun would use its cell thresholds and its estimated starting exponents.
+* **The eigenspectrum is not repeated here.** The preprint's population evidence (eigenspectrum exponent ≈ 4) does not depend on single-cell fits, and this notebook does not re-examine it.
 * **Scope.** One recording, 80 strongly tuned cells, and one random split per cell.
 
 ## Running it
