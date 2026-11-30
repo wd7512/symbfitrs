@@ -124,7 +124,12 @@ impl Tracker {
             self.pending.clear();
             self.pending.extend_from_slice(theta);
         }
-        let t = self.elapsed_ns();
+        // Only a pending checkpoint or a new best needs the current time; rejected trials
+        // otherwise skip the clock read.
+        let need_t = self.snapshots.len() < self.snap_ns.len()
+            || self.hist_loss.is_empty()
+            || loss < self.best_loss;
+        let t = if need_t { self.elapsed_ns() } else { 0 };
         while self.snapshots.len() < self.snap_ns.len() && t > self.snap_ns[self.snapshots.len()] {
             self.snapshots.push(self.best_theta.clone());
         }
