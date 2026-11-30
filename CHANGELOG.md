@@ -19,9 +19,9 @@ not listed here.
   Jacobian column and the residual. With four or more linear parameters, variable projection
   also binds a nonlinear-only Jacobian tape, so its Jacobian no longer evaluates the full-model
   and linear-derivative outputs.
-- Against the pre-change tree the nine-case quick microbenchmark drops from 67 ms to 2.8 ms
-  (24×; 8× per evaluation, 2241 → 759 evaluations), and the 18-fit quick package suite from
-  14.1 ms to 7.7 ms of total fit time (1.8×; median fit 0.70 ms → 0.25 ms, 2.8×). On the real
+- Against the pre-change tree the nine-case quick microbenchmark drops from about 70 ms to
+  2.9 ms (24×; 8× per evaluation, 2241 → 759 evaluations), and the 18-fit quick package suite
+  from 14.1 ms to 7.1 ms of total fit time (2.0×; median fit 0.66 ms → 0.22 ms, 3.0×). On the real
   suites: NIST stays at 100% success with median LRE 10.1 and 1.9× the fits/s; MGH multi-start
   success rises from 97%/94% to 100%/100%; FitBenchmarking reaches 99%/97% success with 1.6× the
   fits/s; the large synthetic sweep clears 2.3× as many fits per second (≈300 → 680), and its
