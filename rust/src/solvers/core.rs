@@ -98,6 +98,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     // can column-scale it in place instead of allocating and copying a second m × n matrix.
     let mut js = if bounded { DMatrix::zeros(m, n) } else { DMatrix::zeros(0, 0) };
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
+    // ‖J_j / d_j‖ and the scaled gradient, kept across iterations to avoid per-iteration allocation
+    let mut nrm = vec![0.0_f64; n];
+    let mut grad = DVector::zeros(n);
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
@@ -111,34 +114,38 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         if !f.jacobian(&x, &mut jac)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
-        // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
+        // MINPACK scaling and the gradient (cosine) test in one column pass:
+        // d_j = max over iterations of ‖J_j‖ (1 for zero columns), and on the scaled problem
+        // grad_j = J_j·r / d_j, gmax = max_j |grad_j| / (‖J_j/d_j‖ · ‖r‖).
+        let rn = r.norm();
+        let mut gmax: f64 = 0.0;
         for j in 0..n {
-            let cn = jac.column(j).norm();
-            d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
+            let col = jac.column(j);
+            let cn_j = col.norm();
+            let dot_j = col.dot(&r);
+            d[j] = d[j].max(if cn_j > 0.0 { cn_j } else { 1.0 });
+            nrm[j] = cn_j / d[j];
+            grad[j] = dot_j / d[j];
+            // variables held this iteration: on a bound with the descent direction pointing
+            // outward (unbounded fits never hold anything)
+            let is_held = bounded && ((x[j] <= lo[j] && grad[j] > 0.0) || (x[j] >= hi[j] && grad[j] < 0.0));
+            if !is_held && nrm[j] > 0.0 {
+                gmax = gmax.max(grad[j].abs() / (nrm[j] * rn));
+            }
             if bounded {
-                let mut col = js.column_mut(j);
-                col.copy_from(&jac.column(j));
-                col.unscale_mut(d[j]);
+                let mut col_s = js.column_mut(j);
+                col_s.copy_from(&col);
+                col_s.unscale_mut(d[j]);
             } else {
                 jac.column_mut(j).unscale_mut(d[j]);
             }
         }
         let js: &DMatrix<f64> = if bounded { &js } else { &jac };
-        // gradient (cosine) test on the scaled problem
-        let rn = r.norm();
-        let grad = js.tr_mul(&r);
         // variables held fixed this iteration: on a bound with the descent direction pointing
         // outward (unbounded fits skip this, with no allocation per iteration)
         let held = |j: usize| bounded && ((x[j] <= lo[j] && grad[j] > 0.0) || (x[j] >= hi[j] && grad[j] < 0.0));
         let free: Vec<usize> = if bounded { (0..n).filter(|&j| !held(j)).collect() } else { Vec::new() };
         let all_free = !bounded || free.len() == n;
-        let gmax: f64 = (0..n)
-            .filter(|&j| !held(j))
-            .map(|j| {
-                let cn = js.column(j).norm();
-                if cn > 0.0 { grad[j].abs() / (cn * rn) } else { 0.0_f64 }
-            })
-            .fold(0.0, f64::max);
         if gmax <= o.gtol {
             return Ok(Status::Converged);
         }
