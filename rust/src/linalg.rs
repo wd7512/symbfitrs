@@ -82,15 +82,52 @@ pub fn factor_with_g(
 }
 
 /// AᵀA in half the flops of a general product: symmetric, so only i ≤ j is formed.
+/// Four columns share each load of the left column. Every entry still accumulates in the same
+/// eight partial sums, and combines them in the same order, as nalgebra's `dot`, so the result
+/// is bit-for-bit the scalar path while the shared load amortises the dot product.
 fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
-    let n = a.ncols();
+    let (m, n) = a.shape();
+    let s = a.as_slice();
     let mut ata = DMatrix::zeros(n, n);
     for i in 0..n {
-        let ci = a.column(i);
-        for j in i..n {
-            let v = ci.dot(&a.column(j));
+        let mut j = i;
+        while j + 4 <= n {
+            let (mut a0, mut a1, mut a2, mut a3) =
+                ([0.0_f64; 8], [0.0_f64; 8], [0.0_f64; 8], [0.0_f64; 8]);
+            let mut base = 0;
+            while base + 8 <= m {
+                let x = &s[i * m + base..i * m + base + 8];
+                let y0 = &s[j * m + base..j * m + base + 8];
+                let y1 = &s[(j + 1) * m + base..(j + 1) * m + base + 8];
+                let y2 = &s[(j + 2) * m + base..(j + 2) * m + base + 8];
+                let y3 = &s[(j + 3) * m + base..(j + 3) * m + base + 8];
+                for k in 0..8 {
+                    a0[k] += x[k] * y0[k];
+                    a1[k] += x[k] * y1[k];
+                    a2[k] += x[k] * y2[k];
+                    a3[k] += x[k] * y3[k];
+                }
+                base += 8;
+            }
+            for (b, acc) in [&a0, &a1, &a2, &a3].iter().enumerate() {
+                let mut r = 0.0;
+                r += acc[0] + acc[4];
+                r += acc[1] + acc[5];
+                r += acc[2] + acc[6];
+                r += acc[3] + acc[7];
+                for k in base..m {
+                    r += s[i * m + k] * s[(j + b) * m + k];
+                }
+                ata[(i, j + b)] = r;
+                ata[(j + b, i)] = r;
+            }
+            j += 4;
+        }
+        while j < n {
+            let v = a.column(i).dot(&a.column(j));
             ata[(i, j)] = v;
             ata[(j, i)] = v;
+            j += 1;
         }
     }
     ata
@@ -364,6 +401,29 @@ mod tests {
             let x = (i as f64 + 0.5) / m as f64;
             ((j + 1) as f64 * std::f64::consts::PI * x).cos()
         })
+    }
+
+    #[test]
+    fn gram_matches_dot_bitwise() {
+        for &m in &[1usize, 7, 8, 9, 15, 16, 17, 64, 128] {
+            for &n in &[1usize, 2, 3, 4, 5, 8, 16, 31, 32] {
+                let a = DMatrix::from_fn(m, n, |i, j| {
+                    (((i * 37 + j * 101) % 97) as f64 - 48.0) / 17.0 + i as f64 * 0.001
+                });
+                let ours = gram(&a);
+                for i in 0..n {
+                    for j in i..n {
+                        let d = a.column(i).dot(&a.column(j));
+                        assert_eq!(
+                            ours[(i, j)].to_bits(),
+                            d.to_bits(),
+                            "m={m} n={n} i={i} j={j}: {} vs {d}",
+                            ours[(i, j)]
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
