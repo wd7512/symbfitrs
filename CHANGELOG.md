@@ -11,7 +11,8 @@ not listed here.
   matrices still take the rank-revealing QR→SVD path, so truncation and fallback behaviour are
   unchanged. On the NIST suite the median time to the 1e-6 target roughly halves (0.028 ms →
   0.016 ms) with the same 100% success and parameter accuracy; MGH success at 25 ms rises from
-  97% to 100%.
+  97% to 100%; the large synthetic sweep clears 2.5× as many fits per second (248 → 633) with
+  better success at the 1 ms checkpoint.
 
 ## 0.1.2 (2026-11-30)
 
