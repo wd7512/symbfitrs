@@ -1,10 +1,12 @@
 //! Least-squares solvers over a generic residual function ([`Lsq`]).
 //!
 //! * [`core::solve`] — Levenberg–Marquardt
+//! * [`adam::solve`] — Adam (first-order, exact gradients), an alternative to LM
 //! * [`full::FullLsq`] — the model's own residual and Jacobian
 //! * [`varpro::VarPro`] — variable projection (Golub–Pereyra, Kaufman Jacobian): linear
 //!   parameters are eliminated by a rank-revealing solve inside every residual evaluation
 
+pub mod adam;
 pub mod core;
 pub mod full;
 pub mod varpro;
@@ -24,6 +26,17 @@ pub trait Lsq {
     fn accept(&mut self) {}
     /// Jacobian at the current (last accepted) iterate; Ok(false) if non-finite.
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool>;
+    /// Residual (recorded as a trial, like [`residual`](Self::residual)) and Jacobian at `x`:
+    /// returns (Σ r², Jacobian finite). Solvers that need both at every point use this; the
+    /// default evaluates them separately.
+    fn residual_jacobian(&mut self, x: &DVector<f64>, r: &mut DVector<f64>, j: &mut DMatrix<f64>) -> Res<(f64, bool)> {
+        let sse = self.residual(x, r)?;
+        if !sse.is_finite() {
+            return Ok((sse, false));
+        }
+        self.accept();
+        Ok((sse, self.jacobian(x, j)?))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

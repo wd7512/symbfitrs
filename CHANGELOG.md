@@ -5,6 +5,31 @@ not listed here.
 
 ## Unreleased
 
+- `symbfitrs.empirical_bayes(model, curves)`: fits one model to many curves with a shared Gaussian
+  prior estimated from the curves (Laplace-approximation EM). Each curve is first fitted on its
+  own (noise σ² = SSE / (m − p) unless weights are given); the prior starts from the median and
+  MAD of those fits; then MAP refits (warm-started, on a `Pool`) alternate with updates of the
+  prior's mean and covariance (including each curve's Laplace posterior covariance) until they
+  settle. Returns `EmpiricalBayesResult` (prior, MAP fits, independent fits, σ, posterior
+  covariances). The Laplace approximation overestimates the prior's spread when single curves
+  barely identify their parameters.
+- `empirical_bayes(..., init="pooled")` starts the prior, every MAP refit and each curve's noise
+  level from one fit to all curves together: better when single curves are so short that their
+  own fits are degenerate, worse when they are well determined (see `bench/eb.py`).
+- `empirical_bayes` is robust to curves whose fits run off: each MAP refit starts from both the
+  curve's previous estimate and the prior mean (the lower MAP objective is kept), and a curve
+  whose Jacobian overflows takes the prior as its posterior covariance instead of poisoning the
+  update with NaN. The docstring advises putting positive or sign-symmetric parameters (widths)
+  on a log scale.
+- `Model.fit` and `Pool.fit_many` take `prior=(mean, cov)`: a Gaussian prior as extra residual
+  rows, giving the MAP estimate (with LM or Adam); variable projection is off with a prior.
+- `Model.jacobian(x, params)`: ∂f/∂θ at every data point.
+- `Model.fit` and `Pool.fit_many` take `method="adam"` (default `"lm"`) and `lr=` (default
+  1e-3): a hand-written Adam (bias-corrected moments, β₁ = 0.9, β₂ = 0.999, ε = 1e-8) on every
+  parameter, with exact gradients from the model's derivative tape. Every update counts as a
+  step; bounds are kept by projecting each iterate into the box; a step that reaches a
+  non-finite loss is undone and the learning rate halved. It stops on a zero gradient, the loss
+  floor, `max_steps` or the budget. Variable projection is not used with Adam.
 - `Model.fit` and `Pool.fit_many` take `bounds={name: (lo, hi)}` (`None` = unbounded on that
   side). An active-set Levenberg–Marquardt step keeps every iterate inside the box: a parameter on
   a bound is held there while its gradient points out of the box and released when it turns

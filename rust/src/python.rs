@@ -11,6 +11,7 @@ use pyo3::prelude::*;
 
 use crate::driver::{self, Data, Outcome};
 use crate::expr::{self, Compiled};
+use crate::solvers::core::Method;
 
 fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
     match b.as_chunks::<8>() {
@@ -26,8 +27,8 @@ fn columns(x: &[Vec<u8>]) -> PyResult<Vec<Vec<f64>>> {
 /// x columns, y, weights (float64 bytes) and p0.
 type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Option<Vec<f64>>);
 
-/// (model or expression, variables, x, y, w, p0, more_starts, (lower, upper)) as passed from
-/// Python; the bounds have one value per parameter (±∞ = free).
+/// (model or expression, variables, x, y, w, p0, more_starts, (lower, upper, prior)) as passed
+/// from Python; the bounds have one value per parameter (±∞ = free), the prior is (μ, L).
 type Job<'py> = (
     Bound<'py, PyAny>,
     Vec<String>,
@@ -36,7 +37,7 @@ type Job<'py> = (
     Option<Vec<u8>>,
     Option<Vec<f64>>,
     Vec<Vec<f64>>,
-    (Option<Vec<f64>>, Option<Vec<f64>>),
+    (Option<Vec<f64>>, Option<Vec<f64>>, Option<(Vec<f64>, Vec<f64>)>),
 );
 
 fn data((x, y, w, p0): RawData) -> PyResult<Data> {
@@ -103,7 +104,13 @@ impl Model {
         py.detach(move || driver::predict(&c, &x, &params)).map_err(PyValueError::new_err)
     }
 
-    #[pyo3(signature = (x, y, w, p0, budget_ms, trace=false, max_steps=None, more_starts=Vec::new(), lower=None, upper=None))]
+    fn jacobian(&self, py: Python<'_>, x: Vec<Vec<u8>>, params: Vec<f64>) -> PyResult<Vec<f64>> {
+        let x = columns(&x)?;
+        let c = self.0.clone();
+        py.detach(move || driver::jacobian(&c, &x, &params)).map_err(PyValueError::new_err)
+    }
+
+    #[pyo3(signature = (x, y, w, p0, budget_ms, trace=false, max_steps=None, more_starts=Vec::new(), lower=None, upper=None, method="lm", lr=None, prior=None))]
     #[allow(clippy::too_many_arguments)] // the pyo3 signature mirrors `Model.fit`
     fn fit(
         &self,
@@ -118,8 +125,12 @@ impl Model {
         more_starts: Vec<Vec<f64>>,
         lower: Option<Vec<f64>>,
         upper: Option<Vec<f64>>,
+        method: &str,
+        lr: Option<f64>,
+        prior: Option<(Vec<f64>, Vec<f64>)>,
     ) -> PyResult<PyOutcome> {
-        let d = Data { trace, max_steps, more_starts, lower, upper, ..data((x, y, w, p0))? };
+        let method = Method::parse(method).map_err(PyValueError::new_err)?;
+        let d = Data { trace, max_steps, more_starts, lower, upper, method, lr, prior, ..data((x, y, w, p0))? };
         let c = self.0.clone();
         py.detach(move || driver::fit_one(&c, d, budget_ms)).map(out).map_err(PyValueError::new_err)
     }
@@ -136,7 +147,8 @@ fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> P
 /// batch over `variables`. Results come in job order, each (outcome tuple, "") or (None, error).
 /// `progress(n)` is called with the number of newly finished jobs.
 #[pyfunction]
-#[pyo3(signature = (jobs, budget_ms, threads, progress=None, trace=false, max_steps=None))]
+#[pyo3(signature = (jobs, budget_ms, threads, progress=None, trace=false, max_steps=None, method="lm", lr=None))]
+#[allow(clippy::too_many_arguments)] // mirrors `Pool.fit_many`
 fn fit_many<'py>(
     py: Python<'py>,
     jobs: Vec<Job<'py>>,
@@ -145,11 +157,14 @@ fn fit_many<'py>(
     progress: Option<Py<PyAny>>,
     trace: bool,
     max_steps: Option<usize>,
+    method: &str,
+    lr: Option<f64>,
 ) -> PyResult<Vec<(Option<PyOutcome>, String)>> {
+    let method = Method::parse(method).map_err(PyValueError::new_err)?;
     let n = jobs.len();
     let mut compiled: HashMap<(String, Vec<String>), Result<Arc<Compiled>, String>> = HashMap::new();
     let mut batch = Vec::with_capacity(n);
-    for (src, variables, x, y, w, p0, more_starts, (lower, upper)) in jobs {
+    for (src, variables, x, y, w, p0, more_starts, (lower, upper, prior)) in jobs {
         let model = match src.extract::<PyRef<Model>>() {
             Ok(m) => Ok(m.0.clone()),
             Err(_) => {
@@ -160,7 +175,7 @@ fn fit_many<'py>(
                     .clone()
             }
         };
-        batch.push((model, Data { trace, max_steps, more_starts, lower, upper, ..data((x, y, w, p0))? }));
+        batch.push((model, Data { trace, max_steps, more_starts, lower, upper, method, lr, prior, ..data((x, y, w, p0))? }));
     }
     let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
     let mut interrupt: Option<PyErr> = None;

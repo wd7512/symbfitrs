@@ -1,8 +1,11 @@
-//! symbfitrs-bench: runs the native `varpro` crate baseline (`varpro_rs`) on the benchmark's
-//! exported problems. symbfitrs itself is benchmarked through the Python package.
+//! symbfitrs-bench: runs the native baselines on the benchmark's exported problems: the
+//! `varpro` crate (`varpro_rs`) and, built with the `ceres` feature, Ceres Solver with
+//! automatic differentiation (`ceres_rs`, `ceres_rs_tight`). symbfitrs itself is benchmarked
+//! through the Python package.
 //!
-//!   symbfitrs-bench bench --problems P.json --out records.jsonl
+//!   symbfitrs-bench bench --problems P.json --out records.jsonl [--solver varpro_rs]
 //!                   [--budgets 1,5,10,25] [--deadline-ms 25] [--max-wall-s 600] [--seed 42]
+//!   symbfitrs-bench solvers      (the solvers this build has, one per line)
 //!
 //! `P.json` is written by `python -m bench run CONFIG --fitter`: expression strings + data +
 //! starts, compiled here by the same parser as the package. Records follow the Python harness
@@ -15,6 +18,8 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::time::Instant;
 
+#[cfg(feature = "ceres")]
+mod ceres_native;
 mod varpro_crate;
 
 use serde_json::{json, Map, Value};
@@ -23,8 +28,18 @@ use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
 use symbfitrs::tracker::Tracker;
 
-const USAGE: &str = "usage: symbfitrs-bench bench --problems P.json --out records.jsonl
-                [--budgets 1,5,10,25] [--deadline-ms 25] [--max-wall-s 600] [--seed 42]";
+const USAGE: &str = "usage: symbfitrs-bench bench --problems P.json --out records.jsonl [--solver S]
+                [--budgets 1,5,10,25] [--deadline-ms 25] [--max-wall-s 600] [--seed 42]
+       symbfitrs-bench solvers";
+
+/// The native solvers in this build.
+fn solvers() -> Vec<&'static str> {
+    #[allow(unused_mut)] // extended with the `ceres` feature
+    let mut v = vec![varpro_crate::NAME];
+    #[cfg(feature = "ceres")]
+    v.extend([ceres_native::NAME, ceres_native::NAME_TIGHT]);
+    v
+}
 
 struct Args {
     problems: String,
@@ -33,12 +48,17 @@ struct Args {
     deadline_ms: Option<f64>,
     max_wall_s: f64,
     seed: u64,
+    solver: String,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     match it.next().as_deref() {
         Some("bench") => {}
+        Some("solvers") => {
+            println!("{}", solvers().join("\n"));
+            std::process::exit(0);
+        }
         _ => return Err(USAGE.into()),
     }
     let mut a = Args {
@@ -48,6 +68,7 @@ fn parse_args() -> Result<Args, String> {
         deadline_ms: None,
         max_wall_s: 600.0,
         seed: 42,
+        solver: varpro_crate::NAME.into(),
     };
     while let Some(k) = it.next() {
         let mut v = || it.next().ok_or_else(|| format!("{k} needs a value"));
@@ -63,11 +84,15 @@ fn parse_args() -> Result<Args, String> {
             "--deadline-ms" => a.deadline_ms = Some(v()?.parse().map_err(|_| "--deadline-ms")?),
             "--max-wall-s" => a.max_wall_s = v()?.parse().map_err(|_| "--max-wall-s")?,
             "--seed" => a.seed = v()?.parse().map_err(|_| "--seed")?,
+            "--solver" => a.solver = v()?,
             _ => return Err(format!("unknown argument {k}")),
         }
     }
     if a.problems.is_empty() || a.out.is_empty() {
         return Err("--problems and --out are required".into());
+    }
+    if !solvers().contains(&a.solver.as_str()) {
+        return Err(format!("unknown solver {:?}; this build has {:?}", a.solver, solvers()));
     }
     Ok(a)
 }
@@ -115,6 +140,21 @@ struct BenchProblem {
     starts: Vec<(String, Vec<f64>)>,
     /// fields copied verbatim into every record (dataset, model, curve, reference, tags, ...)
     record: Value,
+    /// the model tape and data columns, for the Ceres baseline
+    #[cfg(feature = "ceres")]
+    native: (ceres_native::Encoded, Vec<Vec<f64>>),
+}
+
+/// Fit with the solver named `solver` (checked against [`solvers`] when parsing arguments).
+fn fit(solver: &str, bp: &mut BenchProblem, theta0: &[f64], tr: &mut Tracker) -> Status {
+    match solver {
+        #[cfg(feature = "ceres")]
+        ceres_native::NAME | ceres_native::NAME_TIGHT => {
+            let (tape, x) = &bp.native;
+            ceres_native::fit(&bp.pb, tape, x, theta0, solver == ceres_native::NAME_TIGHT, tr)
+        }
+        _ => varpro_crate::fit(&mut bp.pb, theta0, tr),
+    }
 }
 
 type Key = (String, Vec<String>, Vec<String>);
@@ -143,6 +183,8 @@ fn load(v: &Value, models: &mut HashMap<Key, Compiled>) -> Result<BenchProblem, 
     let denom = v["denom"].as_f64().ok_or_else(|| err("denom missing".into()))?;
     let mut pb = Problem::new(&models[&key], &x, y, w).map_err(err)?;
     pb.inv_scale = 1.0 / (pb.m as f64 * denom);
+    #[cfg(feature = "ceres")]
+    let native = (ceres_native::encode(&models[&key].f).map_err(err)?, x);
     let starts = v["starts"]
         .as_array()
         .ok_or_else(|| err("starts missing".into()))?
@@ -150,7 +192,14 @@ fn load(v: &Value, models: &mut HashMap<Key, Compiled>) -> Result<BenchProblem, 
         .map(|s| Ok((s[0].as_str().unwrap_or("?").to_string(), f64s(&s[1], "start")?)))
         .collect::<Result<Vec<_>, String>>()
         .map_err(err)?;
-    Ok(BenchProblem { pb, pid, starts, record: v["record"].clone() })
+    Ok(BenchProblem {
+        pb,
+        pid,
+        starts,
+        record: v["record"].clone(),
+        #[cfg(feature = "ceres")]
+        native,
+    })
 }
 
 fn main() {
@@ -196,7 +245,7 @@ fn bench(args: Args) -> Result<(), String> {
     if let Some(bp) = problems.first_mut() {
         let theta0 = bp.starts[0].1.clone();
         let mut tr = Tracker::new(deadline_ms.min(5.0), &budgets, bp.pb.inv_scale);
-        varpro_crate::fit(&mut bp.pb, &theta0, &mut tr);
+        fit(&args.solver, bp, &theta0, &mut tr);
     }
     let t_warm = t0.elapsed().as_secs_f64();
 
@@ -212,7 +261,7 @@ fn bench(args: Args) -> Result<(), String> {
         writeln!(out, "{v}").ok();
     };
     if let Some(cfg) = meta.get_mut("config").and_then(Value::as_object_mut) {
-        cfg.insert("solvers".into(), json!([varpro_crate::NAME]));
+        cfg.insert("solvers".into(), json!([args.solver]));
         cfg.insert("budgets_ms".into(), json!(budgets));
     }
     if let Some(m) = meta.as_object_mut() {
@@ -246,15 +295,15 @@ fn bench(args: Args) -> Result<(), String> {
         }
         let bp = &mut problems[i];
         let (start_name, theta0) = bp.starts[s].clone();
-        let pb = &mut bp.pb;
         // untimed initial loss (reduction success test)
-        let mut r0 = vec![0.0; pb.m];
-        let sse0 = pb.residual(&theta0, &mut r0);
-        let loss0 = pb.loss(sse0);
+        let mut r0 = vec![0.0; bp.pb.m];
+        let sse0 = bp.pb.residual(&theta0, &mut r0);
+        let loss0 = bp.pb.loss(sse0);
 
         let t_job = Instant::now();
-        let mut tr = Tracker::new(deadline_ms, &budgets, pb.inv_scale);
-        let status = varpro_crate::fit(pb, &theta0, &mut tr);
+        let mut tr = Tracker::new(deadline_ms, &budgets, bp.pb.inv_scale);
+        let status = fit(&args.solver, bp, &theta0, &mut tr);
+        let pb = &bp.pb;
         let elapsed_ms = tr.elapsed_ms();
         let job_wall_ms = t_job.elapsed().as_secs_f64() * 1e3;
 
@@ -273,8 +322,8 @@ fn bench(args: Args) -> Result<(), String> {
             ("n_linear", json!(pb.lin.len())),
             ("loss0", if loss0.is_finite() { json!(loss0) } else { Value::Null }),
             ("start", json!(start_name)),
-            ("solver", json!(varpro_crate::NAME)),
-            ("solver_label", json!(varpro_crate::NAME)),
+            ("solver", json!(args.solver)),
+            ("solver_label", json!(args.solver)),
             ("status", json!(status.kind())),
             ("error", if let Status::Failure(e) = &status { json!(e) } else { Value::Null }),
             ("elapsed_ms", json!(elapsed_ms)),

@@ -9,7 +9,10 @@ use std::time::Instant;
 use crate::expr::Compiled;
 use crate::fit::fit_with;
 use crate::problem::Problem;
-use crate::solvers::core::Opts;
+use crate::solvers::adam::AdamOpts;
+use crate::solvers::core::{Method, Opts};
+use crate::solvers::full::Prior;
+use nalgebra::{DMatrix, DVector};
 use crate::solvers::Status;
 use crate::tape::Bound;
 use crate::tracker::Tracker;
@@ -31,6 +34,12 @@ pub struct Data {
     /// and each start is first moved into the box.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// The solver: LM (default) or Adam.
+    pub method: Method,
+    /// Adam's learning rate (default 1e-3); ignored by LM.
+    pub lr: Option<f64>,
+    /// Gaussian prior N(μ, Σ) as (μ, L) with Lᵀ L = Σ⁻¹, L row-major p × p: a MAP fit.
+    pub prior: Option<(Vec<f64>, Vec<f64>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -79,6 +88,32 @@ pub fn predict(c: &Compiled, x: &[Vec<f64>], theta: &[f64]) -> Result<Vec<f64>, 
     Ok(out)
 }
 
+/// ∂f/∂θ at every data point, m × p row-major (unweighted).
+pub fn jacobian(c: &Compiled, x: &[Vec<f64>], theta: &[f64]) -> Result<Vec<f64>, String> {
+    let p = c.params.len();
+    if theta.len() != p {
+        return Err(format!("params has {} values, the model has {p} parameters", theta.len()));
+    }
+    if x.len() != c.variables.len() {
+        return Err(format!("expected {} variable columns, got {}", c.variables.len(), x.len()));
+    }
+    let m = x.first().map_or(1, Vec::len);
+    if x.iter().any(|col| col.len() != m) {
+        return Err("x columns have different lengths".into());
+    }
+    let mut b = Bound::new(&c.fj, x, m, p)?;
+    b.eval(theta);
+    let mut col = vec![0.0; m];
+    let mut out = vec![0.0; m * p];
+    for j in 0..p {
+        b.output_into(1 + j, &mut col);
+        for (i, v) in col.iter().enumerate() {
+            out[i * p + j] = *v;
+        }
+    }
+    Ok(out)
+}
+
 /// Fit `c` to `data` within `budget_ms`, timed from the call. With several starts, each start
 /// gets an equal share of what is left of the budget when it begins; the lowest loss is kept, and
 /// the result's status, steps, history and trace are that start's.
@@ -114,7 +149,15 @@ pub fn fit_one(c: &Compiled, data: Data, budget_ms: f64) -> Result<Outcome, Stri
             }
         }
     }
-    let opts = Opts { lower: data.lower.clone(), upper: data.upper.clone(), ..Opts::default() };
+    let adam = AdamOpts { lr: data.lr.unwrap_or(AdamOpts::default().lr), ..AdamOpts::default() };
+    let prior = match &data.prior {
+        None => None,
+        Some((mu, l)) if mu.len() != p || l.len() != p * p => {
+            return Err(format!("the prior needs a mean of {p} values and a {p} x {p} matrix"));
+        }
+        Some((mu, l)) => Some(Prior { mu: DVector::from_column_slice(mu), l: DMatrix::from_row_slice(p, p, l) }),
+    };
+    let opts = Opts { method: data.method, adam, prior, lower: data.lower.clone(), upper: data.upper.clone(), ..Opts::default() };
     // bound once: the problem holds only evaluation buffers, so every start reuses it
     let mut prob = Problem::new(c, &data.x, data.y, data.w)?;
     let k = starts.len();

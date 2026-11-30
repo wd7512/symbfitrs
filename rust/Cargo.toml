@@ -22,6 +22,8 @@ default = ["bench"]
 python = ["dep:pyo3"]
 # symbfitrs-bench and its varpro-crate baseline; varpro 0.14 is built on nalgebra 0.34
 bench = ["dep:varpro", "dep:nalgebra034", "dep:serde_json"]
+# the native Ceres baseline in symbfitrs-bench (needs Ceres 2.x, Eigen and glog installed)
+ceres = ["bench", "dep:cc"]
 
 [dependencies]
 nalgebra = "0.35"
@@ -30,6 +32,9 @@ varpro = { version = "0.14", optional = true }
 nalgebra034 = { package = "nalgebra", version = "0.34", optional = true }
 serde_json = { version = "1", optional = true }
 libm = "0.2"
+
+[build-dependencies]
+cc = { version = "1", optional = true }
 
 [profile.release]
 opt-level = 3

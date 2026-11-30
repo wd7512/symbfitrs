@@ -79,6 +79,32 @@ impl Problem {
         sse
     }
 
+    /// r = w (f − y) and the weighted Jacobian from one pass of the derivative tape (whose
+    /// output 0 is f); returns Σ r².
+    pub fn residual_jacobian(&mut self, theta: &[f64], out: &mut [f64], jac: &mut DMatrix<f64>) -> f64 {
+        self.fj.eval(theta);
+        self.fj.output_into(0, out);
+        self.weight(out);
+        let mut sse = 0.0;
+        for (o, y) in out.iter_mut().zip(&self.y_eff) {
+            *o -= y;
+            sse += *o * *o;
+        }
+        let m = self.m;
+        let s = jac.as_mut_slice();
+        for j in 0..self.p {
+            self.fj.output_into(1 + j, &mut s[j * m..(j + 1) * m]);
+        }
+        if let Some(w) = &self.w {
+            for j in 0..self.p {
+                for (v, wi) in s[j * m..(j + 1) * m].iter_mut().zip(w) {
+                    *v *= wi;
+                }
+            }
+        }
+        sse
+    }
+
     /// Weighted Jacobian of the full model, m × p (column-major).
     pub fn jacobian(&mut self, theta: &[f64], jac: &mut DMatrix<f64>) {
         self.fj.eval(theta);
