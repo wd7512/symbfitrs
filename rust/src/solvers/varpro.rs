@@ -23,10 +23,11 @@ struct Proj {
 /// Below this basis size, forming Q and using GEMM is faster than applying each reflector.
 const DIRECT_Q_THRESHOLD: usize = 8;
 
-/// J = (I − U Uᵀ) D, reusing the separable basis buffer for the m × r matrix U.
+/// J = (I − U Uᵀ) D. For a tall basis U = Q U_r, so J = D − Q [U_r (U_rᵀ (Qᵀ D))]: the
+/// Householder reflectors of Q are applied to D directly and the projection is done in the
+/// small U_r space, avoiding the m × r matrix U (and the GEMMs that form and apply it).
 fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scratch: &mut DMatrix<f64>) {
     let rank = fac.rank();
-    let mut u = scratch.columns_mut(0, rank);
     match fac.basis.as_ref().expect("u requested") {
         Basis::Tall(qr, ur) => {
             let selected;
@@ -37,34 +38,52 @@ fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scra
                 selected = ur.select_columns(&keep);
                 &selected
             };
-            if ur.nrows() >= DIRECT_Q_THRESHOLD {
-                // For larger bases, apply Q's Householder reflectors directly to U_r. This
-                // avoids an m × k temporary Q and the GEMM that would form Q U_r.
-                u.fill(0.0);
-                u.rows_mut(0, ur.nrows()).copy_from(ur);
+            let k = ur.nrows();
+            if k >= DIRECT_Q_THRESHOLD {
                 let packed = qr.qr_internal();
-                for i in (0..ur.nrows()).rev() {
+                // j ← Qᵀ D (reflectors applied in increasing order)
+                j.copy_from(dnl);
+                for i in 0..k {
                     let axis = packed.view_range(i.., i);
                     let reflection = Reflection::new(Unit::new_unchecked(axis), 0.0);
-                    reflection.reflect(&mut u.rows_range_mut(i..));
+                    reflection.reflect(&mut j.rows_range_mut(i..));
+                }
+                // Small-space projection: W = U_r (U_rᵀ (Qᵀ D)), written into j's first k rows.
+                let qtd = j.rows(0, k).into_owned();
+                let y = ur.tr_mul(&qtd);
+                j.fill(0.0);
+                j.rows_mut(0, k).gemm(1.0, ur, &y, 0.0);
+                // j ← Q W (reflectors applied in decreasing order); then j ← D − Q W.
+                for i in (0..k).rev() {
+                    let axis = packed.view_range(i.., i);
+                    let reflection = Reflection::new(Unit::new_unchecked(axis), 0.0);
+                    reflection.reflect(&mut j.rows_range_mut(i..));
+                }
+                for (v, &d) in j.as_mut_slice().iter_mut().zip(dnl.as_slice()) {
+                    *v = d - *v;
                 }
             } else {
+                let mut u = scratch.columns_mut(0, rank);
                 let q = qr.q();
                 u.gemm(1.0, &q, ur, 0.0);
+                let utd = u.tr_mul(dnl);
+                j.copy_from(dnl);
+                j.gemm(-1.0, &u, &utd, 1.0);
             }
         }
         Basis::Wide(basis) => {
+            let mut u = scratch.columns_mut(0, rank);
             if rank == basis.ncols() {
                 u.copy_from(basis);
             } else {
                 let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
                 u.copy_from(&basis.select_columns(&keep));
             }
+            let utd = u.tr_mul(dnl);
+            j.copy_from(dnl);
+            j.gemm(-1.0, &u, &utd, 1.0);
         }
     }
-    let utd = u.tr_mul(dnl);
-    j.copy_from(dnl);
-    j.gemm(-1.0, &u, &utd, 1.0);
 }
 
 pub struct VarPro<'a> {
