@@ -94,10 +94,18 @@ impl Tracker {
     /// Cooperative deadline check, done before starting any evaluation.
     #[inline]
     pub fn check(&self) -> Res<()> {
-        if self.elapsed_ns() >= self.deadline_ns {
+        self.check_ns().map(|_| ())
+    }
+
+    /// Deadline check that also returns the elapsed time it measured, so a caller timing an
+    /// evaluation can reuse it instead of reading the clock again.
+    #[inline]
+    pub fn check_ns(&self) -> Res<u64> {
+        let t = self.elapsed_ns();
+        if t >= self.deadline_ns {
             Err(Stop::Deadline)
         } else {
-            Ok(())
+            Ok(t)
         }
     }
 
@@ -119,12 +127,26 @@ impl Tracker {
             self.n_nonfinite += 1;
             return loss;
         }
+        let t = self.elapsed_ns();
+        self.record_finite(theta, sse, loss, t)
+    }
+
+    /// Record a finite trial with a caller-measured timestamp (`t`, ns since the start).
+    pub fn record_at(&mut self, theta: &[f64], sse: f64, t: u64) -> f64 {
+        let loss = sse * self.inv_scale;
+        if !loss.is_finite() {
+            self.n_nonfinite += 1;
+            return loss;
+        }
+        self.record_finite(theta, sse, loss, t)
+    }
+
+    fn record_finite(&mut self, theta: &[f64], sse: f64, loss: f64, t: u64) -> f64 {
         self.n_trials += 1;
         if self.trace.is_some() {
             self.pending.clear();
             self.pending.extend_from_slice(theta);
         }
-        let t = self.elapsed_ns();
         while self.snapshots.len() < self.snap_ns.len() && t > self.snap_ns[self.snapshots.len()] {
             self.snapshots.push(self.best_theta.clone());
         }
