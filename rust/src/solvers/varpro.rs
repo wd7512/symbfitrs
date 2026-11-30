@@ -70,7 +70,7 @@ impl<'a> VarPro<'a> {
             return f64::INFINITY;
         };
         let mut alpha = DVector::zeros(prob.lin.len());
-        fac.solve_with_g(&mut alpha);
+        fac.solve_with_g(&self.phi, &mut alpha);
         // r = Φ α − target
         r.copy_from(&self.target);
         r.gemv(1.0, &self.phi, &alpha, -1.0);
