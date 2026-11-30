@@ -82,15 +82,40 @@ pub fn factor_with_g(
 }
 
 /// AᵀA in half the flops of a general product: symmetric, so only i ≤ j is formed.
+/// Two columns share each load of the left column and carry independent accumulators,
+/// which keeps the dot-product pipeline busy without changing the per-entry summation order.
 fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
-    let n = a.ncols();
+    let (m, n) = a.shape();
     let mut ata = DMatrix::zeros(n, n);
     for i in 0..n {
         let ci = a.column(i);
-        for j in i..n {
-            let v = ci.dot(&a.column(j));
-            ata[(i, j)] = v;
-            ata[(j, i)] = v;
+        let ci = ci.as_slice();
+        let mut j = i;
+        while j + 1 < n {
+            let cj = a.column(j);
+            let ck = a.column(j + 1);
+            let (cj, ck) = (cj.as_slice(), ck.as_slice());
+            let (mut s0, mut s1) = (0.0_f64, 0.0_f64);
+            for r in 0..m {
+                let x = ci[r];
+                s0 += x * cj[r];
+                s1 += x * ck[r];
+            }
+            ata[(i, j)] = s0;
+            ata[(j, i)] = s0;
+            ata[(i, j + 1)] = s1;
+            ata[(j + 1, i)] = s1;
+            j += 2;
+        }
+        if j < n {
+            let cj = a.column(j);
+            let cj = cj.as_slice();
+            let mut s = 0.0_f64;
+            for r in 0..m {
+                s += ci[r] * cj[r];
+            }
+            ata[(i, j)] = s;
+            ata[(j, i)] = s;
         }
     }
     ata
