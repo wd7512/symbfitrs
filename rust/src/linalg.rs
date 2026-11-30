@@ -34,10 +34,11 @@ pub enum Basis {
 
 /// The normal-equations factorisation of a tall A.
 struct Normal {
-    /// AᵀA, refactorised for each damping value λ in [`Factor::step`].
-    ata: DMatrix<f64>,
+    /// AᵀA, refactorised for each damping value λ in [`Factor::step`]. Kept only for factors
+    /// that take steps; the variable-projection solve/projection keep the Cholesky factor.
+    ata: Option<DMatrix<f64>>,
     /// Cholesky factor of the undamped AᵀA, reused by the linear solve and the projection.
-    chol: Cholesky<f64, Dyn>,
+    chol: Option<Cholesky<f64, Dyn>>,
 }
 
 pub struct Factor {
@@ -100,20 +101,35 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     ata
 }
 
-/// The normal-equations fast path: `None` sends the caller to QR→SVD. `want_u` is unused here
-/// (the normal path keeps no basis) but shared with [`svd_factor`]'s signature.
+/// The normal-equations fast path: `None` sends the caller to QR→SVD. `want_u` selects whether
+/// the caller takes damping steps (`false`, keep `AᵀA`) or only solves/projects (`true`, move it
+/// into the Cholesky factor and skip the clone).
 fn normal_factor(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
-    _want_u: bool,
+    want_u: bool,
     g_hint: Option<&DVector<f64>>,
 ) -> Option<Factor> {
     let n = a.ncols();
     let ata = gram(a);
+    // smax² = λmax(AᵀA). Only seeds and caps λ (see `core::solve`), so the Gershgorin row-sum
+    // bound — an upper bound within a factor n — is enough and costs only n².
+    let mut smax2 = 0.0_f64;
+    for i in 0..n {
+        smax2 = smax2.max((0..n).map(|j| ata[(i, j)].abs()).sum::<f64>());
+    }
+    let smax = smax2.sqrt();
+    if !smax.is_finite() {
+        return None;
+    }
     // A non-finite `AᵀA` cannot pass the Cholesky factorisation: a non-finite off-diagonal
     // poisons a later pivot through the column updates, and a non-finite pivot fails the
     // finite test below. The separate n × n scan is redundant.
-    let chol = Cholesky::new(ata.clone())?;
+    let (chol, ata) = if want_u {
+        (Cholesky::new(ata)?, None)
+    } else {
+        (Cholesky::new(ata.clone())?, Some(ata))
+    };
     let l = chol.l_dirty();
     let mut lo = f64::INFINITY;
     let mut hi = 0.0_f64;
@@ -135,16 +151,6 @@ fn normal_factor(
     if !g.iter().all(|v| v.is_finite()) {
         return None;
     }
-    // smax² = λmax(AᵀA). Only seeds and caps λ (see `core::solve`), so the Gershgorin row-sum
-    // bound — an upper bound within a factor n — is enough and costs only n².
-    let mut smax2 = 0.0_f64;
-    for i in 0..n {
-        smax2 = smax2.max((0..n).map(|j| ata[(i, j)].abs()).sum::<f64>());
-    }
-    let smax = smax2.sqrt();
-    if !smax.is_finite() {
-        return None;
-    }
     Some(Factor {
         s: DVector::zeros(0),
         v: DMatrix::zeros(0, 0),
@@ -152,7 +158,7 @@ fn normal_factor(
         basis: None,
         smax,
         tol: 0.0,
-        normal: Some(Normal { ata, chol }),
+        normal: Some(Normal { ata, chol: Some(chol) }),
     })
 }
 
@@ -220,7 +226,8 @@ impl Factor {
     /// x = (AᵀA)⁻¹ Aᵀ c on the normal path.
     pub fn solve_with_g(&self, out: &mut DVector<f64>) {
         if let Some(nz) = self.normal.as_ref() {
-            out.copy_from(&nz.chol.solve(&self.g));
+            out.copy_from(&self.g);
+            nz.chol.as_ref().expect("normal factor has a Cholesky factor").solve_mut(out);
             if !out.iter().all(|v| v.is_finite()) {
                 out.fill(0.0);
             }
@@ -240,7 +247,8 @@ impl Factor {
     /// needs `want_u`). Returns whether J is finite, so callers need not rescan it.
     pub fn project(&self, a: &DMatrix<f64>, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>) -> bool {
         if let Some(nz) = self.normal.as_ref() {
-            let xtd = nz.chol.solve(&a.tr_mul(dnl));
+            let chol = nz.chol.as_ref().expect("normal factor has a Cholesky factor");
+            let xtd = chol.solve(&a.tr_mul(dnl));
             if xtd.iter().all(|v| v.is_finite()) {
                 j.copy_from(dnl);
                 j.gemm(-1.0, a, &xtd, 1.0);
@@ -322,7 +330,18 @@ const DIRECT_Q_THRESHOLD: usize = 8;
 impl Normal {
     fn step(&self, g: &DVector<f64>, lam: f64, out: &mut DVector<f64>) -> f64 {
         let n = g.len();
-        let mut damped = self.ata.clone();
+        let rebuilt;
+        let ata = match self.ata.as_ref() {
+            Some(ata) => ata,
+            None => {
+                // Only reached for a factor built for projection that is then stepped; rebuild
+                // AᵀA = L Lᵀ from the retained Cholesky factor.
+                let l = self.chol.as_ref().expect("normal factor has a Cholesky factor").l();
+                rebuilt = &l * l.transpose();
+                &rebuilt
+            }
+        };
+        let mut damped = ata.clone();
         for i in 0..n {
             damped[(i, i)] += lam;
         }
@@ -336,7 +355,7 @@ impl Normal {
             // rounding ever makes the damped system indefinite. Rebuilding the damped matrix
             // only happens on this path, never on the common one.
             None => {
-                let mut rebuilt = self.ata.clone();
+                let mut rebuilt = ata.clone();
                 for i in 0..n {
                     rebuilt[(i, i)] += lam;
                 }
