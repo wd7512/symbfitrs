@@ -25,7 +25,6 @@ pub struct VarPro<'a> {
     theta: Vec<f64>,
     c: DVector<f64>,
     phi: DMatrix<f64>,
-    target: DVector<f64>,
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
@@ -38,7 +37,6 @@ impl<'a> VarPro<'a> {
             theta: vec![0.0; p],
             c: DVector::zeros(m),
             phi: DMatrix::zeros(m, k),
-            target: DVector::zeros(m),
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
             current: None,
@@ -61,10 +59,11 @@ impl<'a> VarPro<'a> {
             self.theta[i] = 0.0;
         }
         prob.separable(&self.theta, self.c.as_mut_slice(), &mut self.phi);
+        // r = target = y_eff − c doubles as the factorisation's right-hand side below.
         for i in 0..prob.m {
-            self.target[i] = prob.y_eff[i] - self.c[i];
+            r[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some(fac) = factor(&self.phi, &self.target, true) else {
+        let Some(fac) = factor(&self.phi, &*r, true) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
@@ -72,7 +71,6 @@ impl<'a> VarPro<'a> {
         let mut alpha = DVector::zeros(prob.lin.len());
         fac.solve_with_g(&mut alpha);
         // r = Φ α − target
-        r.copy_from(&self.target);
         r.gemv(1.0, &self.phi, &alpha, -1.0);
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
