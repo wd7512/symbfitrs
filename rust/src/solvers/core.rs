@@ -102,6 +102,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
+    let mut grad = DVector::zeros(n);
     let mut lam = -1.0; // initialised from the first factorisation that needs it
     let mut nu = 2.0;
     loop {
@@ -126,7 +127,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         let js: &DMatrix<f64> = if bounded { &js } else { &jac };
         // gradient (cosine) test on the scaled problem
         let rn = r.norm();
-        let grad = js.tr_mul(&r);
+        js.tr_mul_to(&r, &mut grad);
         // variables held fixed this iteration: on a bound with the descent direction pointing
         // outward (unbounded fits skip this, with no allocation per iteration)
         let held = |j: usize| bounded && ((x[j] <= lo[j] && grad[j] > 0.0) || (x[j] >= hi[j] && grad[j] < 0.0));
