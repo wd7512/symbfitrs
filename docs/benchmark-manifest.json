@@ -1,5 +1,10 @@
 {
   "dirty": false,
+  "symbfitrs_version": {
+    "version": "0.1.1",
+    "git_describe": "v0.1.1-21-g42ecd87 .. v0.1.1-30-g6b27e84 (unreleased commits after the 0.1.1 tag)",
+    "changes_since": "the only fitter change between these commits and v0.1.2 is 6d75eee (lazy range basis in variable projection, leaner Model.fit wrapper; results unchanged, fits with rejected steps do less work), so the charted symbfitrs times are, if anything, slightly slow for 0.1.2"
+  },
   "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
   "n_cpus": "4",
   "pinning": "suites and --fitter runs: taskset -c 0; thread/throughput runs: unpinned",
