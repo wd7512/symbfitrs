@@ -159,8 +159,21 @@ pub fn fit_one(c: &Compiled, mut data: Data, budget_ms: f64) -> Result<Outcome, 
         Some((mu, l)) => Some(Prior { mu: DVector::from_column_slice(mu), l: DMatrix::from_row_slice(p, p, l) }),
     };
     let opts = Opts { method: data.method, adam, prior, lower: data.lower, upper: data.upper, ..Opts::default() };
+    // The default variable-projection route uses only `sep` and the nonlinear Jacobian tape;
+    // skip binding the full-model and (k >= 4) full-Jacobian tapes it never evaluates.
+    let finite = |v: &Option<Vec<f64>>, i: usize, inf: f64| v.as_ref().is_some_and(|b| b[i] != inf);
+    let lin_bounded = c.linear.iter().any(|&i| {
+        finite(&opts.lower, i, f64::NEG_INFINITY) || finite(&opts.upper, i, f64::INFINITY)
+    });
+    let varpro = opts.method == Method::Lm
+        && opts.prior.is_none()
+        && !lin_bounded
+        && c.sep.is_some()
+        && !c.linear.is_empty();
+    let need_model = !varpro;
+    let need_full_jacobian = !varpro || c.fj_nonlin.is_none();
     // bound once: the problem holds only evaluation buffers, so every start reuses it
-    let mut prob = Problem::new(c, &data.x, data.y, data.w)?;
+    let mut prob = Problem::new_for_path(c, &data.x, data.y, data.w, need_model, need_full_jacobian)?;
     let k = starts.len();
     let (mut nfev, mut n_nonfinite) = (0, 0);
     let (mut start_losses, mut start_params) = (Vec::with_capacity(k), Vec::with_capacity(k));

@@ -7,7 +7,7 @@
 use nalgebra::DMatrix;
 
 use crate::expr::Compiled;
-use crate::tape::Bound;
+use crate::tape::{Bound, Op, Program};
 
 pub struct Problem {
     pub p: usize,
@@ -26,6 +26,21 @@ pub struct Problem {
 impl Problem {
     /// Bind a compiled model to data: `x` holds one column per variable; loss = mean of r².
     pub fn new(c: &Compiled, x: &[Vec<f64>], y: Vec<f64>, w: Option<Vec<f64>>) -> Result<Problem, String> {
+        Self::new_for_path(c, x, y, w, true, true)
+    }
+
+    /// Bind for a known solver route. When the route is variable projection, the full-model and
+    /// (with four or more linear parameters) full-Jacobian tapes are never evaluated; skipping
+    /// them avoids binding and allocating their buffers. The skipped fields hold a one-constant
+    /// placeholder and must not be used.
+    pub fn new_for_path(
+        c: &Compiled,
+        x: &[Vec<f64>],
+        y: Vec<f64>,
+        w: Option<Vec<f64>>,
+        need_model: bool,
+        need_full_jacobian: bool,
+    ) -> Result<Problem, String> {
         let (m, p) = (y.len(), c.params.len());
         if x.len() != c.variables.len() {
             return Err(format!("expected {} variable columns, got {}", c.variables.len(), x.len()));
@@ -57,8 +72,16 @@ impl Problem {
             inv_scale: 1.0 / m as f64,
             nonlin: (0..p).filter(|i| !lin.contains(i)).collect(),
             lin,
-            f: Bound::new(&c.f, x, m, p)?,
-            fj: Bound::new(&c.fj, x, m, p)?,
+            f: if need_model {
+                Bound::new(&c.f, x, m, p)?
+            } else {
+                Bound::new(&Program { ops: vec![Op::Const(0.0)], outputs: vec![vec![0]] }, x, m, p)?
+            },
+            fj: if need_full_jacobian {
+                Bound::new(&c.fj, x, m, p)?
+            } else {
+                Bound::new(&Program { ops: vec![Op::Const(0.0)], outputs: vec![vec![0]] }, x, m, p)?
+            },
             fj_nonlin,
             sep: c.sep.as_ref().map(|s| Bound::new(s, x, m, p)).transpose()?,
         })
