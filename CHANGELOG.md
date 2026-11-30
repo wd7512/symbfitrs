@@ -11,17 +11,17 @@ not listed here.
   and unbounded Levenberg–Marquardt fits scale the Jacobian in place instead of copying it.
 - Faster tall least-squares factorisations: the LM/varpro solve forms `AᵀA`, Cholesky-factorises
   it and solves the damped system directly, instead of Householder QR followed by an SVD of the
-  triangular factor. The fast path needs a Cholesky pivot spread above 1e-6 (roughly
-  cond(A) ≲ 1e6); anything worse, wide or rank-deficient keeps the rank-revealing QR→SVD path.
+  triangular factor. The fast path needs a Cholesky pivot spread above 1e-5 (roughly
+  cond(A) ≲ 1e5); anything worse, wide or rank-deficient keeps the rank-revealing QR→SVD path.
   Variable-projection linear coefficients get one step of iterative refinement against `A`.
   Varpro also binds a nonlinear-only Jacobian tape with four or more linear parameters, and
   the full-solver LM loop checks Jacobian finiteness in its scaling pass instead of rescanning.
-- Measured against `dev` (same machine, interleaved): the normal path is almost all of the gain,
-  about 2–5× per case on the quick microbenchmark at unchanged evaluation counts; the
-  nonlinear tape adds ~25% on `sin8`, the single-pass Jacobian check ~18% on `tanh32`. NIST
-  keeps 100% success (median time-to-1e-10 0.080 → 0.051 ms), FitBenchmarking keeps 99%/97%
-  (time-to-1e-8 0.146 → 0.077 ms), MGH success 90%/83% → 91%/83%. One trajectory-sensitive
-  start (NIST MGH17 start 1) now reaches a different local minimum (LRE ≥ 4: 100% → 98%).
+- Against `dev`: NIST, MGH and FitBenchmarking success is unchanged fit for fit (226 fits), and
+  NIST certified-parameter accuracy is unchanged (mean LRE change +0.04 digits, worst fit 6.6
+  digits on both). NIST time-to-1e-10 is 0.080 → 0.063 ms and FitBenchmarking time-to-1e-8
+  0.146 → 0.076 ms. On the quick microbenchmark the normal path gives 1.7–5.8× per case, the
+  nonlinear tape ~25% on `sin8`, the single-pass Jacobian check ~18% on `tanh32`; `exp32` is
+  0.8× (29 evaluations instead of 22).
 
 ## 0.1.2 (2026-11-30)
 

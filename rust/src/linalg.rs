@@ -19,10 +19,11 @@ use nalgebra::{DMatrix, DVector, Dyn};
 
 /// How far the Cholesky pivots (`diag(L)`) may spread before the normal-equations path is
 /// considered too ill-conditioned for its squared condition number. The pivots scale like A's
-/// singular values, so 1e-6 admits roughly cond(A) ≲ 1e6, i.e. cond(AᵀA) ≲ 1e12. A looser 1e-10
-/// admitted cond(A) ≈ 3e10 (cond(AᵀA) ≈ 1e21 > 1/ε), where the Gauss–Newton step had no
-/// correct digits; see `ill_conditioned_falls_back_to_svd`.
-const NORMAL_PIVOT_RATIO: f64 = 1e-6;
+/// singular values, so 1e-5 admits roughly cond(A) ≲ 1e5, i.e. cond(AᵀA) ≲ 1e10. A looser 1e-10
+/// admitted cond(A) ≈ 3e10, where the Gauss–Newton step had no correct digits (see
+/// `ill_conditioned_falls_back_to_svd`), and 1e-6 still sent NIST MGH17's variable-projection
+/// basis down the normal path, where its first start reached a wrong local minimum.
+const NORMAL_PIVOT_RATIO: f64 = 1e-5;
 
 /// What is needed to form the left singular vectors U on demand: forming Q explicitly is a large
 /// share of a variable-projection residual, and U is only needed where a Jacobian is taken.
@@ -410,7 +411,7 @@ mod tests {
     fn ill_conditioned_falls_back_to_svd() {
         // Columns 1+x, x, x+εx²: cond(A) grows like 1/ε. The normal equations square it.
         let m = 50;
-        for e in [5, 7, 9] {
+        for e in [4, 7, 9] {
             let eps = 10f64.powi(-e);
             let a = DMatrix::from_fn(m, 3, |i, j| {
                 let x = i as f64 / m as f64;
