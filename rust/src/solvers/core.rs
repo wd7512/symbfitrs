@@ -98,6 +98,8 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     // can column-scale it in place instead of allocating and copying a second m × n matrix.
     let mut js = if bounded { DMatrix::zeros(m, n) } else { DMatrix::zeros(0, 0) };
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
+    // scaled column norms from the loop below, reused by the gradient test
+    let mut cnorm: Vec<f64> = vec![0.0; n];
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
@@ -122,6 +124,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             } else {
                 jac.column_mut(j).unscale_mut(d[j]);
             }
+            cnorm[j] = cn / d[j];
         }
         let js: &DMatrix<f64> = if bounded { &js } else { &jac };
         // gradient (cosine) test on the scaled problem
@@ -135,7 +138,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         let gmax: f64 = (0..n)
             .filter(|&j| !held(j))
             .map(|j| {
-                let cn = js.column(j).norm();
+                let cn = cnorm[j];
                 if cn > 0.0 { grad[j].abs() / (cn * rn) } else { 0.0_f64 }
             })
             .fold(0.0, f64::max);
