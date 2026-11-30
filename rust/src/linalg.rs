@@ -74,7 +74,7 @@ pub fn factor_with_g(
     // The normal path already rejects non-finite input: a non-finite `a` makes `AᵀA`
     // non-finite, and a non-finite `b` makes `Aᵀb` non-finite. Scan only when falling
     // through to the SVD path, which has no such check.
-    if m > n && n >= 2 {
+    if m > n && n >= 4 {
         if let Some(f) = normal_factor(a, b, want_u, g_hint) {
             return Some(f);
         }
