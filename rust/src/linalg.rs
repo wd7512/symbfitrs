@@ -220,7 +220,8 @@ impl Factor {
     /// x = (AᵀA)⁻¹ Aᵀ c on the normal path.
     pub fn solve_with_g(&self, out: &mut DVector<f64>) {
         if let Some(nz) = self.normal.as_ref() {
-            out.copy_from(&nz.chol.solve(&self.g));
+            out.copy_from(&self.g);
+            nz.chol.solve_mut(out);
             if !out.iter().all(|v| v.is_finite()) {
                 out.fill(0.0);
             }
@@ -241,12 +242,10 @@ impl Factor {
     pub fn project(&self, a: &DMatrix<f64>, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>) -> bool {
         if let Some(nz) = self.normal.as_ref() {
             let xtd = nz.chol.solve(&a.tr_mul(dnl));
-            if xtd.iter().all(|v| v.is_finite()) {
-                j.copy_from(dnl);
-                j.gemm(-1.0, a, &xtd, 1.0);
-                if j.iter().all(|v| v.is_finite()) {
-                    return true;
-                }
+            j.copy_from(dnl);
+            j.gemm(-1.0, a, &xtd, 1.0);
+            if j.iter().all(|v| v.is_finite()) {
+                return true;
             }
             // A pass through the squared system went non-finite (it should not for an accepted
             // normal factor): rebuild the projection from a plain SVD of A.
@@ -326,11 +325,12 @@ impl Normal {
         for i in 0..n {
             damped[(i, i)] += lam;
         }
-        let d = match Cholesky::new(damped) {
+        match Cholesky::new(damped) {
             Some(ch) => {
-                let mut d = -g;
-                ch.solve_mut(&mut d);
-                d
+                for i in 0..n {
+                    out[i] = -g[i];
+                }
+                ch.solve_mut(out);
             }
             // Unreachable for a factor accepted above and λ ≥ 0; keep the step finite if
             // rounding ever makes the damped system indefinite. Rebuilding the damped matrix
@@ -341,22 +341,21 @@ impl Normal {
                     rebuilt[(i, i)] += lam;
                 }
                 match rebuilt.lu().solve(&(-g)) {
-                    Some(d) => d,
+                    Some(d) => out.copy_from(&d),
                     None => {
                         out.fill(0.0);
                         return 0.0;
                     }
                 }
             }
-        };
-        if !d.iter().all(|v| v.is_finite()) {
+        }
+        if !out.iter().all(|v| v.is_finite()) {
             out.fill(0.0);
             return 0.0;
         }
         // ‖b‖² − ‖b + Aδ‖² for (AᵀA + λI)δ = −g: −g·δ + λ‖δ‖², the same reduction the
         // SVD path reports.
-        let pred = -g.dot(&d) + lam * d.norm_squared();
-        out.copy_from(&d);
+        let pred = -g.dot(&*out) + lam * out.norm_squared();
         if pred.is_finite() {
             pred
         } else {
