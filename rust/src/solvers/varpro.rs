@@ -27,6 +27,8 @@ pub struct VarPro<'a> {
     phi: DMatrix<f64>,
     target: DVector<f64>,
     dnl: DMatrix<f64>,
+    /// Recycled (AᵀA)⁻¹ Aᵀ D from the normal-path projected Jacobian.
+    utd: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
 }
@@ -40,6 +42,7 @@ impl<'a> VarPro<'a> {
             phi: DMatrix::zeros(m, k),
             target: DVector::zeros(m),
             dnl: DMatrix::zeros(m, p - k),
+            utd: DMatrix::zeros(k, p - k),
             trial: None,
             current: None,
             prob,
@@ -125,7 +128,7 @@ impl Lsq for VarPro<'_> {
             theta[i] = a;
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
-        cur.fac.project(&self.phi, &self.dnl, j);
+        cur.fac.project(&self.phi, &self.dnl, j, &mut self.utd);
         Ok(j.iter().all(|v| v.is_finite()))
     }
 }
@@ -154,7 +157,8 @@ mod tests {
         assert_eq!(fac.is_normal(), m > k && k >= 2 && !deficient);
         let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
         let mut j = DMatrix::zeros(m, 3);
-        fac.project(&phi, &dnl, &mut j);
+        let mut xtd = DMatrix::zeros(phi.ncols(), dnl.ncols());
+        fac.project(&phi, &dnl, &mut j, &mut xtd);
 
         // The same projection from an independent thin SVD of the first `rank` columns, which
         // span range(Φ) by construction here (a duplicate column is appended last).

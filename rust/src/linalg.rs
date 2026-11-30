@@ -213,12 +213,26 @@ impl Factor {
     /// `J = D − A (AᵀA)⁻¹ Aᵀ D` on the normal path and `J = D − U Uᵀ D` on the SVD path.
     /// `a` supplies A on the normal path; the SVD path ignores it (it kept its QR basis, so it
     /// needs `want_u`).
-    pub fn project(&self, a: &DMatrix<f64>, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>) {
+    pub fn project(
+        &self,
+        a: &DMatrix<f64>,
+        dnl: &DMatrix<f64>,
+        j: &mut DMatrix<f64>,
+        xtd: &mut DMatrix<f64>,
+    ) {
         if let Some(nz) = self.normal.as_ref() {
-            let xtd = nz.chol.solve(&a.tr_mul(dnl));
+            // xtd = (AᵀA)⁻¹ Aᵀ dnl in the caller's scratch buffer; only reallocate if the
+            // shape differs (it does not across Jacobians of one fit).
+            if xtd.shape() != (a.ncols(), dnl.ncols()) {
+                *xtd = DMatrix::zeros(a.ncols(), dnl.ncols());
+            }
+            // Same arithmetic as `a.tr_mul(dnl)`, but into the caller's buffer: nalgebra's
+            // `tr_mul` uses a dot-based loop, so keep that order for bit-identical results.
+            a.tr_mul_to(dnl, xtd);
+            nz.chol.solve_mut(xtd);
             if xtd.iter().all(|v| v.is_finite()) {
                 j.copy_from(dnl);
-                j.gemm(-1.0, a, &xtd, 1.0);
+                j.gemm(-1.0, a, &*xtd, 1.0);
                 if j.iter().all(|v| v.is_finite()) {
                     return;
                 }
@@ -301,11 +315,11 @@ impl Normal {
         for i in 0..n {
             damped[(i, i)] += lam;
         }
-        let d = match Cholesky::new(damped) {
+        match Cholesky::new(damped) {
             Some(ch) => {
-                let mut d = -g;
-                ch.solve_mut(&mut d);
-                d
+                // Solve into the caller's buffer: out = (AᵀA + λI)⁻¹ (−g).
+                out.copy_from(&(-g));
+                ch.solve_mut(out);
             }
             // Unreachable for a factor accepted above and λ ≥ 0; keep the step finite if
             // rounding ever makes the damped system indefinite. Rebuilding the damped matrix
@@ -316,22 +330,21 @@ impl Normal {
                     rebuilt[(i, i)] += lam;
                 }
                 match rebuilt.lu().solve(&(-g)) {
-                    Some(d) => d,
+                    Some(d) => out.copy_from(&d),
                     None => {
                         out.fill(0.0);
                         return 0.0;
                     }
                 }
             }
-        };
-        if !d.iter().all(|v| v.is_finite()) {
+        }
+        if !out.iter().all(|v| v.is_finite()) {
             out.fill(0.0);
             return 0.0;
         }
         // ‖b‖² − ‖b + Aδ‖² for (AᵀA + λI)δ = −g: −g·δ + λ‖δ‖², the same reduction the
         // SVD path reports.
-        let pred = -g.dot(&d) + lam * d.norm_squared();
-        out.copy_from(&d);
+        let pred = -g.dot(&*out) + lam * out.norm_squared();
         if pred.is_finite() {
             pred
         } else {
