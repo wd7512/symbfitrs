@@ -32,6 +32,10 @@ pub enum Op {
     Neg(u32),
     Sqrt(u32),
     Exp(u32),
+    /// f(a*b) in one pass instead of a separate multiply and unary pass.
+    MulFused(u32, u32, Fuse),
+    /// f(a/b) in one pass instead of a separate divide and unary pass.
+    DivFused(u32, u32, Fuse),
     Log(u32),
     Sin(u32),
     Cos(u32),
@@ -56,12 +60,25 @@ impl Op {
         match *self {
             Const(_) | Var(_) | Param(_) => (None, None),
             Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | PowF(a, b) | Max(a, b) | Min(a, b)
-            | ExpWErfc(a, b) | Atan2(a, b) => (Some(a), Some(b)),
+            | ExpWErfc(a, b) | Atan2(a, b) | MulFused(a, b, _) | DivFused(a, b, _) => {
+                (Some(a), Some(b))
+            }
             PowI(a, _) | Neg(a) | Sqrt(a) | Exp(a) | Log(a) | Sin(a) | Cos(a) | Tan(a)
             | Tanh(a) | Sinh(a) | Cosh(a) | Atan(a) | Asin(a) | Acos(a) | Abs(a) | Sign(a)
             | Erf(a) | Erfc(a) | Wrap(a) | Step(a) => (Some(a), None),
         }
     }
+}
+
+/// Unary function that can absorb a single-use multiply or divide.
+#[derive(Clone, Copy, Debug)]
+pub enum Fuse {
+    Exp,
+    Log,
+    Sqrt,
+    Sin,
+    Cos,
+    Tanh,
 }
 
 #[derive(Clone, Debug)]
@@ -120,6 +137,18 @@ fn binary(
                 *d = f(x, y);
             }
         }
+    }
+}
+
+#[inline(always)]
+fn fuse(f: Fuse, x: f64) -> f64 {
+    match f {
+        Fuse::Exp => x.exp(),
+        Fuse::Log => x.ln(),
+        Fuse::Sqrt => x.sqrt(),
+        Fuse::Sin => x.sin(),
+        Fuse::Cos => x.cos(),
+        Fuse::Tanh => x.tanh(),
     }
 }
 
@@ -239,6 +268,8 @@ impl Bound {
             Neg(a) => unary(buf, o, at(a).0, w, |x| -x),
             Sqrt(a) => unary(buf, o, at(a).0, w, f64::sqrt),
             Exp(a) => unary(buf, o, at(a).0, w, f64::exp),
+            MulFused(a, b, f) => binary(buf, o, at(a), at(b), w, |x, y| fuse(f, x * y)),
+            DivFused(a, b, f) => binary(buf, o, at(a), at(b), w, |x, y| fuse(f, x / y)),
             Log(a) => unary(buf, o, at(a).0, w, f64::ln),
             Sin(a) => unary(buf, o, at(a).0, w, f64::sin),
             Cos(a) => unary(buf, o, at(a).0, w, f64::cos),

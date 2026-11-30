@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 
 use crate::special::expwerfc;
-use crate::tape::{Op, Program};
+use crate::tape::{Fuse, Op, Program};
 
 type Id = u32;
 
@@ -63,6 +63,26 @@ enum Node {
     Un(Un, Id),
     Bin(Bin, Id, Id),
     PowI(Id, i32),
+}
+
+fn fuse_of(op: Un) -> Option<Fuse> {
+    match op {
+        Un::Exp => Some(Fuse::Exp),
+        Un::Log => Some(Fuse::Log),
+        Un::Sqrt => Some(Fuse::Sqrt),
+        Un::Sin => Some(Fuse::Sin),
+        Un::Cos => Some(Fuse::Cos),
+        Un::Tanh => Some(Fuse::Tanh),
+        _ => None,
+    }
+}
+
+fn fused(f: Fuse, div: bool, a: u32, b: u32) -> Op {
+    if div {
+        Op::DivFused(a, b, f)
+    } else {
+        Op::MulFused(a, b, f)
+    }
 }
 
 fn un_f(op: Un, x: f64) -> f64 {
@@ -444,10 +464,43 @@ impl Graph {
                 _ => {}
             }
         }
+        // A single-use multiply or divide feeding a plain unary is evaluated in one pass:
+        // exp(-b*x) and tanh(s/c) no longer write an intermediate vector.
+        let mut uses = vec![0usize; self.nodes.len()];
+        for &o in outputs {
+            uses[o as usize] += 1;
+        }
+        for (i, n) in self.nodes.iter().enumerate() {
+            if !needed[i] {
+                continue;
+            }
+            match *n {
+                Node::Un(_, a) | Node::PowI(a, _) => uses[a as usize] += 1,
+                Node::Bin(_, a, b) => {
+                    uses[a as usize] += 1;
+                    uses[b as usize] += 1;
+                }
+                _ => {}
+            }
+        }
+        let mut fused_child = vec![false; self.nodes.len()];
+        for (i, n) in self.nodes.iter().enumerate() {
+            if !needed[i] {
+                continue;
+            }
+            if let Node::Un(u, a) = *n {
+                if fuse_of(u).is_some()
+                    && uses[a as usize] == 1
+                    && matches!(self.nodes[a as usize], Node::Bin(Bin::Mul, _, _) | Node::Bin(Bin::Div, _, _))
+                {
+                    fused_child[a as usize] = true;
+                }
+            }
+        }
         let mut reg = vec![u32::MAX; self.nodes.len()];
         let mut ops = Vec::new();
         for (i, n) in self.nodes.iter().enumerate() {
-            if !needed[i] {
+            if !needed[i] || fused_child[i] {
                 continue;
             }
             let r = |id: Id| reg[id as usize];
@@ -456,17 +509,30 @@ impl Graph {
                 Node::Var(j) => Op::Var(j),
                 Node::Param(j) => Op::Param(j),
                 Node::PowI(a, k) => Op::PowI(r(a), k),
-                Node::Un(u, a) => {
-                    let a = r(a);
+                Node::Un(u, a_id) => {
+                    let fused_bin = if fused_child[a_id as usize] {
+                        match self.nodes[a_id as usize] {
+                            Node::Bin(Bin::Mul, x, y) => Some((false, r(x), r(y))),
+                            Node::Bin(Bin::Div, x, y) => Some((true, r(x), r(y))),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    let a = r(a_id);
+                    let with = |f: Fuse, plain: Op| match fused_bin {
+                        Some((div, x, y)) => fused(f, div, x, y),
+                        None => plain,
+                    };
                     match u {
                         Un::Neg => Op::Neg(a),
-                        Un::Sqrt => Op::Sqrt(a),
-                        Un::Exp => Op::Exp(a),
-                        Un::Log => Op::Log(a),
-                        Un::Sin => Op::Sin(a),
-                        Un::Cos => Op::Cos(a),
+                        Un::Sqrt => with(Fuse::Sqrt, Op::Sqrt(a)),
+                        Un::Exp => with(Fuse::Exp, Op::Exp(a)),
+                        Un::Log => with(Fuse::Log, Op::Log(a)),
+                        Un::Sin => with(Fuse::Sin, Op::Sin(a)),
+                        Un::Cos => with(Fuse::Cos, Op::Cos(a)),
                         Un::Tan => Op::Tan(a),
-                        Un::Tanh => Op::Tanh(a),
+                        Un::Tanh => with(Fuse::Tanh, Op::Tanh(a)),
                         Un::Sinh => Op::Sinh(a),
                         Un::Cosh => Op::Cosh(a),
                         Un::Atan => Op::Atan(a),
@@ -877,6 +943,20 @@ mod tests {
         }
         let sep = eval(c.sep.as_ref().unwrap(), &x, &th);
         assert_eq!(sep[0], vec![0.0; 3]); // c(β) = 0
+    }
+
+    #[test]
+    fn fuses_single_use_multiply_into_unary() {
+        let c = compile("exp(-b*x)", &vars(), None).unwrap();
+        assert!(c.fj.ops.iter().any(|o| matches!(o, crate::tape::Op::MulFused(..))));
+        let x = [0.0, 0.5, 2.0];
+        let out = eval(&c.fj, &x, &[0.7]);
+        for (i, &xi) in x.iter().enumerate() {
+            assert!((out[0][i] - (-0.7 * xi).exp()).abs() < 1e-15);
+        }
+        // A shared intermediate cannot be folded away.
+        let c = compile("exp(b*x) + b*x", &vars(), None).unwrap();
+        assert!(!c.fj.ops.iter().any(|o| matches!(o, crate::tape::Op::MulFused(..))));
     }
 
     #[test]
