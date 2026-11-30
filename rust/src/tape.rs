@@ -206,7 +206,7 @@ impl Bound {
         self.dynamic.len()
     }
 
-    #[inline]
+    #[inline(always)]
     fn exec(&mut self, i: usize, theta: &[f64]) {
         use Op::*;
         let o = self.off[i];
