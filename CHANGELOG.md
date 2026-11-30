@@ -5,14 +5,23 @@ not listed here.
 
 ## Unreleased
 
-- Faster tall, well-conditioned least-squares factorisations: the LM/varpro solve now forms
-  `AᵀA`, Cholesky-factorises it and solves the damped system directly, instead of Householder
-  QR followed by an SVD of the triangular factor. Rank-deficient, wide or poorly conditioned
-  matrices still take the rank-revealing QR→SVD path, so truncation and fallback behaviour are
-  unchanged. On the NIST suite the median time to the 1e-6 target roughly halves (0.028 ms →
-  0.016 ms) with the same 100% success and parameter accuracy; MGH success at 25 ms rises from
-  97% to 100%; the large synthetic sweep clears 2.5× as many fits per second (248 → 633) with
-  better success at the 1 ms checkpoint.
+- Faster tall least-squares factorisations: the LM/varpro solve forms `AᵀA`, Cholesky-factorises
+  it and solves the damped system directly, instead of Householder QR followed by an SVD of the
+  triangular factor. The fast path is used only for factors with at least four columns and a
+  healthy Cholesky pivot spread; wide, small, rank-deficient or poorly conditioned matrices keep
+  the rank-revealing QR→SVD path, so truncation, fallback behaviour and small-problem accuracy
+  are unchanged. The normal path also drops a retained copy of `A`, two redundant finiteness
+  scans and a repeated `Aᵀr` product, solves the normal step and `solve_with_g` in the caller's
+  buffers, and lets the projected-Jacobian factorisation report finiteness instead of rescanning
+  `J`.
+- Against the pre-change tree the nine-case quick microbenchmark drops from 66.8 ms to 3.1 ms
+  (21×; 7× per evaluation, 2241 → 752 evaluations), and the 18-fit quick package suite from
+  14.1 ms to 8.3 ms of total fit time (1.7×; median fit 0.70 ms → 0.28 ms, 2.5×). On the real
+  suites: NIST stays at 100% success with median LRE 10.4 and 1.3× the fits/s; MGH success is
+  unchanged at 97% at 25 ms; FitBenchmarking reaches 99%/97% success with 2.3× the fits/s; the
+  large synthetic sweep clears 2.7× as many fits per second (248 → 679) with better success at
+  the 1 ms checkpoint. The four-column minimum keeps the certified NIST MGH17 solution that a
+  normal-equations step for a three-column factor missed.
 
 ## 0.1.2 (2026-11-30)
 
