@@ -23,6 +23,8 @@ def run_job(
     theta0 = problem.starts[start].copy()
     if prepare := getattr(fn, "prepare", None):
         prepare(problem.y.size, problem.p)  # untimed one-off setup per shape (JIT compile)
+    if prepare_problem := getattr(fn, "prepare_problem", None):
+        prepare_problem(problem)  # untimed setup per problem (a model built for the solver)
     ev = TimedEvaluator(problem, deadline_ms, budgets_ms, full_history)
     job = Job(
         residual=ev.residual,
@@ -30,6 +32,7 @@ def run_job(
         budget_ms=deadline_ms,
         linear_idx=tuple(int(i) for i in problem.model.linear_idx),
         separable=ev.separable,
+        problem=problem,
     )
     status, error, theta = "returned", None, None
     with np.errstate(all="ignore"):

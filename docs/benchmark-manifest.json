@@ -1,0 +1,64 @@
+{
+  "dirty": false,
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "n_cpus": "4",
+  "pinning": "suites and --fitter runs: taskset -c 0; thread/throughput runs: unpinned",
+  "python": "3.12.3",
+  "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+  "ceres": "2.2.0+dfsg-4.1ubuntu2",
+  "gsl": "2.7.1",
+  "packages": {
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "lmfit": "1.3.4",
+    "iminuit": "2.33.0",
+    "torch": "2.15.0+cpu",
+    "jax": "0.12.1",
+    "optimistix": "0.1.0",
+    "pyceres": "2.6",
+    "sympy": "1.14.0"
+  },
+  "started_at_commit": "42ecd872970e7aef340deb186f548fbc95e9a6b3",
+  "finished_at_commit": "e5e66ff1bb6a977fe1dbe67dfb6e712ba99ae6ac",
+  "changes_during_sweep": [
+    "b573098: default solver list skips baselines whose libraries are missing (SAGE-Fit not fetched: left out)",
+    "e5e66ff: varpropy imported before the clock (its first fit per worker no longer loses ~0.5 s)",
+    "bench/throughput.py: skip non-fit records when loading (figure only)"
+  ],
+  "started": "2026-11-29T19:45Z",
+  "finished": "2026-11-29T21:26Z",
+  "suites": [
+    "nist_strd",
+    "mgh",
+    "fitbenchmarking",
+    "synthetic_scale",
+    "stringer2019_gratings"
+  ],
+  "thread_suites": [
+    "nist_strd",
+    "fitbenchmarking",
+    "synthetic_scale",
+    "stringer2019_gratings"
+  ],
+  "empirical_bayes": {
+    "commit": "26ac1ab",
+    "finished": "2026-11-30T00:51Z",
+    "runs": {
+      "synthetic + stringer": "taskset -c 0",
+      "stringer_all": "three processes, cores 1-3, split by equation (accuracy only; its times are not comparable)"
+    },
+    "why_rerun": "rerun from scratch after the empirical_bayes covariance repair (26ac1ab) and the two-stage NaN guard (7a07497)"
+  },
+  "reruns": [
+    {
+      "suites": [
+        "nist_strd",
+        "mgh",
+        "fitbenchmarking"
+      ],
+      "when": "2026-11-29T22:58Z",
+      "pinning": "taskset -c 0",
+      "why": "varpropy's first fit per worker was charged ~0.5 s of import (fixed in e5e66ff after these suites had run in the sweep)"
+    }
+  ]
+}

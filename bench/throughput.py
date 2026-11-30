@@ -39,7 +39,7 @@ def load(results: Path) -> tuple[dict[int, float], dict[int, dict]]:
             if r["type"] == "meta":
                 for n, w in r["wall_s"].items():
                     wall[int(n)] = wall.get(int(n), 0.0) + w
-            else:
+            elif r["type"] == "fit":  # skip end/truncated records
                 n = int(r["solver"].rpartition("_t")[2])
                 fits.setdefault(n, {})[(r["problem"], r["start"])] = r
     return wall, fits
