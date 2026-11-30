@@ -53,10 +53,13 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         let g = u.tr_mul(b);
         (svd.singular_values, vt.transpose(), g, if want_u { Some(Basis::Wide(u)) } else { None })
     };
-    if !s.iter().all(|x| x.is_finite()) {
-        return None;
+    let mut smax = 0.0_f64;
+    for &x in s.iter() {
+        if !x.is_finite() {
+            return None;
+        }
+        smax = smax.max(x);
     }
-    let smax = s.iter().cloned().fold(0.0, f64::max);
     let tol = smax * (m.max(n) as f64) * f64::EPSILON;
     Some(Factor { s, v, g, basis, smax, tol })
 }

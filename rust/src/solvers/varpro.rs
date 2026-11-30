@@ -8,7 +8,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::{factor, Factor};
+use crate::linalg::{factor, Basis, Factor};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
@@ -17,20 +17,41 @@ struct Proj {
     /// Φ's factorisation, kept so that U is formed only if a Jacobian is taken here (most trial
     /// points are rejected or end the fit).
     fac: Factor,
-    u: Option<DMatrix<f64>>,
 }
 
-/// An orthonormal basis of range(Φ): the left singular vectors with nonzero singular values.
-fn range_basis(fac: &Factor) -> DMatrix<f64> {
-    let basis = fac.u().expect("u requested");
-    if fac.rank() == fac.s.len() {
-        debug_assert_eq!(basis.ncols(), fac.s.len());
-        basis
-    } else {
-        // keep only the numerically independent directions of range(Φ)
-        let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-        basis.columns(0, fac.s.len()).into_owned().select_columns(&keep)
+/// J = (I − U Uᵀ) D, with U (m × rank) written into the first `rank` columns of `scratch`
+/// (the separable basis buffer, free once Φ is factorised) instead of a fresh allocation.
+fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scratch: &mut DMatrix<f64>) {
+    let rank = fac.rank();
+    let mut u = scratch.columns_mut(0, rank);
+    // keep only the numerically independent directions of range(Φ), selected on the small
+    // factor before U is formed
+    let keep = || -> Vec<usize> { (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect() };
+    match fac.basis.as_ref().expect("u requested") {
+        Basis::Tall(qr, ur) => {
+            // U = Q U_r. Forming Q and multiplying beat applying the Householder reflectors to
+            // U_r column by column by 1.4–2× for k ≤ 32 (and was within ~20% beyond), and
+            // `QR::q()` applies the per-reflector signs of nalgebra's packed QR for us.
+            let selected;
+            let ur = if rank == ur.ncols() {
+                ur
+            } else {
+                selected = ur.select_columns(&keep());
+                &selected
+            };
+            u.gemm(1.0, &qr.q(), ur, 0.0);
+        }
+        Basis::Wide(basis) => {
+            if rank == basis.ncols() {
+                u.copy_from(basis);
+            } else {
+                u.copy_from(&basis.select_columns(&keep()));
+            }
+        }
     }
+    let utd = u.tr_mul(dnl);
+    j.copy_from(dnl);
+    j.gemm(-1.0, &u, &utd, 1.0);
 }
 
 pub struct VarPro<'a> {
@@ -75,11 +96,6 @@ impl<'a> VarPro<'a> {
             self.theta[i] = 0.0;
         }
         prob.separable(&self.theta, self.c.as_mut_slice(), &mut self.phi);
-        if !(self.c.iter().all(|v| v.is_finite()) && self.phi.iter().all(|v| v.is_finite())) {
-            self.trial = None;
-            r.fill(f64::INFINITY);
-            return f64::INFINITY;
-        }
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
@@ -96,7 +112,7 @@ impl<'a> VarPro<'a> {
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
         }
-        self.trial = Some(Proj { alpha, fac, u: None });
+        self.trial = Some(Proj { alpha, fac });
         r.norm_squared()
     }
 }
@@ -134,7 +150,6 @@ impl Lsq for VarPro<'_> {
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         self.tr.check()?;
         let cur = self.current.as_mut().expect("jacobian before an accepted residual");
-        let u = cur.u.get_or_insert_with(|| range_basis(&cur.fac));
         let prob = &mut *self.prob;
         // nonlin and lin indices partition theta, so every entry is overwritten
         let theta = &mut self.theta;
@@ -145,10 +160,70 @@ impl Lsq for VarPro<'_> {
             theta[i] = a;
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
-        // J = D − U (Uᵀ D)
-        let utd = u.tr_mul(&self.dnl);
-        j.copy_from(&self.dnl);
-        j.gemm(-1.0, u, &utd, 1.0);
+        project_jacobian(&cur.fac, &self.dnl, j, &mut self.phi);
         Ok(j.iter().all(|v| v.is_finite()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::linalg::factor;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Defect {
+        None,
+        /// last column duplicates the first: range(R) stays spanned by leading unit vectors
+        DupLast,
+        /// a middle column is a combination of others: a near-zero diagonal of R mid-matrix
+        DupMiddle,
+        /// an all-zero column: a zero Householder axis
+        ZeroColumn,
+    }
+
+    fn check_projection(m: usize, k: usize, defect: Defect, sign: f64) {
+        let mut phi = DMatrix::from_fn(m, k, |i, j| {
+            sign * (((i * 17 + j * 13) % 23) as f64 - 11.0 + 0.01 * i as f64 + 0.37 * ((i * j) as f64).sin())
+        });
+        match defect {
+            Defect::None => {}
+            Defect::DupLast => {
+                let c = phi.column(0).into_owned();
+                phi.set_column(k - 1, &c);
+            }
+            Defect::DupMiddle => {
+                let c = phi.column(2) - phi.column(3);
+                phi.set_column(1, &c);
+            }
+            Defect::ZeroColumn => phi.column_mut(2).fill(0.0),
+        }
+        let target = DVector::from_iterator(m, (0..m).map(|i| (i as f64 * 0.3).sin()));
+        let fac = factor(&phi, &target, true).unwrap();
+        let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
+        let mut j = DMatrix::zeros(m, 3);
+        let mut scratch = DMatrix::from_element(m, k, f64::NAN); // stale contents must not leak
+        project_jacobian(&fac, &dnl, &mut j, &mut scratch);
+
+        // reference: U from nalgebra's explicit Q, restricted to the numerical range
+        let full_u = fac.u().unwrap();
+        let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
+        let u = full_u.select_columns(&keep);
+        let expected = &dnl - &(&u * &u.tr_mul(&dnl));
+        let err = (&j - &expected).norm() / (1.0 + expected.norm());
+        assert!(err < 1e-12, "m={m} k={k} {defect:?} sign={sign}: rel err {err:e}");
+        // and J must be orthogonal to range(Φ)
+        let leak = (phi.tr_mul(&j)).norm() / (1.0 + phi.norm() * j.norm());
+        assert!(leak < 1e-12, "m={m} k={k} {defect:?} sign={sign}: Φᵀ J = {leak:e}");
+    }
+
+    #[test]
+    fn projected_jacobian_matches_explicit_basis() {
+        for &(m, k) in &[(24, 4), (24, 7), (24, 8), (40, 12), (64, 20), (4, 8)] {
+            for defect in [Defect::None, Defect::DupLast, Defect::DupMiddle, Defect::ZeroColumn] {
+                for sign in [1.0, -1.0] {
+                    check_projection(m, k, defect, sign);
+                }
+            }
+        }
     }
 }

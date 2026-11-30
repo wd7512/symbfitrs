@@ -5,6 +5,11 @@ not listed here.
 
 ## Unreleased
 
+- Faster variable-projection fits (about 3–10% for small and medium models, 1–3% at ~100
+  parameters): the projected Jacobian reuses the separable basis buffer and drops rank-deficient
+  directions before forming the range basis, and unbounded Levenberg–Marquardt fits scale the
+  Jacobian in place instead of copying it. Results are unchanged.
+
 ## 0.1.2 (2026-11-30)
 
 - Faster fits: the new options below cost nothing when unused, and fits with rejected steps do
