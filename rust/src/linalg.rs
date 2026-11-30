@@ -394,6 +394,40 @@ mod tests {
     }
 
     #[test]
+    fn small_factors_take_the_rank_revealing_path() {
+        let b = DVector::from_iterator(64, (0..64).map(|i| (0.1 * i as f64).sin()));
+        for n in 1..4 {
+            let a = tall(64, n);
+            let f = factor(&a, &b, false).unwrap();
+            assert!(!f.is_normal(), "n={n} should use QR->SVD");
+        }
+        for n in [4, 8] {
+            let a = tall(64, n);
+            let f = factor(&a, &b, false).unwrap();
+            assert!(f.is_normal(), "n={n} should use the normal path");
+        }
+    }
+
+    #[test]
+    fn g_hint_is_the_same_gram_vector() {
+        let (m, n) = (64, 6);
+        let a = tall(m, n);
+        let b = DVector::from_iterator(m, (0..m).map(|i| (0.3 * i as f64).cos()));
+        let hint = a.tr_mul(&b);
+        let f = factor(&a, &b, false).unwrap();
+        let g = factor_with_g(&a, &b, false, Some(&hint)).unwrap();
+        assert!(f.is_normal() && g.is_normal());
+        assert_eq!(f.g, hint);
+        assert_eq!(g.g, hint);
+        assert_eq!(f.smax.to_bits(), g.smax.to_bits());
+        let (mut d0, mut d1) = (DVector::zeros(n), DVector::zeros(n));
+        let p0 = f.step(0.37, &mut d0);
+        let p1 = g.step(0.37, &mut d1);
+        assert_eq!(d0, d1);
+        assert_eq!(p0.to_bits(), p1.to_bits());
+    }
+
+    #[test]
     fn normal_path_matches_normal_equations() {
         let (m, n) = (60, 5);
         let a = tall(m, n);
