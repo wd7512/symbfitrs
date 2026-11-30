@@ -23,10 +23,11 @@ struct Proj {
 /// Below this basis size, forming Q and using GEMM is faster than applying each reflector.
 const DIRECT_Q_THRESHOLD: usize = 8;
 
-/// J = (I − U Uᵀ) D, reusing the separable basis buffer for the m × r matrix U.
+/// J = (I − U Uᵀ) D, reusing the separable basis buffer for the m × r matrix U. `j` already
+/// holds D on entry (the caller writes the nonlinear Jacobian columns straight into it), so the
+/// projection is applied in place and no m × (p − k) copy is needed.
 fn project_jacobian(
     fac: &Factor,
-    dnl: &DMatrix<f64>,
     j: &mut DMatrix<f64>,
     scratch: &mut DMatrix<f64>,
     utd: &mut DMatrix<f64>,
@@ -71,11 +72,10 @@ fn project_jacobian(
             }
         }
     }
-    if utd.shape() != (rank, dnl.ncols()) {
-        *utd = DMatrix::zeros(rank, dnl.ncols());
+    if utd.shape() != (rank, j.ncols()) {
+        *utd = DMatrix::zeros(rank, j.ncols());
     }
-    utd.gemm(1.0, &u.adjoint(), dnl, 0.0);
-    j.copy_from(dnl);
+    u.tr_mul_to(j, utd);
     j.gemm(-1.0, &u, utd, 1.0);
 }
 
@@ -86,7 +86,6 @@ pub struct VarPro<'a> {
     c: DVector<f64>,
     phi: DMatrix<f64>,
     target: DVector<f64>,
-    dnl: DMatrix<f64>,
     /// recycled linear coefficients (handed to the next trial, then taken back)
     alpha: DVector<f64>,
     /// recycled Uᵀ D from the projected Jacobian
@@ -105,7 +104,6 @@ impl<'a> VarPro<'a> {
             c: DVector::zeros(m),
             phi: DMatrix::zeros(m, k),
             target: DVector::zeros(m),
-            dnl: DMatrix::zeros(m, p - k),
             alpha: DVector::zeros(k),
             utd: DMatrix::zeros(k, p - k),
             keep: Vec::new(),
@@ -198,8 +196,8 @@ impl Lsq for VarPro<'_> {
         for (&i, &a) in prob.lin.iter().zip(cur.alpha.iter()) {
             theta[i] = a;
         }
-        prob.jacobian_nonlinear(theta, &mut self.dnl);
-        project_jacobian(&cur.fac, &self.dnl, j, &mut self.phi, &mut self.utd, &mut self.keep);
+        prob.jacobian_nonlinear(theta, j);
+        project_jacobian(&cur.fac, j, &mut self.phi, &mut self.utd, &mut self.keep);
         Ok(j.iter().all(|v| v.is_finite()))
     }
 }
@@ -224,11 +222,11 @@ mod tests {
         let target = DVector::from_iterator(m, (0..m).map(|i| (i as f64 * 0.3).sin()));
         let fac = factor(&phi, &target, true).unwrap();
         let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
-        let mut j = DMatrix::zeros(m, 3);
+        let mut j = dnl.clone();
         let mut scratch = DMatrix::zeros(m, k);
         let mut utd = DMatrix::zeros(k, 3);
         let mut keep = Vec::new();
-        project_jacobian(&fac, &dnl, &mut j, &mut scratch, &mut utd, &mut keep);
+        project_jacobian(&fac, &mut j, &mut scratch, &mut utd, &mut keep);
 
         let full_u = fac.u().unwrap();
         let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
