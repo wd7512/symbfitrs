@@ -9,7 +9,7 @@ use nalgebra::{DMatrix, DVector};
 use super::adam::AdamOpts;
 use super::full::Prior;
 use super::{Lsq, Status};
-use crate::linalg::factor;
+use crate::linalg::factor_with_g;
 use crate::tracker::Stop;
 
 /// Which solver `fit` runs.
@@ -98,6 +98,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     // can column-scale it in place instead of allocating and copying a second m × n matrix.
     let mut js = if bounded { DMatrix::zeros(m, n) } else { DMatrix::zeros(0, 0) };
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
+    // Scaled column norms from the current Jacobian, reused by the gradient test below: the
+    // scaling pass has already formed every one, so recomputing them is a second m × n pass.
+    let mut cnorm = DVector::zeros(n);
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
@@ -115,6 +118,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         for j in 0..n {
             let cn = jac.column(j).norm();
             d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
+            cnorm[j] = if cn > 0.0 { cn / d[j] } else { 0.0 };
             if bounded {
                 let mut col = js.column_mut(j);
                 col.copy_from(&jac.column(j));
@@ -135,8 +139,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         let gmax: f64 = (0..n)
             .filter(|&j| !held(j))
             .map(|j| {
-                let cn = js.column(j).norm();
-                if cn > 0.0 { grad[j].abs() / (cn * rn) } else { 0.0_f64 }
+                if cnorm[j] > 0.0 { grad[j].abs() / (cnorm[j] * rn) } else { 0.0_f64 }
             })
             .fold(0.0, f64::max);
         if gmax <= o.gtol {
@@ -149,11 +152,25 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             jf = js.select_columns(free.iter());
             &jf
         };
-        let Some(fac) = factor(jsr, &r, false) else {
+        let gfree;
+        let g_hint = if all_free {
+            Some(&grad)
+        } else {
+            gfree = grad.select_rows(&free);
+            Some(&gfree)
+        };
+        let Some(fac) = factor_with_g(jsr, &r, false, g_hint) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let mut stepf = if all_free { DVector::zeros(0) } else { DVector::zeros(free.len()) };
-        let xs_norm = x.component_mul(&d).norm();
+        let xs_norm = {
+            let mut s = 0.0;
+            for j in 0..n {
+                let v = x[j] * d[j];
+                s += v * v;
+            }
+            s.sqrt()
+        };
         if lam < 0.0 {
             lam = o.tau * fac.smax * fac.smax;
         }
@@ -171,9 +188,13 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
-            delta.copy_from(&step.component_div(&d));
+            for j in 0..n {
+                delta[j] = step[j] / d[j];
+            }
             let mut modified = false;
-            xt.copy_from(&(&x + &delta));
+            for j in 0..n {
+                xt[j] = x[j] + delta[j];
+            }
             if bounded {
                 for &j in &free {
                     let c = xt[j].clamp(lo[j], hi[j]);
@@ -185,8 +206,10 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             }
             if modified {
                 // the step was clipped into the box: its predicted reduction is that of the step actually taken
-                delta.copy_from(&(&xt - &x));
-                step.copy_from(&delta.component_mul(&d));
+                for j in 0..n {
+                    delta[j] = xt[j] - x[j];
+                    step[j] = delta[j] * d[j];
+                }
                 let jd = &jac * &delta;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
