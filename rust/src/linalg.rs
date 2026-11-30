@@ -74,7 +74,7 @@ pub fn factor_with_g(
     // The normal path already rejects non-finite input: a non-finite `a` makes `AᵀA`
     // non-finite, and a non-finite `b` makes `Aᵀb` non-finite. Scan only when falling
     // through to the SVD path, which has no such check.
-    if m > n && n >= 4 {
+    if m > n && n >= 2 {
         if let Some(f) = normal_factor(a, b, want_u, g_hint) {
             return Some(f);
         }
@@ -197,9 +197,9 @@ impl Factor {
     /// Damped step for min ‖A δ + b‖² + λ‖δ‖²: δ = −V diag(σ/(σ²+λ)) g on the SVD path,
     /// δ = −(AᵀA + λI)⁻¹ g on the normal path. λ = 0 gives the rank-truncated Gauss–Newton
     /// step. Returns (δ, predicted reduction of ‖·‖²).
-    pub fn step(&self, lam: f64, out: &mut DVector<f64>) -> f64 {
+    pub fn step(&self, a: &DMatrix<f64>, lam: f64, out: &mut DVector<f64>) -> f64 {
         if let Some(nz) = self.normal.as_ref() {
-            return nz.step(&self.g, lam, out);
+            return nz.step(a, &self.g, lam, out);
         }
         out.fill(0.0);
         let mut pred = 0.0;
@@ -218,9 +218,13 @@ impl Factor {
 
     /// Least-squares solution of A x = c for the same A when U was kept: x = V Σ⁺ Uᵀ c, or
     /// x = (AᵀA)⁻¹ Aᵀ c on the normal path.
-    pub fn solve_with_g(&self, out: &mut DVector<f64>) {
+    pub fn solve_with_g(&self, a: &DMatrix<f64>, out: &mut DVector<f64>) {
         if let Some(nz) = self.normal.as_ref() {
-            out.copy_from(&nz.chol.solve(&self.g));
+            out.copy_from(&self.g);
+            nz.chol.solve_mut(out);
+            if out.len() < 4 {
+                refine(&nz.chol, a, &self.g, out);
+            }
             if !out.iter().all(|v| v.is_finite()) {
                 out.fill(0.0);
             }
@@ -319,8 +323,16 @@ impl Factor {
 /// Below this basis size, forming Q and using GEMM is faster than applying each reflector.
 const DIRECT_Q_THRESHOLD: usize = 8;
 
+/// One step of iterative refinement for a normal-equations solve, using the original `A`.
+fn refine(chol: &Cholesky<f64, Dyn>, a: &DMatrix<f64>, b: &DVector<f64>, x: &mut DVector<f64>) {
+    let t = a * &*x;
+    let mut r = b - a.tr_mul(&t);
+    chol.solve_mut(&mut r);
+    *x += r;
+}
+
 impl Normal {
-    fn step(&self, g: &DVector<f64>, lam: f64, out: &mut DVector<f64>) -> f64 {
+    fn step(&self, a: &DMatrix<f64>, g: &DVector<f64>, lam: f64, out: &mut DVector<f64>) -> f64 {
         let n = g.len();
         let mut damped = self.ata.clone();
         for i in 0..n {
@@ -330,6 +342,12 @@ impl Normal {
             Some(ch) => {
                 let mut d = -g;
                 ch.solve_mut(&mut d);
+                if n < 4 {
+                    let t = a * &d;
+                    let mut r = -g - a.tr_mul(&t) - &d * lam;
+                    ch.solve_mut(&mut r);
+                    d += r;
+                }
                 d
             }
             // Unreachable for a factor accepted above and λ ≥ 0; keep the step finite if
@@ -388,7 +406,7 @@ mod tests {
         let f = factor(&a, &(-&r), false).unwrap();
         assert!(f.is_normal());
         let mut d = DVector::zeros(n);
-        let pred = f.step(0.0, &mut d);
+        let pred = f.step(&a, 0.0, &mut d);
         assert!((&d - &x_true).norm() < 1e-10);
         assert!((pred - r.norm_squared()).abs() < 1e-8);
     }
@@ -396,12 +414,9 @@ mod tests {
     #[test]
     fn small_factors_take_the_rank_revealing_path() {
         let b = DVector::from_iterator(64, (0..64).map(|i| (0.1 * i as f64).sin()));
-        for n in 1..4 {
-            let a = tall(64, n);
-            let f = factor(&a, &b, false).unwrap();
-            assert!(!f.is_normal(), "n={n} should use QR->SVD");
-        }
-        for n in [4, 8] {
+        let a = tall(64, 1);
+        assert!(!factor(&a, &b, false).unwrap().is_normal(), "n=1 should use QR->SVD");
+        for n in [2, 3, 4, 8] {
             let a = tall(64, n);
             let f = factor(&a, &b, false).unwrap();
             assert!(f.is_normal(), "n={n} should use the normal path");
@@ -421,8 +436,8 @@ mod tests {
         assert_eq!(g.g, hint);
         assert_eq!(f.smax.to_bits(), g.smax.to_bits());
         let (mut d0, mut d1) = (DVector::zeros(n), DVector::zeros(n));
-        let p0 = f.step(0.37, &mut d0);
-        let p1 = g.step(0.37, &mut d1);
+        let p0 = f.step(&a, 0.37, &mut d0);
+        let p1 = g.step(&a, 0.37, &mut d1);
         assert_eq!(d0, d1);
         assert_eq!(p0.to_bits(), p1.to_bits());
     }
@@ -438,12 +453,12 @@ mod tests {
         let g = a.tr_mul(&b);
 
         let mut d = DVector::zeros(n);
-        f.step(0.0, &mut d);
+        f.step(&a, 0.0, &mut d);
         let gn = Cholesky::new(ata.clone()).unwrap().solve(&(-&g));
         assert!((&d - &gn).norm() < 1e-10);
 
         let lam = 0.37;
-        let pred = f.step(lam, &mut d);
+        let pred = f.step(&a, lam, &mut d);
         let dexp = Cholesky::new(ata.clone() + DMatrix::identity(n, n) * lam)
             .unwrap()
             .solve(&(-&g));
@@ -452,7 +467,7 @@ mod tests {
         assert!((pred - pexp).abs() <= 1e-10 * pexp.abs().max(1.0));
 
         let mut x = DVector::zeros(n);
-        f.solve_with_g(&mut x);
+        f.solve_with_g(&a, &mut x);
         let xexp = Cholesky::new(ata).unwrap().solve(&g);
         assert!((&x - &xexp).norm() < 1e-10);
     }
@@ -470,7 +485,7 @@ mod tests {
         assert_eq!(f.rank(), n - 1);
         assert!(f.u().is_some());
         let mut d = DVector::zeros(n);
-        let pred = f.step(1e-3, &mut d);
+        let pred = f.step(&a, 1e-3, &mut d);
         assert!(d.iter().all(|v| v.is_finite()) && pred.is_finite());
     }
 }

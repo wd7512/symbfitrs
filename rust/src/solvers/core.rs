@@ -171,9 +171,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         }
         let (pred, sse_t) = loop {
             let mut pred = if all_free {
-                fac.step(lam, &mut step)
+                fac.step(jsr, lam, &mut step)
             } else {
-                let pf = fac.step(lam, &mut stepf);
+                let pf = fac.step(jsr, lam, &mut stepf);
                 step.fill(0.0);
                 for (k, &j) in free.iter().enumerate() {
                     step[j] = stepf[k];
