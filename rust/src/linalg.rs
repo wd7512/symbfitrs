@@ -70,19 +70,9 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
     svd_factor(a, b, want_u)
 }
 
-/// AᵀA in half the flops of a general product: symmetric, so only i ≤ j is formed.
+/// AᵀA via the blocked SIMD GEMM kernel.
 fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
-    let n = a.ncols();
-    let mut ata = DMatrix::zeros(n, n);
-    for i in 0..n {
-        let ci = a.column(i);
-        for j in i..n {
-            let v = ci.dot(&a.column(j));
-            ata[(i, j)] = v;
-            ata[(j, i)] = v;
-        }
-    }
-    ata
+    a.tr_mul(a)
 }
 
 /// The normal-equations fast path: `None` sends the caller to QR→SVD.
