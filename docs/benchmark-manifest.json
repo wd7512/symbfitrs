@@ -41,9 +41,13 @@
     "stringer2019_gratings"
   ],
   "empirical_bayes": {
-    "run": "python -m bench.eb run (taskset -c 0)",
-    "finished": "2026-11-29T23:0xZ",
-    "commit": "a7e76eb"
+    "commit": "26ac1ab",
+    "finished": "2026-11-30T00:51Z",
+    "runs": {
+      "synthetic + stringer": "taskset -c 0",
+      "stringer_all": "three processes, cores 1-3, split by equation (accuracy only; its times are not comparable)"
+    },
+    "why_rerun": "rerun from scratch after the empirical_bayes covariance repair (26ac1ab) and the two-stage NaN guard (7a07497)"
   },
   "reruns": [
     {

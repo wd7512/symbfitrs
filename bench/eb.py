@@ -539,9 +539,8 @@ def figure_all(recs: list[dict], out: Path = Path("docs")) -> None:
             ax.set_yscale("log")
             ax.set_xticks(ns, [str(n) for n in ns])
             ax.minorticks_off()
-            lo_y, hi_y = ax.get_ylim()
-            ticks = [t for t in (1, 1.2, 1.5, 2, 3, 5, 10, 30, 100) if lo_y <= t <= hi_y]
-            ax.set_yticks(ticks, [f"{t:g}" for t in ticks])
+            ax.set_ylim(0.95, 4)  # shared scale; larger errors run off the top
+            ax.set_yticks([1, 1.2, 1.5, 2, 3, 4], ["1", "1.2", "1.5", "2", "3", "4"])
             ax.grid(True, axis="y", color=theme["grid"], linewidth=0.8)
             for side in ("top", "right", "left"):
                 ax.spines[side].set_visible(False)
@@ -553,7 +552,8 @@ def figure_all(recs: list[dict], out: Path = Path("docs")) -> None:
                    labelcolor=theme["text"], handlelength=2.6)  # fmt: skip
         fig.text(0.01, 0.995, "Stringer 2019, every candidate equation (widths as the suite defines"
                  " them): held-out MSE ÷ the same cell's fit on all training trials, against"
-                 " training trials per cell (median over 150 cells, mean over three repeats)",
+                 " training trials per cell (median over 150 cells, mean over three repeats;"
+                 " values above 4 run off the top)",
                  color=theme["text"], fontsize=9.5, va="top")  # fmt: skip
         fig.tight_layout(rect=(0, 0.1, 1, 0.96))
         fig.savefig(out / f"benchmark-eb-stringer-{mode}.png", dpi=200,

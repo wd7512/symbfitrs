@@ -25,6 +25,20 @@ eb.params, eb.mean, eb.cov  # shrunken fits, and the population prior they share
 - Where the data cannot tell shapes apart (a Gaussian peak seen at 6 points 2 apart: a tall narrow peak between the points fits as well as the true one) every method but the true prior fails, and the prior learned from the data can make it worse.
 - Stringer cells: with 12–25 trials one pooled fit beats every per-cell method; `init="pooled"` (prior, starts and noise from that pooled fit) recovers part of the gap; from 100 trials all per-cell methods match the fit on all trials.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/main/docs/benchmark-eb-stringer-dark.png"><img alt="Held-out error against training trials for all ten candidate Stringer equations on 150 cells. One pooled fit is best at 12 to 50 trials for nine or ten of the ten equations; empirical_bayes keeps per-cell fits near 1.5 to 2 times the all-trials error where one symbfitrs fit per cell reaches 3 to over 50; at 100 trials empirical_bayes with init=pooled is best for seven equations, and at 400 trials every per-cell method matches the all-trials fit" src="https://raw.githubusercontent.com/wd7512/symbfitrs/main/docs/benchmark-eb-stringer-light.png"></picture>
+
+The same comparison on all ten candidate equations of the Stringer suite, written as that suite writes them (150 cells; `--suites stringer_all`). Across the ten (median over equations of each method's held-out error ÷ the all-trials fit):
+
+| trials | one fit per cell | SciPy, per cell | pooled | two-stage | `empirical_bayes` | `init="pooled"` | best |
+|--:|--:|--:|--:|--:|--:|--:|:--|
+| 12 | 9.4 | 1.52 | **1.25** | 50 | 1.68 | 1.44 | pooled for 10 of 10 |
+| 25 | 1.91 | 1.37 | **1.20** | 2.16 | 1.58 | 1.42 | pooled for 10 of 10 |
+| 50 | 1.31 | 1.21 | **1.17** | 1.46 | 1.28 | 1.24 | pooled for 9 of 10 |
+| 100 | 1.14 | **1.12** | 1.13 | 1.18 | 1.13 | **1.12** | `init="pooled"` for 7 of 10 |
+| 400 | 1.01 | 1.01 | 1.10 | 1.02 | 1.01 | 1.01 | per-cell methods tie |
+
+On real cells with few trials, one shared shape is the safest fit, and `empirical_bayes` is the way to keep per-cell parameters without the blow-ups of one fit per cell (9.4 → 1.44–1.68 at 12 trials); with enough trials per cell it matches or beats the rest.
+
 Put widths and other sign-symmetric or positive parameters on a log scale (`exp(-lw)`); the prior is Gaussian.
 
 ```bash
