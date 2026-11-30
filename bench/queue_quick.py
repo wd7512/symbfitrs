@@ -86,7 +86,11 @@ def _package_metrics(records: Path, budgets: list[float], targets: list[float]) 
     scored = score(fits, budgets, targets, "absolute")
     per_budget = {}
     for b in budgets:
-        row = {"n": int(len(scored)), "median_ms": float(fits.elapsed_ms.median())}
+        row = {
+            "n": int(len(scored)),
+            "median_ms": float(fits.elapsed_ms.median()),
+            "total_ms": float(fits.elapsed_ms.sum()),
+        }
         for tg in targets:
             row[f"success_{tg:.0e}"] = float(scored[f"ok_{tg:.0e}_{b:g}ms"].mean())
         row["failures"] = int(fits.status.astype(str).str.startswith("fail").sum())
@@ -140,9 +144,11 @@ def run_package(args, code: Path, out: Path) -> dict:
             key = f"{b:g}"
             succ = [r["per_budget"][key]["success_" + f"{targets[0]:.0e}"] for r in runs]
             med = [r["per_budget"][key]["median_ms"] for r in runs]
+            tot = [r["per_budget"][key]["total_ms"] for r in runs]
             per_budget[key] = {
                 "success_loose_median": sorted(succ)[len(succ) // 2],
                 "median_ms_median": sorted(med)[len(med) // 2],
+                "total_ms_median": sorted(tot)[len(tot) // 2],
                 "runs": len(runs),
             }
         summary["per_budget"] = per_budget

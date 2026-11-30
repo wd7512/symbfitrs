@@ -512,16 +512,21 @@ def cmd_compare(args, conn) -> None:
                 continue
             delta = 100 * (c[key].get("success_loose_median", c[key].get("success_1e-06", 0.0))
                            - b[key].get("success_loose_median", b[key].get("success_1e-06", 0.0)))
-            ratio = c[key]["median_ms_median"] / b[key]["median_ms_median"] if "median_ms_median" in b[key] else \
-                c[key]["median_ms"] / b[key]["median_ms"]
-            rows.append((key, delta, ratio))
+            b_total = b[key].get("total_ms_median", b[key].get("total_ms"))
+            c_total = c[key].get("total_ms_median", c[key].get("total_ms"))
+            b_med = b[key].get("median_ms_median", b[key].get("median_ms"))
+            c_med = c[key].get("median_ms_median", c[key].get("median_ms"))
+            total_ratio = c_total / b_total if b_total and c_total else float("nan")
+            med_ratio = c_med / b_med if b_med and c_med else float("nan")
+            rows.append((key, delta, total_ratio, med_ratio))
             if delta < -args.max_success_drop * 100:
                 failures.append(f"{key} ms: success {delta:+.1f} pp")
-        out.update(budgets=[{"ms": float(k), "success_delta_pp": d, "time_ratio": r} for k, d, r in rows])
+        out.update(budgets=[{"ms": float(k), "success_delta_pp": d, "total_ratio": t,
+                              "median_ratio": m} for k, d, t, m in rows])  # fmt: skip
         print(f"quick-package: base #{base_job['id']} -> candidate #{cand_job['id']}")
-        print(f"{'budget':>7} {'success delta':>14} {'time ratio':>11}")
-        for k, d, r in rows:
-            print(f"{k:>7} {d:+13.1f}pp {r:11.3f}x")
+        print(f"{'budget':>7} {'success delta':>14} {'total ratio':>12} {'median ratio':>13}")
+        for k, d, t, m in rows:
+            print(f"{k:>7} {d:+13.1f}pp {t:12.3f}x {m:13.3f}x")
     if args.json:
         print(json.dumps(out, indent=2))
     if failures and args.strict:
