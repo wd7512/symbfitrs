@@ -165,14 +165,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let mut stepf = if all_free { DVector::zeros(0) } else { DVector::zeros(free.len()) };
-        let xs_norm = {
-            let mut s = 0.0;
-            for j in 0..n {
-                let v = x[j] * d[j];
-                s += v * v;
-            }
-            s.sqrt()
-        };
+        let xs_norm = x.component_mul(&d).norm();
         if lam < 0.0 {
             lam = o.tau * fac.smax * fac.smax;
         }
