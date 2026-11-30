@@ -616,7 +616,7 @@ def parameter_reliability(params: dict, quantities, n_cells: int) -> pd.DataFram
             continue
         spread = np.subtract(*np.percentile(np.r_[A[col], B[col]], [75, 25]))
         rel = np.abs(A[col] - B[col]) / spread
-        rows[col] = {"rank agreement between halves (Spearman)": A[col].corr(B[col], method="spearman"),
+        rows[col] = {"rank agreement between halves (Spearman)": A[col].rank().corr(B[col].rank()),
                      "median half-A vs half-B difference": f"{np.median(rel):.2f} × spread",
                      "cells with difference > 10° / > 25% of the cell-to-cell spread": f"{100 * np.mean(rel > 0.25):.0f}%"}  # fmt: skip
     return pd.DataFrame(rows).T
