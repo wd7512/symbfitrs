@@ -98,9 +98,6 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     // can column-scale it in place instead of allocating and copying a second m × n matrix.
     let mut js = if bounded { DMatrix::zeros(m, n) } else { DMatrix::zeros(0, 0) };
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
-    // Scaled column norms from the current Jacobian, reused by the gradient test below: the
-    // scaling pass has already formed every one, so recomputing them is a second m × n pass.
-    let mut cnorm = DVector::zeros(n);
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
@@ -118,7 +115,6 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         for j in 0..n {
             let cn = jac.column(j).norm();
             d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
-            cnorm[j] = if cn > 0.0 { cn / d[j] } else { 0.0 };
             if bounded {
                 let mut col = js.column_mut(j);
                 col.copy_from(&jac.column(j));
@@ -139,7 +135,8 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         let gmax: f64 = (0..n)
             .filter(|&j| !held(j))
             .map(|j| {
-                if cnorm[j] > 0.0 { grad[j].abs() / (cnorm[j] * rn) } else { 0.0_f64 }
+                let cn = js.column(j).norm();
+                if cn > 0.0 { grad[j].abs() / (cn * rn) } else { 0.0_f64 }
             })
             .fold(0.0, f64::max);
         if gmax <= o.gtol {
