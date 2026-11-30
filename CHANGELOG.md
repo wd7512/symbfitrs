@@ -13,14 +13,14 @@ not listed here.
   are unchanged. The normal path also drops a retained copy of `A`, two redundant finiteness
   scans and a repeated `Aᵀr` product, solves the normal step and `solve_with_g` in the caller's
   buffers, and lets the projected-Jacobian factorisation report finiteness instead of rescanning
-  `J`.
+  `J`; the full-solver LM path likewise detects a non-finite Jacobian in its scaling pass.
 - Against the pre-change tree the nine-case quick microbenchmark drops from 66.8 ms to 3.1 ms
   (21×; 7× per evaluation, 2241 → 752 evaluations), and the 18-fit quick package suite from
   14.1 ms to 8.3 ms of total fit time (1.7×; median fit 0.70 ms → 0.28 ms, 2.5×). On the real
-  suites: NIST stays at 100% success with median LRE 10.4 and 1.3× the fits/s; MGH success is
-  unchanged at 97% at 25 ms; FitBenchmarking reaches 99%/97% success with 2.3× the fits/s; the
-  large synthetic sweep clears 2.7× as many fits per second (248 → 679) with better success at
-  the 1 ms checkpoint. The four-column minimum keeps the certified NIST MGH17 solution that a
+  suites: NIST stays at 100% success with median LRE 10.4 and 1.3× the fits/s; MGH multi-start
+  success is unchanged at 97%/94%; FitBenchmarking reaches 99%/97% success with 2.4× the
+  fits/s; the large synthetic sweep clears 2.8× as many fits per second (248 → 699) with better
+  success at the 1 ms checkpoint. The four-column minimum keeps the certified NIST MGH17 solution that a
   normal-equations step for a three-column factor missed.
 
 ## 0.1.2 (2026-11-30)

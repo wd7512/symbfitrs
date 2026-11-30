@@ -108,7 +108,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         if sse <= floor {
             return Ok(Status::Converged);
         }
-        if !f.jacobian(&x, &mut jac)? {
+        if !f.jacobian_unchecked(&x, &mut jac)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
         // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
