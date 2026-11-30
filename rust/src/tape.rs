@@ -287,6 +287,32 @@ impl Bound {
     pub fn n_outputs(&self) -> usize {
         self.outputs.len()
     }
+
+    /// If outputs `k..k+count` are single vector registers stored consecutively in the buffer,
+    /// return the contiguous `count × m` slice; otherwise `None` (callers fall back per output).
+    pub fn output_block(&self, k: usize, count: usize) -> Option<&[f64]> {
+        if count == 0 {
+            return Some(&[]);
+        }
+        let mut start = 0;
+        for n in 0..count {
+            let regs = self.outputs.get(k + n)?;
+            if regs.len() != 1 {
+                return None;
+            }
+            let r = regs[0] as usize;
+            if self.width[r] != self.m {
+                return None;
+            }
+            let o = self.off[r];
+            if n == 0 {
+                start = o;
+            } else if o != start + n * self.m {
+                return None;
+            }
+        }
+        Some(&self.buf[start..start + count * self.m])
+    }
 }
 
 #[cfg(test)]

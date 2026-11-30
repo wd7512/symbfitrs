@@ -92,8 +92,12 @@ impl Problem {
         }
         let m = self.m;
         let s = jac.as_mut_slice();
-        for j in 0..self.p {
-            self.fj.output_into(1 + j, &mut s[j * m..(j + 1) * m]);
+        if let Some(block) = self.fj.output_block(1, self.p) {
+            s.copy_from_slice(block);
+        } else {
+            for j in 0..self.p {
+                self.fj.output_into(1 + j, &mut s[j * m..(j + 1) * m]);
+            }
         }
         if let Some(w) = &self.w {
             for j in 0..self.p {
@@ -110,9 +114,13 @@ impl Problem {
         self.fj.eval(theta);
         let m = self.m;
         let s = jac.as_mut_slice();
-        for j in 0..self.p {
-            let col = &mut s[j * m..(j + 1) * m];
-            self.fj.output_into(1 + j, col);
+        if let Some(block) = self.fj.output_block(1, self.p) {
+            s.copy_from_slice(block);
+        } else {
+            for j in 0..self.p {
+                let col = &mut s[j * m..(j + 1) * m];
+                self.fj.output_into(1 + j, col);
+            }
         }
         if let Some(w) = &self.w {
             for j in 0..self.p {
@@ -147,8 +155,12 @@ impl Problem {
         sep.eval(theta);
         sep.output_into(0, c);
         let s = phi.as_mut_slice();
-        for k in 0..self.lin.len() {
-            sep.output_into(1 + k, &mut s[k * m..(k + 1) * m]);
+        if let Some(block) = sep.output_block(1, self.lin.len()) {
+            s.copy_from_slice(block);
+        } else {
+            for k in 0..self.lin.len() {
+                sep.output_into(1 + k, &mut s[k * m..(k + 1) * m]);
+            }
         }
         if let Some(w) = &self.w {
             for (v, wi) in c.iter_mut().zip(w) {
