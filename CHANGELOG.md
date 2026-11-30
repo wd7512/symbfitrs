@@ -16,7 +16,7 @@ not listed here.
   `J`; the full-solver LM path likewise detects a non-finite Jacobian in its scaling pass.
 - Against the pre-change tree the nine-case quick microbenchmark drops from 66.8 ms to 3.1 ms
   (21×; 7× per evaluation, 2241 → 752 evaluations), and the 18-fit quick package suite from
-  14.1 ms to 8.1 ms of total fit time (1.7×; median fit 0.70 ms → 0.24 ms, 2.9×). On the real
+  14.1 ms to 8.1 ms of total fit time (1.7×; median fit 0.70 ms → 0.24 ms, 2.7×). On the real
   suites: NIST stays at 100% success with median LRE 10.4 and 1.3× the fits/s; MGH multi-start
   success is unchanged at 97%/94%; FitBenchmarking reaches 99%/97% success with 1.2× the fits/s;
   the large synthetic sweep clears 2.2× as many fits per second (310 → 680) with 100% success at
