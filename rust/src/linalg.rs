@@ -71,7 +71,7 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
 }
 
 /// Below this n a symmetric dot-product loop beats the GEMM kernel's setup and blocking.
-const GRAM_MANUAL_MAX_N: usize = 16;
+const GRAM_MANUAL_MAX_N: usize = 24;
 
 /// AᵀA: a symmetric loop for small n (half the flops), the blocked SIMD GEMM kernel above it.
 fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
