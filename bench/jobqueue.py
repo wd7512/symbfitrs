@@ -305,6 +305,7 @@ def run_worker(db: Path, once: bool = False, poll: float = 0.5, idle_timeout: fl
         except BlockingIOError as exc:
             raise SystemExit(f"another worker already holds {lock_path}") from exc
         conn = connect(db)
+        reap(conn, 300.0)  # clean up a previous worker that died mid-job
         idle_since = time.time()
         try:
             while True:
@@ -317,9 +318,12 @@ def run_worker(db: Path, once: bool = False, poll: float = 0.5, idle_timeout: fl
                     time.sleep(poll)
                     continue
                 idle_since = time.time()
-                execute(conn, db, job)
-                if once:
-                    return
+                try:
+                    execute(conn, db, job)
+                except Exception as exc:  # one broken job must not stop the worker
+                    finish(conn, int(job["id"]), "failed", None, None, f"worker error: {exc}")
+                    if once:
+                        return
         finally:
             conn.close()
 
@@ -475,17 +479,28 @@ def cmd_compare(args, conn) -> None:
         base_total = sum(r[1] for r in rows)
         cand_total = sum(r[2] for r in rows)
         total = base_total / cand_total if cand_total else float("nan")
+        base_nfev = sum(b[name]["nfev"] for name in b)
+        cand_nfev = sum(c[name]["nfev"] for name in c)
+        per_eval = (base_total / base_nfev) / (cand_total / cand_nfev) if base_nfev and cand_nfev else float("nan")
+        base_short = sum(r[1] for r in rows if r[1] < 1.0)
+        cand_short = sum(r[2] for r in rows if r[1] < 1.0)
+        short = base_short / cand_short if cand_short else float("nan")
         out.update(cases=[{"name": r[0], "base_ms": r[1], "cand_ms": r[2], "speedup": r[3],
                             "loss_ok": r[4], "status_ok": r[5]} for r in rows],
                    geomean_speedup=geo, total_speedup=total,
+                   short_total_speedup=short,
                    base_total_ms=base_total, cand_total_ms=cand_total,
+                   base_nfev=base_nfev, cand_nfev=cand_nfev,
+                   per_eval_speedup=per_eval,
                    worst_speedup=min(r[3] for r in rows))  # fmt: skip
         print(f"quick-micro: base #{base_job['id']} -> candidate #{cand_job['id']}")
         print(f"{'case':8} {'base ms':>9} {'cand ms':>9} {'speedup':>8}  loss  status  nfev")
         for name, bm, cm, sp, lo, st, nf in rows:
             print(f"{name:8} {bm:9.4f} {cm:9.4f} {sp:8.3f}x  {lo:4}  {st:6}  {nf:4}")
         print(f"total {base_total:.3f} -> {cand_total:.3f} ms: {total:.3f}x "
-              f"(geomean {geo:.3f}x, worst case {min(r[3] for r in rows):.3f}x)")  # fmt: skip
+              f"(geomean {geo:.3f}x, worst case {min(r[3] for r in rows):.3f}x)")
+        print(f"evaluations {base_nfev} -> {cand_nfev}: {per_eval:.3f}x per evaluation")
+        print(f"short cases (<1 ms): {base_short:.3f} -> {cand_short:.3f} ms: {short:.3f}x")  # fmt: skip
         if args.min_speedup is not None and total < args.min_speedup:
             failures.append(f"total {total:.3f}x < required {args.min_speedup:.3f}x")
     else:
