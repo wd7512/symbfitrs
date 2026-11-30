@@ -52,7 +52,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { method: Method::Lm, adam: AdamOpts::default(), prior: None, ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-3, loss_floor: 1e-32, lower: None, upper: None }
+        Opts { method: Method::Lm, adam: AdamOpts::default(), prior: None, ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-2, loss_floor: 1e-32, lower: None, upper: None }
     }
 }
 
