@@ -571,3 +571,133 @@ def plot_start_sensitivity(sens: pd.DataFrame, colours: dict):
     ax.legend(fontsize=8)
     plt.tight_layout()
     plt.show()
+
+
+# ---------------------------------------------------------------------------------------------
+# 7. parameter reliability and confidence intervals
+# ---------------------------------------------------------------------------------------------
+
+
+def dg_quantities(P):
+    """Double Gaussian parameters as quantities that sign flips and label swaps cannot change."""
+    b, a1, a2 = P[0], P[1], P[2]
+    strong = np.argmax([a1, a2])
+    return {"preferred direction": np.mod(P[3] + np.pi * strong, 2 * np.pi), "width |s|": abs(P[4]),
+            "peak ratio (weak ÷ strong)": min(a1, a2) / max(a1, a2, 1e-12), "strong-peak amplitude": max(a1, a2),
+            "baseline": b}  # fmt: skip
+
+
+def paper_quantities(P):
+    """Bounded paper-model parameters as label-free quantities: the stronger peak's direction,
+    exponent and mean width, the weaker peak's exponent, and the peak ratio."""
+    q = dict(zip(PAPER.params, P, strict=True))
+    strong = 0 if q["a1"] >= q["a2"] else 1
+    p = (q["p1"], q["p2"])
+    w = ((abs(q["w1l"]) + abs(q["w1r"])) / 2, (abs(q["w2l"]) + abs(q["w2r"])) / 2)
+    return {"preferred direction": np.mod(q["m"] + (np.pi + q["dlt"]) * strong, 2 * np.pi),
+            "strong-peak exponent": p[strong], "weak-peak exponent": p[1 - strong],
+            "strong-peak width": w[strong], "peak ratio (weak ÷ strong)": min(q["a1"], q["a2"]) / max(q["a1"], q["a2"], 1e-12),
+            "baseline": q["b"]}  # fmt: skip
+
+
+def parameter_reliability(params: dict, quantities, n_cells: int) -> pd.DataFrame:
+    """Split-half reliability of each quantity across cells, from {(cell, half): params}:
+    Spearman correlation between the half-A and half-B values (1 = cells keep their ranking),
+    and the median difference between halves relative to the spread across cells (0 = identical)."""
+    A = pd.DataFrame([quantities(params[(k, 0)]) for k in range(n_cells)])
+    B = pd.DataFrame([quantities(params[(k, 1)]) for k in range(n_cells)])
+    rows = {}
+    for col in A:
+        if col == "preferred direction":
+            d = circ_deg(A[col], B[col])
+            rows[col] = {"rank agreement between halves (Spearman)": np.nan,
+                         "median half-A vs half-B difference": f"{np.median(d):.1f}°",
+                         "cells with difference > 10° / > 25% of the cell-to-cell spread": f"{100 * np.mean(d > 10):.0f}%"}  # fmt: skip
+            continue
+        spread = np.subtract(*np.percentile(np.r_[A[col], B[col]], [75, 25]))
+        rel = np.abs(A[col] - B[col]) / spread
+        rows[col] = {"rank agreement between halves (Spearman)": A[col].corr(B[col], method="spearman"),
+                     "median half-A vs half-B difference": f"{np.median(rel):.2f} × spread",
+                     "cells with difference > 10° / > 25% of the cell-to-cell spread": f"{100 * np.mean(rel > 0.25):.0f}%"}  # fmt: skip
+    return pd.DataFrame(rows).T
+
+
+def bootstrap_paper(D: Data, S: Settings, n_boot: int, seed: int, p_starts=(1.5, 2.0, 3.0)):
+    """Refit the bounded paper model to `n_boot` resamples (with replacement) of each cell's
+    trials, each from three starting exponents, keeping the best. Returns {cell: (n_boot, 11)}."""
+    rng = np.random.default_rng(seed)
+    jobs, keys = [], []
+    for k in range(len(D.cells)):
+        for i in range(n_boot):
+            idx = rng.integers(0, D.theta.size, D.theta.size)
+            th, y = D.theta[idx], D.Y[k, idx]
+            jobs.append((PAPER, th, y, np.vstack([start("paper", th, y, p) for p in p_starts])))
+            keys.append(k)
+    res = sf.Pool(S.threads).fit_many(jobs, bounds=SHAPE_BOUNDS, budget_ms=3 * S.lm_budget_ms, progress=False)
+    out = {k: [] for k in range(len(D.cells))}
+    for k, r in zip(keys, res, strict=True):
+        out[k].append(r.params)
+    return {k: np.array(v) for k, v in out.items()}
+
+
+def paper_eb_all(D: Data, S: Settings):
+    """The paper model with a population prior, fitted to all trials of every cell (log widths
+    and exponents; cells rotated to their guessed preferred angle). Returns the EmpiricalBayesResult."""
+    curves = []
+    for k in range(len(D.cells)):
+        m0 = guess(D.theta, D.Y[k])[3]
+        curves.append((np.mod(D.theta - m0, 2 * np.pi), D.Y[k]))
+    g = np.median([guess(x, y)[:3] for x, y in curves], axis=0)
+    p0 = [g[0], g[1], g[2], 0.0, *[np.log(0.5)] * 4, np.log(2.0), np.log(2.0), 0.0]
+    return sf.empirical_bayes(PAPER_LOG, curves, variables=["theta"], p0=p0, budget_ms=S.lm_budget_ms, threads=S.threads)
+
+
+def exponent_intervals(boot: dict, eb) -> pd.DataFrame:
+    """Per cell: 95% interval for the stronger peak's exponent from the bootstrap, and from the
+    population-prior posterior (lp ± 1.96 sd, exponentiated); whether the peak is clearly double."""
+    names = list(PAPER_LOG.params)
+    rows = []
+    for k, Pb in boot.items():
+        q = pd.DataFrame([paper_quantities(P) for P in Pb])
+        e = eb.params[k]
+        strong = 0 if e[1] >= e[2] else 1
+        j = names.index("lp1" if strong == 0 else "lp2")
+        sd = np.sqrt(eb.posterior_cov[k][j, j])
+        rows.append(dict(cell=k,
+                         boot_lo=q["strong-peak exponent"].quantile(0.025), boot_hi=q["strong-peak exponent"].quantile(0.975),
+                         boot_on_bound=np.mean(np.isclose(q["strong-peak exponent"], P_LO) | np.isclose(q["strong-peak exponent"], P_HI)),
+                         eb_p=np.exp(e[j]), eb_lo=np.exp(e[j] - 1.96 * sd), eb_hi=np.exp(e[j] + 1.96 * sd),
+                         double=q["peak ratio (weak ÷ strong)"].median() >= MIN_AMP_RATIO))  # fmt: skip
+    return pd.DataFrame(rows)
+
+
+def interval_table(iv: pd.DataFrame) -> pd.DataFrame:
+    """How many cells each method can make a confident claim about."""
+    out = {}
+    for name, lo, hi in [("bootstrap (LM, 3 starts)", "boot_lo", "boot_hi"), ("population prior", "eb_lo", "eb_hi")]:
+        w = iv[hi] - iv[lo]
+        out[name] = {"median 95% interval width": np.median(w),
+                     "cells with interval narrower than 0.5 (%)": 100 * np.mean(w < 0.5),
+                     "p confidently < 2 (%)": 100 * np.mean(iv[hi] < 2),
+                     "p confidently > 2 (%)": 100 * np.mean(iv[lo] > 2),
+                     "interval includes 2 (%)": 100 * np.mean((iv[lo] <= 2) & (iv[hi] >= 2))}  # fmt: skip
+    return pd.DataFrame(out).T
+
+
+def plot_intervals(iv: pd.DataFrame):
+    """Each cell's 95% interval for the stronger peak's exponent, bootstrap (left) and prior (right)."""
+    fig, axes = plt.subplots(1, 2, figsize=(14, 4.5), sharey=True)
+    for ax, (name, mid, lo, hi) in zip(axes, [("bootstrap (LM, 3 starts)", None, "boot_lo", "boot_hi"),
+                                              ("population prior", "eb_p", "eb_lo", "eb_hi")], strict=True):  # fmt: skip
+        o = iv.sort_values(hi).reset_index(drop=True)
+        c = np.where(o[hi] < 2, "tab:blue", np.where(o[lo] > 2, "tab:red", "0.6"))
+        ax.vlines(o.index, o[lo], o[hi], colors=c, lw=2)
+        if mid:
+            ax.scatter(o.index, o[mid], s=8, color="k", zorder=3)
+        ax.axhline(2, color="k", ls=":", lw=1)
+        ax.set_ylim(0, 4.2)
+        ax.set_xlabel("cells, sorted by upper end of interval")
+        ax.set_title(f"{name}: blue = confidently < 2, red = > 2, grey = includes 2", fontsize=10)
+    axes[0].set_ylabel("stronger peak's exponent p (95% interval)")
+    plt.tight_layout()
+    plt.show()
