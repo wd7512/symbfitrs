@@ -24,6 +24,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+
 import symbfitrs as sf
 
 # ---------------------------------------------------------------------------------------------
@@ -117,7 +118,9 @@ EQUATIONS = {
         f" + a2/(1 + (2*sin(abs(wrap(theta-m-{_P}))/2)/s)^p)*(1 - r*tanh(sin(wrap(theta-m-{_P}))/w))"
         " + h*cos(theta-phi)"),
 }  # fmt: skip
-MODELS = {eq: sf.compile(src, variables=["theta"], params=names) for eq, (names, src) in EQUATIONS.items()}
+MODELS = {
+    eq: sf.compile(src, variables=["theta"], params=names) for eq, (names, src) in EQUATIONS.items()
+}
 
 # The paper model with widths and exponents on a log scale (w = exp(l), p = exp(lp)): every
 # value is positive, and a Gaussian population prior on the log scale makes sense. Used for the
@@ -210,7 +213,9 @@ def fit_split_halves(D: Data, S: Settings, method: str, eqs=None, bounds=None, p
                 p0 = start(eq, D.theta[idx], D.Y[k, idx], p_start)
                 jobs.append((MODELS[eq], D.theta[idx], D.Y[k, idx], p0))
                 keys.append((k, h, eq))
-    res = sf.Pool(S.threads).fit_many(jobs, bounds=bounds, progress=False, **solver_options(method, S))
+    res = sf.Pool(S.threads).fit_many(
+        jobs, bounds=bounds, progress=False, **solver_options(method, S)
+    )
     return dict(zip(keys, res, strict=True))
 
 
@@ -223,7 +228,10 @@ def fit_multistart(D: Data, S: Settings, cells, n_starts: int, seed: int, spread
         for eq, m in MODELS.items():
             p0 = start(eq, D.theta, D.Y[k])
             scale = np.maximum(np.abs(p0), 0.1)
-            P0 = np.vstack([p0] + [p0 + spread * scale * rng.standard_normal(p0.size) for _ in range(n_starts - 1)])
+            P0 = np.vstack(
+                [p0]
+                + [p0 + spread * scale * rng.standard_normal(p0.size) for _ in range(n_starts - 1)]
+            )
             jobs.append((m, D.theta, D.Y[k], P0))
             keys.append((k, eq))
     res = sf.Pool(S.threads).fit_many(jobs, budget_ms=S.lm_budget_ms * n_starts, progress=False)
@@ -248,7 +256,9 @@ def fit_paper_eb(D: Data, S: Settings, p_start=2.0):
                                 budget_ms=S.lm_budget_ms, threads=S.threads)  # fmt: skip
         for k, (P, m0) in enumerate(zip(eb.params, shifts, strict=True)):
             b, a1, a2, m, l1l, l1r, l2l, l2r, lp1, lp2, dlt = P
-            out[(k, h)] = np.array([b, a1, a2, m + m0, *np.exp([l1l, l1r, l2l, l2r, lp1, lp2]), dlt])
+            out[(k, h)] = np.array(
+                [b, a1, a2, m + m0, *np.exp([l1l, l1r, l2l, l2r, lp1, lp2]), dlt]
+            )
     return out
 
 
@@ -267,8 +277,13 @@ def circ_deg(a, b):
 def histogram_error(D: Data, k: int, train, test, bins=32):
     """MSE on `test` trials of a 32-bin histogram of means built on `train` trials: the
     nonparametric reference every equation is compared with."""
-    j = lambda idx: np.minimum((D.theta[idx] / (2 * np.pi) * bins).astype(int), bins - 1)  # noqa: E731
-    means = np.bincount(j(train), D.Y[k, train], bins) / np.maximum(np.bincount(j(train), minlength=bins), 1)
+
+    def j(idx):
+        return np.minimum((D.theta[idx] / (2 * np.pi) * bins).astype(int), bins - 1)
+
+    means = np.bincount(j(train), D.Y[k, train], bins) / np.maximum(
+        np.bincount(j(train), minlength=bins), 1
+    )
     return np.mean((means[j(test)] - D.Y[k, test]) ** 2)
 
 
@@ -323,7 +338,7 @@ def score_multistart(multi: dict, tol=1e-3) -> pd.DataFrame:
     rows = []
     for (k, eq), r in multi.items():
         L, P = r.start_losses, r.start_params
-        good = np.isfinite(L) & (L <= np.nanmin(L) * (1 + tol))
+        good = np.isfinite(L) & (np.nanmin(L) * (1 + tol) >= L)
         curves = np.array([MODELS[eq].predict(GRID, p) for p in P[good]])
         several = good.sum() > 1
         rows.append(dict(cell=k, eq=eq, reach_best=good.mean(), guess_ok=bool(good[0]),
@@ -350,12 +365,22 @@ def exponent_scores(pa, pb):
     """Compare the paper model's exponents between halves, as in the original analysis: both
     peaks must be real in both halves (weaker amplitude ≥ 10% of the stronger) and each p must
     agree within 0.5. Peaks are paired by their centres first."""
-    get = lambda P: (P[_iP["m"]], np.array([P[_iP["a1"]], P[_iP["a2"]]]), np.array([P[_iP["p1"]], P[_iP["p2"]]]))  # noqa: E731
+
+    def get(P):
+        return (
+            P[_iP["m"]],
+            np.array([P[_iP["a1"]], P[_iP["a2"]]]),
+            np.array([P[_iP["p1"]], P[_iP["p2"]]]),
+        )
+
     ma, Aa, pa_ = get(pa)
     mb, Ab, pb_ = get(pb)
     if np.cos(ma - mb) < 0:  # B's peak 1 sits on A's peak 2: swap B's labels
         Ab, pb_ = Ab[::-1], pb_[::-1]
-    dbl = lambda a: np.abs(a).min() / max(np.abs(a).max(), 1e-12) >= MIN_AMP_RATIO  # noqa: E731
+
+    def dbl(a):
+        return np.abs(a).min() / max(np.abs(a).max(), 1e-12) >= MIN_AMP_RATIO
+
     is_double = dbl(Aa) and dbl(Ab)
     ps = np.r_[pa_, pb_]
     return dict(double=is_double, p_dis=np.abs(pa_ - pb_).max(),
@@ -370,7 +395,14 @@ def score_paper(D: Data, params: dict, label: str) -> pd.DataFrame:
     rows = []
     for k in range(len(D.cells)):
         pa, pb = params[(k, 0)], params[(k, 1)]
-        rows.append(dict(cell=k, variant=label, **split_half_scores(D, PAPER, pa, pb, k), **exponent_scores(pa, pb)))
+        rows.append(
+            dict(
+                cell=k,
+                variant=label,
+                **split_half_scores(D, PAPER, pa, pb, k),
+                **exponent_scores(pa, pb),
+            )
+        )
     return pd.DataFrame(rows)
 
 
@@ -401,7 +433,7 @@ def _early_stop_one(theta, y, p0, bounds, S: Settings, seed):
     rng = np.random.default_rng(seed)
     idx = rng.permutation(theta.size)
     n = theta.size // 5
-    v2, v1, tr = idx[:n], idx[n:2 * n], idx[2 * n:]
+    v2, v1, tr = idx[:n], idx[n : 2 * n], idx[2 * n :]
     r = PAPER.fit(theta[tr], y[tr], p0=p0, bounds=bounds, trace=True, method="adam", lr=S.adam_lr,
                   max_steps=S.adam_steps, budget_ms=10 * S.adam_budget_ms)  # fmt: skip
     T = r.trace
@@ -441,7 +473,9 @@ SOLVER_COLOURS = {"lm": "#1f77b4", "adam": "#ff7f0e"}
 
 def _binned(theta, y, bins=32):
     j = np.minimum((theta / (2 * np.pi) * bins).astype(int), bins - 1)
-    return (np.arange(bins) + 0.5) * 360 / bins, np.bincount(j, y, bins) / np.maximum(np.bincount(j, minlength=bins), 1)
+    return (np.arange(bins) + 0.5) * 360 / bins, np.bincount(j, y, bins) / np.maximum(
+        np.bincount(j, minlength=bins), 1
+    )
 
 
 def plot_example_cells(D: Data, ks):
@@ -465,11 +499,19 @@ def plot_split_half_example(D: Data, fits: dict, k: int, eqs=("double_gaussian",
         for h, (c, name) in enumerate([("tab:purple", "half A"), ("tab:green", "half B")]):
             idx = D.halves[k][h]
             ax.plot(*_binned(D.theta[idx], D.Y[k, idx]), "o", color=c, alpha=0.5, ms=4)
-            ax.plot(np.degrees(GRID), MODELS[eq].predict(GRID, fits[(k, h, eq)].params), color=c, lw=2.5,
-                    label=f"fitted to {name}")
+            ax.plot(
+                np.degrees(GRID),
+                MODELS[eq].predict(GRID, fits[(k, h, eq)].params),
+                color=c,
+                lw=2.5,
+                label=f"fitted to {name}",
+            )
         s = split_half_scores(D, MODELS[eq], fits[(k, 0, eq)].params, fits[(k, 1, eq)].params, k)
-        ax.set_title(f"{eq} ({len(MODELS[eq].params)} parameters)\ncurve disagreement {s['curve_dis']:.2f}, "
-                     f"preferred direction moves {s['pref_shift']:.0f}°", fontsize=10)
+        ax.set_title(
+            f"{eq} ({len(MODELS[eq].params)} parameters)\ncurve disagreement {s['curve_dis']:.2f}, "
+            f"preferred direction moves {s['pref_shift']:.0f}°",
+            fontsize=10,
+        )
         ax.set_xlabel("grating direction (°)")
         ax.set_xticks([0, 90, 180, 270, 360])
         ax.legend(fontsize=8)
@@ -484,8 +526,14 @@ def plot_accuracy_vs_consistency(table: pd.DataFrame, highlight=("double_gaussia
     x, y = table["held-out error ÷ histogram"], table["curve disagreement"]
     ax.scatter(x, y, s=30 * table["parameters"], color="0.6", alpha=0.7, edgecolor="k")
     for eq in table.index:
-        ax.annotate(f"{eq} ({table.loc[eq, 'parameters']})", (x[eq], y[eq]), xytext=(6, 4), textcoords="offset points",
-                    fontsize=9, fontweight="bold" if eq in highlight else "normal")
+        ax.annotate(
+            f"{eq} ({table.loc[eq, 'parameters']})",
+            (x[eq], y[eq]),
+            xytext=(6, 4),
+            textcoords="offset points",
+            fontsize=9,
+            fontweight="bold" if eq in highlight else "normal",
+        )
     ax.set_xlabel("held-out error ÷ histogram's  (← predicts better)")
     ax.set_ylabel("curve disagreement between halves  (↓ more reproducible)")
     ax.set_title("Accuracy vs reproducibility (median over cells; marker size = parameters)")
@@ -496,8 +544,10 @@ def plot_accuracy_vs_consistency(table: pd.DataFrame, highlight=("double_gaussia
 def plot_per_cell(df: pd.DataFrame, order):
     """Per-cell spread: held-out error relative to each cell's best equation, and preferred-direction shift."""
     fig, axes = plt.subplots(1, 2, figsize=(14, 4.5))
-    for ax, col, lab, lim in [(axes[0], "vs_best", "held-out error ÷ best equation's for that cell", (0.998, 1.06)),
-                              (axes[1], "pref_shift", "preferred-direction shift between halves (°)", (0, 40))]:
+    for ax, col, lab, lim in [
+        (axes[0], "vs_best", "held-out error ÷ best equation's for that cell", (0.998, 1.06)),
+        (axes[1], "pref_shift", "preferred-direction shift between halves (°)", (0, 40)),
+    ]:
         data = [df[df["eq"] == eq][col].dropna() for eq in order]
         ax.boxplot(data, showfliers=False, patch_artist=True, boxprops=dict(facecolor="#cfe2f3"))
         ax.set_xticks(range(1, len(order) + 1))
@@ -514,8 +564,20 @@ def plot_multistart(table: pd.DataFrame):
     t = table.sort_values("starts reaching best (%)")
     fig, ax = plt.subplots(figsize=(9, 4))
     y = np.arange(len(t))
-    ax.barh(y - 0.2, t["starts reaching best (%)"], 0.4, label="starts reaching the best fit (median %)", color="#9ecae1")
-    ax.barh(y + 0.2, t["guess reaches best (% cells)"], 0.4, label="cells where the guess start reaches it (%)", color="#3182bd")
+    ax.barh(
+        y - 0.2,
+        t["starts reaching best (%)"],
+        0.4,
+        label="starts reaching the best fit (median %)",
+        color="#9ecae1",
+    )
+    ax.barh(
+        y + 0.2,
+        t["guess reaches best (% cells)"],
+        0.4,
+        label="cells where the guess start reaches it (%)",
+        color="#3182bd",
+    )
     ax.set_yticks(y)
     ax.set_yticklabels(t.index)
     ax.set_xlim(0, 100)
@@ -532,7 +594,9 @@ def plot_solver_gap(df: pd.DataFrame):
     fig, ax = plt.subplots(figsize=(8, 3.8))
     ax.hist(np.clip(r, -0.03, 0.03), bins=np.linspace(-0.03, 0.03, 61), color="0.5")
     ax.axvline(0, color="k")
-    ax.set_xlabel("log₁₀(Adam's training error ÷ LM's)   ← Adam better | LM better →  (clipped at ±0.03 ≈ ±7%)")
+    ax.set_xlabel(
+        "log₁₀(Adam's training error ÷ LM's)   ← Adam better | LM better →  (clipped at ±0.03 ≈ ±7%)"
+    )
     ax.set_ylabel("cell × equation fits")
     plt.tight_layout()
     plt.show()
@@ -543,10 +607,23 @@ def plot_paper_variants(pdf: pd.DataFrame, colours: dict):
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.2))
     for v, c in colours.items():
         sub = pdf[pdf.variant == v]
-        axes[0].hist(np.clip(sub.p_dis, 0, 4), bins=np.linspace(0, 4, 21), histtype="step", lw=2, color=c, label=v)
+        axes[0].hist(
+            np.clip(sub.p_dis, 0, 4),
+            bins=np.linspace(0, 4, 21),
+            histtype="step",
+            lw=2,
+            color=c,
+            label=v,
+        )
         rep = sub[sub.p_reproducible]
-        axes[1].hist(rep.min_p, bins=np.linspace(0, P_HI, 15), histtype="step", lw=2, color=c,
-                     label=f"{v}: n = {len(rep)}, median {rep.min_p.median():.2f}")
+        axes[1].hist(
+            rep.min_p,
+            bins=np.linspace(0, P_HI, 15),
+            histtype="step",
+            lw=2,
+            color=c,
+            label=f"{v}: n = {len(rep)}, median {rep.min_p.median():.2f}",
+        )
     axes[0].axvline(P_REPRO_TOL, color="k", ls="--", lw=1)
     axes[0].set_xlabel("largest |p(half A) − p(half B)|  (clipped at 4; dashed: 0.5 tolerance)")
     axes[0].set_ylabel("cells")
@@ -628,12 +705,14 @@ def bootstrap_paper(D: Data, S: Settings, n_boot: int, seed: int, p_starts=(1.5,
     rng = np.random.default_rng(seed)
     jobs, keys = [], []
     for k in range(len(D.cells)):
-        for i in range(n_boot):
+        for _ in range(n_boot):
             idx = rng.integers(0, D.theta.size, D.theta.size)
             th, y = D.theta[idx], D.Y[k, idx]
             jobs.append((PAPER, th, y, np.vstack([start("paper", th, y, p) for p in p_starts])))
             keys.append(k)
-    res = sf.Pool(S.threads).fit_many(jobs, bounds=SHAPE_BOUNDS, budget_ms=3 * S.lm_budget_ms, progress=False)
+    res = sf.Pool(S.threads).fit_many(
+        jobs, bounds=SHAPE_BOUNDS, budget_ms=3 * S.lm_budget_ms, progress=False
+    )
     out = {k: [] for k in range(len(D.cells))}
     for k, r in zip(keys, res, strict=True):
         out[k].append(r.params)
@@ -649,7 +728,9 @@ def paper_eb_all(D: Data, S: Settings):
         curves.append((np.mod(D.theta - m0, 2 * np.pi), D.Y[k]))
     g = np.median([guess(x, y)[:3] for x, y in curves], axis=0)
     p0 = [g[0], g[1], g[2], 0.0, *[np.log(0.5)] * 4, np.log(2.0), np.log(2.0), 0.0]
-    return sf.empirical_bayes(PAPER_LOG, curves, variables=["theta"], p0=p0, budget_ms=S.lm_budget_ms, threads=S.threads)
+    return sf.empirical_bayes(
+        PAPER_LOG, curves, variables=["theta"], p0=p0, budget_ms=S.lm_budget_ms, threads=S.threads
+    )
 
 
 def exponent_intervals(boot: dict, eb) -> pd.DataFrame:
@@ -674,7 +755,10 @@ def exponent_intervals(boot: dict, eb) -> pd.DataFrame:
 def interval_table(iv: pd.DataFrame) -> pd.DataFrame:
     """How many cells each method can make a confident claim about."""
     out = {}
-    for name, lo, hi in [("bootstrap (LM, 3 starts)", "boot_lo", "boot_hi"), ("population prior", "eb_lo", "eb_hi")]:
+    for name, lo, hi in [
+        ("bootstrap (LM, 3 starts)", "boot_lo", "boot_hi"),
+        ("population prior", "eb_lo", "eb_hi"),
+    ]:
         w = iv[hi] - iv[lo]
         out[name] = {"median 95% interval width": np.median(w),
                      "cells with interval narrower than 0.5 (%)": 100 * np.mean(w < 0.5),
