@@ -74,7 +74,7 @@ pub fn factor_with_g(
     // The normal path already rejects non-finite input: a non-finite `a` makes `AᵀA`
     // non-finite, and a non-finite `b` makes `Aᵀb` non-finite. Scan only when falling
     // through to the SVD path, which has no such check.
-    if m > n && n >= 2 {
+    if m > n && n >= 1 {
         if let Some(f) = normal_factor(a, b, want_u, g_hint) {
             return Some(f);
         }
@@ -414,9 +414,7 @@ mod tests {
     #[test]
     fn small_factors_take_the_rank_revealing_path() {
         let b = DVector::from_iterator(64, (0..64).map(|i| (0.1 * i as f64).sin()));
-        let a = tall(64, 1);
-        assert!(!factor(&a, &b, false).unwrap().is_normal(), "n=1 should use QR->SVD");
-        for n in [2, 3, 4, 8] {
+        for n in [1, 2, 3, 4, 8] {
             let a = tall(64, n);
             let f = factor(&a, &b, false).unwrap();
             assert!(f.is_normal(), "n={n} should use the normal path");
