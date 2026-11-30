@@ -68,13 +68,19 @@ pub fn factor_with_g(
     g_hint: Option<&DVector<f64>>,
 ) -> Option<Factor> {
     let (m, n) = a.shape();
-    if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
+    if n == 0 {
         return None;
     }
+    // The normal path already rejects non-finite input: a non-finite `a` makes `AᵀA`
+    // non-finite, and a non-finite `b` makes `Aᵀb` non-finite. Scan only when falling
+    // through to the SVD path, which has no such check.
     if m > n && n >= 2 {
         if let Some(f) = normal_factor(a, b, want_u, g_hint) {
             return Some(f);
         }
+    }
+    if !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
+        return None;
     }
     svd_factor(a, b, want_u)
 }
