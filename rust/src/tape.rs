@@ -209,11 +209,18 @@ impl Bound {
     #[inline]
     fn exec(&mut self, i: usize, theta: &[f64]) {
         use Op::*;
-        let o = self.off[i];
-        let w = self.width[i];
-        let at = |r: u32| (self.off[r as usize], self.width[r as usize]);
+        // `i` and every operand index come from the program's own op/dynamic lists, and the
+        // binding pass sized `off`/`width` for every register, so these accesses are in bounds.
+        let o = unsafe { *self.off.get_unchecked(i) };
+        let w = unsafe { *self.width.get_unchecked(i) };
+        let at = |r: u32| unsafe {
+            (
+                *self.off.get_unchecked(r as usize),
+                *self.width.get_unchecked(r as usize),
+            )
+        };
         let buf = &mut self.buf;
-        match self.ops[i] {
+        match unsafe { *self.ops.get_unchecked(i) } {
             Const(c) => buf[o] = c,
             Var(_) => {}
             Param(j) => buf[o] = theta[j as usize],
