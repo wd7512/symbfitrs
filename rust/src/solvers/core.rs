@@ -9,7 +9,7 @@ use nalgebra::{DMatrix, DVector};
 use super::adam::AdamOpts;
 use super::full::Prior;
 use super::{Lsq, Status};
-use crate::linalg::factor_with_g;
+use crate::linalg::{factor_gram, factor_with_g};
 use crate::tracker::Stop;
 
 /// Which solver `fit` runs.
@@ -108,6 +108,53 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         if sse <= floor {
             return Ok(Status::Converged);
         }
+        let mut fast_fac = None;
+        if !bounded && n >= 4 {
+            if let Some((mut gm, mut gr)) = f.normal_equations(&x, &r)? {
+                // Column scales and the cosine test from the Gram diagonal, which holds the
+                // squared column norms.
+                let mut dt = d.clone();
+                let mut ok = true;
+                for j in 0..n {
+                    let v = gm[(j, j)];
+                    let cn = if v > 0.0 { v.sqrt() } else { 0.0 };
+                    if !cn.is_finite() {
+                        ok = false;
+                        break;
+                    }
+                    dt[j] = dt[j].max(if cn > 0.0 { cn } else { 1.0 });
+                }
+                if ok {
+                    for j in 0..n {
+                        gr[j] /= dt[j];
+                    }
+                    for i in 0..n {
+                        for j in 0..n {
+                            gm[(i, j)] /= dt[i] * dt[j];
+                        }
+                    }
+                    let rn = r.norm();
+                    let gmax = (0..n)
+                        .map(|j| {
+                            let v = gm[(j, j)];
+                            let cn = if v > 0.0 { v.sqrt() } else { 0.0 };
+                            if cn > 0.0 { gr[j].abs() / (cn * rn) } else { 0.0 }
+                        })
+                        .fold(0.0, f64::max);
+                    if gmax <= o.gtol {
+                        return Ok(Status::Converged);
+                    }
+                    if let Some(fac) = factor_gram(gm, gr) {
+                        fast_fac = Some(fac);
+                        d = dt;
+                    }
+                }
+            }
+        }
+        let (fac, free, all_free) = if let Some(fac) = fast_fac {
+            (fac, Vec::new(), true)
+        } else {
+            'old: {
         if !f.jacobian_unchecked(&x, &mut jac)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
@@ -163,6 +210,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         };
         let Some(fac) = factor_with_g(jsr, &r, false, g_hint) else {
             return Ok(Status::Failure("factorisation failed".into()));
+        };
+                break 'old (fac, free, all_free);
+            }
         };
         let mut stepf = if all_free { DVector::zeros(0) } else { DVector::zeros(free.len()) };
         let xs_norm = x.component_mul(&d).norm();

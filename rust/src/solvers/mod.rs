@@ -26,6 +26,15 @@ pub trait Lsq {
     fn accept(&mut self) {}
     /// Jacobian at the current (last accepted) iterate; Ok(false) if non-finite.
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool>;
+    /// `JᵀJ` and `Jᵀr` at the current iterate without materialising `J`, if this solver can.
+    /// `None` sends the LM core to the ordinary `jacobian` + factor path.
+    fn normal_equations(
+        &mut self,
+        _x: &DVector<f64>,
+        _r: &DVector<f64>,
+    ) -> Res<Option<(DMatrix<f64>, DVector<f64>)>> {
+        Ok(None)
+    }
     /// Jacobian at the current iterate, for callers that check finiteness themselves (the LM
     /// scaling pass rejects a non-finite column norm). Defaults to the checked `jacobian`.
     fn jacobian_unchecked(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {

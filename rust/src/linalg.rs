@@ -156,6 +156,47 @@ fn normal_factor(
     })
 }
 
+/// Build a normal-equations factor from an already formed `AᵀA` and `Aᵀb` (the LM step).
+/// The caller is responsible for the symmetry of `ata`; only its lower triangle is factored.
+pub fn factor_gram(ata: DMatrix<f64>, g: DVector<f64>) -> Option<Factor> {
+    let n = ata.nrows();
+    if n == 0 || !g.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let chol = Cholesky::new(ata.clone())?;
+    let l = chol.l_dirty();
+    let mut lo = f64::INFINITY;
+    let mut hi = 0.0_f64;
+    for i in 0..n {
+        let d = l[(i, i)];
+        if !d.is_finite() {
+            return None;
+        }
+        lo = lo.min(d);
+        hi = hi.max(d);
+    }
+    if !(lo > 0.0) || lo <= hi * NORMAL_PIVOT_RATIO {
+        return None;
+    }
+    let mut smax2 = 0.0_f64;
+    for i in 0..n {
+        smax2 = smax2.max((0..n).map(|j| ata[(i, j)].abs()).sum::<f64>());
+    }
+    let smax = smax2.sqrt();
+    if !smax.is_finite() {
+        return None;
+    }
+    Some(Factor {
+        s: DVector::zeros(0),
+        v: DMatrix::zeros(0, 0),
+        g,
+        basis: None,
+        smax,
+        tol: 0.0,
+        normal: Some(Normal { ata, chol }),
+    })
+}
+
 /// The rank-revealing path: QR then an SVD of R (tall), or a direct SVD (wide).
 fn svd_factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor> {
     let (m, n) = a.shape();
@@ -232,6 +273,11 @@ impl Factor {
                 out.axpy(self.g[i] / self.s[i], &self.v.column(i), 1.0);
             }
         }
+    }
+
+    /// Solve `AᵀA X = B` on the normal path; `None` on the SVD path.
+    pub fn normal_solve(&self, b: &DMatrix<f64>) -> Option<DMatrix<f64>> {
+        self.normal.as_ref().map(|nz| nz.chol.solve(b))
     }
 
     /// The projected Jacobian J = (I − U Uᵀ) D, where U is an orthonormal basis of range(A):

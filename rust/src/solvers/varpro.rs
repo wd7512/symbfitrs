@@ -112,6 +112,46 @@ impl Lsq for VarPro<'_> {
             self.current = self.trial.take();
         }
     }
+    fn normal_equations(
+        &mut self,
+        beta: &DVector<f64>,
+        r: &DVector<f64>,
+    ) -> Res<Option<(DMatrix<f64>, DVector<f64>)>> {
+        self.tr.check()?;
+        let cur = match self.current.as_mut() {
+            Some(c) => c,
+            None => return Ok(None),
+        };
+        if !cur.fac.is_normal() {
+            return Ok(None);
+        }
+        let prob = &mut *self.prob;
+        let theta = &mut self.theta;
+        for (&i, &b) in prob.nonlin.iter().zip(beta.iter()) {
+            theta[i] = b;
+        }
+        for (&i, &a) in prob.lin.iter().zip(cur.alpha.iter()) {
+            theta[i] = a;
+        }
+        prob.jacobian_nonlinear(theta, &mut self.dnl);
+        // J = D − Φ X with X = (ΦᵀΦ)⁻¹ ΦᵀD, so JᵀJ = DᵀD − (ΦᵀD)ᵀ X and Jᵀr = Dᵀr
+        // (the fitted residual is orthogonal to Φ by construction).
+        let p = self.phi.tr_mul(&self.dnl);
+        let x = match cur.fac.normal_solve(&p) {
+            Some(x) => x,
+            None => return Ok(None),
+        };
+        let mut g = self.dnl.tr_mul(&self.dnl);
+        g -= &p.tr_mul(&x);
+        for i in 0..g.nrows() {
+            for j in i + 1..g.ncols() {
+                g[(i, j)] = g[(j, i)];
+            }
+        }
+        let h = self.dnl.tr_mul(r);
+        Ok(Some((g, h)))
+    }
+
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         self.tr.check()?;
         let cur = self.current.as_mut().expect("jacobian before an accepted residual");
