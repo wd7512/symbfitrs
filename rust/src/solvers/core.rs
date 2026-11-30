@@ -114,6 +114,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
         for j in 0..n {
             let cn = jac.column(j).norm();
+            if !cn.is_finite() {
+                return Ok(Status::Failure("non-finite Jacobian".into()));
+            }
             d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
             if bounded {
                 let mut col = js.column_mut(j);
