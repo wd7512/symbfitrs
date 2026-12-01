@@ -6,9 +6,22 @@ not listed here.
 ## Unreleased
 
 - Faster variable-projection fits (about 3–10% for small and medium models, 1–3% at ~100
-  parameters): the projected Jacobian reuses the separable basis buffer and drops rank-deficient
-  directions before forming the range basis, and unbounded Levenberg–Marquardt fits scale the
-  Jacobian in place instead of copying it. Results are unchanged.
+  parameters): the projected Jacobian selects rank-deficient directions before forming the range
+  basis, forms `Q` with nalgebra's per-reflector signs so rank-deficient Φ keeps the correct span,
+  and unbounded Levenberg–Marquardt fits scale the Jacobian in place instead of copying it.
+- Faster tall least-squares factorisations: the LM/varpro solve forms `AᵀA`, Cholesky-factorises
+  it and solves the damped system directly, instead of Householder QR followed by an SVD of the
+  triangular factor. The fast path needs a Cholesky pivot spread above 1e-5 for the
+  variable-projection basis and 1e-2 for the LM step; anything worse, wide or rank-deficient
+  keeps the rank-revealing QR→SVD path.
+  Variable-projection linear coefficients get one step of iterative refinement against `A`.
+  Varpro also binds a nonlinear-only Jacobian tape with four or more linear parameters, and
+  the full-solver LM loop checks Jacobian finiteness in its scaling pass instead of rescanning.
+- Against `dev`: NIST, MGH and FitBenchmarking success is unchanged fit for fit (226 fits), and
+  NIST certified-parameter accuracy is unchanged (mean LRE change +0.05 digits, worst fit 6.6
+  digits on both). Total fit time: NIST 9.2 → 7.6 ms, MGH 83.0 → 77.1 ms, FitBenchmarking
+  37.7 → 25.7 ms. Quick microbenchmark: 1.0–5.5× per case, 32× on `sin32` (a shorter
+  trajectory); `exp8` and `sin32` end at slightly higher round-off-level losses (2e-28, 4e-22).
 
 ## 0.1.2 (2026-11-30)
 

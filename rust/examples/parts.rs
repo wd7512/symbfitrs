@@ -1,7 +1,7 @@
 //! Micro-timings of the least-squares factorisation pieces (QR, Q, SVD of R) at VarPro sizes.
 //! Run: cargo run --release --example parts
 use nalgebra::{DMatrix, DVector};
-use symbfitrs::linalg::factor;
+use symbfitrs::linalg::{factor, VARPRO_PIVOT_SPREAD};
 use std::time::Instant;
 fn t<F: FnMut()>(name: &str, n: usize, mut f: F) {
     let mut best = f64::MAX;
@@ -20,9 +20,9 @@ fn main() {
         let r = qr.r();
         t("svd_unordered(R)", 50, || { std::hint::black_box(r.clone().try_svd_unordered(true, true, f64::EPSILON, 10_000)); });
         t("svd_unordered(A) direct", 20, || { std::hint::black_box(a.clone().try_svd_unordered(true, true, f64::EPSILON, 10_000)); });
-        t("factor(want_u)", 50, || { std::hint::black_box(factor(&a, &b, true)); });
-        t("factor(no u)", 50, || { std::hint::black_box(factor(&a, &b, false)); });
-        let f = factor(&a, &b, true).unwrap();
+        t("factor(want_u)", 50, || { std::hint::black_box(factor(&a, &b, true, VARPRO_PIVOT_SPREAD)); });
+        t("factor(no u)", 50, || { std::hint::black_box(factor(&a, &b, false, VARPRO_PIVOT_SPREAD)); });
+        let f = factor(&a, &b, true, VARPRO_PIVOT_SPREAD).unwrap();
         println!("   rank {} of {}", f.rank(), k);
         t("fac.u()", 100, || { std::hint::black_box(f.u()); });
         let q = qr.q();

@@ -16,6 +16,11 @@ name = "symbfitrs-bench"
 path = "src/main.rs"
 required-features = ["bench"]
 
+[[example]]
+name = "quickbench"
+path = "examples/quickbench.rs"
+required-features = ["bench"]
+
 [features]
 default = ["bench"]
 # the Python extension module (built by maturin, see pyproject.toml)
@@ -42,3 +47,11 @@ lto = "fat"
 codegen-units = 1
 debug = false
 panic = "unwind"
+
+# Fast rebuilds for A/B experiments. Never use for published numbers: validate winners
+# with the release profile.
+[profile.quick]
+inherits = "release"
+lto = "thin"
+codegen-units = 4
+incremental = true

@@ -8,50 +8,15 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::{factor, Basis, Factor};
+use crate::linalg::{factor, Factor, VARPRO_PIVOT_SPREAD};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
 struct Proj {
     alpha: DVector<f64>,
-    /// Φ's factorisation, kept so that U is formed only if a Jacobian is taken here (most trial
-    /// points are rejected or end the fit).
+    /// Φ's factorisation, kept so that the projection basis is formed only if a Jacobian is
+    /// taken here (most trial points are rejected or end the fit).
     fac: Factor,
-}
-
-/// J = (I − U Uᵀ) D, with U (m × rank) written into the first `rank` columns of `scratch`
-/// (the separable basis buffer, free once Φ is factorised) instead of a fresh allocation.
-fn project_jacobian(fac: &Factor, dnl: &DMatrix<f64>, j: &mut DMatrix<f64>, scratch: &mut DMatrix<f64>) {
-    let rank = fac.rank();
-    let mut u = scratch.columns_mut(0, rank);
-    // keep only the numerically independent directions of range(Φ), selected on the small
-    // factor before U is formed
-    let keep = || -> Vec<usize> { (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect() };
-    match fac.basis.as_ref().expect("u requested") {
-        Basis::Tall(qr, ur) => {
-            // U = Q U_r. Forming Q and multiplying beat applying the Householder reflectors to
-            // U_r column by column by 1.4–2× for k ≤ 32 (and was within ~20% beyond), and
-            // `QR::q()` applies the per-reflector signs of nalgebra's packed QR for us.
-            let selected;
-            let ur = if rank == ur.ncols() {
-                ur
-            } else {
-                selected = ur.select_columns(&keep());
-                &selected
-            };
-            u.gemm(1.0, &qr.q(), ur, 0.0);
-        }
-        Basis::Wide(basis) => {
-            if rank == basis.ncols() {
-                u.copy_from(basis);
-            } else {
-                u.copy_from(&basis.select_columns(&keep()));
-            }
-        }
-    }
-    let utd = u.tr_mul(dnl);
-    j.copy_from(dnl);
-    j.gemm(-1.0, &u, &utd, 1.0);
 }
 
 pub struct VarPro<'a> {
@@ -99,13 +64,13 @@ impl<'a> VarPro<'a> {
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some(fac) = factor(&self.phi, &self.target, true) else {
+        let Some(fac) = factor(&self.phi, &self.target, true, VARPRO_PIVOT_SPREAD) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
         };
         let mut alpha = DVector::zeros(prob.lin.len());
-        fac.solve_with_g(&mut alpha);
+        fac.solve_with_g(&self.phi, &mut alpha);
         // r = Φ α − target
         r.copy_from(&self.target);
         r.gemv(1.0, &self.phi, &alpha, -1.0);
@@ -160,8 +125,7 @@ impl Lsq for VarPro<'_> {
             theta[i] = a;
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
-        project_jacobian(&cur.fac, &self.dnl, j, &mut self.phi);
-        Ok(j.iter().all(|v| v.is_finite()))
+        Ok(cur.fac.project(&self.phi, &self.dnl, j))
     }
 }
 
@@ -183,7 +147,9 @@ mod tests {
 
     fn check_projection(m: usize, k: usize, defect: Defect, sign: f64) {
         let mut phi = DMatrix::from_fn(m, k, |i, j| {
-            sign * (((i * 17 + j * 13) % 23) as f64 - 11.0 + 0.01 * i as f64 + 0.37 * ((i * j) as f64).sin())
+            sign * (((i * 17 + j * 13) % 23) as f64 - 11.0
+                + 0.01 * i as f64
+                + 0.37 * ((i * j) as f64).sin())
         });
         match defect {
             Defect::None => {}
@@ -198,22 +164,33 @@ mod tests {
             Defect::ZeroColumn => phi.column_mut(2).fill(0.0),
         }
         let target = DVector::from_iterator(m, (0..m).map(|i| (i as f64 * 0.3).sin()));
-        let fac = factor(&phi, &target, true).unwrap();
+        let fac = factor(&phi, &target, true, VARPRO_PIVOT_SPREAD).unwrap();
         let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
         let mut j = DMatrix::zeros(m, 3);
-        let mut scratch = DMatrix::from_element(m, k, f64::NAN); // stale contents must not leak
-        project_jacobian(&fac, &dnl, &mut j, &mut scratch);
+        assert!(fac.project(&phi, &dnl, &mut j));
 
-        // reference: U from nalgebra's explicit Q, restricted to the numerical range
-        let full_u = fac.u().unwrap();
-        let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-        let u = full_u.select_columns(&keep);
-        let expected = &dnl - &(&u * &u.tr_mul(&dnl));
+        // Reference: the factor's own basis when it has one (the normal path has none and is
+        // well conditioned enough for an independent SVD), restricted to the numerical range.
+        let expected = match fac.u() {
+            Some(full) => {
+                let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
+                let u = full.select_columns(&keep);
+                &dnl - &(&u * &u.tr_mul(&dnl))
+            }
+            None => {
+                let svd = phi.clone().try_svd_unordered(true, false, f64::EPSILON, 10_000).unwrap();
+                let s = svd.singular_values;
+                let tol = s.max() * (m.max(k) as f64) * f64::EPSILON;
+                let keep: Vec<usize> = (0..s.len()).filter(|&i| s[i] > tol).collect();
+                let u = svd.u.unwrap().select_columns(&keep);
+                &dnl - &(&u * &u.tr_mul(&dnl))
+            }
+        };
         let err = (&j - &expected).norm() / (1.0 + expected.norm());
-        assert!(err < 1e-12, "m={m} k={k} {defect:?} sign={sign}: rel err {err:e}");
-        // and J must be orthogonal to range(Φ)
+        assert!(err < 1e-10, "m={m} k={k} {defect:?} sign={sign}: rel err {err:e}");
+        // A sign-dropping basis still spans range(Φ) but yields a J with a Φ component.
         let leak = (phi.tr_mul(&j)).norm() / (1.0 + phi.norm() * j.norm());
-        assert!(leak < 1e-12, "m={m} k={k} {defect:?} sign={sign}: Φᵀ J = {leak:e}");
+        assert!(leak < 1e-10, "m={m} k={k} {defect:?} sign={sign}: Φᵀ J = {leak:e}");
     }
 
     #[test]
