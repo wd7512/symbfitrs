@@ -13,6 +13,10 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (`δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb` on the SVD path, `δ(λ) = −(AᵀA + λI)⁻¹Aᵀb` on the normal
 //! path), so rejected steps never refactorise.
+//!
+//! The Levenberg–Marquardt loop itself uses [`lm_factor`]: the same normal-equations path, but a
+//! plain Householder QR with a Givens solve per λ (MINPACK's `qrsolv`) where [`factor`] would
+//! add an SVD of R. The LM step never needs singular vectors or a rank-truncated solve.
 
 use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
@@ -446,6 +450,327 @@ impl Normal {
     }
 }
 
+/// The factorisation behind one Levenberg–Marquardt Jacobian: every damped step
+/// `min ‖A δ + b‖² + λ‖δ‖²` of the iteration is solved from it without refactorising A.
+///
+/// * Tall A whose normal equations pass the pivot-spread gate: `AᵀA` and `Aᵀb`, with one small
+///   Cholesky of `AᵀA + λI` per λ, exactly as [`factor`]'s normal path (same gate, same
+///   damping seed, same refinement), but on flat buffers: at the sizes of most LM problems the
+///   generic matrix code cost more than the arithmetic.
+/// * Otherwise one Householder QR, A = Q R, and per λ a Givens sweep that folds √λ I into R
+///   (MINPACK's `qrsolv`). This replaces QR followed by an SVD of R on every Jacobian, which
+///   was most of an LM iteration on small or ill-conditioned problems; the LM step never needs
+///   singular vectors or a rank-truncated solve, since λ > 0 regularises it.
+pub struct LmFactor {
+    n: usize,
+    kind: LmKind,
+    /// An upper bound on σmax(A) (the Gershgorin bound on the normal path, ‖R‖_F on the QR
+    /// path): caps the damping. [`LmFactor::smax_init`] gives the value that seeds it.
+    pub smax: f64,
+}
+
+enum LmKind {
+    /// `ata`: AᵀA, n × n row-major; `g`: Aᵀb
+    Normal { ata: Vec<f64>, g: Vec<f64> },
+    /// `rt`: R by rows, row k holding R[k, k..n] at `rt[k n + k..(k + 1) n]`; `qtb`: the first
+    /// n entries of Qᵀb
+    Qr { rt: Vec<f64>, qtb: Vec<f64> },
+    /// [`factor`]'s normal path, for larger n where nalgebra's kernels are faster
+    Large(Box<Factor>),
+}
+
+/// Above this many columns the normal path uses [`factor`]'s (nalgebra) kernels.
+const FLAT_NORMAL_MAX: usize = 16;
+
+/// See [`LmFactor`]. `None` if A or b is not finite (or n = 0).
+pub fn lm_factor(a: &DMatrix<f64>, b: &DVector<f64>, min_spread: f64) -> Option<LmFactor> {
+    let (m, n) = a.shape();
+    if n == 0 {
+        return None;
+    }
+    if m > n {
+        if n > FLAT_NORMAL_MAX {
+            if let Some(f) = normal_factor(a, b, min_spread) {
+                return Some(LmFactor { n, smax: f.smax, kind: LmKind::Large(Box::new(f)) });
+            }
+        } else if let Some(f) = lm_normal(a, b, min_spread) {
+            return Some(f);
+        }
+    }
+    lm_qr(a, b)
+}
+
+/// x · y with four independent partial sums, so the compiler can vectorise it (a single
+/// running sum is an ordered reduction it must keep scalar).
+#[inline]
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    let n = x.len().min(y.len());
+    let (x, y) = (&x[..n], &y[..n]);
+    let mut acc = [0.0f64; 4];
+    let (xc, yc) = (x.chunks_exact(4), y.chunks_exact(4));
+    let (xr, yr) = (xc.remainder(), yc.remainder());
+    for (a, b) in xc.zip(yc) {
+        for k in 0..4 {
+            acc[k] += a[k] * b[k];
+        }
+    }
+    let tail: f64 = xr.iter().zip(yr).map(|(a, b)| a * b).sum();
+    (acc[0] + acc[1]) + (acc[2] + acc[3]) + tail
+}
+
+/// In-place Cholesky of the symmetric row-major n × n `s` (lower triangle ← L). False unless
+/// every pivot is positive (NaN included).
+fn cholesky_flat(s: &mut [f64], n: usize) -> bool {
+    for j in 0..n {
+        let rowj = &mut s[j * n..(j + 1) * n];
+        let d = rowj[j] - dot(&rowj[..j], &rowj[..j]);
+        if !(d > 0.0) {
+            return false;
+        }
+        let ljj = d.sqrt();
+        rowj[j] = ljj;
+        for i in j + 1..n {
+            let (upper, lower) = s.split_at_mut(i * n);
+            let lj = &upper[j * n..j * n + j];
+            let ri = &mut lower[..n];
+            let v = ri[j] - dot(&ri[..j], lj);
+            ri[j] = v / ljj;
+        }
+    }
+    true
+}
+
+/// Solve L Lᵀ x = x for the factor left by [`cholesky_flat`].
+fn cholesky_solve_flat(l: &[f64], n: usize, x: &mut [f64]) {
+    for i in 0..n {
+        let row = &l[i * n..i * n + i];
+        let v = x[i] - dot(row, &x[..i]);
+        x[i] = v / l[i * n + i];
+    }
+    for i in (0..n).rev() {
+        let mut v = x[i];
+        for k in i + 1..n {
+            v -= l[k * n + i] * x[k];
+        }
+        x[i] = v / l[i * n + i];
+    }
+}
+
+fn lm_normal(a: &DMatrix<f64>, b: &DVector<f64>, min_spread: f64) -> Option<LmFactor> {
+    let (m, n) = a.shape();
+    let cols = a.as_slice();
+    let col = |j: usize| &cols[j * m..(j + 1) * m];
+    let mut ata = vec![0.0; n * n];
+    for i in 0..n {
+        for j in i..n {
+            let v = dot(col(i), col(j));
+            ata[i * n + j] = v;
+            ata[j * n + i] = v;
+        }
+    }
+    // the gate: pivots of the undamped factor (a non-finite AᵀA fails here, NaN compares false)
+    let mut l = ata.clone();
+    if !cholesky_flat(&mut l, n) {
+        return None;
+    }
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for i in 0..n {
+        lo = lo.min(l[i * n + i]);
+        hi = hi.max(l[i * n + i]);
+    }
+    if !(lo > hi * min_spread && hi.is_finite()) {
+        return None;
+    }
+    let bs = b.as_slice();
+    let g: Vec<f64> = (0..n).map(|j| dot(col(j), bs)).collect();
+    if !g.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    // Gershgorin: smax² = λmax(AᵀA) ≤ max row sum
+    let mut smax2 = 0.0_f64;
+    for i in 0..n {
+        smax2 = smax2.max(ata[i * n..(i + 1) * n].iter().map(|v| v.abs()).sum::<f64>());
+    }
+    let smax = smax2.sqrt();
+    if !smax.is_finite() {
+        return None;
+    }
+    Some(LmFactor { n, kind: LmKind::Normal { ata, g }, smax })
+}
+
+/// Householder QR of A (zero-padded to n rows when A is wide), with Qᵀb.
+fn lm_qr(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<LmFactor> {
+    let (m, n) = a.shape();
+    let rows = m.max(n);
+    // column-major working copy, column j at w[j rows..]
+    let mut w = vec![0.0; rows * n];
+    for j in 0..n {
+        w[j * rows..j * rows + m].copy_from_slice(&a.as_slice()[j * m..(j + 1) * m]);
+    }
+    let mut tb = vec![0.0; rows];
+    tb[..m].copy_from_slice(b.as_slice());
+    let mut v = vec![0.0; rows];
+    let mut rt = vec![0.0; n * n];
+    for k in 0..n {
+        let (done, rest) = w.split_at_mut((k + 1) * rows);
+        let colk = &mut done[k * rows + k..];
+        let norm = dot(colk, colk).sqrt();
+        if norm > 0.0 {
+            let x0 = colk[0];
+            let alpha = if x0 > 0.0 { -norm } else { norm };
+            // reflector v = x − α e₁ over rows k..; H = I − 2 v vᵀ / vᵀv, vᵀv = 2 (‖x‖² − α x₀)
+            let v = &mut v[..rows - k];
+            v.copy_from_slice(colk);
+            v[0] = x0 - alpha;
+            let scale = 1.0 / (norm * norm - alpha * x0);
+            let reflect = |c: &mut [f64]| {
+                let s = scale * dot(v, c);
+                for (ci, vi) in c.iter_mut().zip(v.iter()) {
+                    *ci -= s * vi;
+                }
+            };
+            for j in 0..n - k - 1 {
+                reflect(&mut rest[j * rows + k..(j + 1) * rows]);
+            }
+            reflect(&mut tb[k..]);
+            colk[0] = alpha;
+        }
+        // row k of R is final once column k has been reflected
+        rt[k * n + k] = colk[0];
+        for j in k + 1..n {
+            rt[k * n + j] = rest[(j - k - 1) * rows + k];
+        }
+    }
+    tb.truncate(n);
+    if !rt.iter().chain(tb.iter()).all(|x| x.is_finite()) {
+        return None;
+    }
+    let smax = rt.iter().map(|x| x * x).sum::<f64>().sqrt();
+    Some(LmFactor { n, kind: LmKind::Qr { rt, qtb: tb }, smax })
+}
+
+/// R x for R stored by rows (see [`LmKind::Qr`]).
+fn r_mul(rt: &[f64], n: usize, x: &[f64], out: &mut [f64]) {
+    for k in 0..n {
+        out[k] = dot(&rt[k * n + k..(k + 1) * n], &x[k..]);
+    }
+}
+
+impl LmFactor {
+    /// True on the normal-equations path.
+    pub fn is_normal(&self) -> bool {
+        matches!(self.kind, LmKind::Normal { .. } | LmKind::Large(_))
+    }
+
+    /// σmax(A) to seed the damping: the Gershgorin bound on the normal path (as [`factor`]), and
+    /// on the QR path σmax(R) from its singular values, as the QR→SVD path this replaces had
+    /// them. The LM loop asks only once per fit. (An approximate value — power iteration to
+    /// 1e-10 — sent NIST MGH10 from start 1 to a different local minimum: that fit's outcome
+    /// depends on the damping seed to the last digits.)
+    pub fn smax_init(&self) -> f64 {
+        let LmKind::Qr { rt, .. } = &self.kind else { return self.smax };
+        let n = self.n;
+        let r = DMatrix::from_fn(n, n, |i, j| if j >= i { rt[i * n + j] } else { 0.0 });
+        match svd(&r) {
+            Some((_, s, _)) => s.iter().fold(0.0, |a: f64, &b| a.max(b)),
+            None => self.smax,
+        }
+    }
+
+    /// The damped step δ for λ ≥ 0 into `out`; returns the predicted reduction
+    /// ‖b‖² − ‖b + A δ‖² (0, with δ = 0, if the solve broke down). `a` is the factored A
+    /// (used by the refinement of very small normal-path solves).
+    pub fn step(&self, a: &DMatrix<f64>, lam: f64, out: &mut DVector<f64>) -> f64 {
+        let n = self.n;
+        let (d, pred) = match &self.kind {
+            LmKind::Large(f) => return f.step(a, lam, out),
+            LmKind::Normal { ata, g } => {
+                let mut l = ata.clone();
+                for i in 0..n {
+                    l[i * n + i] += lam;
+                }
+                if !cholesky_flat(&mut l, n) {
+                    out.fill(0.0);
+                    return 0.0;
+                }
+                let mut d: Vec<f64> = g.iter().map(|v| -v).collect();
+                cholesky_solve_flat(&l, n, &mut d);
+                if n < REFINE_BELOW {
+                    // one step of iterative refinement against A itself:
+                    // r = −g − Aᵀ(A d) − λ d
+                    let ad = a * DVector::from_column_slice(&d);
+                    let mut r: Vec<f64> = (0..n)
+                        .map(|j| -g[j] - a.column(j).dot(&ad) - lam * d[j])
+                        .collect();
+                    cholesky_solve_flat(&l, n, &mut r);
+                    d.iter_mut().zip(&r).for_each(|(x, e)| *x += e);
+                }
+                let pred = -g.iter().zip(&d).map(|(p, q)| p * q).sum::<f64>()
+                    + lam * d.iter().map(|v| v * v).sum::<f64>();
+                (d, pred)
+            }
+            LmKind::Qr { rt, qtb } => {
+                let mut s = rt.clone();
+                let mut z = qtb.clone();
+                let sl = lam.max(0.0).sqrt();
+                let mut row = vec![0.0; n];
+                if sl > 0.0 {
+                    for j in 0..n {
+                        // eliminate the appended row √λ e_j against rows j.. of S
+                        row[j..].fill(0.0);
+                        row[j] = sl;
+                        let mut extra = 0.0; // the appended row's right-hand side
+                        for k in j..n {
+                            if row[k] == 0.0 {
+                                continue;
+                            }
+                            let skk = s[k * n + k];
+                            let (c, sn) = if skk.abs() < row[k].abs() {
+                                let cot = skk / row[k];
+                                let sn = 1.0 / (1.0 + cot * cot).sqrt();
+                                (sn * cot, sn)
+                            } else {
+                                let tan = row[k] / skk;
+                                let c = 1.0 / (1.0 + tan * tan).sqrt();
+                                (c, c * tan)
+                            };
+                            s[k * n + k] = c * skk + sn * row[k];
+                            let t = c * z[k] + sn * extra;
+                            extra = -sn * z[k] + c * extra;
+                            z[k] = t;
+                            let srow = &mut s[k * n + k + 1..(k + 1) * n];
+                            for (sv, rv) in srow.iter_mut().zip(row[k + 1..].iter_mut()) {
+                                let t = c * *sv + sn * *rv;
+                                *rv = -sn * *sv + c * *rv;
+                                *sv = t;
+                            }
+                        }
+                    }
+                }
+                // back substitution S z = z; a zero pivot (singular R, λ = 0) leaves that entry 0
+                for k in (0..n).rev() {
+                    let acc = z[k]
+                        - dot(&s[k * n + k + 1..(k + 1) * n], &z[k + 1..]);
+                    let dk = s[k * n + k];
+                    z[k] = if dk != 0.0 { acc / dk } else { 0.0 };
+                }
+                // δ = −z: ‖Qᵀb‖² − ‖Qᵀb − R z‖² = Σ (2 Qᵀb − R z)(R z)
+                let mut rz = row;
+                r_mul(rt, n, &z, &mut rz);
+                let pred: f64 = qtb.iter().zip(&rz).map(|(q, r)| (2.0 * q - r) * r).sum();
+                z.iter_mut().for_each(|v| *v = -*v);
+                (z, pred)
+            }
+        };
+        if !pred.is_finite() || !d.iter().all(|v| v.is_finite()) {
+            out.fill(0.0);
+            return 0.0;
+        }
+        out.as_mut_slice().copy_from_slice(&d);
+        pred
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,5 +966,88 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ‖b‖² − ‖b + A δ‖², computed directly.
+    fn reduction(a: &DMatrix<f64>, b: &DVector<f64>, d: &DVector<f64>) -> f64 {
+        b.norm_squared() - (b + a * d).norm_squared()
+    }
+
+    /// The damped least-squares step min ‖A δ + b‖² + λ‖δ‖², from an SVD of A.
+    fn damped_reference(a: &DMatrix<f64>, b: &DVector<f64>, lam: f64) -> DVector<f64> {
+        let svd = a.clone().svd(true, true);
+        let (u, vt) = (svd.u.unwrap(), svd.v_t.unwrap());
+        let mut d = DVector::zeros(a.ncols());
+        for (i, &s) in svd.singular_values.iter().enumerate() {
+            let coef = s / (s * s + lam) * u.column(i).dot(b);
+            d.axpy(-coef, &vt.row(i).transpose(), 1.0);
+        }
+        d
+    }
+
+    #[test]
+    fn lm_normal_path_matches_the_normal_factor() {
+        let (m, n) = (60, 5);
+        let a = tall(m, n);
+        let b = DVector::from_iterator(m, (0..m).map(|i| (0.7 * i as f64).sin()));
+        let f = lm_factor(&a, &b, LM_PIVOT_SPREAD).unwrap();
+        assert!(f.is_normal());
+        let g = factor(&a, &b, false, LM_PIVOT_SPREAD).unwrap();
+        assert!(g.is_normal());
+        assert!((f.smax_init() - g.smax).abs() <= 1e-12 * g.smax);
+        for lam in [0.0, 1e-6, 0.37, 50.0] {
+            let (mut d1, mut d2) = (DVector::zeros(n), DVector::zeros(n));
+            let p1 = f.step(&a, lam, &mut d1);
+            let p2 = g.step(&a, lam, &mut d2);
+            assert!((&d1 - &d2).norm() <= 1e-12 * (1.0 + d2.norm()), "lam={lam}");
+            assert!((p1 - p2).abs() <= 1e-10 * p2.abs().max(1.0), "lam={lam}");
+        }
+    }
+
+    #[test]
+    fn lm_qr_path_solves_the_damped_problem() {
+        // square, ill-conditioned, rank-deficient and wide matrices all take the QR path
+        let mut cases = vec![];
+        let sq = DMatrix::from_fn(6, 6, |i, j| 1.0 / (i + j + 1) as f64); // Hilbert, cond ≈ 1.5e7
+        cases.push(sq);
+        let mut rd = tall(30, 4);
+        for i in 0..30 {
+            rd[(i, 3)] = 2.0 * rd[(i, 1)];
+        }
+        cases.push(rd);
+        cases.push(DMatrix::from_fn(3, 5, |i, j| ((i * 5 + j) as f64 * 0.37).sin()));
+        cases.push(DMatrix::from_fn(12, 3, |i, j| {
+            let x = i as f64 / 12.0;
+            [1.0 + x, x, x + 1e-7 * x * x][j]
+        }));
+        for (k, a) in cases.iter().enumerate() {
+            let (m, n) = a.shape();
+            let b = DVector::from_iterator(m, (0..m).map(|i| (0.3 * i as f64 + 0.1).cos()));
+            let f = lm_factor(a, &b, LM_PIVOT_SPREAD).unwrap();
+            assert!(!f.is_normal(), "case {k}");
+            let smax = a.singular_values().max();
+            assert!(f.smax_init() <= smax * (1.0 + 1e-12) && f.smax_init() >= 0.9 * smax, "case {k}");
+            assert!(f.smax >= smax * (1.0 - 1e-12), "case {k}: the cap must bound σmax");
+            for lam in [1e-8, 1e-3, 1.0, 1e3] {
+                let mut d = DVector::zeros(n);
+                let pred = f.step(a, lam, &mut d);
+                let dref = damped_reference(a, &b, lam);
+                assert!((&d - &dref).norm() <= 1e-6 * (1.0 + dref.norm()), "case {k} lam={lam}: {d} vs {dref}");
+                let red = reduction(a, &b, &d);
+                assert!((pred - red).abs() <= 1e-10 * b.norm_squared(), "case {k} lam={lam}: {pred} vs {red}");
+            }
+        }
+    }
+
+    #[test]
+    fn lm_factor_rejects_non_finite_input() {
+        let mut a = tall(10, 3);
+        let b = DVector::from_element(10, 1.0);
+        a[(2, 1)] = f64::NAN;
+        assert!(lm_factor(&a, &b, LM_PIVOT_SPREAD).is_none());
+        let a = tall(10, 3);
+        let mut b2 = b.clone();
+        b2[4] = f64::INFINITY;
+        assert!(lm_factor(&a, &b2, LM_PIVOT_SPREAD).is_none());
     }
 }
