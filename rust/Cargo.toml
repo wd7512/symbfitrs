@@ -21,6 +21,11 @@ name = "quickbench"
 path = "examples/quickbench.rs"
 required-features = ["bench"]
 
+[[example]]
+name = "mghprof"
+path = "examples/mghprof.rs"
+required-features = ["bench"]
+
 [features]
 default = ["bench"]
 # the Python extension module (built by maturin, see pyproject.toml)

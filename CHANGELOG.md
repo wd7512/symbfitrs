@@ -24,6 +24,27 @@ Two fits that reported "converged" with a wrong answer are fixed; no API changes
   noise). MGH success at 25 ms 90% → 92% (Beale, the rank-1 linear problem and one Biggs EXP6
   start now reach their minima); FitBenchmarking unchanged fit for fit.
 
+Faster small fits, mainly through less fixed cost per fit and per iteration; no API changes.
+
+- Levenberg–Marquardt no longer runs an SVD on every Jacobian the normal equations reject
+  (square, ill-conditioned or rank-deficient Jacobians, the usual case on the MGH problems).
+  It takes one Householder QR, J = Q R, and solves each damping value by a Givens sweep that
+  folds √λ I into R (MINPACK's `qrsolv`), instead of QR followed by an SVD of R. The damping is
+  still seeded from σmax(R), computed once per fit. The normal-equations path is unchanged, on
+  flat buffers for up to 16 parameters (the generic matrix code cost more than the arithmetic).
+- Tapes are bound to the data the first time they are evaluated: variable projection never
+  binds the plain model tape, full LM never binds the separable one.
+- Tape registers that depend on the parameters share buffer slots once their last reader has
+  run, so a tape's buffer holds its static registers plus the live set instead of one slot per
+  operation. A sum of m per-row terms (how the MGH problems are written) needed O(m²) memory
+  to bind and stream through on every evaluation; it now needs O(m) beyond the data columns.
+- Against the previous commit, median per-fit time to target (3–6 alternating runs per side):
+  MGH 43 → 28 µs (per-case speed-up 1.5×; median time ratio MINPACK/symbfitrs 0.59 → 1.17 at
+  the 1e-3 reduction target, 0.56 → 0.95 at 1e-7), NIST 31 → 30 µs, FitBenchmarking 58 → 54
+  µs, synthetic sweep 114 → 89 µs (total 1.12 → 0.97 s). Success unchanged on NIST (100%),
+  FitBenchmarking and the synthetic sweep; MGH 92.2% → 91.3% at 1e-3 (one Biggs EXP6 start,
+  sensitive to round-off, stalls again), 84.5% at 1e-7 on both.
+
 ## 0.1.3 (2026-12-01)
 
 Faster fits; no API changes. Results match 0.1.2 up to round-off (some fits take a different
