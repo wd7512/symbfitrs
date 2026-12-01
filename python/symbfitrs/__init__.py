@@ -5,6 +5,7 @@ result = model.fit(x, y, budget_ms=5)
 
 results = symbfitrs.Pool(threads=8).fit_many([(expr_or_model, x, y), ...], budget_ms=5)
 eb = symbfitrs.empirical_bayes(model, [(x1, y1), (x2, y2), ...])  # many curves, shared prior
+d = model.diagnose(x, y, result)  # on request: conditioning, identifiability, standard errors
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import numpy as np
 from . import _core
 
 __all__ = [
+    "Diagnostics",
     "EmpiricalBayesResult",
     "FitResult",
     "Model",
@@ -96,6 +98,72 @@ class ProfileResult:
             raise ValueError("no grid point has a finite loss")
         i = np.unravel_index(np.nanargmin(self.loss), self.loss.shape)
         return dict(zip(self.names, self.params[i].tolist(), strict=True))
+
+
+@dataclass(frozen=True)
+class Diagnostics:
+    """`Model.diagnose` output: how well the data determine the parameters at a fit.
+
+    Built from the (weighted) Jacobian J at the parameters. Parameters fixed by `lo == hi` or
+    sitting on a bound are listed in `fixed` and `at_bound` and left out; everything else is
+    about the remaining `free` parameters.
+
+    - `rank`: numerical rank of J (singular values ≤ smax · max(m, n) · eps count as zero, the
+      solver's own rule). `rank < len(free)` means some parameter combination is not
+      identifiable: the model's output does not change along it.
+    - `unidentified`: one {name: coefficient} per such direction (a unit vector in parameter
+      space; coefficients below 1e-3 of the largest are dropped). `{"b": 0.71, "c": -0.71}` says
+      only b + c is determined.
+    - `cond`: condition number of J with unit-norm columns (so a difference of units or scale
+      alone does not count), inf when rank-deficient; `cond_unscaled` is the plain one.
+      `singular_values` are the column-scaled ones, largest first.
+    - `sigma`: noise level used for `cov`. Without weights or a prior, σ² = SSE / (m − rank) from
+      the residuals (as `curve_fit` with `absolute_sigma=False`); with weights, the weights are
+      taken as 1/σ and σ = 1 (as `absolute_sigma=True`); with a prior the objective's own scale
+      is used, σ = 1. `dof` = m − rank.
+    - `cov`, `stderr`, `corr`: σ² (JᵀJ)⁻¹ (plus the prior's precision, if given) in `names`
+      order, NaN in the rows of fixed and bounded parameters; None when the data leave a
+      direction undetermined and there is no prior to fix it, or when the result is not finite.
+    - `warnings`: plain-language findings; empty when nothing looks wrong.
+
+    These are local, linearised statements at one point: they do not detect other optima (use
+    several starts) and standard errors assume the model is right and the noise is Gaussian."""
+
+    names: tuple[str, ...]
+    free: tuple[str, ...]
+    fixed: tuple[str, ...]
+    at_bound: tuple[str, ...]
+    rank: int
+    cond: float
+    cond_unscaled: float
+    singular_values: np.ndarray
+    unidentified: tuple[dict[str, float], ...]
+    sigma: float
+    dof: int
+    cov: np.ndarray | None
+    stderr: np.ndarray | None
+    corr: np.ndarray | None
+    warnings: tuple[str, ...]
+
+    @property
+    def identifiable(self) -> bool:
+        """Every free parameter is determined by the data (J has full column rank)."""
+        return self.rank == len(self.free)
+
+
+def _direction(names, v, scale) -> dict[str, float]:
+    """A direction in the column-scaled coordinates as a unit vector in parameter space."""
+    d = v / scale
+    d = d / np.linalg.norm(d)
+    big = np.abs(d) >= 1e-3 * np.abs(d).max()
+    if d[np.argmax(big)] < 0:  # the first named parameter's coefficient is positive
+        d = -d
+    return {n: float(c) for n, c, k in zip(names, d, big, strict=True) if k}
+
+
+def _joined(names) -> str:
+    names = list(names)
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _bytes(a, n: int | None, what: str) -> bytes:
@@ -267,6 +335,152 @@ class Model:
         xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(self.variables, cols, strict=True)]
         flat = self._core.jacobian(xs, [float(v) for v in params])
         return np.array(flat).reshape(-1, len(self.params))
+
+    def diagnose(
+        self,
+        x,
+        y,
+        result,
+        *,
+        weights=None,
+        bounds: Bounds | None = None,
+        prior=None,
+        cond_warn: float = 1e8,
+        corr_warn: float = 0.999,
+    ) -> Diagnostics:
+        """How well the data determine the parameters of a fit: rank, conditioning,
+        non-identifiable combinations, covariance and standard errors (see `Diagnostics`).
+
+        `result` is a `FitResult` (with several starts, its best start) or a parameter vector
+        in `params` order. Pass the `weights`, `bounds` and `prior` the fit used. Nothing here
+        runs during `fit`: it costs one Jacobian evaluation and one SVD when called.
+
+        Warnings are given for a rank-deficient Jacobian, a column-scaled condition number
+        above `cond_warn`, a pair of parameters correlated beyond ±`corr_warn`, parameters on
+        a bound, and no degrees of freedom left for the noise estimate."""
+        names = tuple(self.params)
+        p = len(names)
+        theta = np.asarray(result.params if isinstance(result, FitResult) else result, float)
+        if theta.shape != (p,):
+            raise ValueError(f"expected {p} parameters, got shape {theta.shape}")
+        if not np.all(np.isfinite(theta)):
+            raise ValueError("cannot diagnose non-finite parameters")
+        y = np.asarray(y, dtype=float).ravel()
+        m = y.size
+        with np.errstate(all="ignore"):
+            jac = self.jacobian(x, theta)
+            res = self.predict(x, theta) - y
+        if jac.shape != (m, p):
+            raise ValueError(f"x and y disagree: {jac.shape[0]} points in x, {m} in y")
+        if weights is not None:
+            w = np.asarray(weights, dtype=float).ravel()
+            if w.size != m:
+                raise ValueError(f"weights must have {m} values")
+            jac = jac * w[:, None]
+            res = res * w
+        if not (np.all(np.isfinite(jac)) and np.all(np.isfinite(res))):
+            raise ValueError("the Jacobian or residuals are not finite at these parameters")
+
+        lo, hi = _bounds(names, bounds) if bounds else (None, None)
+        fixed, at_bound = [], []
+        if lo is not None:
+            for i in range(p):
+                if lo[i] == hi[i]:
+                    fixed.append(i)
+                elif any(np.isfinite(b) and np.isclose(theta[i], b, rtol=1e-10, atol=1e-12)
+                         for b in (lo[i], hi[i])):  # fmt: skip
+                    at_bound.append(i)
+        free = [i for i in range(p) if i not in fixed and i not in at_bound]
+        free_names = tuple(names[i] for i in free)
+        nf = len(free)
+
+        jf = jac[:, free]
+        norms = np.linalg.norm(jf, axis=0)
+        scale = np.where(norms > 0, norms, 1.0)
+        if nf:
+            _, s, vt = np.linalg.svd(jf / scale, full_matrices=m < nf)
+            s_raw = np.linalg.svd(jf, compute_uv=False)
+        else:
+            s, vt, s_raw = np.zeros(0), np.zeros((0, 0)), np.zeros(0)
+        tol = (s[0] if s.size else 0.0) * max(m, nf) * np.finfo(float).eps
+        rank = int(np.sum(s > tol))
+        if rank == nf and nf:
+            cond, cond_raw = float(s[0] / s[-1]), float(s_raw[0] / s_raw[-1])
+        else:
+            cond, cond_raw = (np.inf, np.inf) if nf else (1.0, 1.0)
+        unidentified = tuple(_direction(free_names, v, scale) for v in vt[rank:nf])
+
+        dof = m - rank
+        if weights is None and prior is None:
+            sigma2 = float(res @ res) / dof if dof > 0 else np.nan
+        else:
+            sigma2 = 1.0
+
+        cov = cf = prec = None
+        if prior is not None:
+            mean, pcov = prior
+            pcov = np.atleast_2d(np.asarray(pcov, dtype=float))
+            if pcov.shape != (p, p) or np.asarray(mean, dtype=float).size != p:
+                raise ValueError(f"prior must be (mean of {p} values, {p} x {p} covariance)")
+            prec = np.linalg.inv(0.5 * (pcov + pcov.T))[np.ix_(free, free)]
+        if nf and np.isfinite(sigma2):
+            if prec is None and rank == nf:
+                # σ² D⁻¹ V Σ⁻² Vᵀ D⁻¹ from the SVD of the scaled Jacobian, no explicit inverse
+                vs = vt[:nf].T / s[:nf]
+                cf = sigma2 * (vs @ vs.T) / np.outer(scale, scale)
+            elif prec is not None:
+                with contextlib.suppress(np.linalg.LinAlgError):
+                    cf = np.linalg.inv(jf.T @ jf / sigma2 + prec)
+            if cf is not None and np.all(np.isfinite(cf)):
+                cov = np.full((p, p), np.nan)
+                cov[np.ix_(free, free)] = 0.5 * (cf + cf.T)
+        stderr = corr = None
+        if cov is not None:
+            stderr = np.sqrt(np.clip(np.diag(cov), 0.0, None))
+            with np.errstate(all="ignore"):
+                corr = cov / np.outer(stderr, stderr)
+
+        warns = []
+        for d in unidentified:
+            if len(d) == 1:
+                warns.append(f"{next(iter(d))} has no effect on the model at these parameters")
+            else:
+                why = " (the prior fixes the rest)" if prior is not None else ""
+                warns.append(f"{_joined(d)} are not identifiable: only a combination of them is "
+                             f"determined by the data{why}")  # fmt: skip
+        if rank == nf and nf and cond > cond_warn:
+            worst = _direction(free_names, vt[nf - 1], scale)
+            warns.append(f"ill-conditioned (condition number {cond:.1e}): {_joined(worst)} "
+                         "are poorly determined together")  # fmt: skip
+        if corr is not None:
+            pairs = [f"{names[i]}/{names[j]} {corr[i, j]:+.4f}"
+                     for k, i in enumerate(free) for j in free[k + 1:]
+                     if abs(corr[i, j]) > corr_warn]  # fmt: skip
+            if pairs:
+                warns.append("strongly correlated (each is poorly determined on its own): "
+                             + ", ".join(pairs))  # fmt: skip
+        for i in at_bound:
+            warns.append(f"{names[i]} is on a bound: left out of the covariance")
+        if dof <= 0:
+            warns.append("no degrees of freedom left to estimate the noise level")
+
+        return Diagnostics(
+            names=names,
+            free=free_names,
+            fixed=tuple(names[i] for i in fixed),
+            at_bound=tuple(names[i] for i in at_bound),
+            rank=rank,
+            cond=cond,
+            cond_unscaled=cond_raw,
+            singular_values=s,
+            unidentified=unidentified,
+            sigma=float(np.sqrt(sigma2)) if np.isfinite(sigma2) else np.nan,
+            dof=dof,
+            cov=cov,
+            stderr=stderr,
+            corr=corr,
+            warnings=tuple(warns),
+        )
 
     def fit(
         self,

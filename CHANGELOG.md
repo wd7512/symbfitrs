@@ -5,6 +5,15 @@ not listed here.
 
 ## Unreleased
 
+- `Model.diagnose(x, y, result)` reports how well the data determine a fit's parameters: the
+  Jacobian's numerical rank, its condition number with columns scaled to unit norm (so units
+  alone do not count) and unscaled, the parameter combinations the data do not determine
+  (`unidentified`, e.g. only `b + c` in `a*exp(-(b + c)*x)`), the covariance, standard errors
+  and correlations (σ² = SSE / (m − rank) without weights, as `curve_fit`; weights are taken
+  as 1/σ), and plain-language `warnings`. It takes the fit's `weights`, `bounds` (fixed and
+  on-bound parameters are left out) and `prior` (its precision is added). It runs only when
+  called; `fit`, `Pool.fit_many` and `FitResult` are unchanged.
+
 ## 0.1.3 (2026-12-01)
 
 Faster fits; no API changes. Results match 0.1.2 up to round-off (some fits take a different
