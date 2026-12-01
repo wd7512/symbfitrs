@@ -13,6 +13,7 @@
 //! order of first appearance unless the order is given.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::special::expwerfc;
 use crate::tape::{Op, Program};
@@ -498,7 +499,7 @@ impl Graph {
             reg[i] = ops.len() as u32;
             ops.push(op);
         }
-        Program { ops, outputs: outputs.iter().map(|&o| vec![reg[o as usize]]).collect() }
+        Program::new(ops, outputs.iter().map(|&o| vec![reg[o as usize]]).collect())
     }
 }
 
@@ -757,13 +758,13 @@ pub struct Compiled {
     /// Parameters the model is jointly linear in (eliminated by variable projection).
     pub linear: Vec<usize>,
     /// outputs: [f]
-    pub f: Program,
+    pub f: Arc<Program>,
     /// outputs: [f, ∂f/∂θ_0, …]
-    pub fj: Program,
+    pub fj: Arc<Program>,
     /// outputs: [∂f/∂θ_j] for the nonlinear θ_j only; None without linear params
-    pub fj_nonlin: Option<Program>,
+    pub fj_nonlin: Option<Arc<Program>>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
-    pub sep: Option<Program>,
+    pub sep: Option<Arc<Program>>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -810,7 +811,7 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
     // two linear parameters the full `fj` tape is cheaper to bind and just as fast.
     let fj_nonlin = if linear.len() >= 4 && !nonlin.is_empty() {
         let outs: Vec<Id> = nonlin.iter().map(|&j| grads[j]).collect();
-        Some(g.program(&outs))
+        Some(Arc::new(g.program(&outs)))
     } else {
         None
     };
@@ -824,13 +825,13 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
         let c = g.zeroed(f, &zero, &mut HashMap::new());
         let mut outs = vec![c];
         outs.extend(linear.iter().map(|&k| grads[k]));
-        Some(g.program(&outs))
+        Some(Arc::new(g.program(&outs)))
     };
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
     Ok(Compiled {
-        f: g.program(&[f]),
-        fj: g.program(&fj_out),
+        f: Arc::new(g.program(&[f])),
+        fj: Arc::new(g.program(&fj_out)),
         fj_nonlin,
         sep,
         params,
@@ -844,7 +845,7 @@ mod tests {
     use super::*;
     use crate::tape::Bound;
 
-    fn eval(p: &Program, x: &[f64], theta: &[f64]) -> Vec<Vec<f64>> {
+    fn eval(p: &Arc<Program>, x: &[f64], theta: &[f64]) -> Vec<Vec<f64>> {
         let mut b = Bound::new(p, &[x.to_vec()], x.len(), theta.len()).unwrap();
         b.eval(theta);
         (0..b.n_outputs())

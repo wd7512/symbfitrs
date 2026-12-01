@@ -160,7 +160,7 @@ pub fn fit_one(c: &Compiled, mut data: Data, budget_ms: f64) -> Result<Outcome, 
     };
     let opts = Opts { method: data.method, adam, prior, lower: data.lower, upper: data.upper, ..Opts::default() };
     // bound once: the problem holds only evaluation buffers, so every start reuses it
-    let mut prob = Problem::new(c, &data.x, data.y, data.w)?;
+    let mut prob = Problem::from_columns(c, std::mem::take(&mut data.x), data.y, data.w)?;
     let k = starts.len();
     let (mut nfev, mut n_nonfinite) = (0, 0);
     let (mut start_losses, mut start_params) = (Vec::with_capacity(k), Vec::with_capacity(k));
