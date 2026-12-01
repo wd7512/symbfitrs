@@ -2,6 +2,13 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    #[cfg(feature = "bench")]
+    {
+        println!("cargo:rerun-if-changed=gsl/gsl_native.c");
+        cc::Build::new().opt_level(3).file("gsl/gsl_native.c").warnings(false).compile("symbfitrs_gsl");
+        println!("cargo:rustc-link-lib=gsl");
+        println!("cargo:rustc-link-lib=gslcblas");
+    }
     #[cfg(feature = "ceres")]
     {
         println!("cargo:rerun-if-changed=ceres/ceres_fit.cc");
