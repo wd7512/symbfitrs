@@ -1,7 +1,8 @@
 //! The fit: variable projection + Levenberg–Marquardt, or Adam when asked for.
 //!
 //! Structural degenerate cases: no eligible linear parameters → ordinary LM; all parameters
-//! linear → one linear solve.
+//! linear → one linear solve. Variable projection that stops at a rank-deficient basis hands
+//! over to ordinary LM, whose stopping test is valid there.
 
 use nalgebra::DVector;
 
@@ -18,7 +19,8 @@ use crate::tracker::{Stop, Tracker};
 pub enum Path {
     /// Variable projection + LM: the normal route.
     VarPro,
-    /// No eligible linear parameters: LM on all parameters.
+    /// LM on all parameters: no eligible linear parameters, or variable projection ended
+    /// at a rank-deficient basis and the full problem continued from there.
     Full,
     /// Every parameter linear: one linear solve.
     Linear,
@@ -74,7 +76,22 @@ pub fn fit_with(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, base: &Opt
                 Err(Stop::Deadline) => (Status::Deadline, Path::Linear),
             };
         }
-        (solve(&mut vp, &beta0, &opts), Path::VarPro)
+        let status = solve(&mut vp, &beta0, &opts);
+        if !matches!(status, Status::Converged | Status::Stalled) {
+            return (status, Path::VarPro);
+        }
+        // Ended at a rank-deficient basis: the projected problem's stopping test does not
+        // hold there (see `VarPro::rank_deficient_restart`), so the full problem decides.
+        let Some(theta) = vp.rank_deficient_restart(theta0) else {
+            return (status, Path::VarPro);
+        };
+        // The restart point has the iterate's loss; it replaces the iterate as the last
+        // trace entry instead of adding a step.
+        if let Some(t) = &mut tr.trace {
+            t.pop();
+        }
+        let mut full = FullLsq::new(prob, tr, None);
+        (solve(&mut full, &DVector::from_vec(theta), base), Path::Full)
     } else {
         let mut full = FullLsq::new(prob, tr, base.prior.as_ref());
         let x0 = DVector::from_column_slice(theta0);

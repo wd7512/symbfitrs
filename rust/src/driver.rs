@@ -390,6 +390,56 @@ mod tests {
         assert!((o.params[1] - 0.5).abs() < 1e-12, "{o:?}");
     }
 
+    /// Beale's problem in separable form. From b = 1 the basis column 1 − bⁱ is zero: variable
+    /// projection got α = 0 and a zero projected Jacobian, and reported convergence at the
+    /// start (loss 4.73, the minimum is 0 at a = 3, b = 0.5).
+    #[test]
+    fn a_rank_deficient_start_does_not_stop_variable_projection() {
+        let c = compile("a*(1 - b**i)", &["i".into()], None).unwrap();
+        let x = vec![vec![1.0, 2.0, 3.0]];
+        let y = vec![1.5, 2.25, 2.625];
+        for p0 in [[1.0, 1.0], [2.0, 1.0], [1.0, 0.9]] {
+            let d = Data { x: x.clone(), y: y.clone(), p0: Some(p0.to_vec()), trace: true, ..Default::default() };
+            let o = fit_one(&c, d, 200.0).unwrap();
+            assert_eq!(o.status, "converged", "p0={p0:?}: {o:?}");
+            assert!(o.loss < 1e-20, "p0={p0:?}: {o:?}");
+            assert!((o.params[0] - 3.0).abs() < 1e-8 && (o.params[1] - 0.5).abs() < 1e-8, "p0={p0:?}: {o:?}");
+            let t = o.trace.as_ref().unwrap();
+            assert_eq!(t.len(), o.steps + 1, "p0={p0:?}: one trace entry per accepted step");
+            assert_eq!(t.last().unwrap(), &o.params);
+        }
+        // a = 0, b = 1 is a stationary point of the full problem too: nothing to improve on
+        let d = Data { x, y, p0: Some(vec![0.0, 1.0]), ..Default::default() };
+        let o = fit_one(&c, d, 200.0).unwrap();
+        assert_eq!(o.params, vec![0.0, 1.0]);
+    }
+
+    /// i·(1·x1 + … + k·xk): a fully linear model whose basis has rank 1. With k = 10 the
+    /// triangular factor has exact zeros on its diagonal, where nalgebra's SVD returned a
+    /// wrong decomposition and the one linear solve a wrong "converged" answer.
+    #[test]
+    fn a_rank_one_linear_model_gets_the_least_squares_answer() {
+        let i: Vec<f64> = (1..=20).map(f64::from).collect();
+        let (si, si2) = (i.iter().sum::<f64>(), i.iter().map(|v| v * v).sum::<f64>());
+        let sse_min = 20.0 - si * si / si2;
+        for k in 1..=12 {
+            let terms: Vec<String> = (1..=k).map(|j| format!("{j}*x{j}")).collect();
+            let c = compile(&format!("i*({})", terms.join(" + ")), &["i".into()], None).unwrap();
+            let d = Data { x: vec![i.clone()], y: vec![1.0; 20], p0: Some(vec![1.0; k]), ..Default::default() };
+            let o = fit_one(&c, d, 200.0).unwrap();
+            assert_eq!(o.status, "converged", "k={k}: {o:?}");
+            let sse = o.loss * 20.0;
+            assert!((sse - sse_min).abs() < 1e-12 * sse_min, "k={k}: SSE {sse} vs {sse_min}");
+            // with a nonlinear exponent on top, Φ has the same rank-1 structure at the start
+            let c = compile(&format!("i**e*({})", terms.join(" + ")), &["i".into()], None).unwrap();
+            let y: Vec<f64> = i.iter().map(|v| 0.3 * v.powf(0.7)).collect();
+            let d = Data { x: vec![i.clone()], y, p0: Some(vec![1.0; k + 1]), ..Default::default() };
+            let o = fit_one(&c, d, 200.0).unwrap();
+            assert_eq!(o.status, "converged", "k={k} with exponent: {o:?}");
+            assert!(o.loss < 1e-24, "k={k} with exponent: {o:?}");
+        }
+    }
+
     #[test]
     fn predict_matches_the_expression() {
         let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();

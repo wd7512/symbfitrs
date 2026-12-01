@@ -403,3 +403,33 @@ def test_empirical_bayes_pooled_init():
     assert eb.params.shape == (100, 2)
     with pytest.raises(ValueError, match="init"):
         sf.empirical_bayes(m, curves, init="nope")
+
+
+def test_a_zero_basis_column_at_the_start_is_not_convergence():
+    # Beale's problem: at b = 1 the basis column 1 - b**i is zero, and variable projection
+    # used to stop there at once (loss 4.73) instead of reaching the minimum at (3, 0.5).
+    i = np.array([1.0, 2.0, 3.0])
+    y = np.array([1.5, 2.25, 2.625])
+    m = sf.compile("a*(1 - b**i)", variables=["i"])
+    for p0 in ([1.0, 1.0], [1.0, 0.9]):
+        r = m.fit([i], y, p0=p0, budget_ms=25)
+        assert r.status == "converged" and r.loss < 1e-20, (p0, r)
+        np.testing.assert_allclose(r.params, [3.0, 0.5], rtol=1e-8)
+
+
+@pytest.mark.parametrize("k", [2, 3, 5, 10, 12])
+def test_a_rank_one_linear_model_gets_the_least_squares_answer(k):
+    # i*(1*x1 + ... + k*xk) has a rank-1 basis; with 10 parameters the linear solve used to
+    # return a wrong answer (SSE 7.26 instead of 4.63) as "converged".
+    i = np.arange(1, 21, dtype=float)
+    expr = "i*(" + " + ".join(f"{j}*x{j}" for j in range(1, k + 1)) + ")"
+    r = sf.compile(expr, variables=["i"]).fit([i], np.ones(20), p0=[1.0] * k, budget_ms=25)
+    sse_min = 20 - i.sum() ** 2 / (i**2).sum()
+    assert r.status == "converged"
+    assert r.loss * 20 == pytest.approx(sse_min, rel=1e-12)
+    # the minimum-norm solution: x_j proportional to j
+    np.testing.assert_allclose(
+        r.params,
+        np.arange(1, k + 1) * i.sum() / (i**2).sum() / (np.arange(1, k + 1) ** 2).sum(),
+        rtol=1e-10,
+    )

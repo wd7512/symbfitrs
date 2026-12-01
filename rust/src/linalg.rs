@@ -133,7 +133,8 @@ fn normal_factor(a: &DMatrix<f64>, b: &DVector<f64>, min_spread: f64) -> Option<
     })
 }
 
-/// The rank-revealing path: QR then an SVD of R (tall), or a direct SVD (wide).
+/// The rank-revealing path: QR then an SVD of R (tall), or a direct SVD (wide), both by
+/// [`svd`].
 fn svd_factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor> {
     let (m, n) = a.shape();
     let (s, v, g, basis) = if m > n {
@@ -141,18 +142,15 @@ fn svd_factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         let r = qr.r();
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
-        let svd = r.try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
-        let ur = svd.u?;
-        let vt = svd.v_t?;
+        let (ur, s, v) = svd(&r)?;
         let g = ur.tr_mul(&qtb.rows(0, n));
         let basis = if want_u { Some(Basis::Tall(qr, ur)) } else { None };
-        (svd.singular_values, vt.transpose(), g, basis)
+        (s, v, g, basis)
     } else {
-        let svd = a.clone().try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
-        let u = svd.u?;
-        let vt = svd.v_t?;
-        let g = u.tr_mul(b);
-        (svd.singular_values, vt.transpose(), g, if want_u { Some(Basis::Wide(u)) } else { None })
+        // Aᵀ = W Σ Zᵀ, so A = Z Σ Wᵀ: U = Z (m × m) and V = W (n × m).
+        let (w, s, z) = svd(&a.transpose())?;
+        let g = z.tr_mul(b);
+        (s, w, g, if want_u { Some(Basis::Wide(z)) } else { None })
     };
     let mut smax = 0.0_f64;
     for &x in s.iter() {
@@ -163,6 +161,126 @@ fn svd_factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
     }
     let tol = smax * (m.max(n) as f64) * f64::EPSILON;
     Some(Factor { s, v, g, basis, smax, tol, normal: None })
+}
+
+/// Thin SVD of `a` (m × n, m ≥ n): (U m × n, σ, V n × n) with a = U diag(σ) Vᵀ, singular
+/// values unordered.
+///
+/// nalgebra's Golub–Kahan SVD (0.35) is fast but not reliable on exactly rank-deficient input:
+/// on, for example, the triangular factor of a matrix with proportional columns (exact zeros
+/// on R's diagonal), its zero-diagonal deflation can return U, σ, V that no longer reconstruct
+/// the matrix (‖U Σ Vᵀ − A‖ ≈ ‖A‖, with a wrong largest singular value) while U and V stay
+/// orthonormal, so the error is silent, and the least-squares solution built on it is wrong.
+/// Rank deficiency is what this path exists for. Its U and V are products of reflections and
+/// rotations, hence orthonormal even then, so `A V = U Σ` certifies the decomposition: checked here in one n × n product
+/// (a small fraction of the SVD's cost). A result that fails the check — or an SVD that does
+/// not converge — is replaced by [`jacobi_svd`], which cannot lose the decomposition. The
+/// check also turns away nalgebra's closed-form 2 × 2 SVD where it is inaccurate (backward
+/// error ~1e-12‖A‖ at cond ≈ 4e4 on NIST MGH17); Jacobi is accurate there too.
+fn svd(a: &DMatrix<f64>) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)> {
+    let (m, n) = a.shape();
+    if let Some(svd) = a.clone().try_svd_unordered(true, true, f64::EPSILON, 10_000) {
+        if let (Some(u), Some(vt)) = (svd.u, svd.v_t) {
+            let s = svd.singular_values;
+            let v = vt.transpose();
+            let mut e = a * &v;
+            for j in 0..s.len() {
+                e.column_mut(j).axpy(-s[j], &u.column(j), 1.0);
+            }
+            // A correct result is accurate to a few ε‖A‖; the failures are O(‖A‖). The bound
+            // is a small multiple of the rank-truncation threshold (σmax·max(m, n)·ε).
+            let bound = SVD_CHECK * (m.max(n) as f64) * f64::EPSILON * a.norm();
+            if e.norm() <= bound {
+                return Some((u, s, v));
+            }
+        }
+    }
+    jacobi_svd(a)
+}
+
+/// The backward-error multiple (of max(m, n)·ε‖A‖) that [`svd`] accepts from nalgebra's SVD.
+const SVD_CHECK: f64 = 64.0;
+
+/// Jacobi sweeps after which [`jacobi_svd`] stops even if some pair is still above its
+/// tolerance (it typically needs 5–10; the result is a valid decomposition either way).
+const JACOBI_MAX_SWEEPS: usize = 60;
+
+/// Thin SVD of `a` (m × n, m ≥ n expected) by one-sided (Hestenes) Jacobi: returns
+/// (U m × n, σ, V n × n) with a = U diag(σ) Vᵀ, singular values unordered. Columns of U whose
+/// σ is exactly zero are zero; every other column has unit norm.
+///
+/// It only applies exact plane rotations to the columns (A V = W holds throughout, σⱼ = ‖Wⱼ‖),
+/// so it cannot lose the decomposition, and it resolves small singular values to high relative
+/// accuracy. It is 2–3× slower than nalgebra's SVD from n ≈ 7 up, so [`svd`] uses it only
+/// where that one fails.
+fn jacobi_svd(a: &DMatrix<f64>) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)> {
+    let (m, n) = a.shape();
+    let scale = a.amax();
+    if !scale.is_finite() {
+        return None;
+    }
+    // Work on A / max|aᵢⱼ| so that the squared column norms neither overflow nor underflow.
+    let mut w = if scale > 0.0 { a / scale } else { a.clone() };
+    let mut v = DMatrix::<f64>::identity(n, n);
+    let tol = (m.max(1) as f64).sqrt() * f64::EPSILON;
+    let col_norm2 = |w: &DMatrix<f64>, j: usize| w.column(j).norm_squared();
+    let mut nrm: Vec<f64> = (0..n).map(|j| col_norm2(&w, j)).collect();
+    for _ in 0..JACOBI_MAX_SWEEPS {
+        let mut rotated = false;
+        for p in 0..n {
+            for q in p + 1..n {
+                let (ap, aq) = (nrm[p], nrm[q]);
+                if ap <= 0.0 || aq <= 0.0 {
+                    continue;
+                }
+                let g = w.column(p).dot(&w.column(q));
+                if g == 0.0 || g.abs() <= tol * ap.sqrt() * aq.sqrt() {
+                    continue;
+                }
+                rotated = true;
+                // The rotation that makes columns p and q orthogonal (the smaller root of
+                // t² + 2ζt − 1 = 0, |t| ≤ 1).
+                let zeta = (aq - ap) / (2.0 * g);
+                let t = zeta.signum() / (zeta.abs() + zeta.hypot(1.0));
+                let c = 1.0 / t.hypot(1.0);
+                let s = c * t;
+                rotate_columns(&mut w, p, q, c, s);
+                rotate_columns(&mut v, p, q, c, s);
+                nrm[p] = (ap - t * g).max(0.0);
+                nrm[q] = (aq + t * g).max(0.0);
+            }
+        }
+        if !rotated {
+            break;
+        }
+        // the updated norms drift by round-off; refresh them once per sweep
+        for (j, x) in nrm.iter_mut().enumerate() {
+            *x = col_norm2(&w, j);
+        }
+    }
+    let mut s = DVector::zeros(n);
+    for j in 0..n {
+        let sj = w.column(j).norm();
+        if !sj.is_finite() {
+            return None;
+        }
+        if sj > 0.0 {
+            w.column_mut(j).unscale_mut(sj);
+        }
+        s[j] = sj * if scale > 0.0 { scale } else { 1.0 };
+    }
+    Some((w, s, v))
+}
+
+/// Columns p < q of `x` ← (c xₚ − s x_q, s xₚ + c x_q).
+fn rotate_columns(x: &mut DMatrix<f64>, p: usize, q: usize, c: f64, s: f64) {
+    let m = x.nrows();
+    let (lo, hi) = x.as_mut_slice().split_at_mut(q * m);
+    for (a, b) in lo[p * m..(p + 1) * m].iter_mut().zip(hi[..m].iter_mut()) {
+        let (xp, xq) = (*a, *b);
+        *a = c * xp - s * xq;
+        *b = s * xp + c * xq;
+    }
 }
 
 impl Factor {
@@ -429,6 +547,99 @@ mod tests {
             let mut d = DVector::zeros(3);
             f.step(&a, 0.0, &mut d);
             assert!((&a * &d + &b).norm() < 1e-12, "eps=1e-{e}: residual not solved");
+        }
+    }
+
+    /// Rank-1 A with proportional integer columns, Aᵢⱼ = (i+1)(j+1): its QR factor R has exact
+    /// zeros on the diagonal, on which nalgebra's SVD returned a non-decomposition (largest
+    /// σ 1509 instead of 1051 for n = 10), giving a wrong least-squares solution.
+    fn proportional(m: usize, n: usize) -> DMatrix<f64> {
+        DMatrix::from_fn(m, n, |i, j| ((i + 1) * (j + 1)) as f64)
+    }
+
+    #[test]
+    fn rank_one_proportional_columns_give_the_min_norm_solution() {
+        let m = 20;
+        let b = DVector::from_element(m, 1.0);
+        for n in 1..=12 {
+            let a = proportional(m, n);
+            let f = factor(&a, &b, true, VARPRO_PIVOT_SPREAD).unwrap();
+            assert_eq!(f.rank(), 1, "n={n}");
+            let mut x = DVector::zeros(n);
+            f.solve_with_g(&a, &mut x);
+            // A = u vᵀ (u = 1..m, v = 1..n): the min-norm solution is v (uᵀb) / (‖u‖² ‖v‖²)
+            let u = DVector::from_fn(m, |i, _| (i + 1) as f64);
+            let v = DVector::from_fn(n, |j, _| (j + 1) as f64);
+            let xexp = &v * (u.dot(&b) / (u.norm_squared() * v.norm_squared()));
+            assert!((&x - &xexp).norm() <= 1e-12 * xexp.norm(), "n={n}: x = {x}");
+            let sse = (&a * &x - &b).norm_squared();
+            let sse_exp = b.norm_squared() - u.dot(&b).powi(2) / u.norm_squared();
+            assert!((sse - sse_exp).abs() <= 1e-12 * sse_exp, "n={n}: sse {sse} vs {sse_exp}");
+            // the Gauss–Newton step solves the same problem (min ‖A δ + b‖)
+            let mut d = DVector::zeros(n);
+            f.step(&a, 0.0, &mut d);
+            assert!((&d + &xexp).norm() <= 1e-12 * xexp.norm(), "n={n}: step");
+        }
+    }
+
+    #[test]
+    fn svd_reconstructs_rank_deficient_matrices() {
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for case in 0..600 {
+            let m = 2 + (rnd() % 30) as usize;
+            let n = 1 + (rnd() % 14) as usize;
+            let rank = 1 + (rnd() % n as u64) as usize;
+            let a = match case % 3 {
+                // exact low rank with small integer factors
+                0 => {
+                    let l = DMatrix::from_fn(m, rank, |_, _| (rnd() % 7) as f64 - 3.0);
+                    let r = DMatrix::from_fn(rank, n, |_, _| (rnd() % 7) as f64 - 3.0);
+                    l * r
+                }
+                1 => {
+                    let l = DMatrix::from_fn(m, rank, |_, _| (rnd() % 1000) as f64 / 333.0 - 1.5);
+                    let r = DMatrix::from_fn(rank, n, |_, _| (rnd() % 1000) as f64 / 333.0 - 1.5);
+                    l * r
+                }
+                // proportional columns, some of them zeroed
+                _ => {
+                    let mut a = proportional(m, n);
+                    for j in 0..n {
+                        if rnd() % 3 == 0 {
+                            a.column_mut(j).fill(0.0);
+                        }
+                    }
+                    a
+                }
+            };
+            let mut mats = vec![a.clone(), a.transpose()];
+            if m > n {
+                mats.push(a.clone().qr().r());
+            }
+            type Svd = fn(&DMatrix<f64>) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)>;
+            for (x, f) in mats.iter().flat_map(|x| [(x, svd as Svd), (x, jacobi_svd as Svd)]) {
+                let (u, s, v) = f(x).unwrap();
+                let err = (&u * DMatrix::from_diagonal(&s) * v.transpose() - x).norm();
+                let bound = SVD_CHECK * (x.nrows().max(x.ncols()) as f64) * f64::EPSILON * x.norm();
+                assert!(err <= bound, "case {case}: ‖UΣVᵀ − A‖ = {err:e}");
+                let k = v.ncols();
+                assert!((v.tr_mul(&v) - DMatrix::<f64>::identity(k, k)).norm() < 1e-13, "case {case}: V");
+                let keep: Vec<usize> = (0..k).filter(|&i| s[i] > 1e-12 * s.max()).collect();
+                let uk = u.select_columns(&keep);
+                let kk = keep.len();
+                assert!((uk.tr_mul(&uk) - DMatrix::<f64>::identity(kk, kk)).norm() < 1e-12, "case {case}: U");
+                // the factor sees the true rank
+                if x.nrows() >= x.ncols() && rank < x.ncols().min(x.nrows()) && case % 3 != 2 {
+                    let f = factor(x, &DVector::zeros(x.nrows()), false, VARPRO_PIVOT_SPREAD).unwrap();
+                    assert!(f.rank() <= rank, "case {case}: rank {} > {rank}", f.rank());
+                }
+            }
         }
     }
 }

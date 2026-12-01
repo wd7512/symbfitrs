@@ -5,6 +5,25 @@ not listed here.
 
 ## Unreleased
 
+Two fits that reported "converged" with a wrong answer are fixed; no API changes.
+
+- Rank-deficient least-squares solves are correct again. nalgebra's SVD, used on the
+  rank-revealing path, can return a factorisation that does not reconstruct an exactly
+  rank-deficient matrix (zeros on the diagonal of the QR factor, e.g. proportional columns),
+  so the linear solve was wrong: `i*(1*x1 + … + 10*x10)` reported SSE 7.26 instead of 4.63.
+  Each SVD is now checked (`A V = U Σ`, one n × n product) and replaced by a one-sided Jacobi
+  SVD when the check fails. The check also replaces nalgebra's closed-form 2 × 2 SVD where it
+  loses accuracy (NIST MGH17 from start 1: 59 evaluations instead of 56, same optimum).
+- Variable projection no longer stops at a rank-deficient basis. Where Φ(β) loses rank the
+  projected problem is not differentiable and its Jacobian can vanish (`a*(1 - b**i)` from
+  b = 1: Φ = 0, α = 0, "converged" at the start with loss 4.73 instead of 0). When variable
+  projection ends at a rank-deficient Φ, LM on all parameters continues from the same fitted
+  values, with the linear parameters that Φ does not determine taken from the start.
+  Full-rank fits are unchanged.
+- Against 0.1.3: NIST still 100% solved (54/54 fits; total fit time 4.6 → 4.4 ms, within
+  noise). MGH success at 25 ms 90% → 92% (Beale, the rank-1 linear problem and one Biggs EXP6
+  start now reach their minima); FitBenchmarking unchanged fit for fit.
+
 ## 0.1.3 (2026-12-01)
 
 Faster fits; no API changes. Results match 0.1.2 up to round-off (some fits take a different
