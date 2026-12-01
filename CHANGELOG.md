@@ -5,6 +5,11 @@ not listed here.
 
 ## Unreleased
 
+## 0.1.3 (2026-12-01)
+
+Faster fits; no API changes. Results match 0.1.2 up to round-off (some fits take a different
+path to the same optimum).
+
 - Faster variable-projection fits (about 3–10% for small and medium models, 1–3% at ~100
   parameters): the projected Jacobian selects rank-deficient directions before forming the range
   basis, forms `Q` with nalgebra's per-reflector signs so rank-deficient Φ keeps the correct span,
@@ -17,7 +22,7 @@ not listed here.
   Variable-projection linear coefficients get one step of iterative refinement against `A`.
   Varpro also binds a nonlinear-only Jacobian tape with four or more linear parameters, and
   the full-solver LM loop checks Jacobian finiteness in its scaling pass instead of rescanning.
-- Against `dev`: NIST, MGH and FitBenchmarking success is unchanged fit for fit (226 fits), and
+- Against 0.1.2: NIST, MGH and FitBenchmarking success is unchanged fit for fit (226 fits), and
   NIST certified-parameter accuracy is unchanged (mean LRE change +0.05 digits, worst fit 6.6
   digits on both). Total fit time: NIST 9.2 → 7.6 ms, MGH 83.0 → 77.1 ms, FitBenchmarking
   37.7 → 25.7 ms. Quick microbenchmark: 1.0–5.5× per case, 32× on `sin32` (a shorter
