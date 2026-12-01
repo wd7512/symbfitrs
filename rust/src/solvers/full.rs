@@ -80,6 +80,19 @@ impl Lsq for FullLsq<'_> {
         Ok((sse, sse.is_finite() && j.iter().all(|v| v.is_finite())))
     }
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+        self.fill_jacobian(x, j)?;
+        Ok(j.iter().all(|v| v.is_finite()))
+    }
+    fn jacobian_unchecked(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+        // The LM scaling pass checks every column norm, which is non-finite exactly when the
+        // column contains a non-finite value; the separate m × p scan is redundant.
+        self.fill_jacobian(x, j)?;
+        Ok(true)
+    }
+}
+
+impl FullLsq<'_> {
+    fn fill_jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<()> {
         let m = self.prob.m;
         let prob = &mut *self.prob;
         self.tr.check()?;
@@ -91,6 +104,6 @@ impl Lsq for FullLsq<'_> {
                 j.rows_mut(m, pr.l.nrows()).copy_from(&pr.l);
             }
         }
-        Ok(j.iter().all(|v| v.is_finite()))
+        Ok(())
     }
 }

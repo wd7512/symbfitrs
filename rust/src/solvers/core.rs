@@ -9,7 +9,7 @@ use nalgebra::{DMatrix, DVector};
 use super::adam::AdamOpts;
 use super::full::Prior;
 use super::{Lsq, Status};
-use crate::linalg::factor;
+use crate::linalg::{factor, LM_PIVOT_SPREAD};
 use crate::tracker::Stop;
 
 /// Which solver `fit` runs.
@@ -94,31 +94,49 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     }
     let floor = o.loss_floor / f.tracker().inv_scale();
     let mut jac = DMatrix::zeros(m, n);
-    let mut js = DMatrix::zeros(m, n);
+    // The original Jacobian is only needed by the bounded, clipped-step path. Unbounded fits
+    // can column-scale it in place instead of allocating and copying a second m × n matrix.
+    let mut js = if bounded { DMatrix::zeros(m, n) } else { DMatrix::zeros(0, 0) };
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
+    // Scaled column norms from the MINPACK pass, reused by the cosine test so it does not
+    // rescan every Jacobian column.
+    let mut cnorm = DVector::zeros(n);
     let mut lam = -1.0; // initialised from the first factorisation that needs it
     let mut nu = 2.0;
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
         }
-        if !f.jacobian(&x, &mut jac)? {
+        if !f.jacobian_unchecked(&x, &mut jac)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
         // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
         for j in 0..n {
             let cn = jac.column(j).norm();
+            // A non-finite norm means either a non-finite entry or (rarely) overflow while
+            // squaring a large finite column; only the former is a failed Jacobian.
+            if !cn.is_finite() && !jac.column(j).iter().all(|v| v.is_finite()) {
+                return Ok(Status::Failure("non-finite Jacobian".into()));
+            }
             d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
-            let mut col = js.column_mut(j);
-            col.copy_from(&jac.column(j));
-            col.unscale_mut(d[j]);
+            // ‖J_j / d_j‖; an overflowing (but finite-entry) column scales to zero.
+            cnorm[j] = if cn > 0.0 && cn.is_finite() { cn / d[j] } else { 0.0 };
+            if bounded {
+                let mut col = js.column_mut(j);
+                col.copy_from(&jac.column(j));
+                col.unscale_mut(d[j]);
+            } else {
+                jac.column_mut(j).unscale_mut(d[j]);
+            }
         }
+        let js: &DMatrix<f64> = if bounded { &js } else { &jac };
         // gradient (cosine) test on the scaled problem
-        let rn = r.norm();
+        // r is the residual vector behind sse, so ‖r‖ = √sse; no second pass over r.
+        let rn = sse.sqrt();
         let grad = js.tr_mul(&r);
         // variables held fixed this iteration: on a bound with the descent direction pointing
         // outward (unbounded fits skip this, with no allocation per iteration)
@@ -128,7 +146,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         let gmax: f64 = (0..n)
             .filter(|&j| !held(j))
             .map(|j| {
-                let cn = js.column(j).norm();
+                let cn = cnorm[j];
                 if cn > 0.0 { grad[j].abs() / (cn * rn) } else { 0.0_f64 }
             })
             .fold(0.0, f64::max);
@@ -137,12 +155,12 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         }
         let jf;
         let jsr: &DMatrix<f64> = if all_free {
-            &js
+            js
         } else {
             jf = js.select_columns(free.iter());
             &jf
         };
-        let Some(fac) = factor(jsr, &r, false) else {
+        let Some(fac) = factor(jsr, &r, false, LM_PIVOT_SPREAD) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let mut stepf = if all_free { DVector::zeros(0) } else { DVector::zeros(free.len()) };
@@ -152,9 +170,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         }
         let (pred, sse_t) = loop {
             let mut pred = if all_free {
-                fac.step(lam, &mut step)
+                fac.step(jsr, lam, &mut step)
             } else {
-                let pf = fac.step(lam, &mut stepf);
+                let pf = fac.step(jsr, lam, &mut stepf);
                 step.fill(0.0);
                 for (k, &j) in free.iter().enumerate() {
                     step[j] = stepf[k];
@@ -164,9 +182,13 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
-            delta.copy_from(&step.component_div(&d));
+            for j in 0..n {
+                delta[j] = step[j] / d[j];
+            }
             let mut modified = false;
-            xt.copy_from(&(&x + &delta));
+            for j in 0..n {
+                xt[j] = x[j] + delta[j];
+            }
             if bounded {
                 for &j in &free {
                     let c = xt[j].clamp(lo[j], hi[j]);
@@ -178,8 +200,10 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             }
             if modified {
                 // the step was clipped into the box: its predicted reduction is that of the step actually taken
-                delta.copy_from(&(&xt - &x));
-                step.copy_from(&delta.component_mul(&d));
+                for j in 0..n {
+                    delta[j] = xt[j] - x[j];
+                    step[j] = delta[j] * d[j];
+                }
                 let jd = &jac * &delta;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }

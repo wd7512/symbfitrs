@@ -158,7 +158,7 @@ pub fn fit_one(c: &Compiled, mut data: Data, budget_ms: f64) -> Result<Outcome, 
         }
         Some((mu, l)) => Some(Prior { mu: DVector::from_column_slice(mu), l: DMatrix::from_row_slice(p, p, l) }),
     };
-    let opts = Opts { method: data.method, adam, prior, lower: data.lower.clone(), upper: data.upper.clone(), ..Opts::default() };
+    let opts = Opts { method: data.method, adam, prior, lower: data.lower, upper: data.upper, ..Opts::default() };
     // bound once: the problem holds only evaluation buffers, so every start reuses it
     let mut prob = Problem::new(c, &data.x, data.y, data.w)?;
     let k = starts.len();

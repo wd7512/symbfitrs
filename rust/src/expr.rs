@@ -760,6 +760,8 @@ pub struct Compiled {
     pub f: Program,
     /// outputs: [f, ∂f/∂θ_0, …]
     pub fj: Program,
+    /// outputs: [∂f/∂θ_j] for the nonlinear θ_j only; None without linear params
+    pub fj_nonlin: Option<Program>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Program>,
 }
@@ -803,6 +805,15 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
             linear.push(j);
         }
     }
+    let nonlin: Vec<usize> = (0..n).filter(|j| !linear.contains(j)).collect();
+    // A second tape pays off when it can drop several linear-derivative outputs; for one or
+    // two linear parameters the full `fj` tape is cheaper to bind and just as fast.
+    let fj_nonlin = if linear.len() >= 4 && !nonlin.is_empty() {
+        let outs: Vec<Id> = nonlin.iter().map(|&j| grads[j]).collect();
+        Some(g.program(&outs))
+    } else {
+        None
+    };
     let sep = if linear.is_empty() {
         None
     } else {
@@ -820,6 +831,7 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
     Ok(Compiled {
         f: g.program(&[f]),
         fj: g.program(&fj_out),
+        fj_nonlin,
         sep,
         params,
         variables: variables.to_vec(),

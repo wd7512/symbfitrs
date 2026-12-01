@@ -19,6 +19,7 @@ pub struct Problem {
     pub nonlin: Vec<usize>,
     pub f: Bound,
     pub fj: Bound,
+    pub fj_nonlin: Option<Bound>,
     pub sep: Option<Bound>,
 }
 
@@ -43,6 +44,11 @@ impl Problem {
             None => y,
         };
         let lin = c.linear.clone();
+        let fj_nonlin = c
+            .fj_nonlin
+            .as_ref()
+            .map(|prog| Bound::new(prog, x, m, p))
+            .transpose()?;
         Ok(Problem {
             p,
             m,
@@ -53,6 +59,7 @@ impl Problem {
             lin,
             f: Bound::new(&c.f, x, m, p)?,
             fj: Bound::new(&c.fj, x, m, p)?,
+            fj_nonlin,
             sep: c.sep.as_ref().map(|s| Bound::new(s, x, m, p)).transpose()?,
         })
     }
@@ -125,11 +132,18 @@ impl Problem {
 
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
     pub fn jacobian_nonlinear(&mut self, theta: &[f64], out: &mut DMatrix<f64>) {
-        self.fj.eval(theta);
         let m = self.m;
         let s = out.as_mut_slice();
-        for (c, &j) in self.nonlin.iter().enumerate() {
-            self.fj.output_into(1 + j, &mut s[c * m..(c + 1) * m]);
+        if let Some(fjn) = self.fj_nonlin.as_mut() {
+            fjn.eval(theta);
+            for c in 0..self.nonlin.len() {
+                fjn.output_into(c, &mut s[c * m..(c + 1) * m]);
+            }
+        } else {
+            self.fj.eval(theta);
+            for (c, &j) in self.nonlin.iter().enumerate() {
+                self.fj.output_into(1 + j, &mut s[c * m..(c + 1) * m]);
+            }
         }
         if let Some(w) = &self.w {
             for c in 0..self.nonlin.len() {
