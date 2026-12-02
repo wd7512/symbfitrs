@@ -14,7 +14,13 @@ uv pip install symbfitrs  # Linux, macOS
 import symbfitrs
 
 # one fit
-symbfitrs.compile("a*exp(-b*x) + c").fit(x, y, budget_ms=5)
+model = symbfitrs.compile("a*exp(-b*x) + c")
+result = model.fit(x, y, budget_ms=5)
+
+# on request, after the fit: rank, conditioning, standard errors, and any parameter
+# combination the data do not determine (costs nothing unless called)
+d = model.diagnose(x, y, result)
+d.stderr, d.cond, d.warnings
 
 # a batch, in parallel
 symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...])
