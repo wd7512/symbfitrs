@@ -5,6 +5,13 @@ not listed here.
 
 ## Unreleased
 
+- Upper-end runtime: gate-failing LM systems at `n >= 8`, and long narrow ones (`m >= 1024`,
+  `n >= 4`), take the rank-revealing SVD path; the normalised loss floor is `1e-27`; and the
+  full-LM continuation after a rank-deficient variable-projection restart is capped at 5 ms. On
+  the benchmark machine the synthetic sweep falls from 5.0 s to 2.9 s with unchanged success,
+  Stringer is at parity, and SAGE-Fit is 1.7% slower while gaining +0.8 pp loose / +2.8 pp
+  strict. NIST stays 100% and MGH keeps its +2.0 pp strict gain.
+
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 
