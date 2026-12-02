@@ -14,6 +14,9 @@ use crate::solvers::varpro::VarPro;
 use crate::solvers::{Lsq, Status};
 use crate::tracker::{Stop, Tracker};
 
+/// Wall-clock budget for the full-LM continuation after a rank-deficient restart.
+const RESTART_BUDGET_MS: f64 = 5.0;
+
 /// Which route `fit` took.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Path {
@@ -90,6 +93,9 @@ pub fn fit_with(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, base: &Opt
         if let Some(t) = &mut tr.trace {
             t.pop();
         }
+        // Cap the continuation: rank-deficient starts can otherwise spend the whole budget
+        // polishing a better minimum, dominating a suite's runtime.
+        tr.cap_deadline_ms(RESTART_BUDGET_MS);
         let mut full = FullLsq::new(prob, tr, None);
         (solve(&mut full, &DVector::from_vec(theta), base), Path::Full)
     } else {

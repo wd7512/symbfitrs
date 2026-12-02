@@ -477,6 +477,8 @@ enum LmKind {
     Qr { rt: Vec<f64>, qtb: Vec<f64> },
     /// [`factor`]'s normal path, for larger n where nalgebra's kernels are faster
     Large(Box<Factor>),
+    /// [`factor`]'s rank-revealing path, for small ill-conditioned systems
+    Svd(Box<Factor>),
 }
 
 /// Above this many columns the normal path uses [`factor`]'s (nalgebra) kernels.
@@ -497,8 +499,26 @@ pub fn lm_factor(a: &DMatrix<f64>, b: &DVector<f64>, min_spread: f64) -> Option<
             return Some(f);
         }
     }
+    // At these sizes the extra iterations of the QR path cost more than the SVD it avoids;
+    // narrow or wide ill-conditioned systems stay on QR, where the step is cheaper.
+    if n >= SVD_SMALL_MIN || (n >= 4 && m >= SVD_LARGE_M) {
+        if !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let f = svd_factor(a, b, false)?;
+        return Some(LmFactor { n, smax: f.smax, kind: LmKind::Svd(Box::new(f)) });
+    }
     lm_qr(a, b)
 }
+
+/// Gate-failing systems at least this wide take the rank-revealing SVD path. Narrow systems
+/// (the p=8 mixtures, many MGH cases) converge in fewer iterations on QR.
+const SVD_SMALL_MIN: usize = 8;
+
+/// Long, narrow ill-conditioned systems (the Stringer tuning curves) also take SVD: at these
+/// row counts the per-iteration QR saving does not pay for the extra iterations. The 1,024-row
+/// threshold keeps shorter Mantid spectra on QR, where they are faster.
+const SVD_LARGE_M: usize = 1024;
 
 /// x · y with four independent partial sums, so the compiler can vectorise it (a single
 /// running sum is an ordered reduction it must keep scalar).
@@ -683,7 +703,7 @@ impl LmFactor {
     pub fn step(&self, a: &DMatrix<f64>, lam: f64, out: &mut DVector<f64>) -> f64 {
         let n = self.n;
         let (d, pred) = match &self.kind {
-            LmKind::Large(f) => return f.step(a, lam, out),
+            LmKind::Large(f) | LmKind::Svd(f) => return f.step(a, lam, out),
             LmKind::Normal { ata, g } => {
                 let mut l = ata.clone();
                 for i in 0..n {
@@ -872,6 +892,24 @@ mod tests {
             let mut d = DVector::zeros(3);
             f.step(&a, 0.0, &mut d);
             assert!((&a * &d + &b).norm() < 1e-12, "eps=1e-{e}: residual not solved");
+        }
+    }
+
+    #[test]
+    fn gate_failure_path_depends_on_size() {
+        // Duplicating a column makes the normal-equations gate fail. Small problems keep QR;
+        // wide ones and long narrow ones take SVD, where QR needs too many iterations.
+        for (m, n, svd) in [(64, 4, false), (64, 6, false), (64, 8, true), (1100, 6, true)] {
+            let mut a = tall(m, n);
+            for i in 0..m {
+                a[(i, n - 1)] = a[(i, 0)];
+            }
+            let b = DVector::from_iterator(m, (0..m).map(|i| (0.3 * i as f64).cos()));
+            let f = lm_factor(&a, &b, LM_PIVOT_SPREAD).unwrap();
+            match (&f.kind, svd) {
+                (LmKind::Svd(_), true) | (LmKind::Qr { .. }, false) => {}
+                _ => panic!("m={m} n={n}: unexpected factor kind"),
+            }
         }
     }
 

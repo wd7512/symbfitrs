@@ -91,6 +91,12 @@ impl Tracker {
         self.elapsed_ns() as f64 / 1e6
     }
 
+    /// Shorten the deadline to at most `ms` from now (never lengthens it).
+    pub fn cap_deadline_ms(&mut self, ms: f64) {
+        let cap = self.elapsed_ns().saturating_add((ms * 1e6) as u64);
+        self.deadline_ns = self.deadline_ns.min(cap);
+    }
+
     /// Cooperative deadline check, done before starting any evaluation.
     #[inline]
     pub fn check(&self) -> Res<()> {
@@ -156,5 +162,19 @@ impl Tracker {
     /// 1 / (m · denom): converts a residual sum of squares to the normalised loss.
     pub fn inv_scale(&self) -> f64 {
         self.inv_scale
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cap_deadline_only_shortens() {
+        let mut tr = Tracker::new(100.0, &[], 1.0);
+        tr.cap_deadline_ms(1e6);
+        assert!(tr.check().is_ok());
+        tr.cap_deadline_ms(0.0);
+        assert!(tr.check().is_err());
     }
 }

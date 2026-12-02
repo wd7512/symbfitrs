@@ -53,7 +53,9 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { method: Method::Lm, adam: AdamOpts::default(), prior: None, ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-3, loss_floor: 1e-32, lower: None, upper: None }
+        // 1e-27 mean-square is below every certified NIST fit but stops noise-free problems
+        // from polishing round-off for the rest of the budget.
+        Opts { method: Method::Lm, adam: AdamOpts::default(), prior: None, ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-3, loss_floor: 1e-27, lower: None, upper: None }
     }
 }
 
