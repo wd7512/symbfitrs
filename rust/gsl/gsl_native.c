@@ -38,6 +38,7 @@ int symbfitrs_gsl_fit(size_t n, size_t p, double *x, int mode, void *ctx, f_cb f
     if (mode == 3) params.trs = gsl_multifit_nlinear_trs_subspace2D;
     gsl_multifit_nlinear_workspace *w =
         gsl_multifit_nlinear_alloc(gsl_multifit_nlinear_trust, &params, n, p);
+    if (!w) return 2;
     Shim s = {ctx, f, df, n, p, xb, fb, jb};
     gsl_multifit_nlinear_fdf fdf = {0};
     fdf.f = f_wrap;
@@ -56,6 +57,7 @@ int symbfitrs_gsl_fit(size_t n, size_t p, double *x, int mode, void *ctx, f_cb f
             status = gsl_multifit_nlinear_iterate(w);
             if (stop(ctx)) { status = GSL_EBADFUNC; break; }
             if (status == GSL_ENOPROG && iter == 0) { status = GSL_EMAXITER; break; }
+            if (status != GSL_SUCCESS && status != GSL_ENOPROG) break;
             ++iter;
             status = gsl_multifit_nlinear_test(1e-15, 1e-15, 1e-15, &info, w);
         } while (status == GSL_CONTINUE && iter < 1000);
