@@ -29,6 +29,8 @@ pub struct VarPro<'a> {
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
+    /// θ = [α, β] of the current (last accepted) iterate.
+    theta_cur: Vec<f64>,
 }
 
 impl<'a> VarPro<'a> {
@@ -42,6 +44,7 @@ impl<'a> VarPro<'a> {
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
             current: None,
+            theta_cur: vec![0.0; p],
             prob,
             tr,
         }
@@ -82,6 +85,42 @@ impl<'a> VarPro<'a> {
     }
 }
 
+impl VarPro<'_> {
+    /// Where the full problem should take over when the current iterate's basis Φ(β) is
+    /// rank-deficient (numerical rank below min(m, k)); `None` when Φ has full rank.
+    ///
+    /// The projected problem assumes Φ has constant rank near β. Where the rank drops, the
+    /// reduced residual jumps (the projection onto range(Φ) loses a direction that every
+    /// nearby β has) and the Kaufman Jacobian, built from the minimum-norm α, misses the
+    /// dependence of f on β through the lost column: in `a*(1 - b**i)` at b = 1, Φ = 0, α = 0
+    /// and the projected Jacobian is zero, so a stationarity test on it means nothing. The
+    /// minimum-norm α also sits on a saddle of the full problem (α = 0 there), so the full
+    /// problem restarts from the same β and the α nearest `theta0`'s among those with the same
+    /// fitted values: α = α_mn + (I − V Vᵀ) α₀, V the right singular vectors of Φ kept by the
+    /// rank truncation. The loss is unchanged, and the full Jacobian is a valid certificate.
+    pub fn rank_deficient_restart(&self, theta0: &[f64]) -> Option<Vec<f64>> {
+        let cur = self.current.as_ref()?;
+        let fac = &cur.fac;
+        let k = self.prob.lin.len();
+        if fac.is_normal() || fac.rank() >= self.prob.m.min(k) {
+            return None;
+        }
+        let alpha0 = DVector::from_iterator(k, self.prob.lin.iter().map(|&i| theta0[i]));
+        let mut alpha = &cur.alpha + &alpha0;
+        for i in 0..fac.s.len() {
+            if fac.s[i] > fac.tol {
+                let vi = fac.v.column(i);
+                alpha.axpy(-vi.dot(&alpha0), &vi, 1.0);
+            }
+        }
+        let mut theta = self.theta_cur.clone();
+        for (&i, &a) in self.prob.lin.iter().zip(alpha.iter()) {
+            theta[i] = a;
+        }
+        theta.iter().all(|v| v.is_finite()).then_some(theta)
+    }
+}
+
 impl Lsq for VarPro<'_> {
     fn n(&self) -> usize {
         self.prob.nonlin.len()
@@ -110,6 +149,7 @@ impl Lsq for VarPro<'_> {
     fn accept(&mut self) {
         if self.trial.is_some() {
             self.current = self.trial.take();
+            self.theta_cur.copy_from_slice(&self.theta);
         }
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {

@@ -5,6 +5,58 @@ not listed here.
 
 ## Unreleased
 
+- `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
+  check for interrupts and report progress at the existing 20 ms interval.
+
+- `Model.diagnose(x, y, result)` reports how well the data determine a fit's parameters: the
+  Jacobian's numerical rank, its condition number with columns scaled to unit norm (so units
+  alone do not count) and unscaled, the parameter combinations the data do not determine
+  (`unidentified`, e.g. only `b + c` in `a*exp(-(b + c)*x)`), the covariance, standard errors
+  and correlations (σ² = SSE / (m − rank) without weights, as `curve_fit`; weights are taken
+  as 1/σ), and plain-language `warnings`. It takes the fit's `weights`, `bounds` (fixed and
+  on-bound parameters are left out) and `prior` (its precision is added). It runs only when
+  called; `fit`, `Pool.fit_many` and `FitResult` are unchanged.
+
+Two fits that reported "converged" with a wrong answer are fixed; no API changes.
+
+- Rank-deficient least-squares solves are correct again. nalgebra's SVD, used on the
+  rank-revealing path, can return a factorisation that does not reconstruct an exactly
+  rank-deficient matrix (zeros on the diagonal of the QR factor, e.g. proportional columns),
+  so the linear solve was wrong: `i*(1*x1 + … + 10*x10)` reported SSE 7.26 instead of 4.63.
+  Each SVD is now checked (`A V = U Σ`, one n × n product) and replaced by a one-sided Jacobi
+  SVD when the check fails. The check also replaces nalgebra's closed-form 2 × 2 SVD where it
+  loses accuracy (NIST MGH17 from start 1: 59 evaluations instead of 56, same optimum).
+- Variable projection no longer stops at a rank-deficient basis. Where Φ(β) loses rank the
+  projected problem is not differentiable and its Jacobian can vanish (`a*(1 - b**i)` from
+  b = 1: Φ = 0, α = 0, "converged" at the start with loss 4.73 instead of 0). When variable
+  projection ends at a rank-deficient Φ, LM on all parameters continues from the same fitted
+  values, with the linear parameters that Φ does not determine taken from the start.
+  Full-rank fits are unchanged.
+- Against 0.1.3: NIST still 100% solved (54/54 fits; total fit time 4.6 → 4.4 ms, within
+  noise). MGH success at 25 ms 90% → 92% (Beale, the rank-1 linear problem and one Biggs EXP6
+  start now reach their minima); FitBenchmarking unchanged fit for fit.
+
+Faster small fits, mainly through less fixed cost per fit and per iteration; no API changes.
+
+- Levenberg–Marquardt no longer runs an SVD on every Jacobian the normal equations reject
+  (square, ill-conditioned or rank-deficient Jacobians, the usual case on the MGH problems).
+  It takes one Householder QR, J = Q R, and solves each damping value by a Givens sweep that
+  folds √λ I into R (MINPACK's `qrsolv`), instead of QR followed by an SVD of R. The damping is
+  still seeded from σmax(R), computed once per fit. The normal-equations path is unchanged, on
+  flat buffers for up to 16 parameters (the generic matrix code cost more than the arithmetic).
+- Tapes are bound to the data the first time they are evaluated: variable projection never
+  binds the plain model tape, full LM never binds the separable one.
+- Tape registers that depend on the parameters share buffer slots once their last reader has
+  run, so a tape's buffer holds its static registers plus the live set instead of one slot per
+  operation. A sum of m per-row terms (how the MGH problems are written) needed O(m²) memory
+  to bind and stream through on every evaluation; it now needs O(m) beyond the data columns.
+- Against the previous commit, median per-fit time to target (3–6 alternating runs per side):
+  MGH 43 → 28 µs (per-case speed-up 1.5×; median time ratio MINPACK/symbfitrs 0.59 → 1.17 at
+  the 1e-3 reduction target, 0.56 → 0.95 at 1e-7), NIST 31 → 30 µs, FitBenchmarking 58 → 54
+  µs, synthetic sweep 114 → 89 µs (total 1.12 → 0.97 s). Success unchanged on NIST (100%),
+  FitBenchmarking and the synthetic sweep; MGH 92.2% → 91.3% at 1e-3 (one Biggs EXP6 start,
+  sensitive to round-off, stalls again), 84.5% at 1e-7 on both.
+
 ## 0.1.3 (2026-12-01)
 
 Faster fits; no API changes. Results match 0.1.2 up to round-off (some fits take a different
