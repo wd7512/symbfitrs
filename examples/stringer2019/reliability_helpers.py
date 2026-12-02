@@ -20,6 +20,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -59,15 +60,24 @@ def load_stringer(data_dir: Path, n_cells: int, seed: int) -> Data:
     code when loaded, so it is only loaded after its SHA-256 matches the published file."""
     data_dir.mkdir(parents=True, exist_ok=True)
     rec = data_dir / FILE
-    if not rec.exists():
+
+    def verify(path):
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
+        if h.hexdigest() != SHA256:
+            raise RuntimeError(f"{path} differs from the published file: not loading it")
+
+    if rec.exists():
+        verify(rec)
+    else:
         print("downloading", URL, "(860 MB, once)")
-        urllib.request.urlretrieve(URL, rec)
-    h = hashlib.sha256()
-    with rec.open("rb") as fh:
-        for block in iter(lambda: fh.read(1 << 20), b""):
-            h.update(block)
-    if h.hexdigest() != SHA256:
-        raise RuntimeError(f"{rec} differs from the published file: not loading it")
+        with TemporaryDirectory(dir=data_dir) as tmp:
+            download = Path(tmp) / FILE
+            urllib.request.urlretrieve(URL, download)
+            verify(download)
+            download.replace(rec)
     d = np.load(rec, allow_pickle=True).item()
     resp, theta = np.asarray(d["sresp"], float), np.asarray(d["istim"], float)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -199,7 +209,11 @@ def cached(path: Path, compute):
     out = compute()
     print(f"computed {path.name} in {time.time() - t:.0f} s")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(pickle.dumps(out))
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        pending = Path(tmp) / path.name
+        with pending.open("wb") as fh:
+            pickle.dump(out, fh)
+        pending.replace(path)
     return out
 
 
