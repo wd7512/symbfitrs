@@ -5,6 +5,9 @@ not listed here.
 
 ## Unreleased
 
+- `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
+  check for interrupts and report progress at the existing 20 ms interval.
+
 - `Model.diagnose(x, y, result)` reports how well the data determine a fit's parameters: the
   Jacobian's numerical rank, its condition number with columns scaled to unit norm (so units
   alone do not count) and unscaled, the parameter combinations the data do not determine

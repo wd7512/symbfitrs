@@ -73,6 +73,29 @@ def test_fit_many_keeps_order_and_isolates_errors():
         np.testing.assert_allclose(out[i + 4].params, [-2.0, 0.7, -0.3], rtol=1e-8)
 
 
+@pytest.mark.parametrize("count", [0, 1, 64])
+def test_fit_many_reports_every_completed_job(monkeypatch, count):
+    from tqdm import auto
+
+    updates = []
+
+    class Progress:
+        def __init__(self, total, unit):
+            assert total == count
+
+        def update(self, delta):
+            assert delta > 0
+            updates.append(delta)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(auto, "tqdm", Progress)
+    jobs = [("a*x", X, 2 * X)] * count
+    assert len(sf.Pool(2).fit_many(jobs)) == count
+    assert sum(updates) == count
+
+
 @pytest.mark.skipif(not NIST.exists(), reason="run python -m bench.fetch (nist)")
 def test_nist_certified_rss_from_both_starts():
     for nb in nist.load(NIST):
