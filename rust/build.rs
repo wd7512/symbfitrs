@@ -2,7 +2,7 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "gsl")]
     {
         println!("cargo:rerun-if-changed=gsl/gsl_native.c");
         cc::Build::new().opt_level(3).file("gsl/gsl_native.c").warnings(false).compile("symbfitrs_gsl");

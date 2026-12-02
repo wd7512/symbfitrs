@@ -20,6 +20,7 @@ use std::time::Instant;
 
 #[cfg(feature = "ceres")]
 mod ceres_native;
+#[cfg(feature = "gsl")]
 mod gsl_native;
 mod minpack_crate;
 mod varpro_crate;
@@ -38,6 +39,7 @@ const USAGE: &str = "usage: symbfitrs-bench bench --problems P.json --out record
 fn solvers() -> Vec<&'static str> {
     #[allow(unused_mut)] // extended with the `ceres` feature
     let mut v = vec![varpro_crate::NAME, minpack_crate::NAME, minpack_crate::NAME_PATIENT];
+    #[cfg(feature = "gsl")]
     v.extend(gsl_native::NAMES);
     #[cfg(feature = "ceres")]
     v.extend([ceres_native::NAME, ceres_native::NAME_TIGHT, ceres_native::NAME_DOGLEG, ceres_native::NAME_CHOL]);
@@ -159,6 +161,7 @@ fn fit(solver: &str, bp: &mut BenchProblem, theta0: &[f64], tr: &mut Tracker) ->
         minpack_crate::NAME | minpack_crate::NAME_PATIENT => {
             minpack_crate::fit(&mut bp.pb, theta0, solver == minpack_crate::NAME_PATIENT, tr)
         }
+        #[cfg(feature = "gsl")]
         s if gsl_native::NAMES.contains(&s) => gsl_native::fit(&mut bp.pb, theta0, s, tr),
         _ => varpro_crate::fit(&mut bp.pb, theta0, tr),
     }
