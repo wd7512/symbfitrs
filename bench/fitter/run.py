@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -37,7 +38,10 @@ def ensure_binary() -> Path:
 
     if override := os.environ.get("SYMBFITRS_BENCH_BIN"):  # prebuilt variant binary
         return Path(override)
-    features = ["--features", "ceres"] if ceres_available() else []
+    native = ["ceres"] if ceres_available() else []
+    if shutil.which("gsl-config"):
+        native.append("gsl")
+    features = ["--features", ",".join(native)] if native else []
     subprocess.run(["cargo", "build", "--release", "--quiet", *features], cwd=RUST_DIR, check=True)
     return BINARY
 

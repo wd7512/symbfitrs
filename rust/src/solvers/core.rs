@@ -1,7 +1,8 @@
 //! Levenberg–Marquardt.
 //!
-//! Every iteration factorises the column-scaled Jacobian once (QR→SVD, see [`crate::linalg`]);
-//! retries with a larger damping reuse that factorisation. A trial is accepted iff its residual
+//! Every iteration factorises the column-scaled Jacobian once ([`crate::linalg::lm_factor`]:
+//! normal equations when well conditioned, otherwise Householder QR); retries with a larger
+//! damping reuse that factorisation. A trial is accepted iff its residual
 //! sum of squares is finite and strictly smaller.
 
 use nalgebra::{DMatrix, DVector};
@@ -9,7 +10,7 @@ use nalgebra::{DMatrix, DVector};
 use super::adam::AdamOpts;
 use super::full::Prior;
 use super::{Lsq, Status};
-use crate::linalg::{factor, LM_PIVOT_SPREAD};
+use crate::linalg::{lm_factor, LM_PIVOT_SPREAD};
 use crate::tracker::Stop;
 
 /// Which solver `fit` runs.
@@ -160,13 +161,14 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             jf = js.select_columns(free.iter());
             &jf
         };
-        let Some(fac) = factor(jsr, &r, false, LM_PIVOT_SPREAD) else {
+        let Some(fac) = lm_factor(jsr, &r, LM_PIVOT_SPREAD) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let mut stepf = if all_free { DVector::zeros(0) } else { DVector::zeros(free.len()) };
         let xs_norm = x.component_mul(&d).norm();
         if lam < 0.0 {
-            lam = o.tau * fac.smax * fac.smax;
+            let s = fac.smax_init();
+            lam = o.tau * s * s;
         }
         let (pred, sse_t) = loop {
             let mut pred = if all_free {
