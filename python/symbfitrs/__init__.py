@@ -418,11 +418,9 @@ class Model:
 
         cov = cf = prec = None
         if prior is not None:
-            mean, pcov = prior
-            pcov = np.atleast_2d(np.asarray(pcov, dtype=float))
-            if pcov.shape != (p, p) or np.asarray(mean, dtype=float).size != p:
-                raise ValueError(f"prior must be (mean of {p} values, {p} x {p} covariance)")
-            prec = np.linalg.inv(0.5 * (pcov + pcov.T))[np.ix_(free, free)]
+            _, factor = _prior(p, prior)
+            factor = np.asarray(factor).reshape(p, p)[:, free]
+            prec = factor.T @ factor
         if nf and np.isfinite(sigma2):
             if prec is None and rank == nf:
                 # σ² D⁻¹ V Σ⁻² Vᵀ D⁻¹ from the SVD of the scaled Jacobian, no explicit inverse
@@ -443,7 +441,11 @@ class Model:
         warns = []
         for d in unidentified:
             if len(d) == 1:
-                warns.append(f"{next(iter(d))} has no effect on the model at these parameters")
+                name = next(iter(d))
+                if np.any(jf[:, free_names.index(name)]):
+                    warns.append(f"{name} is not separately identifiable from the other parameters")
+                else:
+                    warns.append(f"{name} has no effect on the model at these parameters")
             else:
                 why = " (the prior fixes the rest)" if prior is not None else ""
                 warns.append(f"{_joined(d)} are not identifiable: only a combination of them is "
@@ -461,7 +463,7 @@ class Model:
                              + ", ".join(pairs))  # fmt: skip
         for i in at_bound:
             warns.append(f"{names[i]} is on a bound: left out of the covariance")
-        if dof <= 0:
+        if dof <= 0 and weights is None and prior is None:
             warns.append("no degrees of freedom left to estimate the noise level")
 
         return Diagnostics(

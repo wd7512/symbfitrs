@@ -128,6 +128,26 @@ def test_no_degrees_of_freedom():
     assert "no degrees of freedom left to estimate the noise level" in d.warnings
 
 
+def test_scaled_redundant_direction_has_no_inactive_parameter():
+    m = sf.compile("(a + 0.0001*b)*x")
+    d = m.diagnose(X, X, [1, 0])
+    assert d.rank == 1
+    assert "b is not separately identifiable from the other parameters" in d.warnings
+
+
+def test_indefinite_prior_is_rejected():
+    m = sf.compile(EXPR)
+    with pytest.raises(ValueError, match="positive definite"):
+        m.diagnose(X, Y, [2, 0.7, 0.3], prior=([2, 0.7, 0.3], np.diag([1, -1, 1])))
+
+
+def test_known_noise_with_no_residual_degrees_of_freedom():
+    m = sf.compile("a*x")
+    d = m.diagnose([2], [4], [2], weights=[1])
+    assert d.dof == 0 and d.warnings == ()
+    np.testing.assert_allclose(d.stderr, [0.5])
+
+
 def test_bad_input():
     m = sf.compile(EXPR)
     with pytest.raises(ValueError):
