@@ -27,7 +27,7 @@ RTOL, ATOL = 1e-6, 1e-12  # losses agree if |a - b| <= ATOL + RTOL * max(a, b)
 
 
 def load(results: Path) -> tuple[dict[int, float], dict[int, dict]]:
-    """(total wall seconds per N, {N: {(problem, start): record}})."""
+    """(total wall seconds per N, {N: {(suite, problem, start): record}})."""
     wall: dict[int, float] = {}
     fits: dict[int, dict] = {}
     for s in SUITES:
@@ -41,7 +41,11 @@ def load(results: Path) -> tuple[dict[int, float], dict[int, dict]]:
                     wall[int(n)] = wall.get(int(n), 0.0) + w
             elif r["type"] == "fit":  # skip end/truncated records
                 n = int(r["solver"].rpartition("_t")[2])
-                fits.setdefault(n, {})[(r["problem"], r["start"])] = r
+                key = (s, r["problem"], r["start"])
+                per_thread = fits.setdefault(n, {})
+                if key in per_thread:
+                    raise ValueError(f"{path}: duplicate fit {key!r} at {n} workers")
+                per_thread[key] = r
     return wall, fits
 
 
@@ -113,13 +117,11 @@ def compare_throughput(
 ):
     import math
 
-    from .sprt import DualGateConfig, combine_dual_gate, score_quality_pair
+    from .sprt import DualGateConfig, combine_dual_gate, paired_keys, score_quality_pair
 
     b_wall, b_fits = load(base_results)
     c_wall, c_fits = load(cand_results)
-    shared_n = sorted(set(b_wall) & set(c_wall))
-    if not shared_n:
-        raise SystemExit(f"no overlapping thread counts between {base_results} and {cand_results}")
+    shared_n = paired_keys(b_wall, c_wall, "throughput worker counts")
 
     q_scores: list[int] = []
     hard_failures: list[str] = []
@@ -135,7 +137,7 @@ def compare_throughput(
         if bw > 0 and cw > 0:
             log_speedups.append(math.log(sp))
         bf, cf = b_fits.get(n, {}), c_fits.get(n, {})
-        for k in sorted(set(bf) & set(cf)):
+        for k in paired_keys(bf, cf, f"throughput at {n} workers"):
             br, cr = bf[k], cf[k]
             q, fail = score_quality_pair(
                 float(br["best_loss"]),
@@ -146,7 +148,7 @@ def compare_throughput(
                 cand_status=str(cr.get("status", "converged")),
                 rtol=RTOL,
                 atol=ATOL,
-                label=f"t{n}/{k[0]}@{k[1]}",
+                label=f"t{n}/{k[0]}/{k[1]}@{k[2]}",
             )
             q_scores.append(q)
             if fail:
@@ -166,7 +168,7 @@ def compare_throughput(
         summary_out.parent.mkdir(parents=True, exist_ok=True)
         summary_out.write_text(report)
     print(report)
-    if strict and (res.decision == "fail" or (require_speedup and res.decision != "pass")):
+    if strict and res.decision != "pass":
         raise SystemExit(1)
     return res
 

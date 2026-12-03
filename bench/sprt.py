@@ -117,12 +117,7 @@ class DualGateConfig:
 
     alpha: float = 0.05
     beta: float = 0.05
-    # Quality non-regression SPRT over trinomial pair scores q_i in {-1, 0, +1}
-    quality_mu0: float = -0.02  # H0: >= 2 pp net regression
-    quality_mu1: float = 0.002  # H1: non-inferiority / slight improvement
-    quality_min_samples: int = 10
-    quality_prior_df: float = 2.0
-    quality_prior_sd: float = 0.15
+    quality_min_samples: int = 1
     loss_rtol: float = 1e-6
     loss_atol: float = 1e-12
     # Speedup SPRT over paired log-speedup s_i = ln(t_base / t_cand)
@@ -137,15 +132,6 @@ class DualGateConfig:
     # Ranking non-regression tolerance (Kendall tau drop allowed)
     max_tau_drop: float = 0.02
 
-    def quality_wald(self) -> WaldConfig:
-        return WaldConfig(
-            alpha=self.alpha,
-            beta=self.beta,
-            min_samples=self.quality_min_samples,
-            prior_df=self.quality_prior_df,
-            prior_sd=self.quality_prior_sd,
-        )
-
     def speed_wald(self) -> WaldConfig:
         return WaldConfig(
             alpha=self.alpha,
@@ -156,13 +142,22 @@ class DualGateConfig:
         )
 
 
+@dataclass(frozen=True)
+class QualityState:
+    """Coverage and outcome of the fixed paired quality checks."""
+
+    n: int
+    mean: float | None
+    status: str
+
+
 @dataclass
 class DualGateResult:
     """Combined decision from the quality non-regression gate and the speed gate."""
 
     decision: str  # "pass" | "fail" | "continue"
     reason: str
-    quality: SPRTState
+    quality: QualityState
     speed: SPRTState
     wdl: tuple[int, int, int]  # (wins, draws, losses) for candidate vs baseline
     hard_failures: list[str] = field(default_factory=list)
@@ -187,9 +182,6 @@ class DualGateResult:
             "quality": {
                 "n": self.quality.n,
                 "mean": self.quality.mean,
-                "llr": self.quality.llr,
-                "lower": self.quality.lower,
-                "upper": self.quality.upper,
                 "status": self.quality.status,
             },
             "speed": {
@@ -213,8 +205,7 @@ class DualGateResult:
             "",
             f"- **Reason**: {self.reason}",
             f"- **Quality gate**: W/D/L = `{wins}/{draws}/{losses}` (n={self.quality.n}, "
-            f"net={self.quality.mean:+.4f}, LLR={self.quality.llr:+.2f} "
-            f"[{self.quality.lower:+.2f}, {self.quality.upper:+.2f}], status=`{self.quality.status}`)",
+            f"status=`{self.quality.status}`)",
             f"- **Speed gate**: geomean speedup = `{self.speedup_geo:.4f}x` "
             f"(95% CI `[{lo:.4f}x, {hi:.4f}x]`, n={self.speed.n}, LLR={self.speed.llr:+.2f} "
             f"[{self.speed.lower:+.2f}, {self.speed.upper:+.2f}], status=`{self.speed.status}`)",
@@ -242,7 +233,10 @@ def combine_dual_gate(
     draws = sum(1 for x in q_arr if x == 0)
     losses = sum(1 for x in q_arr if x < 0)
 
-    q_state = wald_llr(q_arr, cfg.quality_mu0, cfg.quality_mu1, cfg.quality_wald())
+    quality_status = (
+        "reject" if losses else "accept" if len(q_arr) >= cfg.quality_min_samples else "continue"
+    )
+    q_state = QualityState(len(q_arr), sum(q_arr) / len(q_arr) if q_arr else None, quality_status)
     mu0_s = math.log(cfg.null_speedup)
     mu1_s = math.log(cfg.target_speedup)
     if math.isclose(mu1_s, mu0_s):
@@ -257,17 +251,19 @@ def combine_dual_gate(
         reason = f"hard invariant failure ({failures[0]})"
     elif q_state.status == "reject":
         decision = "fail"
-        reason = f"quality regression (LLR={q_state.llr:.2f} <= {q_state.lower:.2f})"
+        reason = f"quality regression on {losses} paired case(s)"
     elif cfg.require_speedup and s_state.status == "reject":
         decision = "fail"
         reason = f"speed gate rejected (LLR={s_state.llr:.2f} <= {s_state.lower:.2f})"
     elif q_state.status == "accept" and (not cfg.require_speedup or s_state.status == "accept"):
         decision = "pass"
-        reason = "quality non-regression and speed gate accepted"
+        reason = (
+            "quality and speed gates accepted" if cfg.require_speedup else "quality gate accepted"
+        )
     else:
         decision = "continue"
         reason = (
-            f"awaiting bounds (quality={q_state.status} LLR={q_state.llr:.2f}, "
+            f"awaiting bounds (quality={q_state.status}, "
             f"speed={s_state.status} LLR={s_state.llr:.2f})"
         )
 
@@ -297,33 +293,48 @@ def score_quality_pair(
 ) -> tuple[int, str | None]:
     """Return ``(trinomial_score in {-1, 0, +1}, hard_failure_or_None)`` for one pair."""
     prefix = f"{label}: " if label else ""
-    if cand_status in ("error", "failure") and base_status not in ("error", "failure"):
+    if cand_status.lower().startswith(("error", "fail")) and not base_status.lower().startswith(
+        ("error", "fail")
+    ):
         return -1, f"{prefix}status regressed {base_status} -> {cand_status}"
     if not math.isfinite(cand_loss) and math.isfinite(base_loss):
         return -1, f"{prefix}non-finite loss ({cand_loss}) on finite baseline ({base_loss:.3e})"
-    if cand_nonfinite > max(0, base_nonfinite) and base_nonfinite == 0:
+    if cand_nonfinite > base_nonfinite:
         return -1, f"{prefix}introduced non-finite trials ({base_nonfinite} -> {cand_nonfinite})"
 
-    # 1. Target-reach parity across checkpoints (loose/strict budgets)
-    if base_ok or cand_ok:
-        b_hits = sum(bool(x) for x in base_ok)
-        c_hits = sum(bool(x) for x in cand_ok)
-        if c_hits > b_hits and all(c or not b for b, c in zip(base_ok, cand_ok, strict=True)):
-            return 1, None
-        if c_hits < b_hits and all(b or not c for b, c in zip(base_ok, cand_ok, strict=True)):
-            return -1, None
-        if tuple(bool(x) for x in base_ok) != tuple(bool(x) for x in cand_ok):
-            return (1 if c_hits > b_hits else (-1 if c_hits < b_hits else 0)), None
-
-    # 2. Continuous loss comparison within tolerance
-    if math.isfinite(base_loss) and math.isfinite(cand_loss):
-        tol = atol + rtol * max(abs(base_loss), abs(cand_loss))
-        diff = cand_loss - base_loss
-        if diff < -tol:
-            return 1, None
-        if diff > tol:
-            return -1, None
+    checkpoints = list(zip(base_ok, cand_ok, strict=True))
+    tol = atol + rtol * max(abs(base_loss), abs(cand_loss))
+    diff = cand_loss - base_loss
+    comparable = math.isfinite(base_loss) and math.isfinite(cand_loss)
+    if any(b and not c for b, c in checkpoints) or (comparable and diff > tol):
+        return -1, None
+    if any(c and not b for b, c in checkpoints) or (comparable and diff < -tol):
+        return 1, None
     return 0, None
+
+
+def indexed_cases(records, key, label):
+    """Index records while rejecting repeated case identities."""
+    indexed = {}
+    for record in records:
+        ident = key(record)
+        if ident in indexed:
+            raise ValueError(f"{label}: duplicate case {ident!r}")
+        indexed[ident] = record
+    return indexed
+
+
+def paired_keys(base, cand, label):
+    missing = set(base) - set(cand)
+    extra = set(cand) - set(base)
+    if missing or extra:
+        raise ValueError(
+            f"{label}: missing candidate cases {sorted(missing)[:10]!r}; "
+            f"unexpected candidate cases {sorted(extra)[:10]!r}"
+        )
+    if not base:
+        raise ValueError(f"{label}: no cases")
+    return sorted(base)
 
 
 def _block_log_speedups(
@@ -361,7 +372,9 @@ def evaluate_paired_frames(
     key_cols = ["problem", "start"]
     b = base_df.sort_values(key_cols).reset_index(drop=True)
     c = cand_df.sort_values(key_cols).reset_index(drop=True)
-    if len(b) != len(c) or not (b[key_cols].values == c[key_cols].values).all():
+    if b.duplicated(key_cols).any() or c.duplicated(key_cols).any():
+        raise ValueError("duplicate (problem, start) pairs")
+    if b.empty or len(b) != len(c) or not (b[key_cols].values == c[key_cols].values).all():
         raise ValueError(
             "baseline and candidate DataFrames do not share identical (problem, start) pairs"
         )
@@ -422,23 +435,22 @@ def evaluate_round_pairs(
     if discard_first and len(pairs) > 1:
         pairs = pairs[1:]
 
-    q_scores: list[int] = []
     log_speedups: list[float] = []
     hard_failures: list[str] = []
 
+    quality_by_key: dict[str, int] = {}
     for r_idx, (base, cand) in enumerate(pairs):
         suite = base.get("suite")
         if suite != cand.get("suite"):
             raise ValueError(f"mismatched suites in round {r_idx}: {suite} vs {cand.get('suite')}")
 
         if suite == "quick-micro":
-            b_cases = {c["name"]: c for c in base["cases"]}
-            c_cases = {c["name"]: c for c in cand["cases"]}
-            if set(b_cases) != set(c_cases):
-                raise ValueError("mismatched quick-micro case sets")
+            b_cases = indexed_cases(base["cases"], lambda c: c["name"], "baseline micro")
+            c_cases = indexed_cases(cand["cases"], lambda c: c["name"], "candidate micro")
+            keys = paired_keys(b_cases, c_cases, "quick-micro")
             b_total = 0.0
             c_total = 0.0
-            for name in sorted(b_cases):
+            for name in keys:
                 bc, cc = b_cases[name], c_cases[name]
                 b_total += float(bc["median_ms"])
                 c_total += float(cc["median_ms"])
@@ -451,60 +463,42 @@ def evaluate_round_pairs(
                     atol=1e-12,
                     label=f"round{r_idx}/{name}",
                 )
-                q_scores.append(q)
+                quality_by_key[name] = min(q, quality_by_key.get(name, q))
                 if fail:
                     hard_failures.append(fail)
             if b_total > 0 and c_total > 0:
                 log_speedups.append(math.log(b_total / c_total))
+        elif suite == "quick-package":
+            if any(base.get(f) != cand.get(f) for f in ("budgets", "targets")):
+                raise ValueError("mismatched quick-package budgets or targets")
+            b_cases = indexed_cases(base.get("cases", []), lambda c: c["key"], "baseline package")
+            c_cases = indexed_cases(cand.get("cases", []), lambda c: c["key"], "candidate package")
+            b_ms, c_ms = [], []
+            for key in paired_keys(b_cases, c_cases, "quick-package (rerun legacy jobs)"):
+                bc, cc = b_cases[key], c_cases[key]
+                q, fail = score_quality_pair(
+                    float(bc["best_loss"]),
+                    float(cc["best_loss"]),
+                    base_ok=bc["ok"],
+                    cand_ok=cc["ok"],
+                    base_nonfinite=int(bc["n_nonfinite"]),
+                    cand_nonfinite=int(cc["n_nonfinite"]),
+                    base_status=bc["status"],
+                    cand_status=cc["status"],
+                    rtol=cfg.loss_rtol,
+                    atol=cfg.loss_atol,
+                    label=f"round{r_idx}/{key}",
+                )
+                quality_by_key[key] = min(q, quality_by_key.get(key, q))
+                if fail:
+                    hard_failures.append(fail)
+                b_ms.append(float(bc["elapsed_ms"]))
+                c_ms.append(float(cc["elapsed_ms"]))
+            log_speedups.append(math.log(sum(b_ms) / sum(c_ms)))
         else:
-            # quick-package: prefer per-case paired records if emitted; fallback to per_budget
-            b_cases = {c["key"]: c for c in base.get("cases", [])}
-            c_cases = {c["key"]: c for c in cand.get("cases", [])}
-            if b_cases and set(b_cases) == set(c_cases):
-                b_ms: list[float] = []
-                c_ms: list[float] = []
-                for key in sorted(b_cases):
-                    bc, cc = b_cases[key], c_cases[key]
-                    q, fail = score_quality_pair(
-                        float(bc["best_loss"]),
-                        float(cc["best_loss"]),
-                        base_ok=bc.get("ok", ()),
-                        cand_ok=cc.get("ok", ()),
-                        base_nonfinite=int(bc.get("n_nonfinite", 0)),
-                        cand_nonfinite=int(cc.get("n_nonfinite", 0)),
-                        base_status=str(bc.get("status", "converged")),
-                        cand_status=str(cc.get("status", "converged")),
-                        rtol=cfg.loss_rtol,
-                        atol=cfg.loss_atol,
-                        label=f"round{r_idx}/{key}",
-                    )
-                    q_scores.append(q)
-                    if fail:
-                        hard_failures.append(fail)
-                    b_ms.append(float(bc["elapsed_ms"]))
-                    c_ms.append(float(cc["elapsed_ms"]))
-                log_speedups.extend(_block_log_speedups(b_ms, c_ms, cfg.min_timing_block_ms))
-            else:
-                b_pb = base.get("per_budget", {})
-                c_pb = cand.get("per_budget", {})
-                for key in sorted(b_pb, key=float):
-                    if key not in c_pb:
-                        continue
-                    bs = b_pb[key].get("success_loose_median", b_pb[key].get("success_1e-06", 0.0))
-                    cs = c_pb[key].get("success_loose_median", c_pb[key].get("success_1e-06", 0.0))
-                    if cs - bs < -0.005:
-                        q_scores.append(-1)
-                    elif cs - bs > 0.005:
-                        q_scores.append(1)
-                    else:
-                        q_scores.append(0)
-                first_k = sorted(b_pb, key=float)[0]
-                bt = b_pb[first_k].get("total_ms_median", b_pb[first_k].get("total_ms"))
-                ct = c_pb[first_k].get("total_ms_median", c_pb[first_k].get("total_ms"))
-                if bt and ct and bt > 0 and ct > 0:
-                    log_speedups.append(math.log(bt / ct))
+            raise ValueError(f"unsupported paired suite {suite!r}")
 
-    return combine_dual_gate(q_scores, log_speedups, cfg, hard_failures=hard_failures)
+    return combine_dual_gate(list(quality_by_key.values()), log_speedups, cfg, hard_failures)
 
 
 def evaluate_eb_pairs(
@@ -516,11 +510,9 @@ def evaluate_eb_pairs(
     """Evaluate paired ``bench.eb`` records matched by ``(suite, setting, n, seed, method)``."""
     cfg = cfg or DualGateConfig()
     key = lambda r: (r["suite"], r["setting"], r["n"], r["seed"], r["method"])  # noqa: E731
-    b_map = {key(r): r for r in base_recs if r.get("method") in methods}
-    c_map = {key(r): r for r in cand_recs if r.get("method") in methods}
-    shared = sorted(set(b_map) & set(c_map))
-    if not shared:
-        raise ValueError("no matching empirical_bayes records between baseline and candidate")
+    b_map = indexed_cases((r for r in base_recs if r.get("method") in methods), key, "baseline EB")
+    c_map = indexed_cases((r for r in cand_recs if r.get("method") in methods), key, "candidate EB")
+    shared = paired_keys(b_map, c_map, "empirical Bayes")
 
     q_scores: list[int] = []
     log_speedups: list[float] = []

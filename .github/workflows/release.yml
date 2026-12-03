@@ -1,17 +1,59 @@
-name: Wheels
+name: Release dev to main
 
-# Builds wheels on every PR that touches the package; on a v* tag, publishes to PyPI (trusted
-# publishing: the "pypi" environment, no token) and creates the GitHub release. See
-# docs/releasing.md.
 on:
-  push:
-    tags: ["v*"]
   pull_request:
     paths: ["rust/**", "python/**", "pyproject.toml", ".github/workflows/release.yml"]
   workflow_dispatch:
+    inputs:
+      min_speedup:
+        description: "Optional speedup ratio above 1.0 (e.g. 1.05)"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'production-release' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.refs.outputs.base }}
+      candidate: ${{ steps.refs.outputs.candidate }}
+      tag: ${{ steps.refs.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: refs
+        name: Pin the release and validate its version
+        run: |
+          test "$GITHUB_REF" = refs/heads/dev
+          test "$(git rev-parse origin/dev)" = "$GITHUB_SHA"
+          base=$(git rev-parse origin/main)
+          test "$base" != "$GITHUB_SHA"
+          git merge-base --is-ancestor "$base" "$GITHUB_SHA"
+          tag="v$(python3 .github/version.py)"
+          python3 .github/version.py --notes > notes.md
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "::error::Tag $tag already exists"
+            exit 1
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "candidate=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: notes.md
+
   wheels:
+    needs: plan
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.plan.result == 'success') }}
     name: wheel ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -48,6 +90,8 @@ jobs:
           path: dist
 
   sdist:
+    needs: plan
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.plan.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,9 +104,42 @@ jobs:
           name: sdist
           path: dist
 
+  benchmarks:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [plan, wheels, sdist]
+    uses: ./.github/workflows/benchmark-sweep.yml
+    with:
+      base_sha: ${{ needs.plan.outputs.base }}
+      candidate_sha: ${{ needs.plan.outputs.candidate }}
+      min_speedup: ${{ inputs.min_speedup }}
+
+  promote:
+    needs: [plan, benchmarks]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.candidate }}
+      - name: Promote the tested commit and create its tag atomically
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "$CANDIDATE"
+          main=$(git ls-remote origin refs/heads/main | cut -f1)
+          tagged=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
+          if [[ "$main" == "$CANDIDATE" && "$tagged" == "$CANDIDATE" ]]; then
+            exit 0
+          fi
+          test "$main" = "$BASE"
+          test -z "$tagged"
+          git push --atomic             --force-with-lease="refs/heads/main:$BASE"             --force-with-lease="refs/tags/$TAG:"             origin "$CANDIDATE:refs/heads/main" "$CANDIDATE:refs/tags/$TAG"
+
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [wheels, sdist]
+    needs: promote
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -70,27 +147,36 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - name: tag matches the package version
-        run: test "${GITHUB_REF_NAME#v}" = "$(python3 .github/version.py)"
       - uses: actions/download-artifact@v4
         with:
+          pattern: wheel-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   github-release:
-    needs: publish
+    needs: [plan, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: wheel-*
           path: dist
           merge-multiple: true
-      - run: python3 .github/version.py --notes > notes.md
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+      - run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.md --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}

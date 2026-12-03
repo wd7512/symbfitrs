@@ -585,7 +585,7 @@ def compare_eb(
         summary_out.parent.mkdir(parents=True, exist_ok=True)
         summary_out.write_text(text + "\n")
     print(text)
-    if strict and (res.decision == "fail" or (require_speedup and res.decision != "pass")):
+    if strict and res.decision != "pass":
         raise SystemExit(1)
     return res
 

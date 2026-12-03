@@ -89,6 +89,7 @@ def build(
     out: Path = GATE_DIR,
     seed: int = 0,
     allow_live_ref: bool = False,
+    all_starts: bool = False,
 ) -> None:
     rng = np.random.default_rng(seed)
     tiers: dict[str, list] = {t: [] for t in [*TIERS, "rank"]}
@@ -140,8 +141,11 @@ def build(
             if suite not in suites:
                 continue
             cases, groups = side_cases[side]
+            if all_starts and tier == "test":
+                cases = side_cases["dev"][0] + side_cases["test"][0]
+            selected = cases if all_starts and tier == "test" else _sample(cases, groups, n, rng)
             picked: dict[int, list[int]] = {}
-            for i, s in _sample(cases, groups, n, rng):
+            for i, s in selected:
                 picked.setdefault(i, []).append(s)
             for i, ss in picked.items():
                 pb = dict(probs[i])
@@ -149,7 +153,7 @@ def build(
                 tiers[tier].append(pb)
         if suite in RANK_CURVES:  # ranking needs every candidate and start of a curve
             curves = sorted({pb["record"]["curve"] for pb in probs})
-            if (k := RANK_CURVES[suite]) is not None and k < len(curves):
+            if not all_starts and (k := RANK_CURVES[suite]) is not None and k < len(curves):
                 curves = list(rng.choice(curves, k, replace=False))
             keep = set(curves)
             tiers["rank"] += [dict(pb) for pb in probs if pb["record"]["curve"] in keep]
@@ -338,9 +342,7 @@ def compare_records(
         summary_out.parent.mkdir(parents=True, exist_ok=True)
         summary_out.write_text(report)
     print(report)
-    if strict and res.decision == "fail":
-        raise SystemExit(1)
-    if strict and require_speedup and res.decision != "pass":
+    if strict and res.decision != "pass":
         raise SystemExit(1)
     return res
 

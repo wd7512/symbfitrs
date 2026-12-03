@@ -64,7 +64,11 @@ def run_fits(problems_path: Path, budgets: list[float], seed: int) -> dict:
                 "problem": pb["pid"],
                 "start": pb["starts"][s][0],
                 "loss0": loss0 if np.isfinite(loss0) else None,
-                "status": "failure" if r.status in ("failure", "error") else r.status,
+                "status": "failure"
+                if r.status in ("failure", "error")
+                or not np.isfinite(r.loss)
+                or not np.isfinite(r.params).all()
+                else r.status,
                 "elapsed_ms": float(r.time_ms),
                 "best_loss": best,
                 "n_nonfinite": int(r.n_nonfinite),

@@ -21,7 +21,7 @@ from .config import CONFIG_DIR, SINGLE_THREAD_ENV
 from .experiment import load_config
 from .fitter.run import export_config
 from .scoring import score
-from .sprt import DualGateConfig, combine_dual_gate, score_quality_pair
+from .sprt import DualGateConfig, combine_dual_gate, indexed_cases, paired_keys, score_quality_pair
 
 WORKER = Path(__file__).resolve().with_name("smoke_worker.py")
 SMOKE_SUITES = ("quick", "mgh")
@@ -115,18 +115,21 @@ def run_pr_smoke(
     summary_out: Path | None = None,
     json_out: Path | None = None,
 ) -> int:
+    if not math.isfinite(min_speedup) or min_speedup <= 0:
+        raise ValueError("min_speedup must be finite and positive")
+    if min_rounds < 1 or rounds - int(discard_first and rounds > 1) < min_rounds:
+        raise ValueError("rounds must cover the minimum measured rounds after warmup")
     cfg = DualGateConfig(
         target_speedup=min_speedup if min_speedup > 1.0 else 1.05,
         null_speedup=min(min_speedup, 1.0),
         require_speedup=require_speedup,
-        quality_min_samples=20,
         speed_min_samples=min_rounds,
     )
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         fixture = build_smoke_fixture(tmp_dir / "smoke_problems.json")
-        q_scores: list[int] = []
+        votes: dict[tuple, list[int]] = {}
         log_speedups: list[float] = []
         hard_failures: list[str] = []
         eb_notes: list[str] = []
@@ -161,35 +164,56 @@ def run_pr_smoke(
                     f"(base {b_eb['rmse_eb']:.3g}), speedup {eb_ratio:.2f}x"
                 )
 
-            if discard_first and rnd == 0 and rounds > 1:
-                print("[warmup] round 0 completed (discarded for cold start)", flush=True)
-                if hard_failures:
-                    res = combine_dual_gate([], [], cfg, hard_failures=hard_failures)
-                    break
-                continue
-
             b_df, c_df = _score_pair_records(b_doc["records"], c_doc["records"], BUDGETS)
-            for i in range(len(b_df)):
-                br, cr = b_df.iloc[i], c_df.iloc[i]
+            key = lambda r: (r["problem"], r["start"])  # noqa: E731
+            expected = indexed_cases(
+                (
+                    {"problem": pb["pid"], "start": start}
+                    for pb in json.loads(fixture.read_text())["problems"]
+                    for start, _ in pb["starts"]
+                ),
+                key,
+                "smoke fixture",
+            )
+            b_cases = indexed_cases(b_df.to_dict("records"), key, "baseline smoke")
+            c_cases = indexed_cases(c_df.to_dict("records"), key, "candidate smoke")
+            paired_keys(expected, b_cases, "smoke fixture vs baseline")
+            keys = paired_keys(expected, c_cases, "smoke fixture vs candidate")
+            warmup = discard_first and rnd == 0 and rounds > 1
+            if warmup:
+                print("[warmup] round 0 completed (discarded for cold start)", flush=True)
+            for k in keys:
+                br, cr = b_cases[k], c_cases[k]
+                settled = "deadline" not in (br["status"], cr["status"])
+                # Deadline-dependent progress is assessed at the checkpoints.
                 q, fail = score_quality_pair(
                     float(br["best_loss"]),
                     float(cr["best_loss"]),
-                    base_ok=(bool(br["ok_main"]), bool(br["ok_end"])),
-                    cand_ok=(bool(cr["ok_main"]), bool(cr["ok_end"])),
                     base_nonfinite=int(br["n_nonfinite"]),
                     cand_nonfinite=int(cr["n_nonfinite"]),
                     base_status=str(br["status"]),
                     cand_status=str(cr["status"]),
                     rtol=cfg.loss_rtol,
                     atol=cfg.loss_atol,
-                    label=f"r{rnd}/{br['problem']}@{br['start']}",
+                    label=f"r{rnd}/{k}",
                 )
-                q_scores.append(q)
                 if fail:
                     hard_failures.append(fail)
+                elif settled and q < 0:
+                    hard_failures.append(f"{k}: settled final loss regressed")
+                if not warmup:
+                    for checkpoint in ("ok_main", "ok_end"):
+                        b_hit, c_hit = bool(br[checkpoint]), bool(cr[checkpoint])
+                        votes.setdefault((*k, checkpoint), []).append(int(c_hit) - int(b_hit))
 
+            if warmup and not hard_failures:
+                continue
+            q_scores = [
+                -1 if outcomes.count(-1) > len(outcomes) / 2 else max(0, max(outcomes))
+                for outcomes in votes.values()
+            ]
             bw, cw = float(b_doc["wall_s"]), float(c_doc["wall_s"])
-            if bw > 0 and cw > 0:
+            if math.isfinite(bw) and math.isfinite(cw) and bw > 0 and cw > 0:
                 log_speedups.append(math.log(bw / cw))
 
             res = combine_dual_gate(
@@ -201,26 +225,41 @@ def run_pr_smoke(
             )
             print(
                 f"[round {rnd}] decision={res.decision} WDL={res.wdl[0]}/{res.wdl[1]}/{res.wdl[2]} "
-                f"speedup={res.speedup_geo:.3f}x LLR_q={res.quality.llr:+.2f} "
+                f"speedup={res.speedup_geo:.3f}x "
                 f"LLR_s={res.speed.llr:+.2f}",
                 flush=True,
             )
             if res.hard_failures:
                 break
-            if len(log_speedups) >= min_rounds and res.decision in ("pass", "fail"):
+            timing_disagreement = any(-1 in outcomes for outcomes in votes.values())
+            if (
+                len(log_speedups) >= min_rounds
+                and not timing_disagreement
+                and res.decision == "pass"
+            ):
                 break
 
         assert res is not None
-        # When speed improvement isn't strictly required on shared VMs, still fail slowdowns < min_speedup
+        if len(log_speedups) < min_rounds and res.decision != "fail":
+            res.decision = "continue"
+            res.reason = "insufficient valid paired timing rounds"
+        if res.decision == "pass" and any(
+            0 < outcomes.count(-1) * 2 == len(outcomes) for outcomes in votes.values()
+        ):
+            res.decision = "continue"
+            res.reason = "paired checkpoint repeats split evenly"
+        # Apply the configured timing floor to the measured ratio.
         if (
-            not require_speedup
-            and res.decision != "fail"
+            res.decision != "fail"
             and math.isfinite(res.speedup_geo)
             and res.speedup_geo < min_speedup
         ):
             res.decision = "fail"
             res.reason = f"paired speedup {res.speedup_geo:.3f}x < floor {min_speedup:.3f}x"
 
+        missed = [k for k, outcomes in votes.items() if outcomes.count(-1) > len(outcomes) / 2]
+        if missed:
+            eb_notes.extend(f"Repeated target miss: {case}" for case in missed[:10])
         md = res.to_markdown("Layer 2 PR Paired Smoke & Speed Check")
         if eb_notes:
             md += "\n- " + "\n- ".join(eb_notes)
@@ -233,7 +272,7 @@ def run_pr_smoke(
             json_out.parent.mkdir(parents=True, exist_ok=True)
             json_out.write_text(json.dumps(res.to_dict(), indent=2) + "\n")
 
-        if strict and (res.decision == "fail" or (require_speedup and res.decision != "pass")):
+        if strict and res.decision != "pass":
             return 1
         return 0
 

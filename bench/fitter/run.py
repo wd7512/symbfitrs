@@ -102,7 +102,11 @@ def export_config(cfg, path: Path) -> dict:
 def _fit_record(pb: dict, model, start: str, loss0: float, r, theta_at, solver: str) -> dict:
     denom = pb["denom"]
     small = len(model.params) <= MAX_THETA_P
-    failed = r.status in ("failure", "error")
+    failed = (
+        r.status in ("failure", "error")
+        or not np.isfinite(r.loss)
+        or not np.isfinite(r.params).all()
+    )
     best = r.loss / denom if np.isfinite(r.loss) else sys.float_info.max
     return {
         "type": "fit",
@@ -140,6 +144,7 @@ def bench_package(
     max_wall_s: float = float("inf"),
     options: dict[str, dict] | None = None,
     shard: tuple[int, int] | None = None,
+    installed_package: bool = False,
 ) -> list[dict]:
     """Fit every (problem, start) with ``symbfitrs.Pool(threads).fit_many``; records follow the
     Python harness schema. ``threads`` is a thread count, or {solver label: thread count} to run
@@ -151,7 +156,12 @@ def bench_package(
     options = options or {}
     runs = {FITTER: threads} if isinstance(threads, int) else threads
     t_start = time.perf_counter()
-    sf, pkg = local_package()
+    if installed_package:
+        import symbfitrs as sf
+
+        pkg = {"version": sf.__version__, "path": sf.__file__}
+    else:
+        sf, pkg = local_package()
     doc = json.loads(problems_json.read_text())
     t_import = time.perf_counter() - t_start
 

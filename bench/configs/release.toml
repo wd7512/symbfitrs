@@ -1,0 +1,48 @@
+# Each entry runs on its own runner. A timed regression must recur in a majority
+# of the paired repeats. Final loss on settled fits has zero regression allowance
+# beyond numerical tolerance.
+repeats = 3
+loss_rtol = 1e-6
+loss_atol = 1e-12
+max_tau_drop = 0.0
+slowdown_floor = 0.95
+datasets = ["nist", "fitbenchmarking", "sagefit", "stringer2019"]
+
+[[benchmark]]
+name = "test"
+kind = "gate"
+budgets = [1.0, 5.0, 10.0, 25.0]
+shards = 4
+all_starts = true
+
+[[benchmark]]
+name = "rank"
+kind = "gate"
+budgets = [10.0, 100.0]
+shards = 4
+all_starts = true
+
+[[benchmark]]
+name = "empirical-bayes"
+kind = "eb"
+suites = ["synthetic", "stringer"]
+loss_rtol = 1e-4
+loss_atol = 1e-9
+
+[[benchmark]]
+name = "nist_strd"
+kind = "throughput"
+budgets = [100.0]
+threads = [1, 2, 4]
+
+[[benchmark]]
+name = "mgh"
+kind = "throughput"
+budgets = [100.0]
+threads = [1, 2, 4]
+
+[[benchmark]]
+name = "synthetic_scale"
+kind = "throughput"
+budgets = [100.0]
+threads = [1, 2, 4]

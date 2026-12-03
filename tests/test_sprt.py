@@ -6,6 +6,7 @@ import math
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from bench.sprt import (
     DualGateConfig,
@@ -38,13 +39,11 @@ def test_wald_llr_accepts_clear_speedup_and_rejects_slowdown():
     assert too_few.status == "continue"
 
 
-def test_wald_llr_handles_all_draws_without_zero_division():
-    cfg = WaldConfig(min_samples=10, prior_df=2.0, prior_sd=0.35)
-    # All exact draws eventually establish non-regression vs mu0 = -0.02
-    st_small = wald_llr([0.0] * 10, -0.02, 0.002, cfg)
-    assert st_small.status == "continue"
-    st_large = wald_llr([0.0] * 300, -0.02, 0.002, cfg)
-    assert st_large.status == "accept"
+def test_quality_regression_cannot_be_offset_by_wins():
+    cfg = DualGateConfig(require_speedup=False)
+    result = combine_dual_gate([0] * 26 + [1] * 100 + [-1], [], cfg)
+    assert result.decision == "fail"
+    assert result.quality.status == "reject"
 
 
 def test_score_quality_pair_detects_hard_failures_and_regressions():
@@ -116,7 +115,7 @@ def test_evaluate_paired_frames_blocks_and_scores():
                 "ok_5": True,
             }
         )
-    cfg = DualGateConfig(quality_min_samples=20, speed_min_samples=5, quality_mu0=-0.05)
+    cfg = DualGateConfig(quality_min_samples=20, speed_min_samples=5)
     res = evaluate_paired_frames(pd.DataFrame(rows_b), pd.DataFrame(rows_c), [5.0], cfg=cfg)
     assert res.decision == "pass"
     assert np.isclose(res.speedup_geo, 2.0 / 1.4, rtol=1e-6)
@@ -131,8 +130,9 @@ def test_evaluate_round_pairs_discards_cold_round_1():
 
     # Round 0 is cold slowdown; rounds 1..5 are cleanly faster
     pairs = [(micro(1.0), micro(1.5))] + [(micro(1.0), micro(0.8)) for _ in range(5)]
-    cfg = DualGateConfig(quality_min_samples=3, speed_min_samples=3, quality_mu0=-0.1)
+    cfg = DualGateConfig(quality_min_samples=3, speed_min_samples=3)
     res = evaluate_round_pairs(pairs, cfg=cfg, discard_first=True)
+    assert res.quality.n == 1
     assert res.speed.n == 5
     assert np.isclose(res.speedup_geo, 1.25, rtol=1e-6)
 
@@ -162,7 +162,28 @@ def test_evaluate_eb_pairs_detects_accuracy_and_speed_changes():
         }
         for s in range(6)
     ]
-    cfg = DualGateConfig(quality_min_samples=4, speed_min_samples=4, quality_mu0=-0.05)
+    cfg = DualGateConfig(quality_min_samples=4, speed_min_samples=4)
     res = evaluate_eb_pairs(base, cand, cfg=cfg)
     assert res.wdl == (6, 0, 0)
     assert res.decision == "pass"
+
+
+def test_eb_rejects_missing_and_duplicate_cases():
+    record = {
+        "suite": "synthetic",
+        "setting": "exp",
+        "n": 6,
+        "seed": 1,
+        "method": "empirical_bayes",
+        "func_median": 0.5,
+        "time_s": 1.0,
+    }
+    with pytest.raises(ValueError, match="missing candidate cases"):
+        evaluate_eb_pairs([record, {**record, "seed": 2}], [record])
+    with pytest.raises(ValueError, match="duplicate case"):
+        evaluate_eb_pairs([record, record], [record])
+
+
+def test_checkpoint_gain_does_not_offset_loss():
+    score, _ = score_quality_pair(1, 1, base_ok=[True, False], cand_ok=[False, True])
+    assert score == -1

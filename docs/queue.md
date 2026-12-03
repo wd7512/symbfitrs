@@ -53,14 +53,18 @@ steal CPU from a measurement.
 uv run python -m bench.jobqueue compare <baseline-id> <candidate-id> [--sprt]
 ```
 
-To run alternating `(base, candidate)` pairs automatically with Stockfish-style sequential early stopping on both quality non-regression and speedup (`bench/sprt.py`):
+To run alternating `(base, candidate)` pairs automatically with per-case quality checks and Stockfish-inspired sequential speed testing (`bench/sprt.py`):
 
 ```bash
 uv run python -m bench.jobqueue sprt /path/to/main /path/to/candidate \
     --suite quick-micro --reps 21 --min-speedup 1.05 --strict
 ```
 
-`sprt` alternates execution order across rounds (`base/cand`, `cand/base`), discards cold round 1 by default, and exits early once both quality non-regression and speedup (or a regression/slowdown) cross the Wald LLR bounds.
+`sprt` alternates execution order across rounds and discards the first round's timing by
+default. Each fixed case contributes one quality result. A loss on any case fails
+the quality check, even if other cases improve. Repeated rounds supply paired
+timing samples for the Wald stopping rule. Strict mode requires a pass before the
+round limit. Paired quick-package comparisons require per-case summaries from both jobs.
 
 For `quick-micro` the important number is **total milliseconds** (the sum of per-case medians):
 tiny cases have high relative timing noise, while the large cases carry the time. The table

@@ -663,13 +663,14 @@ def cmd_sprt(args, conn) -> None:
     """Run alternating (base, candidate) pairs on the serialized queue with SPRT stopping."""
     from .sprt import DualGateConfig, evaluate_round_pairs
 
+    if args.min_rounds < 1 or args.max_rounds - int(args.discard_first) < args.min_rounds:
+        raise SystemExit("max rounds must cover minimum measured rounds plus warmup")
     base_code = Path(args.base_code).expanduser().resolve()
     cand_code = Path(args.cand_code).expanduser().resolve()
     cfg = _build_submit_config(args)
     sprt_cfg = DualGateConfig(
         alpha=args.alpha,
         beta=args.beta,
-        quality_min_samples=args.min_rounds,
         speed_min_samples=args.min_rounds,
         require_speedup=not args.no_require_speedup,
         target_speedup=args.min_speedup,
@@ -706,14 +707,14 @@ def cmd_sprt(args, conn) -> None:
 
         discard = args.discard_first and len(round_pairs) > 1
         res = evaluate_round_pairs(round_pairs, sprt_cfg, discard_first=discard)
-        eff = len(round_pairs) - (1 if discard else 0)
+        eff = len(round_pairs) - int(args.discard_first)
         tag = "warmup" if (args.discard_first and rnd == 0) else f"round {rnd}"
         print(
             f"[{tag}] jobs={submitted['base']}/{submitted['cand']} "
             f"eff_rounds={eff} decision={res.decision} "
             f"WDL={res.wdl[0]}/{res.wdl[1]}/{res.wdl[2]} "
             f"speedup={res.speedup_geo:.3f}x "
-            f"LLR_q={res.quality.llr:+.2f} LLR_s={res.speed.llr:+.2f}",
+            f"LLR_s={res.speed.llr:+.2f}",
             flush=True,
         )
         # Never stop on the cold warmup round unless a hard invariant/error occurred.
@@ -723,6 +724,9 @@ def cmd_sprt(args, conn) -> None:
             break
 
     assert res is not None
+    if eff < args.min_rounds and res.decision == "pass":
+        res.decision = "continue"
+        res.reason = "insufficient measured rounds"
     print("\n" + res.to_markdown(f"jobqueue sprt ({args.suite})"))
     if args.json:
         print(json.dumps({"rounds": job_ids, "sprt": res.to_dict()}, indent=2))
