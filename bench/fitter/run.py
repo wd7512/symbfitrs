@@ -10,6 +10,7 @@ shared best-found references.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import platform
 import shutil
@@ -102,7 +103,11 @@ def export_config(cfg, path: Path) -> dict:
 def _fit_record(pb: dict, model, start: str, loss0: float, r, theta_at, solver: str) -> dict:
     denom = pb["denom"]
     small = len(model.params) <= MAX_THETA_P
-    failed = r.status in ("failure", "error")
+    failed = (
+        r.status in ("failure", "error")
+        or not np.isfinite(r.loss)
+        or not np.isfinite(r.params).all()
+    )
     best = r.loss / denom if np.isfinite(r.loss) else sys.float_info.max
     return {
         "type": "fit",
@@ -139,6 +144,8 @@ def bench_package(
     seed: int = 42,
     max_wall_s: float = float("inf"),
     options: dict[str, dict] | None = None,
+    shard: tuple[int, int] | None = None,
+    installed_package: bool = False,
 ) -> list[dict]:
     """Fit every (problem, start) with ``symbfitrs.Pool(threads).fit_many``; records follow the
     Python harness schema. ``threads`` is a thread count, or {solver label: thread count} to run
@@ -150,13 +157,26 @@ def bench_package(
     options = options or {}
     runs = {FITTER: threads} if isinstance(threads, int) else threads
     t_start = time.perf_counter()
-    sf, pkg = local_package()
-    doc = json.loads(problems_json.read_text())
+    if installed_package:
+        import symbfitrs as sf
+
+        pkg = {"version": sf.__version__, "path": sf.__file__}
+    else:
+        sf, pkg = local_package()
+    fixture_bytes = problems_json.read_bytes()
+    doc = json.loads(fixture_bytes)
     t_import = time.perf_counter() - t_start
+
+    raw_problems = doc["problems"]
+    if shard is not None:
+        idx, total = shard
+        if total < 1 or not (0 <= idx < total):
+            raise ValueError(f"invalid shard {shard!r}")
+        raw_problems = raw_problems[idx::total]
 
     t0 = time.perf_counter()
     models, skipped, probs = {}, dict(doc["meta"].get("skipped", {})), []
-    for pb in doc["problems"]:
+    for pb in raw_problems:
         key = (pb["expr"], tuple(pb["variables"]), tuple(pb["params"]))
         if key not in models:
             try:
@@ -205,6 +225,11 @@ def bench_package(
         numpy=np.__version__,
         machine=platform.machine(),
         wall_s={},
+        **(
+            {"shard": list(shard), "fixture_sha256": hashlib.sha256(fixture_bytes).hexdigest()}
+            if shard is not None
+            else {}
+        ),
     )
     out = [meta]
     t_loop = time.perf_counter()

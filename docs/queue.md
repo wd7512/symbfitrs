@@ -47,11 +47,32 @@ prints its summary path; `status` lists recent jobs. Before running a local `car
 build, `wait-idle` blocks until no timing job is queued or running, so compiler work does not
 steal CPU from a measurement.
 
-## Compare
+## Compare & SPRT
 
 ```bash
-uv run python -m bench.jobqueue compare <baseline-id> <candidate-id>
+uv run python -m bench.jobqueue compare <baseline-id> <candidate-id> [--sprt]
 ```
+
+To run alternating `(base, candidate)` pairs automatically with per-case quality checks and Stockfish-inspired sequential speed testing (`bench/sprt.py`):
+
+```bash
+uv run python -m bench.jobqueue sprt /path/to/main /path/to/candidate \
+    --suite quick-micro --reps 21 --min-speedup 1.05 --strict
+```
+
+`sprt` alternates execution order across rounds and discards only the first
+round's timing by default; quality outcomes from that warm round still count.
+Each fixed case contributes one quality result, and a loss or target miss in
+any repetition fails the quality check even if the median repeat looks clean.
+Repeated rounds supply paired timing samples for the Student t stopping rule,
+with the error budget divided across the planned looks. An explicit speed
+minimum applies to the lower decision bound. Strict mode requires a pass by the
+round limit. A saved-job comparison supplies one timing pair; it therefore
+cannot satisfy a strict statistical speed decision, so use the multi-round
+command for that. Paired quick-package runs use the current queue harness, one
+fixture and both installed revisions. Comparisons of saved jobs require
+per-case data for every repetition and matching ordered budgets and targets;
+the paired check validates every repetition before using median fit times.
 
 For `quick-micro` the important number is **total milliseconds** (the sum of per-case medians):
 tiny cases have high relative timing noise, while the large cases carry the time. The table

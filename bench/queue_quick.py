@@ -88,7 +88,7 @@ def run_micro(args, code: Path, out: Path) -> dict:
 
 def _package_metrics(records: Path, budgets: list[float], targets: list[float]) -> dict:
     from bench.report import load_records
-    from bench.scoring import score
+    from bench.scoring import ok_col, score
 
     meta, fits, tail = load_records(records)
     if fits.empty:
@@ -105,11 +105,25 @@ def _package_metrics(records: Path, budgets: list[float], targets: list[float]) 
             row[f"success_{tg:.0e}"] = float(scored[f"ok_{tg:.0e}_{b:g}ms"].mean())
         row["failures"] = int(fits.status.astype(str).str.startswith("fail").sum())
         per_budget[f"{b:g}"] = row
+    ok_cols = [ok_col(tg, b) for b in budgets for tg in targets]
+    cols = ["problem", "start", "best_loss", "elapsed_ms", "status", "n_nonfinite", *ok_cols]
+    cases = [
+        {
+            "key": f"{row['problem']}::{row['start']}",
+            "best_loss": float(row["best_loss"]),
+            "elapsed_ms": float(row["elapsed_ms"]),
+            "status": str(row["status"]),
+            "n_nonfinite": int(row["n_nonfinite"]),
+            "ok": [bool(row[col]) for col in ok_cols],
+        }
+        for row in scored[cols].sort_values(["problem", "start"]).to_dict("records")
+    ]
     return {
         "n_fits": int(len(fits)),
         "budgets": [float(b) for b in budgets],
         "targets": [float(t) for t in targets],
         "per_budget": per_budget,
+        "cases": cases,
         "median_elapsed_ms": float(fits.elapsed_ms.median()),
         "status": {str(k): int(v) for k, v in fits.status.value_counts().items()},
         "meta": meta,
@@ -124,7 +138,14 @@ def run_package(args, code: Path, out: Path) -> dict:
     if not problems.exists():
         raise SystemExit(f"problems file not found: {problems}")
     from bench.fitter.run import bench_package
+    from bench.sprt import indexed_cases, paired_keys
 
+    expected = {
+        f"{p['pid']}::{start}"
+        for p in json.loads(problems.read_text())["problems"]
+        for start, _ in p["starts"]
+    }
+    installed = args.installed_code is not None
     budgets = list(args.budgets)
     targets = list(args.targets)
     records = Path(args.records) if args.records else out.with_suffix(".records.jsonl")
@@ -135,17 +156,37 @@ def run_package(args, code: Path, out: Path) -> dict:
     if args.warmup:
         warm = records.with_name(records.stem + ".warmup.jsonl")
         t_warm = time.perf_counter()
-        bench_package(problems, warm, budgets, threads=1, seed=max(0, args.seed - 1))
+        bench_package(
+            problems,
+            warm,
+            budgets,
+            threads=1,
+            seed=max(0, args.seed - 1),
+            installed_package=installed,
+        )
         warmup_s = time.perf_counter() - t_warm
     t0 = time.perf_counter()
     runs = []
     for r in range(reps):
         part = records if reps == 1 else records.with_name(f"{records.stem}.{r}.jsonl")
-        bench_package(problems, part, budgets, threads=1, seed=args.seed + r)
-        runs.append(_package_metrics(part, budgets, targets))
+        bench_package(
+            problems, part, budgets, threads=1, seed=args.seed + r, installed_package=installed
+        )
+        metrics = _package_metrics(part, budgets, targets)
+        if installed:
+            cases = indexed_cases(metrics.get("cases", []), lambda c: c["key"], "quick fixture")
+            paired_keys(expected, cases, "quick fixture vs records")
+        runs.append(metrics)
     total_s = time.perf_counter() - t0
     # Aggregate the repetitions per budget: median success and median fit time.
-    summary = {"suite": "quick-package", "code": str(code), "reps": reps, "records": str(records)}
+    summary = {
+        "suite": "quick-package",
+        "code": str(code),
+        "reps": reps,
+        "records": str(records),
+        "budgets": budgets,
+        "targets": targets,
+    }
     if reps == 1:
         summary.update(runs[0])
     else:
@@ -162,6 +203,24 @@ def run_package(args, code: Path, out: Path) -> dict:
                 "runs": len(runs),
             }
         summary["per_budget"] = per_budget
+        if runs and "cases" in runs[0]:
+            by_key: dict[str, list[dict]] = {}
+            for r in runs:
+                for c in r.get("cases", []):
+                    by_key.setdefault(c["key"], []).append(c)
+            summary["cases"] = [
+                {
+                    "key": k,
+                    "best_loss": sorted(x["best_loss"] for x in xs)[len(xs) // 2],
+                    "elapsed_ms": sorted(x["elapsed_ms"] for x in xs)[len(xs) // 2],
+                    "status": xs[len(xs) // 2]["status"],
+                    "n_nonfinite": max(x["n_nonfinite"] for x in xs),
+                    "ok": [
+                        sum(x["ok"][j] for x in xs) > len(xs) // 2 for j in range(len(xs[0]["ok"]))
+                    ],
+                }
+                for k, xs in sorted(by_key.items())
+            ]
         summary["runs"] = runs
     summary.update(
         total_s=total_s,
@@ -201,13 +260,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--binding", action="store_true")
     ap.add_argument("--problems", type=Path, default=None)
     ap.add_argument("--records", type=Path, default=None)
+    ap.add_argument("--installed-code", type=Path, help=argparse.SUPPRESS)
     ap.add_argument("--budgets", type=parse_list, default=list(DEFAULT_BUDGETS))
     ap.add_argument("--targets", type=parse_list, default=list(DEFAULT_TARGETS))
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--make-fixture", type=Path, default=None)
     ap.add_argument("--config", default=str(ROOT / "bench" / "configs" / "quick.toml"))
     args = ap.parse_args(argv)
-    code = Path.cwd()
+    code = args.installed_code or Path.cwd()
 
     if args.make_fixture:
         print(json.dumps(make_fixture(args.config, args.make_fixture), indent=2))

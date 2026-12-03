@@ -27,7 +27,7 @@ RTOL, ATOL = 1e-6, 1e-12  # losses agree if |a - b| <= ATOL + RTOL * max(a, b)
 
 
 def load(results: Path) -> tuple[dict[int, float], dict[int, dict]]:
-    """(total wall seconds per N, {N: {(problem, start): record}})."""
+    """(total wall seconds per N, {N: {(suite, problem, start): record}})."""
     wall: dict[int, float] = {}
     fits: dict[int, dict] = {}
     for s in SUITES:
@@ -41,7 +41,11 @@ def load(results: Path) -> tuple[dict[int, float], dict[int, dict]]:
                     wall[int(n)] = wall.get(int(n), 0.0) + w
             elif r["type"] == "fit":  # skip end/truncated records
                 n = int(r["solver"].rpartition("_t")[2])
-                fits.setdefault(n, {})[(r["problem"], r["start"])] = r
+                key = (s, r["problem"], r["start"])
+                per_thread = fits.setdefault(n, {})
+                if key in per_thread:
+                    raise ValueError(f"{path}: duplicate fit {key!r} at {n} workers")
+                per_thread[key] = r
     return wall, fits
 
 
@@ -103,7 +107,100 @@ def draw(wall: dict[int, float], path: Path, theme: dict, mode: str, n_fits: int
     plt.close(fig)
 
 
-def main(results: Path = Path("results"), out: Path = Path("docs")) -> None:
+def compare_throughput(
+    base_results: Path,
+    cand_results: Path,
+    min_speedup: float = 1.05,
+    require_speedup: bool = True,
+    strict: bool = False,
+    summary_out: Path | None = None,
+):
+    import math
+
+    from .sprt import DualGateConfig, combine_dual_gate, paired_keys, score_quality_pair
+
+    b_wall, b_fits = load(base_results)
+    c_wall, c_fits = load(cand_results)
+    shared_n = paired_keys(b_wall, c_wall, "throughput worker counts")
+
+    q_scores: list[int] = []
+    hard_failures: list[str] = []
+    log_speedups: list[float] = []
+    lines = [
+        "| workers | base s | cand s | speedup |",
+        "|--:|--:|--:|--:|",
+    ]
+    for n in shared_n:
+        bw, cw = b_wall[n], c_wall[n]
+        sp = bw / cw if cw > 0 else float("nan")
+        lines.append(f"| {n} | {bw:.2f} | {cw:.2f} | {sp:.3f}x |")
+        if bw > 0 and cw > 0:
+            log_speedups.append(math.log(sp))
+        bf, cf = b_fits.get(n, {}), c_fits.get(n, {})
+        for k in paired_keys(bf, cf, f"throughput at {n} workers"):
+            br, cr = bf[k], cf[k]
+            b_status = str(br.get("status", "converged"))
+            c_status = str(cr.get("status", "converged"))
+            deadline = b_status.lower().startswith("deadline") or c_status.lower().startswith(
+                "deadline"
+            )
+            q, fail = score_quality_pair(
+                float(br["best_loss"]),
+                float(cr["best_loss"]),
+                base_nonfinite=int(br.get("n_nonfinite", 0) or 0),
+                cand_nonfinite=int(cr.get("n_nonfinite", 0) or 0),
+                base_status=b_status,
+                cand_status=c_status,
+                rtol=0.05 if deadline else RTOL,
+                atol=ATOL,
+                label=f"t{n}/{k[0]}/{k[1]}@{k[2]}",
+            )
+            q_scores.append(q)
+            if fail:
+                hard_failures.append(fail)
+
+    cfg = DualGateConfig(
+        target_speedup=min_speedup,
+        require_speedup=require_speedup,
+        quality_min_samples=min(20, max(1, len(q_scores))),
+        speed_min_samples=max(1, len(log_speedups)),
+    )
+    res = combine_dual_gate(q_scores, log_speedups, cfg, hard_failures=hard_failures)
+    report = (
+        "\n".join(lines) + "\n\n" + res.to_markdown("Pool.fit_many throughput dual-gate") + "\n"
+    )
+    if summary_out is not None:
+        summary_out.parent.mkdir(parents=True, exist_ok=True)
+        summary_out.write_text(report)
+    print(report)
+    if strict and res.decision != "pass":
+        raise SystemExit(1)
+    return res
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--results", type=Path, default=Path("results"))
+    ap.add_argument("--out", type=Path, default=Path("docs"))
+    ap.add_argument("--baseline", type=Path, default=None, help="baseline results dir to compare")
+    ap.add_argument("--min-speedup", type=float, default=1.05)
+    ap.add_argument("--no-require-speedup", action="store_true")
+    ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--summary-out", type=Path, default=None)
+    args = ap.parse_args(argv)
+    if args.baseline is not None:
+        compare_throughput(
+            args.baseline,
+            args.results,
+            min_speedup=args.min_speedup,
+            require_speedup=not args.no_require_speedup,
+            strict=args.strict,
+            summary_out=args.summary_out,
+        )
+        return
+    results, out = args.results, args.out
     wall, fits = load(results)
     n_fits = len(fits[1])
     for mode, theme in THEMES.items():

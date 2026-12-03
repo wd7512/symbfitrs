@@ -46,6 +46,11 @@ SINGLE_THREAD_ENV = {
     "BLIS_NUM_THREADS": "1",
 }
 
+# A claimed job has no child PID until `execute` spawns it. `cancel --force`
+# waits at most this long for that PID before reporting that it could not cancel.
+CANCEL_PID_WAIT_S = 5.0
+CANCEL_PID_POLL_S = 0.05
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
@@ -177,8 +182,14 @@ def get_job(conn: sqlite3.Connection, ref: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def claim(conn: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
-    """Atomically take the highest-priority queued job, or return None."""
+def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """Atomically take the highest-priority queued job, or return None.
+
+    ``jobs.pid`` stays NULL until ``execute`` has actually spawned the child and
+    recorded its session-leader PID. Storing the worker's PID here would leave a
+    window in which ``cancel --force`` could signal the worker's own process group
+    instead of the job.
+    """
     conn.execute("BEGIN IMMEDIATE")
     try:
         row = conn.execute(
@@ -189,9 +200,9 @@ def claim(conn: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
             return None
         now = time.time()
         cur = conn.execute(
-            "UPDATE jobs SET state='running', started_at=?, heartbeat_at=?, pid=?, attempts=attempts+1 "
+            "UPDATE jobs SET state='running', started_at=?, heartbeat_at=?, pid=NULL, attempts=attempts+1 "
             "WHERE id=? AND state='queued'",
-            (now, now, pid, row["id"]),
+            (now, now, row["id"]),
         )
         if cur.rowcount != 1:
             conn.rollback()
@@ -245,7 +256,21 @@ def _command(job: sqlite3.Row, summary: Path) -> list[str]:
     if job["suite"] == "cmd":
         return list(cfg["argv"])
     base = [sys.executable]
-    if job["suite"] == "quick-package":
+    harness = cfg.get("package_harness")
+    if job["suite"] == "quick-package" and harness:
+        base = [
+            "uv",
+            "run",
+            "--project",
+            harness,
+            "--isolated",
+            "--only-group",
+            "bench",
+            "--with",
+            str(code),
+            "python",
+        ]
+    elif job["suite"] == "quick-package":
         # Use the candidate tree's own environment and its freshly built extension.
         base = [
             "uv",
@@ -289,6 +314,8 @@ def _command(job: sqlite3.Row, summary: Path) -> list[str]:
             "--targets",
             ",".join(f"{t:g}" for t in cfg.get("targets", [1e-6, 1e-10])),
         ]
+    if harness:
+        cmd += ["--installed-code", str(code)]
     return cmd
 
 
@@ -316,7 +343,7 @@ def execute(conn: sqlite3.Connection, db: Path, job: sqlite3.Row) -> None:
     print(f"[{job_id}] {job['label']} ({job['suite']}) in {job['code']}", flush=True)
     t0 = time.time()
     with open(outdir / "stdout.log", "w") as out, open(outdir / "stderr.log", "w") as err:
-        proc = subprocess.Popen(cmd, cwd=job["code"], env=env, stdout=out, stderr=err,
+        proc = subprocess.Popen(cmd, cwd=cfg.get("package_harness", job["code"]), env=env, stdout=out, stderr=err,
                                 start_new_session=True)  # fmt: skip
         # Record the job's own process (a session leader), so `cancel --force` stops the
         # benchmark and its children rather than the worker.
@@ -370,7 +397,7 @@ def run_worker(
         idle_since = time.time()
         try:
             while True:
-                job = claim(conn, os.getpid())
+                job = claim(conn)
                 if job is None:
                     if once:
                         return
@@ -409,9 +436,8 @@ def _summary_for(job: sqlite3.Row) -> dict | None:
     return None
 
 
-def cmd_submit(args, conn) -> None:
-    code = Path(args.code).expanduser().resolve()
-    cfg: dict = json.loads(args.config_json) if args.config_json else {}
+def _build_submit_config(args) -> dict:
+    cfg: dict = json.loads(args.config_json) if getattr(args, "config_json", None) else {}
     if args.suite == "quick-micro":
         cfg.update(reps=args.reps, profile=args.profile, budget_ms=args.budget_ms)
         if args.case:
@@ -432,8 +458,14 @@ def cmd_submit(args, conn) -> None:
         if not args.argv:
             raise SystemExit("--argv is required for the cmd suite")
         cfg["argv"] = args.argv
-    if args.timeout_s is not None:
+    if getattr(args, "timeout_s", None) is not None:
         cfg["timeout_s"] = args.timeout_s
+    return cfg
+
+
+def cmd_submit(args, conn) -> None:
+    code = Path(args.code).expanduser().resolve()
+    cfg = _build_submit_config(args)
     jid = submit(conn, args.label, code, args.suite, cfg, args.priority, args.dedup)
     job = get_job(conn, str(jid))
     print(json.dumps({"id": jid, "tree": job["tree"], "state": job["state"], "code": job["code"]}))
@@ -586,10 +618,13 @@ def cmd_compare(args, conn) -> None:
     else:
         b = base["per_budget"]
         c = cand["per_budget"]
+        if set(b) != set(c):
+            raise SystemExit(f"different budgets: {sorted(set(b) ^ set(c), key=float)}")
+        b_targets, c_targets = base.get("targets"), cand.get("targets")
+        if b_targets is not None and c_targets is not None and b_targets != c_targets:
+            raise SystemExit(f"different targets: {b_targets} vs {c_targets}")
         rows = []
         for key in sorted(b, key=float):
-            if key not in c:
-                continue
             delta = 100 * (
                 c[key].get("success_loose_median", c[key].get("success_1e-06", 0.0))
                 - b[key].get("success_loose_median", b[key].get("success_1e-06", 0.0))
@@ -603,16 +638,133 @@ def cmd_compare(args, conn) -> None:
             rows.append((key, delta, total_ratio, med_ratio))
             if delta < -args.max_success_drop * 100:
                 failures.append(f"{key} ms: success {delta:+.1f} pp")
+            if args.min_speedup is not None and b_total and c_total:
+                speedup = b_total / c_total
+                if speedup < args.min_speedup:
+                    failures.append(
+                        f"{key} ms: total {speedup:.3f}x < required {args.min_speedup:.3f}x"
+                    )
         out.update(budgets=[{"ms": float(k), "success_delta_pp": d, "total_ratio": t,
                               "median_ratio": m} for k, d, t, m in rows])  # fmt: skip
         print(f"quick-package: base #{base_job['id']} -> candidate #{cand_job['id']}")
         print(f"{'budget':>7} {'success delta':>14} {'total ratio':>12} {'median ratio':>13}")
         for k, d, t, m in rows:
             print(f"{k:>7} {d:+13.1f}pp {t:12.3f}x {m:13.3f}x")
+    if args.sprt:
+        from .sprt import DualGateConfig, evaluate_round_pairs
+
+        sprt_cfg = DualGateConfig(
+            quality_min_samples=1,
+            speed_min_samples=1,
+            require_speedup=args.min_speedup is not None,
+            target_speedup=args.min_speedup if args.min_speedup is not None else 1.05,
+        )
+        try:
+            res = evaluate_round_pairs([(base, cand)], sprt_cfg, discard_first=False)
+        except ValueError as exc:
+            raise SystemExit(f"cannot compare jobs: {exc}") from exc
+        out["sprt"] = res.to_dict()
+        print("\n" + res.to_markdown(f"Paired compare ({suite})"))
+        if args.strict and res.decision != "pass":
+            reason = res.reason
+            if res.speed.status == "continue" and sprt_cfg.require_speedup:
+                reason += "; run jobqueue sprt for sufficient paired timing rounds"
+            failures.append(reason)
     if args.json:
         print(json.dumps(out, indent=2))
     if failures and args.strict:
         print("\nregressions:\n  " + "\n  ".join(failures))
+        raise SystemExit(1)
+
+
+def _wait_for_job(conn: sqlite3.Connection, job_id: int, timeout: float) -> sqlite3.Row:
+    deadline = time.time() + timeout
+    while True:
+        job = _state(conn, str(job_id))
+        if job["state"] in ("done", "failed", "cancelled"):
+            if job["state"] != "done":
+                raise SystemExit(f"job {job_id} {job['state']}: {job['error'] or ''}")
+            return job
+        if time.time() >= deadline:
+            raise SystemExit(f"timed out waiting for job {job_id} (state {job['state']})")
+        time.sleep(0.2)
+
+
+def cmd_sprt(args, conn) -> None:
+    """Run alternating (base, candidate) pairs on the serialized queue with SPRT stopping."""
+    from .sprt import DualGateConfig, evaluate_round_pairs
+
+    if args.min_rounds < 1 or args.max_rounds - int(args.discard_first) < args.min_rounds:
+        raise SystemExit("max rounds must cover minimum measured rounds plus warmup")
+    base_code = Path(args.base_code).expanduser().resolve()
+    cand_code = Path(args.cand_code).expanduser().resolve()
+    cfg = _build_submit_config(args)
+    if args.suite == "quick-package":
+        cfg["package_harness"] = str(Path(__file__).resolve().parents[1])
+    sprt_cfg = DualGateConfig(
+        alpha=args.alpha,
+        beta=args.beta,
+        speed_min_samples=args.min_rounds,
+        speed_max_looks=args.max_rounds - int(args.discard_first) - args.min_rounds + 1,
+        require_speedup=not args.no_require_speedup,
+        target_speedup=args.min_speedup,
+    )
+
+    round_pairs: list[tuple[dict, dict]] = []
+    job_ids: list[tuple[int, int]] = []
+    res = None
+    for rnd in range(args.max_rounds):
+        order = [("base", base_code), ("cand", cand_code)]
+        if rnd % 2 == 1:
+            order.reverse()
+        submitted = {}
+        for role, tree in order:
+            jid = submit(
+                conn,
+                f"sprt-r{rnd}-{role}",
+                tree,
+                args.suite,
+                cfg,
+                priority=args.priority,
+                dedup=False,
+            )
+            submitted[role] = jid
+        for _ in order:
+            if args.local_worker:
+                run_worker(args.db, once=True)
+        _wait_for_job(conn, submitted["base"], args.timeout)
+        _wait_for_job(conn, submitted["cand"], args.timeout)
+        _, b_sum = _load_summary(conn, str(submitted["base"]), args.db)
+        _, c_sum = _load_summary(conn, str(submitted["cand"]), args.db)
+        round_pairs.append((b_sum, c_sum))
+        job_ids.append((submitted["base"], submitted["cand"]))
+
+        discard = args.discard_first and len(round_pairs) > 1
+        res = evaluate_round_pairs(round_pairs, sprt_cfg, discard_first=discard)
+        eff = len(round_pairs) - int(args.discard_first)
+        tag = "warmup" if (args.discard_first and rnd == 0) else f"round {rnd}"
+        print(
+            f"[{tag}] jobs={submitted['base']}/{submitted['cand']} "
+            f"eff_rounds={eff} decision={res.decision} "
+            f"WDL={res.wdl[0]}/{res.wdl[1]}/{res.wdl[2]} "
+            f"speedup={res.speedup_geo:.3f}x "
+            f"speed={res.speed.status}",
+            flush=True,
+        )
+        # Never stop on the cold warmup round unless a hard invariant/error occurred.
+        if res.hard_failures:
+            break
+        if eff >= args.min_rounds and res.decision in ("pass", "fail"):
+            break
+
+    assert res is not None
+    if eff < args.min_rounds and res.decision == "pass":
+        res.decision = "continue"
+        res.reason = "insufficient measured rounds"
+    print("\n" + res.to_markdown(f"jobqueue sprt ({args.suite})"))
+    if args.json:
+        print(json.dumps({"rounds": job_ids, "sprt": res.to_dict()}, indent=2))
+    if args.strict and res.decision != "pass":
         raise SystemExit(1)
 
 
@@ -639,6 +791,27 @@ def cmd_reap(args, conn) -> None:
     print(f"reaped {n} stale job(s)")
 
 
+def _wait_for_child_pid(conn: sqlite3.Connection, job_id: int) -> int | None:
+    """Wait briefly for `execute` to publish the job's child/session-leader PID.
+
+    A running job can have ``pid=NULL`` in the window between ``claim`` and the
+    child's spawn. Polling that PID here is what keeps `cancel --force` from ever
+    signalling a stale worker PID instead of the job's own process group.
+    """
+    deadline = time.monotonic() + CANCEL_PID_WAIT_S
+    while True:
+        row = conn.execute("SELECT pid, state FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            return None
+        if row["pid"]:
+            return int(row["pid"])
+        if row["state"] != "running":
+            return None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(CANCEL_PID_POLL_S)
+
+
 def cmd_cancel(args, conn) -> None:
     job = _state(conn, args.job)
     if job["state"] == "queued":
@@ -647,14 +820,23 @@ def cmd_cancel(args, conn) -> None:
         )
         conn.commit()
         print(f"cancelled {job['id']}")
-    elif job["state"] == "running" and args.force and job["pid"]:
-        # pid is the job's session leader (see `execute`); the worker records the failure.
+    elif job["state"] == "running" and args.force:
+        # pid is the job's own session leader, recorded by `execute` only after
+        # the child exists. While it is NULL there is nothing safe to signal, so
+        # wait for the child rather than risking the worker's process group.
+        pid = job["pid"] or _wait_for_child_pid(conn, int(job["id"]))
+        if not pid:
+            print(
+                f"job {job['id']} is starting and has no child PID yet; "
+                "retry `cancel --force` shortly"
+            )
+            raise SystemExit(1)
         try:
-            os.killpg(job["pid"], signal.SIGTERM)
+            os.killpg(pid, signal.SIGTERM)
         except ProcessLookupError:
-            print(f"job {job['id']} process {job['pid']} already exited")
+            print(f"job {job['id']} process {pid} already exited")
             return
-        print(f"sent SIGTERM to job {job['id']} (process group {job['pid']})")
+        print(f"sent SIGTERM to job {job['id']} (process group {pid})")
     else:
         print(f"job {job['id']} is {job['state']}; use --force to stop a running job")
 
@@ -731,9 +913,42 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--max-success-drop", type=float, default=0.005, help="allowed success drop")
     sp.add_argument("--min-speedup", type=float, default=None)
+    sp.add_argument("--sprt", action="store_true", help="include paired dual-gate SPRT summary")
     sp.add_argument("--strict", action="store_true", help="exit 1 on a regression")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_compare)
+
+    sp = sub.add_parser("sprt", parents=[db_parent])
+    sp.add_argument("base_code", type=Path, help="baseline git tree/worktree")
+    sp.add_argument("cand_code", type=Path, help="candidate git tree/worktree")
+    sp.add_argument("--suite", required=True, choices=["quick-micro", "quick-package", "cmd"])
+    sp.add_argument("--reps", type=int, default=21)
+    sp.add_argument("--profile", default="quick")
+    sp.add_argument("--budget-ms", type=float, default=10000.0)
+    sp.add_argument("--case", default=None)
+    sp.add_argument("--binding", action="store_true")
+    sp.add_argument("--problems", type=Path, default=None)
+    sp.add_argument(
+        "--budgets", type=lambda s: [float(x) for x in s.split(",")], default=[1, 5, 10, 25]
+    )
+    sp.add_argument(
+        "--targets", type=lambda s: [float(x) for x in s.split(",")], default=[1e-6, 1e-10]
+    )
+    sp.add_argument("--seed", type=int, default=42)
+    sp.add_argument("--argv", nargs="+", default=None, help="argv for the cmd suite")
+    sp.add_argument("--min-rounds", type=int, default=3)
+    sp.add_argument("--max-rounds", type=int, default=10)
+    sp.add_argument("--min-speedup", type=float, default=1.05)
+    sp.add_argument("--no-require-speedup", action="store_true")
+    sp.add_argument("--alpha", type=float, default=0.05)
+    sp.add_argument("--beta", type=float, default=0.05)
+    sp.add_argument("--no-discard-first", dest="discard_first", action="store_false")
+    sp.add_argument("--local-worker", action="store_true", help="run each queued job in-process")
+    sp.add_argument("--priority", type=int, default=0)
+    sp.add_argument("--timeout", type=float, default=3600)
+    sp.add_argument("--strict", action="store_true", help="exit 1 unless dual gate passes")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_sprt)
 
     sp = sub.add_parser("wait-idle", parents=[db_parent])
     sp.add_argument("--timeout", type=float, default=3600)
