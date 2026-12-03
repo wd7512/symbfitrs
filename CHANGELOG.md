@@ -5,6 +5,9 @@ not listed here.
 
 ## Unreleased
 
+- Compiling expressions is faster: differentiation reuses one node-indexed memo across parameters
+  instead of allocating and growing a hash map for each parameter. Derivatives, tape structure and
+  linear-parameter detection are unchanged.
 - `Pool.fit_many` isolates malformed jobs as per-job error results, including invalid model,
   data, start and weight inputs. Bounds-name typo detection still applies when every model can
   be read.

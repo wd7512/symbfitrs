@@ -223,9 +223,16 @@ impl Graph {
         }
     }
 
-    /// ∂(node)/∂(param j), memoised per call.
-    fn diff(&mut self, id: Id, j: u32, memo: &mut HashMap<Id, Id>) -> Id {
-        if let Some(&d) = memo.get(&id) {
+    /// ∂(node)/∂(param j), memoised by node id.
+    ///
+    /// `memo` is owned by the caller and reused across parameters: it must cover every node
+    /// id (callers `resize` it as the graph grows) and be cleared before each new `j`.
+    fn diff(&mut self, id: Id, j: u32, memo: &mut [Option<Id>]) -> Id {
+        debug_assert!(
+            (id as usize) < memo.len(),
+            "diff memo must cover all node ids"
+        );
+        if let Some(d) = memo[id as usize] {
             return d;
         }
         let d = match self.nodes[id as usize] {
@@ -253,7 +260,7 @@ impl Graph {
                 self.bin_deriv(op, a, b, da, db, id)
             }
         };
-        memo.insert(id, d);
+        memo[id as usize] = Some(d);
         d
     }
 
@@ -794,7 +801,18 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
     if n == 0 {
         return Err("the expression has no parameters".into());
     }
-    let grads: Vec<Id> = (0..n as u32).map(|j| g.diff(f, j, &mut HashMap::new())).collect();
+    // One id-indexed memo reused for every parameter. Earlier derivatives append nodes to the
+    // graph, so grow the memo first, then drop the previous parameter's entries. This replaces
+    // n fresh HashMap allocations, n hash/insert sequences and n capacity-growth cycles with
+    // direct indexing and one reusable Vec.
+    let mut diff_memo: Vec<Option<Id>> = Vec::new();
+    let grads: Vec<Id> = (0..n as u32)
+        .map(|j| {
+            diff_memo.resize(g.nodes.len(), None);
+            diff_memo.fill(None);
+            g.diff(f, j, &mut diff_memo)
+        })
+        .collect();
 
     // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
     let deps = g.depends(n);
@@ -859,6 +877,212 @@ mod tests {
 
     fn vars() -> Vec<String> {
         vec!["x".into()]
+    }
+
+    // ---- E6a: array-memo differential coverage -------------------------------------------
+    //
+    // `diff_ref` is the pre-E6a differentiator, kept as a test oracle: a fresh HashMap per
+    // parameter and the exact same derivative construction order. Nothing here is compiled
+    // into the library.
+
+    fn diff_ref(g: &mut Graph, id: Id, j: u32, memo: &mut HashMap<Id, Id>) -> Id {
+        if let Some(&d) = memo.get(&id) {
+            return d;
+        }
+        let d = match g.nodes[id as usize] {
+            Node::Const(_) | Node::Var(_) => g.c(0.0),
+            Node::Param(k) => g.c(if k == j { 1.0 } else { 0.0 }),
+            Node::PowI(a, n) => {
+                let da = diff_ref(g, a, j, memo);
+                let p = g.powi(a, n - 1);
+                let k = g.c(n as f64);
+                let kp = g.bin(Bin::Mul, k, p);
+                g.bin(Bin::Mul, kp, da)
+            }
+            Node::Un(op, a) => {
+                let da = diff_ref(g, a, j, memo);
+                if g.konst(da) == Some(0.0) {
+                    da
+                } else {
+                    let gd = g.un_deriv(op, a, id);
+                    g.bin(Bin::Mul, gd, da)
+                }
+            }
+            Node::Bin(op, a, b) => {
+                let da = diff_ref(g, a, j, memo);
+                let db = diff_ref(g, b, j, memo);
+                g.bin_deriv(op, a, b, da, db, id)
+            }
+        };
+        memo.insert(id, d);
+        d
+    }
+
+    fn build_graph(expr: &str, variables: &[String]) -> (Graph, Id, usize) {
+        let mut g = Graph::default();
+        let toks = lex(expr).unwrap();
+        let mut ps = Parser {
+            toks,
+            pos: 0,
+            g: &mut g,
+            vars: variables,
+            params: Vec::new(),
+            fixed_params: false,
+        };
+        let f = ps.sum().unwrap();
+        assert_eq!(ps.pos, ps.toks.len(), "trailing tokens in {expr:?}");
+        let n = ps.params.len();
+        (g, f, n)
+    }
+
+    /// `compile` verbatim, but differentiating with the old HashMap memo.
+    fn compile_ref(expr: &str, variables: &[String], params: Option<&[String]>) -> Compiled {
+        let mut g = Graph::default();
+        let toks = lex(expr).unwrap();
+        if let Some(p) = params {
+            if let Some(v) = p.iter().find(|p| variables.contains(p)) {
+                panic!("{v:?} is both a variable and a parameter");
+            }
+        }
+        let mut ps = Parser {
+            toks,
+            pos: 0,
+            g: &mut g,
+            vars: variables,
+            params: params.map(<[String]>::to_vec).unwrap_or_default(),
+            fixed_params: params.is_some(),
+        };
+        let f = ps.sum().unwrap();
+        assert_eq!(ps.pos, ps.toks.len());
+        let params = ps.params;
+        let n = params.len();
+        assert!(n > 0);
+        let grads: Vec<Id> = (0..n as u32)
+            .map(|j| diff_ref(&mut g, f, j, &mut HashMap::new()))
+            .collect();
+        let deps = g.depends(n);
+        let mut linear: Vec<usize> = Vec::new();
+        for j in 0..n {
+            let d = &deps[grads[j] as usize];
+            let hits = |k: usize| d[k / 64] >> (k % 64) & 1 == 1;
+            if !hits(j) && !linear.iter().any(|&k| hits(k)) {
+                linear.push(j);
+            }
+        }
+        let nonlin: Vec<usize> = (0..n).filter(|j| !linear.contains(j)).collect();
+        let fj_nonlin = if linear.len() >= 4 && !nonlin.is_empty() {
+            let outs: Vec<Id> = nonlin.iter().map(|&j| grads[j]).collect();
+            Some(Arc::new(g.program(&outs)))
+        } else {
+            None
+        };
+        let sep = if linear.is_empty() {
+            None
+        } else {
+            let mut zero = vec![false; n];
+            for &k in &linear {
+                zero[k] = true;
+            }
+            let c = g.zeroed(f, &zero, &mut HashMap::new());
+            let mut outs = vec![c];
+            outs.extend(linear.iter().map(|&k| grads[k]));
+            Some(Arc::new(g.program(&outs)))
+        };
+        let mut fj_out = vec![f];
+        fj_out.extend(&grads);
+        Compiled {
+            f: Arc::new(g.program(&[f])),
+            fj: Arc::new(g.program(&fj_out)),
+            fj_nonlin,
+            sep,
+            params,
+            variables: variables.to_vec(),
+            linear,
+        }
+    }
+
+    fn fingerprint(c: &Compiled) -> String {
+        format!(
+            "params={:?} vars={:?} linear={:?} f={:?} fj={:?} fj_nonlin={:?} sep={:?}",
+            c.params, c.variables, c.linear, c.f, c.fj, c.fj_nonlin, c.sep
+        )
+    }
+
+    fn exp_sum(m: usize) -> String {
+        let terms: Vec<String> = (0..m).map(|i| format!("a{i}*exp(-b{i}*x)")).collect();
+        format!("{} + c", terms.join(" + "))
+    }
+
+    fn linear_sum(m: usize) -> String {
+        (0..m)
+            .map(|i| format!("p{i}"))
+            .collect::<Vec<_>>()
+            .join(" + ")
+    }
+
+    fn corpus() -> Vec<String> {
+        vec![
+            "a*exp(-b*x) + c".into(),
+            exp_sum(16), // the 1,000-expression compile profile shape: 16 terms, 33 params
+            "(a+b)*(a+b) + exp(a+b) + (a+b)^3".into(), // shared subtrees, nested pow
+            "a + b*x + 0*x + c*0 + d*(x-x)".into(), // zero / nonzero derivatives
+            "a^3 + (b*x + c)^4 + pow(x, a*b) + x^2.5".into(),
+            "max(a*x, b) + min(x, c*x) + abs(a-b)".into(),
+            "atan2(a*x - 1, b + c*x^2) + atan2(d, a) + expwerfc(a*x, b - x)".into(),
+            "erf(a*x) * erfc(b - x) + atan(c*x) * abs(d - x) + x^c".into(),
+            "a*wrap(x - b) + step(x - c)*d + sinh(a*x) - cosh(b*x) + tan(c*x)".into(),
+            "a*sin(b*x + c)/(1 + d*x^2)".into(),
+            // The memo is indexed by u32 node id, not by parameter words, so n>64 has no
+            // width assumption; keep one such case as a canary against accidental width logic.
+            linear_sum(66),
+        ]
+    }
+
+    #[test]
+    fn array_memo_matches_hashmap_reference_node_by_node() {
+        let v = vars();
+        for expr in corpus() {
+            let (mut gr, fr, n) = build_graph(&expr, &v);
+            let (mut gn, fn_id, _) = build_graph(&expr, &v);
+            assert_eq!(gn.nodes, gr.nodes, "{expr}: initial DAG differs");
+            let mut memo: Vec<Option<Id>> = Vec::new();
+            for j in 0..n as u32 {
+                let expected = diff_ref(&mut gr, fr, j, &mut HashMap::new());
+                memo.resize(gn.nodes.len(), None);
+                memo.fill(None);
+                let got = gn.diff(fn_id, j, &mut memo);
+                assert_eq!(got, expected, "{expr}: gradient id differs at j={j}");
+                assert_eq!(gn.nodes, gr.nodes, "{expr}: node order differs after j={j}");
+            }
+        }
+    }
+
+    #[test]
+    fn compiled_tapes_match_hashmap_reference() {
+        let v = vars();
+        for expr in corpus() {
+            let got = fingerprint(&compile(&expr, &v, None).unwrap());
+            let expected = fingerprint(&compile_ref(&expr, &v, None));
+            assert_eq!(got, expected, "{expr}: compiled structure differs");
+        }
+    }
+
+    #[test]
+    fn sequential_compiles_do_not_leak_derivative_state() {
+        let v = vars();
+        let seq = vec![
+            "a*exp(-b*x) + c".to_string(),
+            exp_sum(16),
+            "a*exp(-b*x) + c".to_string(),
+            "a + b*x + c*0 + d*(x-x)".to_string(),
+            linear_sum(66),
+            "a*exp(-b*x) + c".to_string(),
+        ];
+        for expr in &seq {
+            let got = fingerprint(&compile(expr, &v, None).unwrap());
+            let expected = fingerprint(&compile_ref(expr, &v, None));
+            assert_eq!(got, expected, "sequential compile mismatch for {expr}");
+        }
     }
 
     #[test]
