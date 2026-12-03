@@ -5,6 +5,8 @@ not listed here.
 
 ## Unreleased
 
+- Variable projection reuses linear-coefficient and iterative-refinement buffers between trials
+  instead of allocating them on every residual evaluation. The solve remains bit-for-bit identical.
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 

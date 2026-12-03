@@ -318,12 +318,26 @@ impl Factor {
     /// Least-squares solution of A x = c for the same A when U was kept: x = V Σ⁺ Uᵀ c, or
     /// x = (AᵀA)⁻¹ Aᵀ c on the normal path.
     pub fn solve_with_g(&self, a: &DMatrix<f64>, out: &mut DVector<f64>) {
+        let mut ax = DVector::zeros(a.nrows());
+        let mut r = DVector::zeros(out.len());
+        self.solve_with_g_into(a, out, &mut ax, &mut r);
+    }
+
+    /// As [`Self::solve_with_g`], but with the refinement's two temporaries supplied by the
+    /// caller, so repeated projections (variable projection) allocate no scratch per solve.
+    pub fn solve_with_g_into(
+        &self,
+        a: &DMatrix<f64>,
+        out: &mut DVector<f64>,
+        ax: &mut DVector<f64>,
+        r: &mut DVector<f64>,
+    ) {
         if let Some(nz) = self.normal.as_ref() {
             out.copy_from(&self.g);
             nz.chol.solve_mut(out);
             // Always refine: these are the linear coefficients behind the reported loss, so
             // the squared condition number of the normal equations must not reach the fit.
-            refine(&nz.chol, a, 0.0, &self.g, out);
+            refine_into(&nz.chol, a, 0.0, &self.g, out, ax, r);
             if !out.iter().all(|v| v.is_finite()) {
                 out.fill(0.0);
             }
@@ -418,6 +432,30 @@ fn refine(chol: &Cholesky<f64, Dyn>, a: &DMatrix<f64>, lam: f64, b: &DVector<f64
     let mut r = b - a.tr_mul(&(a * &*x)) - &*x * lam;
     chol.solve_mut(&mut r);
     *x += r;
+}
+
+/// The same iteration as [`refine`], with its two temporaries supplied by the caller.
+///
+/// nalgebra evaluates `a * x` as a single-column GEMM that dispatches to `gemv`, accumulating
+/// `xⱼ · a[:, j]` in column order, and `a.tr_mul(v)` as column `dot`s. `gemv`/`gemv_tr` run those
+/// same kernels with the same summation order, so the result is bit-identical (see the test).
+fn refine_into(
+    chol: &Cholesky<f64, Dyn>,
+    a: &DMatrix<f64>,
+    lam: f64,
+    b: &DVector<f64>,
+    x: &mut DVector<f64>,
+    ax: &mut DVector<f64>,
+    r: &mut DVector<f64>,
+) {
+    ax.gemv(1.0, a, &*x, 0.0); // a * x
+    r.copy_from(b);
+    r.gemv_tr(-1.0, a, &*ax, 1.0); // b - aᵀ(ax), one column dot per entry
+    r.axpy(-lam, x, 1.0);
+    chol.solve_mut(r);
+    for (xi, ri) in x.iter_mut().zip(r.iter()) {
+        *xi += *ri;
+    }
 }
 
 impl Normal {
@@ -836,6 +874,28 @@ mod tests {
         f.solve_with_g(&a, &mut x);
         let xexp = Cholesky::new(ata).unwrap().solve(&g);
         assert!((&x - &xexp).norm() < 1e-10);
+    }
+
+    #[test]
+    fn refine_into_matches_refine_bit_for_bit() {
+        // Guards the summation order relied on by the caller-owned refinement buffers.
+        let (m, n) = (17, 5);
+        let a = tall(m, n);
+        let ata = a.tr_mul(&a) + DMatrix::identity(n, n) * 0.25;
+        let chol = Cholesky::new(ata).unwrap();
+        let b = DVector::from_iterator(n, (0..n).map(|j| (j as f64 * 0.37).sin()));
+        for lam in [0.0, 1e-6, 0.37] {
+            let x0 = DVector::from_iterator(n, (0..n).map(|j| 0.1 * j as f64 - 0.2));
+            let mut x = x0.clone();
+            let mut x_scratch = x0;
+            let mut ax = DVector::zeros(m);
+            let mut r = DVector::zeros(n);
+            refine(&chol, &a, lam, &b, &mut x);
+            refine_into(&chol, &a, lam, &b, &mut x_scratch, &mut ax, &mut r);
+            for (i, (p, q)) in x.iter().zip(&x_scratch).enumerate() {
+                assert_eq!(p.to_bits(), q.to_bits(), "lam={lam}, entry {i}");
+            }
+        }
     }
 
     #[test]
