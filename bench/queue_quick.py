@@ -179,7 +179,14 @@ def run_package(args, code: Path, out: Path) -> dict:
         runs.append(metrics)
     total_s = time.perf_counter() - t0
     # Aggregate the repetitions per budget: median success and median fit time.
-    summary = {"suite": "quick-package", "code": str(code), "reps": reps, "records": str(records)}
+    summary = {
+        "suite": "quick-package",
+        "code": str(code),
+        "reps": reps,
+        "records": str(records),
+        "budgets": budgets,
+        "targets": targets,
+    }
     if reps == 1:
         summary.update(runs[0])
     else:

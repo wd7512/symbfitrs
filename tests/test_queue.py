@@ -490,3 +490,94 @@ def test_sprt_alternates_order_and_stops_early(tmp_path, capsys):
         conn.close()
     assert len(rows) < 20
     assert rows[0]["label"].endswith("base") and rows[2]["label"].endswith("cand")  # alternating
+
+
+@pytest.fixture
+def package_summary(tmp_path, monkeypatch):
+    from argparse import Namespace
+
+    from bench import queue_quick
+
+    repo = make_repo(tmp_path)
+    fixture = tmp_path / "fixture.json"
+    fixture.write_text(json.dumps({"problems": [{"pid": "p", "starts": [["s", []]]}]}))
+    monkeypatch.setattr("bench.fitter.run.bench_package", lambda *args, **kwargs: None)
+
+    def build(label, statuses, budget=5, elapsed=1.0):
+        repeats = iter(statuses)
+
+        def metrics(_path, budgets, targets):
+            status = next(repeats)
+            case = {
+                "key": "p::s",
+                "status": status,
+                "best_loss": 1.0 if status == "failure" else 0.0,
+                "elapsed_ms": elapsed,
+                "n_nonfinite": 0,
+                "ok": [status == "converged"],
+            }
+            return {
+                "budgets": list(budgets),
+                "targets": list(targets),
+                "cases": [case],
+                "per_budget": {
+                    f"{budget:g}": {
+                        "success_1e-06": float(case["ok"][0]),
+                        "median_ms": elapsed,
+                        "total_ms": elapsed,
+                    }
+                },
+            }
+
+        monkeypatch.setattr(queue_quick, "_package_metrics", metrics)
+        args = Namespace(
+            problems=fixture,
+            installed_code=None,
+            budgets=[budget],
+            targets=[1e-6],
+            records=None,
+            reps=len(statuses),
+            warmup=0,
+            seed=42,
+        )
+        return queue_quick.run_package(args, repo, tmp_path / f"{label}.json")
+
+    return build
+
+
+@pytest.mark.parametrize("failed_rep", range(3))
+def test_quick_package_rejects_failure_in_any_repeat(package_summary, failed_rep):
+    from bench.sprt import evaluate_round_pairs
+
+    baseline = package_summary("base", ["converged"] * 3)
+    statuses = ["converged"] * 3
+    statuses[failed_rep] = "failure"
+    candidate = package_summary("cand", statuses, elapsed=0.5)
+
+    result = evaluate_round_pairs([(baseline, candidate)] * 3, discard_first=False)
+    assert result.decision == "fail"
+    assert len(result.hard_failures) == 3
+    assert f"rep{failed_rep + 1}/p::s" in result.hard_failures[0]
+
+
+def test_quick_package_saved_checkpoints_are_recovered_and_checked(package_summary):
+    from bench.sprt import DualGateConfig, evaluate_round_pairs
+
+    baseline = package_summary("base", ["converged"] * 3, budget=5)
+    candidate = package_summary("cand", ["converged"] * 3, budget=25)
+    assert baseline["budgets"] == [5]
+    assert baseline["targets"] == [1e-6]
+
+    # Older jobs only stored the ordered checkpoint metadata on each run.
+    for summary in (baseline, candidate):
+        del summary["budgets"]
+        del summary["targets"]
+
+    cfg = DualGateConfig(require_speedup=False)
+    assert evaluate_round_pairs([(baseline, baseline)], cfg).decision == "pass"
+    with pytest.raises(ValueError, match="mismatched quick-package budgets or targets"):
+        evaluate_round_pairs([(baseline, candidate)], cfg)
+
+    baseline["runs"][-1]["targets"] = [1e-8]
+    with pytest.raises(ValueError, match="inconsistent targets across repetitions"):
+        evaluate_round_pairs([(baseline, baseline)], cfg)

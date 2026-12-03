@@ -69,7 +69,9 @@ decision bound. Strict mode requires a pass by the round limit. A saved-job
 comparison supplies one timing pair. Use the multi-round command for a strict
 statistical speed decision. Paired
 quick-package runs use the current queue harness, one fixture and both installed
-revisions. Comparisons of saved jobs require per-case summaries.
+revisions. Comparisons of saved jobs require per-case data for every repetition and matching
+ordered budgets and targets. The paired check looks for new numerical failures
+in each repetition before using median fit times and checkpoint votes.
 
 For `quick-micro` the important number is **total milliseconds** (the sum of per-case medians):
 tiny cases have high relative timing noise, while the large cases carry the time. The table

@@ -650,7 +650,10 @@ def cmd_compare(args, conn) -> None:
             require_speedup=args.min_speedup is not None,
             target_speedup=args.min_speedup if args.min_speedup is not None else 1.05,
         )
-        res = evaluate_round_pairs([(base, cand)], sprt_cfg, discard_first=False)
+        try:
+            res = evaluate_round_pairs([(base, cand)], sprt_cfg, discard_first=False)
+        except ValueError as exc:
+            raise SystemExit(f"cannot compare jobs: {exc}") from exc
         out["sprt"] = res.to_dict()
         print("\n" + res.to_markdown(f"Paired compare ({suite})"))
         if args.strict and res.decision != "pass":

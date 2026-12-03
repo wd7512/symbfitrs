@@ -376,6 +376,36 @@ def evaluate_paired_frames(
     return combine_dual_gate(q_scores, log_speedups, cfg, hard_failures=hard_failures)
 
 
+def _package_runs(summary: dict, label: str):
+    """Recover ordered checkpoints and per-repeat cases from current or saved summaries."""
+    runs = summary.get("runs", [summary])
+    n_reps = summary.get("reps", len(runs))
+    if not runs or len(runs) != n_reps:
+        raise ValueError(f"{label}: missing per-repeat records; rerun the job")
+
+    checkpoints = []
+    for name in ("budgets", "targets"):
+        values = summary.get(name, runs[0].get(name))
+        if not isinstance(values, (tuple, list)) or not values:
+            raise ValueError(f"{label}: missing ordered {name}; rerun the job")
+        if any(run.get(name) != values for run in runs):
+            raise ValueError(f"{label}: inconsistent {name} across repetitions")
+        checkpoints.append(tuple(values))
+
+    aggregate = indexed_cases(summary.get("cases", []), lambda c: c["key"], label)
+    indexed_runs = []
+    for i, run in enumerate(runs, start=1):
+        run_label = f"{label} repetition {i} (rerun legacy jobs)"
+        cases = indexed_cases(run.get("cases", []), lambda c: c["key"], run_label)
+        paired_keys(aggregate, cases, run_label)
+        indexed_runs.append(cases)
+    n_flags = len(checkpoints[0]) * len(checkpoints[1])
+    for cases in [aggregate, *indexed_runs]:
+        if any(len(case.get("ok", ())) != n_flags for case in cases.values()):
+            raise ValueError(f"{label}: checkpoint flags do not match budgets and targets")
+    return checkpoints, aggregate, indexed_runs
+
+
 def evaluate_round_pairs(
     round_pairs: Sequence[tuple[dict, dict]],
     cfg: DualGateConfig | None = None,
@@ -421,29 +451,40 @@ def evaluate_round_pairs(
             if b_total > 0 and c_total > 0:
                 log_speedups.append(math.log(b_total / c_total))
         elif suite == "quick-package":
-            if any(base.get(f) != cand.get(f) for f in ("budgets", "targets")):
+            b_checkpoints, b_cases, b_runs = _package_runs(base, "baseline package")
+            c_checkpoints, c_cases, c_runs = _package_runs(cand, "candidate package")
+            if b_checkpoints != c_checkpoints:
                 raise ValueError("mismatched quick-package budgets or targets")
-            b_cases = indexed_cases(base.get("cases", []), lambda c: c["key"], "baseline package")
-            c_cases = indexed_cases(cand.get("cases", []), lambda c: c["key"], "candidate package")
+            if len(b_runs) != len(c_runs):
+                raise ValueError("mismatched quick-package repetition counts")
+            keys = paired_keys(b_cases, c_cases, "quick-package")
+            for i, (b_run, c_run) in enumerate(zip(b_runs, c_runs, strict=True), start=1):
+                for key in keys:
+                    br, cr = b_run[key], c_run[key]
+                    _, fail = score_quality_pair(
+                        float(br["best_loss"]),
+                        float(cr["best_loss"]),
+                        base_nonfinite=int(br["n_nonfinite"]),
+                        cand_nonfinite=int(cr["n_nonfinite"]),
+                        base_status=br["status"],
+                        cand_status=cr["status"],
+                        label=f"round{r_idx}/rep{i}/{key}",
+                    )
+                    if fail:
+                        hard_failures.append(fail)
             b_ms, c_ms = [], []
-            for key in paired_keys(b_cases, c_cases, "quick-package (rerun legacy jobs)"):
+            for key in keys:
                 bc, cc = b_cases[key], c_cases[key]
-                q, fail = score_quality_pair(
+                q, _ = score_quality_pair(
                     float(bc["best_loss"]),
                     float(cc["best_loss"]),
                     base_ok=bc["ok"],
                     cand_ok=cc["ok"],
-                    base_nonfinite=int(bc["n_nonfinite"]),
-                    cand_nonfinite=int(cc["n_nonfinite"]),
-                    base_status=bc["status"],
-                    cand_status=cc["status"],
                     rtol=cfg.loss_rtol,
                     atol=cfg.loss_atol,
                     label=f"round{r_idx}/{key}",
                 )
                 quality_by_key[key] = min(q, quality_by_key.get(key, q))
-                if fail:
-                    hard_failures.append(fail)
                 b_ms.append(float(bc["elapsed_ms"]))
                 c_ms.append(float(cc["elapsed_ms"]))
             log_speedups.append(math.log(sum(b_ms) / sum(c_ms)))
