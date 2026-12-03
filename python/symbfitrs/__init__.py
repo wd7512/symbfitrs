@@ -660,18 +660,23 @@ class Pool:
         raw, errors = [], {}
         params_of: dict[tuple, list[str]] = {}
         seen: set[str] = set()  # parameter names of the jobs whose model could be read
-        for i, (model, x, y, *rest) in enumerate(jobs):
-            p0, weights = (*rest, None, None)[:2]
+        for i, job in enumerate(jobs):
             try:
+                model, x, y, *rest = job
+                if len(rest) > 2:
+                    raise ValueError("a fit job accepts at most five items")
+                p0, weights = (*rest, None, None)[:2]
                 if isinstance(model, Model):
                     src, names, params = model._core, model.variables, model.params
-                else:
+                elif isinstance(model, str):
                     src, names, params = model, variables, None
                     if bounds:  # bounds are by name, so the expression's parameters are needed here
                         key = (model, tuple(variables))
                         if key not in params_of:
                             params_of[key] = compile(model, variables).params
                         params = params_of[key]
+                else:
+                    raise TypeError("a fit job needs a compiled Model or an expression string")
                 lower, upper = (None, None)
                 if bounds:
                     seen.update(params)
@@ -684,7 +689,7 @@ class Pool:
                 raw.append(
                     (src, names, *_args(names, x, y, weights, first), more, (lower, upper, pr))
                 )
-            except ValueError as e:
+            except (TypeError, ValueError, OverflowError) as e:
                 errors[i] = str(e)
                 raw.append(("", variables, [], b"", None, None, [], (None, None, None)))
         if bounds and seen and (unused := [n for n in bounds if n not in seen]):
