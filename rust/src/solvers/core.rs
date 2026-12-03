@@ -43,6 +43,8 @@ pub struct Opts {
     pub xtol: f64,
     pub gtol: f64,
     pub tau: f64,
+    /// Convergence floor on the normalised loss. Adam uses this value as given; LM applies at
+    /// least `LM_LOSS_FLOOR` so noise-free fits stop before polishing floating-point round-off.
     pub loss_floor: f64,
     /// Box constraints on the variables (one entry each, ±∞ = free). Active-set: a variable on a
     /// bound whose descent direction points outward is held fixed for that iteration, and every
@@ -55,6 +57,15 @@ impl Default for Opts {
     fn default() -> Self {
         Opts { method: Method::Lm, adam: AdamOpts::default(), prior: None, ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-3, loss_floor: 1e-32, lower: None, upper: None }
     }
+}
+
+/// Smallest normalised loss at which LM declares convergence. Below this, a noise-free fit only
+/// polishes round-off for the rest of its budget. Adam keeps `Opts::loss_floor` unchanged.
+const LM_LOSS_FLOOR: f64 = 1e-27;
+
+/// LM's effective floor: callers may raise it, but not below the numerical one.
+fn lm_floor(o: &Opts, inv_scale: f64) -> f64 {
+    o.loss_floor.max(LM_LOSS_FLOOR) / inv_scale
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
@@ -93,7 +104,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     if f.tracker().accept_step(true) {
         return Ok(Status::MaxSteps);
     }
-    let floor = o.loss_floor / f.tracker().inv_scale();
+    let floor = lm_floor(o, f.tracker().inv_scale());
     let mut jac = DMatrix::zeros(m, n);
     // The original Jacobian is only needed by the bounded, clipped-step path. Unbounded fits
     // can column-scale it in place instead of allocating and copying a second m × n matrix.
@@ -237,5 +248,20 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         if capped {
             return Ok(Status::MaxSteps);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_raised_floor_is_lm_only() {
+        // Adam keeps the original default floor; only the LM loop clamps it to 1e-27.
+        assert_eq!(Opts::default().loss_floor, 1e-32);
+        assert_eq!(lm_floor(&Opts::default(), 1.0), LM_LOSS_FLOOR);
+        let raised = Opts { loss_floor: 1e-10, ..Opts::default() };
+        assert!(lm_floor(&raised, 1.0) > 0.5e-10 && lm_floor(&raised, 1.0) < 2e-10);
+        assert!(lm_floor(&raised, 0.5) > lm_floor(&raised, 1.0));
     }
 }

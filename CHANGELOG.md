@@ -5,6 +5,10 @@ not listed here.
 
 ## Unreleased
 
+- Levenberg–Marquardt: gate-failing tall systems with `n >= 8`, or with `m >= 1024` and
+  `n >= 4`, now use the rank-revealing SVD path instead of QR. Smaller and non-tall systems keep
+  the cheaper QR path. LM's convergence floor is `1e-27` on the normalised loss, so noise-free
+  fits stop before polishing round-off; Adam's floor is unchanged.
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 
