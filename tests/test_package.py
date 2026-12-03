@@ -377,7 +377,7 @@ def test_prior_gives_the_map_estimate():
     x = np.linspace(0, 1, 20)
     y = 3 * x + 1 + np.random.default_rng(0).normal(0, 0.1, x.size)
     w = np.full(x.size, 10.0)  # 1 / sigma
-    mean, cov = np.array([2.0, 0.0]), np.diag([0.5, 0.2]) ** 2
+    mean, cov = np.array([2.0, 0.0]), np.array([[0.25, 0.04], [0.04, 0.04]])
     r = m.fit(x, y, weights=w, prior=(mean, cov), budget_ms=100)
     # linear model + Gaussian prior: the MAP estimate is the ridge solution
     a = np.column_stack([x, np.ones_like(x)]) * w[:, None]

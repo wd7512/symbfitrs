@@ -141,6 +141,19 @@ def test_indefinite_prior_is_rejected():
         m.diagnose(X, Y, [2, 0.7, 0.3], prior=([2, 0.7, 0.3], np.diag([1, -1, 1])))
 
 
+@pytest.mark.parametrize("mean,cov", [([np.nan], [[1.0]]), ([0.0], [[np.nan]])])
+def test_nonfinite_prior_is_rejected(mean, cov):
+    m = sf.compile("a*x")
+    with pytest.raises(ValueError, match="finite"):
+        m.diagnose([2], [4], [2], prior=(mean, cov))
+
+
+def test_large_finite_prior_covariance():
+    m = sf.compile("a*x")
+    d = m.diagnose([2], [4], [2], prior=([0], [[1e308]]))
+    np.testing.assert_allclose(d.cov, [[0.25]])
+
+
 def test_known_noise_with_no_residual_degrees_of_freedom():
     m = sf.compile("a*x")
     d = m.diagnose([2], [4], [2], weights=[1])
