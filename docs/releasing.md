@@ -37,11 +37,18 @@ and verifies case identities. The x86-64 Linux wheel under test is an artifact o
 the same run that publishes it.
 
 A new numerical failure or a settled fit whose loss worsens beyond tolerance fails
-the release. Deadline-limited fits compare the achieved loss within the wall-clock budget.
-The manifest allows a 5% clock margin by default, so the candidate has to match
-loss that the baseline achieved by 95% of the budget. A separate 5% loss
-tolerance applies to this comparison. Time-sensitive regressions, including missed checkpoints, block release
-when they recur in a majority of paired repetitions. Routine releases require
-paired timing evidence against the configured slowdown floor, which defaults to
-0.95×. An explicit speedup target also requires the measured ratio to meet the
-requested target. An inconclusive speed decision blocks promotion.
+the release. Deadline-limited fits compare the achieved loss at the same wall-clock
+budget for both versions; a converged or stalled baseline is judged on its final loss,
+never an earlier checkpoint. A separate loss tolerance absorbs deadline jitter. Each
+benchmark discards a warmup round and then measures both execution orders for every
+repeat, removing first-position bias from the timing sample. A regression observed in
+any measured round, including a distributed set of per-case regressions, blocks the
+release. Routine releases require paired timing evidence against the configured
+slowdown floor, which defaults to 0.95×. An explicit speedup target also requires the
+measured ratio to meet the requested target. An inconclusive speed decision blocks
+promotion.
+
+`bench.release_gate` enforces hard bounds on the manifest's repeats, slowdown floor,
+loss tolerances and ranking tolerance, and requires the standard benchmark names.
+A candidate may tighten those settings but cannot weaken them or drop a required
+benchmark.

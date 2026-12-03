@@ -1,6 +1,10 @@
-# Each entry runs on its own runner. A timed regression must recur in a majority
-# of the paired repeats. Final loss on settled fits has zero regression allowance
-# beyond numerical tolerance.
+# Each entry runs on its own runner. A warmup round is discarded, then every
+# repeat is measured in both execution orders. A regression observed in any
+# measured round blocks the release. Final loss on settled fits has zero
+# regression allowance beyond numerical tolerance.
+#
+# bench.release_gate enforces hard bounds on these settings: a candidate manifest
+# may tighten them but cannot weaken the gate past those limits.
 repeats = 3
 loss_rtol = 1e-6
 loss_atol = 1e-12
