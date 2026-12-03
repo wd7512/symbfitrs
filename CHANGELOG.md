@@ -5,6 +5,9 @@ not listed here.
 
 ## Unreleased
 
+- `Pool.fit_many` isolates malformed jobs as per-job error results, including invalid model,
+  data, start and weight inputs. Bounds-name typo detection still applies when every model can
+  be read.
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 
