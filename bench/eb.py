@@ -359,12 +359,14 @@ def stringer(
 
             base = test_mse(ref)
             for method, est in fits.items():
-                rel = test_mse(est) / base
+                heldout = test_mse(est)
+                rel = heldout / base
                 yield {
                     "suite": suite, "setting": setting, "n": n_train,
                     "seed": seed, "method": method, "n_curves": len(cells),
                     "time_s": times[method], "func_median": float(np.median(rel)),
                     "func_mean": float(np.mean(rel)), "func_p90": float(np.quantile(rel, 0.9)),
+                    "heldout_mse_median": float(np.median(heldout)),
                     "param_median": None, "param_mean": None,
                 }  # fmt: skip
 

@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from bench.gate import (
     RULE_COLS,
@@ -75,10 +76,21 @@ def test_merge_gate_shards_and_compare_records(tmp_path):
     c1 = tmp_path / "c1.jsonl"
     b_rows = [_gate_fit(f"p{i}", 2.0) for i in range(40)]
     c_rows = [_gate_fit(f"p{i}", 1.5) for i in range(40)]
-    b0.write_text("\n".join([json.dumps(meta), *(json.dumps(r) for r in b_rows[:20])]) + "\n")
-    b1.write_text("\n".join([json.dumps(meta), *(json.dumps(r) for r in b_rows[20:])]) + "\n")
-    c0.write_text("\n".join([json.dumps(meta), *(json.dumps(r) for r in c_rows[:20])]) + "\n")
-    c1.write_text("\n".join([json.dumps(meta), *(json.dumps(r) for r in c_rows[20:])]) + "\n")
+    for idx, path, rows in (
+        (0, b0, b_rows[:20]),
+        (1, b1, b_rows[20:]),
+        (0, c0, c_rows[:20]),
+        (1, c1, c_rows[20:]),
+    ):
+        records = [{**meta, "shard": [idx, 2]}, *rows, {"type": "end", "completed": 20}]
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    with pytest.raises(ValueError, match="expected 2 shards"):
+        merge_gate_shards([b0], tmp_path / "partial.jsonl")
+    truncated = tmp_path / "truncated.jsonl"
+    truncated.write_text(b1.read_text().splitlines()[0] + "\n")
+    with pytest.raises(ValueError, match="completion marker"):
+        merge_gate_shards([b0, truncated], tmp_path / "partial.jsonl")
 
     b_merged = merge_gate_shards([b0, b1], tmp_path / "b.jsonl")
     c_merged = merge_gate_shards([c0, c1], tmp_path / "c.jsonl")

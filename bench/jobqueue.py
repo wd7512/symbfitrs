@@ -256,7 +256,21 @@ def _command(job: sqlite3.Row, summary: Path) -> list[str]:
     if job["suite"] == "cmd":
         return list(cfg["argv"])
     base = [sys.executable]
-    if job["suite"] == "quick-package":
+    harness = cfg.get("package_harness")
+    if job["suite"] == "quick-package" and harness:
+        base = [
+            "uv",
+            "run",
+            "--project",
+            harness,
+            "--isolated",
+            "--only-group",
+            "bench",
+            "--with",
+            str(code),
+            "python",
+        ]
+    elif job["suite"] == "quick-package":
         # Use the candidate tree's own environment and its freshly built extension.
         base = [
             "uv",
@@ -300,6 +314,8 @@ def _command(job: sqlite3.Row, summary: Path) -> list[str]:
             "--targets",
             ",".join(f"{t:g}" for t in cfg.get("targets", [1e-6, 1e-10])),
         ]
+    if harness:
+        cmd += ["--installed-code", str(code)]
     return cmd
 
 
@@ -327,7 +343,7 @@ def execute(conn: sqlite3.Connection, db: Path, job: sqlite3.Row) -> None:
     print(f"[{job_id}] {job['label']} ({job['suite']}) in {job['code']}", flush=True)
     t0 = time.time()
     with open(outdir / "stdout.log", "w") as out, open(outdir / "stderr.log", "w") as err:
-        proc = subprocess.Popen(cmd, cwd=job["code"], env=env, stdout=out, stderr=err,
+        proc = subprocess.Popen(cmd, cwd=cfg.get("package_harness", job["code"]), env=env, stdout=out, stderr=err,
                                 start_new_session=True)  # fmt: skip
         # Record the job's own process (a session leader), so `cancel --force` stops the
         # benchmark and its children rather than the worker.
@@ -668,10 +684,13 @@ def cmd_sprt(args, conn) -> None:
     base_code = Path(args.base_code).expanduser().resolve()
     cand_code = Path(args.cand_code).expanduser().resolve()
     cfg = _build_submit_config(args)
+    if args.suite == "quick-package":
+        cfg["package_harness"] = str(Path(__file__).resolve().parents[1])
     sprt_cfg = DualGateConfig(
         alpha=args.alpha,
         beta=args.beta,
         speed_min_samples=args.min_rounds,
+        speed_max_looks=args.max_rounds - int(args.discard_first) - args.min_rounds + 1,
         require_speedup=not args.no_require_speedup,
         target_speedup=args.min_speedup,
     )
@@ -714,7 +733,7 @@ def cmd_sprt(args, conn) -> None:
             f"eff_rounds={eff} decision={res.decision} "
             f"WDL={res.wdl[0]}/{res.wdl[1]}/{res.wdl[2]} "
             f"speedup={res.speedup_geo:.3f}x "
-            f"LLR_s={res.speed.llr:+.2f}",
+            f"speed={res.speed.status}",
             flush=True,
         )
         # Never stop on the cold warmup round unless a hard invariant/error occurred.

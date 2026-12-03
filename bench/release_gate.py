@@ -18,7 +18,14 @@ from .config import CONFIG_DIR, SINGLE_THREAD_ENV
 from .gate import BASELINE, FITTER, RULE_COLS, build, score_gate
 from .report import load_records
 from .scoring import fill_reference, ranking_scores
-from .sprt import DualGateConfig, combine_dual_gate, indexed_cases, paired_keys, score_quality_pair
+from .sprt import (
+    DualGateConfig,
+    combine_dual_gate,
+    eb_quality_loss,
+    indexed_cases,
+    paired_keys,
+    score_quality_pair,
+)
 
 MANIFEST = CONFIG_DIR / "release.toml"
 EB_METHODS = {"independent", "pooled", "empirical_bayes", "empirical_bayes_pooled"}
@@ -81,7 +88,7 @@ def run_worker(spec, output, python):
     subprocess.run(cmd, check=True, env=env)
 
 
-def score_round(entry, paths, expected, cfg, hard_failures):
+def score_round(entry, paths, expected, cfg, hard_failures, deadline_loss_rtol):
     kind = entry["kind"]
     budgets = entry.get("budgets", [])
     timing = {}
@@ -101,7 +108,7 @@ def score_round(entry, paths, expected, cfg, hard_failures):
                 "EB methods",
             )
             for r in rows:
-                r["best_loss"] = r["func_median"]
+                r["best_loss"] = eb_quality_loss(r)
         timing["EB"] = [sum(float(r["time_s"]) for r in rows) for rows in records]
     else:
         loaded = [load_records(p) for p in paths]
@@ -137,26 +144,31 @@ def score_round(entry, paths, expected, cfg, hard_failures):
     regressions = set()
     for k in paired_keys(base, cand, "release case identities"):
         b, c = base[k], cand[k]
+        deadline = kind != "eb" and "deadline" in (b["status"], c["status"])
+        losses = (float(b["best_loss"]), float(c["best_loss"]))
+        if deadline:
+            # The final samples may reflect different numbers of accepted
+            # steps. Compare loss at the last step both fits completed.
+            common = min(len(b["hist_loss"]), len(c["hist_loss"]))
+            if common:
+                losses = (min(b["hist_loss"][:common]), min(c["hist_loss"][:common]))
         q, failure = score_quality_pair(
-            float(b["best_loss"]),
-            float(c["best_loss"]),
+            *losses,
             base_status=b.get("status", ""),
             cand_status=c.get("status", ""),
             base_nonfinite=b.get("n_nonfinite", 0),
             cand_nonfinite=c.get("n_nonfinite", 0),
-            rtol=cfg.loss_rtol,
+            rtol=deadline_loss_rtol if deadline else cfg.loss_rtol,
             atol=cfg.loss_atol,
             label=str(k),
         )
         if failure:
             hard_failures.append(failure)
         elif q < 0:
-            if kind == "eb" or "deadline" in (b["status"], c["status"]):
+            if deadline or kind == "eb":
                 regressions.add(("loss", k))
             else:
-                hard_failures.append(
-                    f"{k}: settled final loss {b['best_loss']} -> {c['best_loss']}"
-                )
+                hard_failures.append(f"{k}: settled final loss {losses[0]} -> {losses[1]}")
         if kind == "gate":
             for budget in budgets:
                 if b[f"ok_{budget:g}"] and not c[f"ok_{budget:g}"]:
@@ -192,12 +204,13 @@ def run(entry, manifest, args):
     if entry["kind"] != "eb":
         path, expected = fixture(entry, args.shard, args.out)
         spec["fixture"] = str(path)
+    speed_floor = args.min_speedup or settings["slowdown_floor"]
     cfg = DualGateConfig(
         loss_rtol=settings["loss_rtol"],
         loss_atol=settings["loss_atol"],
         max_tau_drop=settings["max_tau_drop"],
-        null_speedup=1.0 if args.min_speedup is not None else settings["slowdown_floor"],
-        target_speedup=args.min_speedup or 1.0,
+        null_speedup=speed_floor,
+        target_speedup=speed_floor,
         speed_min_samples=repeats,
         require_speedup=True,
     )
@@ -215,7 +228,9 @@ def run(entry, manifest, args):
         order = [0, 1] if repeat % 2 == 0 else [1, 0]
         for i in order:
             run_worker(spec, paths[i], pythons[i])
-        cases, misses, samples = score_round(entry, paths, expected, cfg, hard_failures)
+        cases, misses, samples = score_round(
+            entry, paths, expected, cfg, hard_failures, settings["deadline_loss_rtol"]
+        )
         if expected_cases is None:
             expected_cases = cases
         else:
@@ -236,12 +251,6 @@ def run(entry, manifest, args):
         combine_dual_gate(report_quality, samples, cfg, hard_failures + confirmed)
         for samples in timing.values()
     ]
-    for report in reports:
-        if report.decision == "pass" and report.speedup_geo < (
-            args.min_speedup or settings["slowdown_floor"]
-        ):
-            report.decision = "fail"
-            report.reason = "measured speedup below the configured floor"
     passed = bool(reports) and all(r.decision == "pass" for r in reports)
     summary = "\n\n".join(
         result.to_markdown(f"{entry['name']} shard {args.shard}, timing group {key}")

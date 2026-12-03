@@ -10,6 +10,7 @@ shared best-found references.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import platform
 import shutil
@@ -162,7 +163,8 @@ def bench_package(
         pkg = {"version": sf.__version__, "path": sf.__file__}
     else:
         sf, pkg = local_package()
-    doc = json.loads(problems_json.read_text())
+    fixture_bytes = problems_json.read_bytes()
+    doc = json.loads(fixture_bytes)
     t_import = time.perf_counter() - t_start
 
     raw_problems = doc["problems"]
@@ -223,7 +225,11 @@ def bench_package(
         numpy=np.__version__,
         machine=platform.machine(),
         wall_s={},
-        **({"shard": list(shard)} if shard is not None else {}),
+        **(
+            {"shard": list(shard), "fixture_sha256": hashlib.sha256(fixture_bytes).hexdigest()}
+            if shard is not None
+            else {}
+        ),
     )
     out = [meta]
     t_loop = time.perf_counter()

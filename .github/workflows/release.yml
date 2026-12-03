@@ -104,6 +104,13 @@ jobs:
           name: sdist
           path: dist
 
+  release-tests:
+    if: github.event_name == 'workflow_dispatch'
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+    with:
+      test_ref: ${{ needs.plan.outputs.candidate }}
+
   benchmarks:
     if: github.event_name == 'workflow_dispatch'
     needs: [plan, wheels, sdist]
@@ -114,7 +121,7 @@ jobs:
       min_speedup: ${{ inputs.min_speedup }}
 
   promote:
-    needs: [plan, benchmarks]
+    needs: [plan, benchmarks, release-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write

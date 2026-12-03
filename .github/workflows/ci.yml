@@ -4,12 +4,19 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  workflow_call:
+    inputs:
+      test_ref:
+        type: string
+        required: true
 
 jobs:
   python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.test_ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: astral-sh/setup-uv@v6
       - run: sudo apt-get update && sudo apt-get install -y libgsl-dev  # the GSL baseline
@@ -64,6 +71,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.test_ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --release --manifest-path rust/Cargo.toml
 

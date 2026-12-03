@@ -14,7 +14,7 @@ when the Release dev to main workflow promotes it. Add a line under
    and select `dev`. Its release commit must descend from `main`. The workflow
    pins both commits, validates the version and changelog, and builds the wheels
    and source distribution. Leave the optional speedup input blank for a normal release.
-3. The full suite tests the two versions on the same cases. After all jobs pass,
+3. Python and Rust CI run on the pinned candidate. The full suite tests the two versions on the same cases. After all jobs pass,
    the workflow checks that the branch tips still match, fast-forwards `main`
    and creates `vX.Y.Z` in one Git push. It then publishes the built artifacts to
    PyPI and creates the GitHub release from the changelog section.
@@ -37,7 +37,8 @@ and verifies case identities. The x86-64 Linux wheel under test is an artifact o
 the same run that publishes it.
 
 A new numerical failure or a settled fit whose loss worsens beyond tolerance fails
-the release. Time-sensitive regressions, including missed checkpoints, block release
+the release. Deadline-limited fits compare loss at the last step both completed, with a
+separate configurable tolerance. Time-sensitive regressions, including missed checkpoints, block release
 when they recur in a majority of paired repetitions. Routine releases require
 paired timing evidence against the configured slowdown floor, which defaults to
 0.95×. An explicit speedup target also requires the measured ratio to meet the

@@ -235,23 +235,49 @@ def rank_table(df: pd.DataFrame) -> str:
 
 
 def merge_gate_shards(parts: list[Path], out: Path) -> Path:
-    """Concatenate sharded gate JSONL records under one meta record."""
-    metas, fits = [], []
+    """Merge complete shards with disjoint fit keys and matching run metadata."""
+    if not parts:
+        raise ValueError("no shards supplied")
+    metas, fits, indices, keys = [], [], set(), set()
+    signature = None
     for path in parts:
-        for line in path.read_text().splitlines():
-            if not line.strip():
-                continue
-            rec = json.loads(line)
-            if rec.get("type") == "meta":
-                metas.append(rec)
-            elif rec.get("type") == "fit":
-                fits.append(rec)
+        records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        if not records or records[0].get("type") != "meta" or records[-1].get("type") != "end":
+            raise ValueError(f"{path}: missing shard metadata or completion marker")
+        meta, rows, end = records[0], records[1:-1], records[-1]
+        if (
+            any(row.get("type") != "fit" for row in rows)
+            or meta.get("n_jobs") != len(rows)
+            or end.get("completed") != len(rows)
+            or meta.get("skipped")
+        ):
+            raise ValueError(f"{path}: incomplete shard")
+        coord = meta.get("shard")
+        if not isinstance(coord, list) or len(coord) != 2:
+            raise ValueError(f"{path}: missing shard coordinates")
+        idx, total = coord
+        if not all(type(v) is int for v in coord) or not 0 <= idx < total or idx in indices:
+            raise ValueError(f"{path}: invalid or duplicate shard coordinates {coord}")
+        fields = ("experiment", "config", "package", "threads", "deadline_ms", "fixture_sha256")
+        current = (total, *(meta.get(f) for f in fields))
+        if signature is not None and current != signature:
+            raise ValueError(f"{path}: incompatible shard metadata")
+        signature = current
+        indices.add(idx)
+        for row in rows:
+            key = (row["solver"], row["problem"], row["start"])
+            if key in keys:
+                raise ValueError(f"{path}: duplicate fit {key}")
+            keys.add(key)
+        metas.append(meta)
+        fits.extend(rows)
+    if len(indices) != signature[0]:
+        raise ValueError(f"expected {signature[0]} shards, received {sorted(indices)}")
+
     out.parent.mkdir(parents=True, exist_ok=True)
-    records = []
-    if metas:
-        records.append({**metas[0], "n_jobs": len(fits), "merged_shards": len(parts)})
-    records.extend(fits)
-    records.append({"type": "end", "completed": len(fits)})
+    merged = {k: v for k, v in metas[0].items() if k != "shard"}
+    merged.update(n_jobs=len(fits), merged_shards=len(parts))
+    records = [merged, *fits, {"type": "end", "completed": len(fits)}]
     out.write_text("".join(json.dumps(r) + "\n" for r in records))
     return out
 

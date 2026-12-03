@@ -138,7 +138,14 @@ def run_package(args, code: Path, out: Path) -> dict:
     if not problems.exists():
         raise SystemExit(f"problems file not found: {problems}")
     from bench.fitter.run import bench_package
+    from bench.sprt import indexed_cases, paired_keys
 
+    expected = {
+        f"{p['pid']}::{start}"
+        for p in json.loads(problems.read_text())["problems"]
+        for start, _ in p["starts"]
+    }
+    installed = args.installed_code is not None
     budgets = list(args.budgets)
     targets = list(args.targets)
     records = Path(args.records) if args.records else out.with_suffix(".records.jsonl")
@@ -149,14 +156,27 @@ def run_package(args, code: Path, out: Path) -> dict:
     if args.warmup:
         warm = records.with_name(records.stem + ".warmup.jsonl")
         t_warm = time.perf_counter()
-        bench_package(problems, warm, budgets, threads=1, seed=max(0, args.seed - 1))
+        bench_package(
+            problems,
+            warm,
+            budgets,
+            threads=1,
+            seed=max(0, args.seed - 1),
+            installed_package=installed,
+        )
         warmup_s = time.perf_counter() - t_warm
     t0 = time.perf_counter()
     runs = []
     for r in range(reps):
         part = records if reps == 1 else records.with_name(f"{records.stem}.{r}.jsonl")
-        bench_package(problems, part, budgets, threads=1, seed=args.seed + r)
-        runs.append(_package_metrics(part, budgets, targets))
+        bench_package(
+            problems, part, budgets, threads=1, seed=args.seed + r, installed_package=installed
+        )
+        metrics = _package_metrics(part, budgets, targets)
+        if installed:
+            cases = indexed_cases(metrics.get("cases", []), lambda c: c["key"], "quick fixture")
+            paired_keys(expected, cases, "quick fixture vs records")
+        runs.append(metrics)
     total_s = time.perf_counter() - t0
     # Aggregate the repetitions per budget: median success and median fit time.
     summary = {"suite": "quick-package", "code": str(code), "reps": reps, "records": str(records)}
@@ -233,13 +253,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--binding", action="store_true")
     ap.add_argument("--problems", type=Path, default=None)
     ap.add_argument("--records", type=Path, default=None)
+    ap.add_argument("--installed-code", type=Path, help=argparse.SUPPRESS)
     ap.add_argument("--budgets", type=parse_list, default=list(DEFAULT_BUDGETS))
     ap.add_argument("--targets", type=parse_list, default=list(DEFAULT_TARGETS))
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--make-fixture", type=Path, default=None)
     ap.add_argument("--config", default=str(ROOT / "bench" / "configs" / "quick.toml"))
     args = ap.parse_args(argv)
-    code = Path.cwd()
+    code = args.installed_code or Path.cwd()
 
     if args.make_fixture:
         print(json.dumps(make_fixture(args.config, args.make_fixture), indent=2))

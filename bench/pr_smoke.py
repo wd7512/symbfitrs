@@ -124,6 +124,7 @@ def run_pr_smoke(
         null_speedup=min(min_speedup, 1.0),
         require_speedup=require_speedup,
         speed_min_samples=min_rounds,
+        speed_max_looks=rounds - int(discard_first and rounds > 1) - min_rounds + 1,
     )
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -226,7 +227,7 @@ def run_pr_smoke(
             print(
                 f"[round {rnd}] decision={res.decision} WDL={res.wdl[0]}/{res.wdl[1]}/{res.wdl[2]} "
                 f"speedup={res.speedup_geo:.3f}x "
-                f"LLR_s={res.speed.llr:+.2f}",
+                f"speed={res.speed.status}",
                 flush=True,
             )
             if res.hard_failures:

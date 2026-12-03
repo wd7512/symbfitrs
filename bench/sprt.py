@@ -6,7 +6,7 @@ establishes **both**:
 1. **Quality non-regression**: paired ``(problem, start/seed)`` outcomes stay within
    tolerance on target reach, loss/residual, finite outputs, and (when present) ranking.
 2. **Speedup**: paired wall-clock fit time or queue throughput improves by the target
-   ratio (using sequential Wald LLR on paired log-speedup ``ln(t_base / t_cand)``).
+   ratio (using sequential Student t bounds on paired log-speedup ``ln(t_base / t_cand)``).
 
 Clear quality regressions, hard numerical failures, or slowdowns stop early instead of
 consuming full benchmark sweeps.
@@ -26,89 +26,59 @@ from .scoring import ok_col
 
 
 @dataclass(frozen=True)
-class WaldConfig:
-    """Sequential Wald LLR parameters with Bayesian variance shrinkage for small n."""
+class SpeedConfig:
+    """Error budgets shared across the planned looks at paired log timings."""
 
     alpha: float = 0.05
     beta: float = 0.05
     min_samples: int = 3
-    prior_df: float = 4.0
-    prior_sd: float = 0.03
-
-    @property
-    def upper(self) -> float:
-        return math.log((1.0 - self.beta) / self.alpha)
-
-    @property
-    def lower(self) -> float:
-        return math.log(self.beta / (1.0 - self.alpha))
+    max_looks: int = 1
 
 
 @dataclass(frozen=True)
-class SPRTState:
-    """Current sequential test state for one metric stream."""
-
+class SpeedState:
     n: int
     mean: float
-    sd: float
-    llr: float
+    status: str
     lower: float
     upper: float
-    status: str  # "accept" | "reject" | "continue"
-    ci_low: float
-    ci_high: float
-
-    @property
-    def se(self) -> float:
-        return self.sd / math.sqrt(self.n) if self.n > 0 else float("nan")
 
 
-def wald_llr(
-    samples: Sequence[float],
-    mu0: float,
-    mu1: float,
-    cfg: WaldConfig,
-) -> SPRTState:
-    """One-sided sequential Wald LLR testing H0: mu <= mu0 vs H1: mu >= mu1."""
-    arr = np.asarray(list(samples), dtype=float)
+def evaluate_speed(
+    samples: Sequence[float], mu0: float, mu1: float, cfg: SpeedConfig
+) -> SpeedState:
+    """Use Student t bounds and Bonferroni spending across a fixed number of looks.
+
+    Bounds assume independent, approximately normal paired log ratios. Estimating
+    the variance uses n-1 degrees of freedom. Each allowed look spends at most
+    alpha/max_looks on acceptance and beta/max_looks on rejection.
+    """
+    if not (0 < cfg.alpha < 1 and 0 < cfg.beta < 1 and cfg.max_looks > 0):
+        raise ValueError("speed test requires error budgets in (0, 1) and at least one look")
+    if mu0 > mu1:
+        raise ValueError("speed target must be at or above the null threshold")
+
+    arr = np.asarray(samples, dtype=float)
     arr = arr[np.isfinite(arr)]
     n = int(arr.size)
-    lo, hi = cfg.lower, cfg.upper
-    if n == 0:
-        return SPRTState(
-            0, float("nan"), float("nan"), 0.0, lo, hi, "continue", float("nan"), float("nan")
-        )
+    mean = float(arr.mean()) if n else math.nan
+    if n < max(2, cfg.min_samples):
+        return SpeedState(n, mean, "continue", math.nan, math.nan)
 
-    mean = float(arr.mean())
-    ssq = float(np.sum((arr - mean) ** 2))
-    sample_var = ssq / max(n - 1, 1)
-    # Bayesian variance shrinkage prevents variance collapse at small n or zero-variance draws.
-    shrunk_var = (ssq + cfg.prior_df * (cfg.prior_sd**2)) / max(n - 1 + cfg.prior_df, 1.0)
-    shrunk_var = max(shrunk_var, 1e-18)
-    sd = math.sqrt(sample_var) if n > 1 else cfg.prior_sd
-    se = sd / math.sqrt(n)
-    llr = (n * (mu1 - mu0) / shrunk_var) * (mean - 0.5 * (mu0 + mu1))
+    from scipy.stats import t
 
-    if n < cfg.min_samples:
-        status = "continue"
-    elif llr >= hi:
+    # A floor can only widen the bounds, and avoids treating repeated timer ticks
+    # as proof of exactly zero variance.
+    se = max(float(arr.std(ddof=1)), 1e-12) / math.sqrt(n)
+    lower = mean - float(t.isf(cfg.alpha / cfg.max_looks, n - 1)) * se
+    upper = mean + float(t.isf(cfg.beta / cfg.max_looks, n - 1)) * se
+    if lower > mu0 and (upper >= mu1 or mean >= (mu0 + mu1) / 2):
         status = "accept"
-    elif llr <= lo:
+    elif upper < mu1:
         status = "reject"
     else:
         status = "continue"
-
-    return SPRTState(
-        n=n,
-        mean=mean,
-        sd=sd,
-        llr=float(llr),
-        lower=lo,
-        upper=hi,
-        status=status,
-        ci_low=mean - 1.96 * se,
-        ci_high=mean + 1.96 * se,
-    )
+    return SpeedState(n, mean, status, lower, upper)
 
 
 @dataclass(frozen=True)
@@ -125,21 +95,14 @@ class DualGateConfig:
     null_speedup: float = 1.00
     target_speedup: float = 1.05
     speed_min_samples: int = 3
-    speed_prior_df: float = 4.0
-    speed_prior_sd: float = 0.03
+    speed_max_looks: int = 1
     # Minimum block duration (ms) when aggregating fit times so sub-us timer noise averages out
     min_timing_block_ms: float = 1.0
     # Ranking non-regression tolerance (Kendall tau drop allowed)
     max_tau_drop: float = 0.02
 
-    def speed_wald(self) -> WaldConfig:
-        return WaldConfig(
-            alpha=self.alpha,
-            beta=self.beta,
-            min_samples=self.speed_min_samples,
-            prior_df=self.speed_prior_df,
-            prior_sd=self.speed_prior_sd,
-        )
+    def speed_config(self) -> SpeedConfig:
+        return SpeedConfig(self.alpha, self.beta, self.speed_min_samples, self.speed_max_looks)
 
 
 @dataclass(frozen=True)
@@ -158,7 +121,7 @@ class DualGateResult:
     decision: str  # "pass" | "fail" | "continue"
     reason: str
     quality: QualityState
-    speed: SPRTState
+    speed: SpeedState
     wdl: tuple[int, int, int]  # (wins, draws, losses) for candidate vs baseline
     hard_failures: list[str] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
@@ -169,9 +132,9 @@ class DualGateResult:
 
     @property
     def speedup_ci(self) -> tuple[float, float]:
-        if not (math.isfinite(self.speed.ci_low) and math.isfinite(self.speed.ci_high)):
+        if not (math.isfinite(self.speed.lower) and math.isfinite(self.speed.upper)):
             return (float("nan"), float("nan"))
-        return (math.exp(self.speed.ci_low), math.exp(self.speed.ci_high))
+        return (math.exp(self.speed.lower), math.exp(self.speed.upper))
 
     def to_dict(self) -> dict[str, Any]:
         lo, hi = self.speedup_ci
@@ -187,10 +150,7 @@ class DualGateResult:
             "speed": {
                 "n": self.speed.n,
                 "speedup_geo": self.speedup_geo,
-                "ci95": [lo, hi],
-                "llr": self.speed.llr,
-                "lower": self.speed.lower,
-                "upper": self.speed.upper,
+                "decision_bounds": [lo, hi],
                 "status": self.speed.status,
             },
             "hard_failures": self.hard_failures,
@@ -207,8 +167,8 @@ class DualGateResult:
             f"- **Quality gate**: W/D/L = `{wins}/{draws}/{losses}` (n={self.quality.n}, "
             f"status=`{self.quality.status}`)",
             f"- **Speed gate**: geomean speedup = `{self.speedup_geo:.4f}x` "
-            f"(95% CI `[{lo:.4f}x, {hi:.4f}x]`, n={self.speed.n}, LLR={self.speed.llr:+.2f} "
-            f"[{self.speed.lower:+.2f}, {self.speed.upper:+.2f}], status=`{self.speed.status}`)",
+            f"(decision bounds `[{lo:.4f}x, {hi:.4f}x]`, n={self.speed.n}, "
+            f"status=`{self.speed.status}`)",
         ]
         if self.hard_failures:
             lines.append(f"- **Hard failures ({len(self.hard_failures)})**:")
@@ -239,12 +199,7 @@ def combine_dual_gate(
     q_state = QualityState(len(q_arr), sum(q_arr) / len(q_arr) if q_arr else None, quality_status)
     mu0_s = math.log(cfg.null_speedup)
     mu1_s = math.log(cfg.target_speedup)
-    if math.isclose(mu1_s, mu0_s):
-        # Degenerate test when target == null (e.g. pure non-slowdown check at 1.0x):
-        # test H0: s <= ln(0.95) vs H1: s >= ln(1.00)
-        mu0_s = math.log(0.95 * cfg.null_speedup)
-        mu1_s = math.log(cfg.null_speedup)
-    s_state = wald_llr(log_speedups, mu0_s, mu1_s, cfg.speed_wald())
+    s_state = evaluate_speed(log_speedups, mu0_s, mu1_s, cfg.speed_config())
 
     if failures:
         decision = "fail"
@@ -254,7 +209,7 @@ def combine_dual_gate(
         reason = f"quality regression on {losses} paired case(s)"
     elif cfg.require_speedup and s_state.status == "reject":
         decision = "fail"
-        reason = f"speed gate rejected (LLR={s_state.llr:.2f} <= {s_state.lower:.2f})"
+        reason = "speed gate rejected the target"
     elif q_state.status == "accept" and (not cfg.require_speedup or s_state.status == "accept"):
         decision = "pass"
         reason = (
@@ -262,10 +217,7 @@ def combine_dual_gate(
         )
     else:
         decision = "continue"
-        reason = (
-            f"awaiting bounds (quality={q_state.status}, "
-            f"speed={s_state.status} LLR={s_state.llr:.2f})"
-        )
+        reason = f"awaiting bounds (quality={q_state.status}, speed={s_state.status})"
 
     return DualGateResult(
         decision=decision,
@@ -501,6 +453,16 @@ def evaluate_round_pairs(
     return combine_dual_gate(list(quality_by_key.values()), log_speedups, cfg, hard_failures)
 
 
+def eb_quality_loss(record: dict) -> float:
+    if record["suite"].startswith("stringer"):
+        if "heldout_mse_median" not in record:
+            raise ValueError(
+                "Stringer records need absolute held-out MSE; rerun with the current harness"
+            )
+        return float(record["heldout_mse_median"])
+    return float(record["func_median"])
+
+
 def evaluate_eb_pairs(
     base_recs: Sequence[dict],
     cand_recs: Sequence[dict],
@@ -520,8 +482,8 @@ def evaluate_eb_pairs(
     for k in shared:
         br, cr = b_map[k], c_map[k]
         q, fail = score_quality_pair(
-            float(br["func_median"]),
-            float(cr["func_median"]),
+            eb_quality_loss(br),
+            eb_quality_loss(cr),
             rtol=1e-4,
             atol=1e-9,
             label="/".join(str(x) for x in k),

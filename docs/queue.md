@@ -63,8 +63,10 @@ uv run python -m bench.jobqueue sprt /path/to/main /path/to/candidate \
 `sprt` alternates execution order across rounds and discards the first round's timing by
 default. Each fixed case contributes one quality result. A loss on any case fails
 the quality check, even if other cases improve. Repeated rounds supply paired
-timing samples for the Wald stopping rule. Strict mode requires a pass before the
-round limit. Paired quick-package comparisons require per-case summaries from both jobs.
+timing samples for the Student t stopping rule, with the error budget divided
+across the planned looks. Strict mode requires a pass by the round limit. Paired
+quick-package runs use the current queue harness, one fixture and both installed
+revisions. Comparisons of saved jobs require per-case summaries.
 
 For `quick-micro` the important number is **total milliseconds** (the sum of per-case medians):
 tiny cases have high relative timing noise, while the large cases carry the time. The table

@@ -10,32 +10,32 @@ import pytest
 
 from bench.sprt import (
     DualGateConfig,
-    WaldConfig,
+    SpeedConfig,
     combine_dual_gate,
     evaluate_eb_pairs,
     evaluate_paired_frames,
     evaluate_round_pairs,
+    evaluate_speed,
     score_quality_pair,
-    wald_llr,
 )
 
 
-def test_wald_llr_accepts_clear_speedup_and_rejects_slowdown():
-    cfg = WaldConfig(alpha=0.05, beta=0.05, min_samples=3, prior_df=4.0, prior_sd=0.03)
+def test_evaluate_speed_accepts_clear_speedup_and_rejects_slowdown():
+    cfg = SpeedConfig(alpha=0.05, beta=0.05, min_samples=3)
     mu0, mu1 = math.log(1.0), math.log(1.05)
 
     # 15% speedup across 5 rounds -> accept
-    fast = wald_llr([math.log(1.15)] * 5, mu0, mu1, cfg)
+    fast = evaluate_speed([math.log(1.15)] * 5, mu0, mu1, cfg)
     assert fast.status == "accept"
-    assert fast.llr >= cfg.upper
+    assert fast.lower > mu0
 
     # 5% slowdown across 5 rounds -> reject
-    slow = wald_llr([math.log(0.95)] * 5, mu0, mu1, cfg)
+    slow = evaluate_speed([math.log(0.95)] * 5, mu0, mu1, cfg)
     assert slow.status == "reject"
-    assert slow.llr <= cfg.lower
+    assert slow.upper < mu1
 
     # Below min_samples -> never stops early
-    too_few = wald_llr([math.log(1.50)] * 2, mu0, mu1, cfg)
+    too_few = evaluate_speed([math.log(1.50)] * 2, mu0, mu1, cfg)
     assert too_few.status == "continue"
 
 
@@ -187,3 +187,28 @@ def test_eb_rejects_missing_and_duplicate_cases():
 def test_checkpoint_gain_does_not_offset_loss():
     score, _ = score_quality_pair(1, 1, base_ok=[True, False], cand_ok=[False, True])
     assert score == -1
+
+
+def test_stringer_quality_uses_absolute_heldout_error():
+    record = {
+        "suite": "stringer",
+        "setting": "example",
+        "n": 6,
+        "seed": 1,
+        "method": "empirical_bayes",
+        "func_median": 0.5,
+        "heldout_mse_median": 1.0,
+        "time_s": 1.0,
+    }
+    result = evaluate_eb_pairs([record], [{**record, "heldout_mse_median": 2.0}])
+    assert result.decision == "fail"
+    assert result.wdl == (0, 0, 1)
+
+
+def test_speed_spends_alpha_across_looks():
+    samples = [0.01, 0.02, 0.08, 0.04, 0.05]
+    fixed = evaluate_speed(samples, 0, 0, SpeedConfig())
+    sequential = evaluate_speed(samples, 0, 0, SpeedConfig(max_looks=8))
+    assert fixed.status == "accept"
+    assert sequential.status == "continue"
+    assert sequential.lower < fixed.lower < fixed.upper < sequential.upper
