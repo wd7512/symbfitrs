@@ -15,6 +15,7 @@ NAMES = [
     else n
     for n in BASELINES
 ]
+VARPROPY_MISSING = missing("varpropy")
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -125,6 +126,7 @@ def test_baselines_stop_at_the_deadline(name):
     assert rec["status"] == "deadline", rec["error"]
 
 
+@pytest.mark.skipif(bool(VARPROPY_MISSING), reason=f"needs {', '.join(VARPROPY_MISSING)}")
 @pytest.mark.parametrize("expr", ["A*tanh(k*x)", "A*exp(-k*x) + k"])  # no split; k in the offset
 def test_varpropy_declines_problems_it_cannot_express(expr):
     x = np.linspace(0, 3, 50)

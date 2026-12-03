@@ -16,6 +16,9 @@ jobs:
       - run: uv sync
       - run: uv run ruff check
       - run: uv run ruff format --check
+      # light dev install: optional baselines skip cleanly, no failures
+      - run: uv run pytest tests/test_baselines.py tests/test_end_to_end.py
+      - run: uv sync --group baselines
       - run: uv run pytest
       - run: uv run python -m bench run quick --no-plot
       - run: uv run python -m bench run quick --fitter --no-plot

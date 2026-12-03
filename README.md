@@ -58,10 +58,10 @@ More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/b
 
 ### Reproduce
 
-Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). SAGE-Fit data is Python code the benchmark executes, so fetch only data you trust.
+Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). Plain `uv sync` is the light dev install: it installs the test/benchmark tools (`dev` and `bench`) but not the optional baseline libraries, so those baselines skip. Add `--group baselines` for the full comparison (JAX/Optimistix, pyceres, VarProPy, iminuit, lmfit). SAGE-Fit data is Python code the benchmark executes, so fetch only data you trust.
 
 ```bash
-uv sync && uv run python -m bench.fetch nist fitbenchmarking sagefit stringer2019  # 860 MB
+uv sync --group baselines && uv run python -m bench.fetch nist fitbenchmarking sagefit stringer2019  # 860 MB
 for s in nist_strd mgh fitbenchmarking synthetic_scale sagefit_spb stringer2019_gratings; do
   uv run python -m bench run $s && uv run python -m bench run $s --fitter; done
 uv run python -m bench.figure
