@@ -45,7 +45,7 @@ def run_micro(args, code: Path, out: Path) -> dict:
     profile = args.profile
     binary = _existing_binary(code, profile)
     t0 = time.perf_counter()
-    cmd = ["cargo", "build", "--profile", profile, "--example", "quickbench"]
+    cmd = ["cargo", "build", "--profile", profile, "--example", "quickbench", "--features", "bench"]
     proc = subprocess.run(cmd, cwd=code / "rust", capture_output=True, text=True)
     build_s = time.perf_counter() - t0
     if proc.returncode:

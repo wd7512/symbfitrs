@@ -4,7 +4,7 @@
 //! native bench). Every pass visits all cases in turn, so each fit starts with cold caches as
 //! in the benchmark; the minimum (or MED=1: the median) over passes is reported.
 //!
-//!   cargo run --release --example mghprof -- problems.json [passes] [target]
+//!   cargo run --release --features bench --example mghprof -- problems.json [passes] [target]
 //!   env: FILTER=substring, SFONLY=1 (skip MINPACK), MED=1, HIST=1 (first improvement times),
 //!        EVALBENCH=1 (time residual and Jacobian evaluations only)
 #[path = "../src/minpack_crate.rs"]

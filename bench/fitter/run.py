@@ -38,11 +38,16 @@ def ensure_binary() -> Path:
 
     if override := os.environ.get("SYMBFITRS_BENCH_BIN"):  # prebuilt variant binary
         return Path(override)
-    native = ["ceres"] if ceres_available() else []
+    features = ["bench"]  # default features are empty; the bench binary/opt-in baselines need these
+    if ceres_available():
+        features.append("ceres")
     if shutil.which("gsl-config"):
-        native.append("gsl")
-    features = ["--features", ",".join(native)] if native else []
-    subprocess.run(["cargo", "build", "--release", "--quiet", *features], cwd=RUST_DIR, check=True)
+        features.append("gsl")
+    subprocess.run(
+        ["cargo", "build", "--release", "--quiet", "--features", ",".join(features)],
+        cwd=RUST_DIR,
+        check=True,
+    )
     return BINARY
 
 
