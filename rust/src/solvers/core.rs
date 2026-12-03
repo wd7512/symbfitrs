@@ -175,6 +175,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         let Some(fac) = lm_factor(jsr, &r, LM_PIVOT_SPREAD) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
+        // One set of step buffers per factorisation, reused by every damping value tried below
+        // instead of reallocating the normal/QR work arrays on each LM retry.
+        let mut scratch = fac.scratch(jsr.nrows());
         let mut stepf = if all_free { DVector::zeros(0) } else { DVector::zeros(free.len()) };
         let xs_norm = x.component_mul(&d).norm();
         if lam < 0.0 {
@@ -183,9 +186,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         }
         let (pred, sse_t) = loop {
             let mut pred = if all_free {
-                fac.step(jsr, lam, &mut step)
+                fac.step_into(jsr, lam, &mut step, &mut scratch)
             } else {
-                let pf = fac.step(jsr, lam, &mut stepf);
+                let pf = fac.step_into(jsr, lam, &mut stepf, &mut scratch);
                 step.fill(0.0);
                 for (k, &j) in free.iter().enumerate() {
                     step[j] = stepf[k];

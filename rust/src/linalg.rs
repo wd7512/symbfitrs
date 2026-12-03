@@ -722,6 +722,53 @@ fn r_mul(rt: &[f64], n: usize, x: &[f64], out: &mut [f64]) {
     }
 }
 
+/// Work buffers for [`LmFactor::step_into`], owned by the caller so one factorisation can serve
+/// every damping value of an LM retry sequence without allocating per λ. Only the buffers the
+/// factor's kind uses are sized; each is fully overwritten at the start of a step.
+pub(crate) struct LmStepScratch {
+    // Flat normal path: AᵀA + λI factor, damped solution, and (for n < REFINE_BELOW) the
+    // refinement's A d and residual. The three vectors stay DVectors so refinement calls the
+    // same gemv/gemv_tr kernels as the allocating path (bit-identical; see `refine_into`).
+    l: Vec<f64>,
+    d: DVector<f64>,
+    ad: DVector<f64>,
+    r: DVector<f64>,
+    // QR path: Givens workspace S and z, and the appended √λ row (reused as R z afterwards).
+    s: Vec<f64>,
+    z: Vec<f64>,
+    row: Vec<f64>,
+}
+
+impl LmStepScratch {
+    fn empty() -> Self {
+        Self {
+            l: Vec::new(),
+            d: DVector::zeros(0),
+            ad: DVector::zeros(0),
+            r: DVector::zeros(0),
+            s: Vec::new(),
+            z: Vec::new(),
+            row: Vec::new(),
+        }
+    }
+
+    fn normal(n: usize, m: usize) -> Self {
+        // Refinement only runs for n < REFINE_BELOW; do not size its buffers otherwise.
+        let refine = n < REFINE_BELOW;
+        Self {
+            l: vec![0.0; n * n],
+            d: DVector::zeros(n),
+            ad: DVector::zeros(if refine { m } else { 0 }),
+            r: DVector::zeros(if refine { n } else { 0 }),
+            ..Self::empty()
+        }
+    }
+
+    fn qr(n: usize) -> Self {
+        Self { s: vec![0.0; n * n], z: vec![0.0; n], row: vec![0.0; n], ..Self::empty() }
+    }
+}
+
 impl LmFactor {
     /// True on the normal-equations path.
     pub fn is_normal(&self) -> bool {
@@ -747,43 +794,80 @@ impl LmFactor {
     /// The damped step δ for λ ≥ 0 into `out`; returns the predicted reduction
     /// ‖b‖² − ‖b + A δ‖² (0, with δ = 0, if the solve broke down). `a` is the factored A
     /// (used by the refinement of very small normal-path solves).
+    ///
+    /// Allocates its work buffers and delegates to [`Self::step_into`]; callers running an LM
+    /// retry sequence should build one scratch with [`Self::scratch`] and call `step_into`
+    /// directly so no work array is allocated per damping value.
     pub fn step(&self, a: &DMatrix<f64>, lam: f64, out: &mut DVector<f64>) -> f64 {
+        let mut scratch = self.scratch(a.nrows());
+        self.step_into(a, lam, out, &mut scratch)
+    }
+
+    /// Buffers for [`Self::step_into`], sized for this factor and `a`'s row count. Build one
+    /// after factorising and reuse it for every λ the LM loop tries.
+    pub(crate) fn scratch(&self, m: usize) -> LmStepScratch {
         let n = self.n;
-        // Every arm writes its step into `out` and returns the predicted reduction; the
-        // finiteness fallback below therefore applies to the boxed factors too.
+        match &self.kind {
+            LmKind::Normal { .. } => LmStepScratch::normal(n, m),
+            LmKind::Qr { .. } => LmStepScratch::qr(n),
+            // The boxed factors keep their existing solve, which needs no scratch from here.
+            LmKind::Large(_) | LmKind::Svd(_) => LmStepScratch::empty(),
+        }
+    }
+
+    /// The single production implementation of the damped step, with per-λ work buffers supplied
+    /// by the caller: zero allocations per damping value on the flat normal and QR paths. The
+    /// boxed large/SVD factors keep their existing solve. See the tests for parity with the
+    /// original allocating arithmetic, kept verbatim as a test-only `step_reference`.
+    pub(crate) fn step_into(
+        &self,
+        a: &DMatrix<f64>,
+        lam: f64,
+        out: &mut DVector<f64>,
+        scratch: &mut LmStepScratch,
+    ) -> f64 {
+        let n = self.n;
         let pred = match &self.kind {
             LmKind::Large(f) | LmKind::Svd(f) => f.step(a, lam, out),
             LmKind::Normal { ata, g } => {
-                let mut l = ata.clone();
+                let LmStepScratch { l, d, ad, r, .. } = scratch;
+                l.copy_from_slice(ata);
                 for i in 0..n {
                     l[i * n + i] += lam;
                 }
-                if !cholesky_flat(&mut l, n) {
+                if !cholesky_flat(l, n) {
                     out.fill(0.0);
                     return 0.0;
                 }
-                let mut d: Vec<f64> = g.iter().map(|v| -v).collect();
-                cholesky_solve_flat(&l, n, &mut d);
-                if n < REFINE_BELOW {
-                    // one step of iterative refinement against A itself:
-                    // r = −g − Aᵀ(A d) − λ d
-                    let ad = a * DVector::from_column_slice(&d);
-                    let mut r: Vec<f64> = (0..n)
-                        .map(|j| -g[j] - a.column(j).dot(&ad) - lam * d[j])
-                        .collect();
-                    cholesky_solve_flat(&l, n, &mut r);
-                    d.iter_mut().zip(&r).for_each(|(x, e)| *x += e);
+                for (di, gi) in d.as_mut_slice().iter_mut().zip(g.iter()) {
+                    *di = -*gi;
                 }
-                let pred = -g.iter().zip(&d).map(|(p, q)| p * q).sum::<f64>()
+                cholesky_solve_flat(l, n, d.as_mut_slice());
+                if n < REFINE_BELOW {
+                    // r = −g − Aᵀ(A d) − λ d. gemv/gemv_tr run the same kernels with the same
+                    // column/summation order as `a * d` and `a.column(j).dot(&ad)` in the
+                    // test-only reference.
+                    ad.gemv(1.0, a, &*d, 0.0);
+                    for (ri, gi) in r.as_mut_slice().iter_mut().zip(g.iter()) {
+                        *ri = -*gi;
+                    }
+                    r.gemv_tr(-1.0, a, &*ad, 1.0);
+                    r.axpy(-lam, &*d, 1.0);
+                    cholesky_solve_flat(l, n, r.as_mut_slice());
+                    for (x, e) in d.as_mut_slice().iter_mut().zip(r.iter()) {
+                        *x += *e;
+                    }
+                }
+                let pred = -g.iter().zip(d.iter()).map(|(p, q)| p * q).sum::<f64>()
                     + lam * d.iter().map(|v| v * v).sum::<f64>();
-                out.as_mut_slice().copy_from_slice(&d);
+                out.as_mut_slice().copy_from_slice(d.as_slice());
                 pred
             }
             LmKind::Qr { rt, qtb } => {
-                let mut s = rt.clone();
-                let mut z = qtb.clone();
+                let LmStepScratch { s, z, row, .. } = scratch;
+                s.copy_from_slice(rt);
+                z.copy_from_slice(qtb);
                 let sl = lam.max(0.0).sqrt();
-                let mut row = vec![0.0; n];
                 if sl > 0.0 {
                     for j in 0..n {
                         // eliminate the appended row √λ e_j against rows j.. of S
@@ -819,17 +903,17 @@ impl LmFactor {
                 }
                 // back substitution S z = z; a zero pivot (singular R, λ = 0) leaves that entry 0
                 for k in (0..n).rev() {
-                    let acc = z[k]
-                        - dot(&s[k * n + k + 1..(k + 1) * n], &z[k + 1..]);
+                    let acc = z[k] - dot(&s[k * n + k + 1..(k + 1) * n], &z[k + 1..]);
                     let dk = s[k * n + k];
                     z[k] = if dk != 0.0 { acc / dk } else { 0.0 };
                 }
                 // δ = −z: ‖Qᵀb‖² − ‖Qᵀb − R z‖² = Σ (2 Qᵀb − R z)(R z)
-                let mut rz = row;
-                r_mul(rt, n, &z, &mut rz);
-                let pred: f64 = qtb.iter().zip(&rz).map(|(q, r)| (2.0 * q - r) * r).sum();
-                z.iter_mut().for_each(|v| *v = -*v);
-                out.as_mut_slice().copy_from_slice(&z);
+                r_mul(rt, n, z, row);
+                let pred: f64 = qtb.iter().zip(row.iter()).map(|(q, r)| (2.0 * q - r) * r).sum();
+                for v in z.iter_mut() {
+                    *v = -*v;
+                }
+                out.as_mut_slice().copy_from_slice(z);
                 pred
             }
         };
@@ -1249,5 +1333,156 @@ mod tests {
         }
         let f = lm_factor(&wide, &DVector::from_element(6, 1.0), LM_PIVOT_SPREAD).unwrap();
         assert!(matches!(f.kind, LmKind::Qr { .. }));
+    }
+
+    /// The original allocating body, kept verbatim under `cfg(test)` so the parity tests compare
+    /// the production scratch path against the original arithmetic rather than against itself.
+    impl LmFactor {
+        fn step_reference(&self, a: &DMatrix<f64>, lam: f64, out: &mut DVector<f64>) -> f64 {
+            let n = self.n;
+            // Every arm writes its step into `out` and returns the predicted reduction; the
+            // finiteness fallback below therefore applies to the boxed factors too.
+            let pred = match &self.kind {
+                LmKind::Large(f) | LmKind::Svd(f) => f.step(a, lam, out),
+                LmKind::Normal { ata, g } => {
+                    let mut l = ata.clone();
+                    for i in 0..n {
+                        l[i * n + i] += lam;
+                    }
+                    if !cholesky_flat(&mut l, n) {
+                        out.fill(0.0);
+                        return 0.0;
+                    }
+                    let mut d: Vec<f64> = g.iter().map(|v| -v).collect();
+                    cholesky_solve_flat(&l, n, &mut d);
+                    if n < REFINE_BELOW {
+                        // one step of iterative refinement against A itself:
+                        // r = −g − Aᵀ(A d) − λ d
+                        let ad = a * DVector::from_column_slice(&d);
+                        let mut r: Vec<f64> = (0..n)
+                            .map(|j| -g[j] - a.column(j).dot(&ad) - lam * d[j])
+                            .collect();
+                        cholesky_solve_flat(&l, n, &mut r);
+                        d.iter_mut().zip(&r).for_each(|(x, e)| *x += e);
+                    }
+                    let pred = -g.iter().zip(&d).map(|(p, q)| p * q).sum::<f64>()
+                        + lam * d.iter().map(|v| v * v).sum::<f64>();
+                    out.as_mut_slice().copy_from_slice(&d);
+                    pred
+                }
+                LmKind::Qr { rt, qtb } => {
+                    let mut s = rt.clone();
+                    let mut z = qtb.clone();
+                    let sl = lam.max(0.0).sqrt();
+                    let mut row = vec![0.0; n];
+                    if sl > 0.0 {
+                        for j in 0..n {
+                            // eliminate the appended row √λ e_j against rows j.. of S
+                            row[j..].fill(0.0);
+                            row[j] = sl;
+                            let mut extra = 0.0; // the appended row's right-hand side
+                            for k in j..n {
+                                if row[k] == 0.0 {
+                                    continue;
+                                }
+                                let skk = s[k * n + k];
+                                let (c, sn) = if skk.abs() < row[k].abs() {
+                                    let cot = skk / row[k];
+                                    let sn = 1.0 / (1.0 + cot * cot).sqrt();
+                                    (sn * cot, sn)
+                                } else {
+                                    let tan = row[k] / skk;
+                                    let c = 1.0 / (1.0 + tan * tan).sqrt();
+                                    (c, c * tan)
+                                };
+                                s[k * n + k] = c * skk + sn * row[k];
+                                let t = c * z[k] + sn * extra;
+                                extra = -sn * z[k] + c * extra;
+                                z[k] = t;
+                                let srow = &mut s[k * n + k + 1..(k + 1) * n];
+                                for (sv, rv) in srow.iter_mut().zip(row[k + 1..].iter_mut()) {
+                                    let t = c * *sv + sn * *rv;
+                                    *rv = -sn * *sv + c * *rv;
+                                    *sv = t;
+                                }
+                            }
+                        }
+                    }
+                    // back substitution S z = z; a zero pivot (singular R, λ = 0) leaves that entry 0
+                    for k in (0..n).rev() {
+                        let acc = z[k]
+                            - dot(&s[k * n + k + 1..(k + 1) * n], &z[k + 1..]);
+                        let dk = s[k * n + k];
+                        z[k] = if dk != 0.0 { acc / dk } else { 0.0 };
+                    }
+                    // δ = −z: ‖Qᵀb‖² − ‖Qᵀb − R z‖² = Σ (2 Qᵀb − R z)(R z)
+                    let mut rz = row;
+                    r_mul(rt, n, &z, &mut rz);
+                    let pred: f64 = qtb.iter().zip(&rz).map(|(q, r)| (2.0 * q - r) * r).sum();
+                    z.iter_mut().for_each(|v| *v = -*v);
+                    out.as_mut_slice().copy_from_slice(&z);
+                    pred
+                }
+            };
+            if !pred.is_finite() || !out.as_slice().iter().all(|v| v.is_finite()) {
+                out.fill(0.0);
+                return 0.0;
+            }
+            pred
+        }
+    }
+
+    /// Compare the production scratch path against the original allocating arithmetic, bit for
+    /// bit. λ is repeated so stale Cholesky/Givens buffers would be caught; the public wrapper is
+    /// checked too, so its delegation cannot drift from the reference.
+    fn assert_step_parity(f: &LmFactor, a: &DMatrix<f64>, lams: &[f64], tag: &str) {
+        let n = a.ncols();
+        let mut scratch = f.scratch(a.nrows());
+        for &lam in lams {
+            let (mut dr, mut di, mut dp) = (DVector::zeros(n), DVector::zeros(n), DVector::zeros(n));
+            let pr = f.step_reference(a, lam, &mut dr);
+            let pi = f.step_into(a, lam, &mut di, &mut scratch);
+            let pp = f.step(a, lam, &mut dp);
+            assert_eq!(pr.to_bits(), pi.to_bits(), "{tag}: lam={lam}: scratch predicted reduction");
+            assert_eq!(pr.to_bits(), pp.to_bits(), "{tag}: lam={lam}: public predicted reduction");
+            for (i, ((x, y), p)) in dr.iter().zip(&di).zip(&dp).enumerate() {
+                assert_eq!(x.to_bits(), y.to_bits(), "{tag}: lam={lam}: scratch entry {i}");
+                assert_eq!(x.to_bits(), p.to_bits(), "{tag}: lam={lam}: public entry {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn lm_step_into_is_bit_identical_across_repeated_lambdas() {
+        // repeats, zero, tiny/large damping and the non-finite fallback all use the same buffers
+        let lams = [0.0, 1e-8, 1e-6, 0.37, 0.37, 50.0, 0.0, 1e-8, 1e3, 1e-6, f64::INFINITY];
+        // flat normal, on both sides of the refinement cutoff (REFINE_BELOW = 4)
+        for n in [1, 2, 3, 4, 8] {
+            let a = tall(64, n);
+            let b = DVector::from_iterator(64, (0..64).map(|i| (0.7 * i as f64).sin()));
+            let f = lm_factor(&a, &b, LM_PIVOT_SPREAD).unwrap();
+            assert!(matches!(f.kind, LmKind::Normal { .. }), "n={n}");
+            assert_step_parity(&f, &a, &lams, &format!("normal n={n}"));
+        }
+        // QR: square/ill-conditioned, rank-deficient tall, wide, and small ill-conditioned tall
+        let mut cases = vec![];
+        cases.push(DMatrix::from_fn(6, 6, |i, j| 1.0 / (i + j + 1) as f64));
+        let mut rd = tall(30, 4);
+        for i in 0..30 {
+            rd[(i, 3)] = 2.0 * rd[(i, 1)];
+        }
+        cases.push(rd);
+        cases.push(DMatrix::from_fn(3, 5, |i, j| ((i * 5 + j) as f64 * 0.37).sin()));
+        cases.push(DMatrix::from_fn(12, 3, |i, j| {
+            let x = i as f64 / 12.0;
+            [1.0 + x, x, x + 1e-7 * x * x][j]
+        }));
+        for (k, a) in cases.iter().enumerate() {
+            let (m, _) = a.shape();
+            let b = DVector::from_iterator(m, (0..m).map(|i| (0.3 * i as f64 + 0.1).cos()));
+            let f = lm_factor(a, &b, LM_PIVOT_SPREAD).unwrap();
+            assert!(matches!(f.kind, LmKind::Qr { .. }), "case {k}");
+            assert_step_parity(&f, a, &lams, &format!("qr case {k}"));
+        }
     }
 }
