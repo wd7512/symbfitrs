@@ -22,21 +22,36 @@ pub struct FullLsq<'a> {
     pub tr: &'a mut Tracker,
     pub prior: Option<&'a Prior>,
     buf: DMatrix<f64>, // the data Jacobian (m × p) when a prior adds rows below it
+    d: DVector<f64>,   // scratch for x − μ (length p) when a prior is present
+    rows: DVector<f64>, // scratch for L (x − μ) (length p) when a prior is present
 }
 
 impl<'a> FullLsq<'a> {
     pub fn new(prob: &'a mut Problem, tr: &'a mut Tracker, prior: Option<&'a Prior>) -> Self {
-        let buf = if prior.is_some() { DMatrix::zeros(prob.m, prob.p) } else { DMatrix::zeros(0, 0) };
-        FullLsq { prob, tr, prior, buf }
+        let (buf, d, rows) = if prior.is_some() {
+            (DMatrix::zeros(prob.m, prob.p), DVector::zeros(prob.p), DVector::zeros(prob.p))
+        } else {
+            (DMatrix::zeros(0, 0), DVector::zeros(0), DVector::zeros(0))
+        };
+        FullLsq { prob, tr, prior, buf, d, rows }
     }
 
     /// Prior rows of the residual (into r[m..]); returns their sum of squares.
-    fn prior_rows(&self, x: &DVector<f64>, r: &mut DVector<f64>) -> f64 {
+    ///
+    /// Uses reusable scratch for `x − μ` and `L (x − μ)`. The update and the matrix–vector
+    /// product go through the very same nalgebra kernels as `x - &pr.mu` and `&pr.l * d`
+    /// (`mul_to` calls `gemm`, exactly the `Mul` implementation), so the result is bit-for-bit
+    /// identical, including the multiplication and summation order. With no prior this is a
+    /// single early return and the scratch buffers stay empty.
+    fn prior_rows(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> f64 {
         let Some(pr) = self.prior else { return 0.0 };
         let m = self.prob.m;
-        let d = x - &pr.mu;
-        let rows = &pr.l * d;
-        r.rows_mut(m, rows.len()).copy_from(&rows);
+        let d = &mut self.d;
+        d.copy_from(x);
+        *d -= &pr.mu;
+        let rows = &mut self.rows;
+        pr.l.mul_to(d, rows);
+        r.rows_mut(m, rows.len()).copy_from(rows);
         rows.norm_squared()
     }
 
@@ -105,5 +120,84 @@ impl FullLsq<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expr::compile;
+    use crate::tracker::Tracker;
+
+    /// The pre-scratch prior computation, kept verbatim as a bit-for-bit reference.
+    fn original_prior_rows(x: &DVector<f64>, r: &mut DVector<f64>, pr: &Prior, m: usize) -> f64 {
+        let d = x - &pr.mu;
+        let rows = &pr.l * d;
+        r.rows_mut(m, rows.len()).copy_from(&rows);
+        rows.norm_squared()
+    }
+
+    #[test]
+    fn prior_rows_scratch_is_bitwise_identical_to_original() {
+        // p > 5 so the dynamic matrix–vector product takes nalgebra's matrixmultiply
+        // (dgemm) path, where the summation order is most likely to differ.
+        let p = 8;
+        let c = compile("a*x + b + c*x^2 + d*x^3 + e*x^4 + f*x^5 + g*x^6 + h*x^7", &["x".into()], None).unwrap();
+        assert_eq!(c.params.len(), p);
+        let xs: Vec<f64> = (0..3).map(|i| i as f64 * 0.25).collect();
+        let m = xs.len();
+        let ys: Vec<f64> = xs.iter().map(|t| 1.0 + 0.5 * t).collect();
+
+        // Correlated (dense) prior with extreme-but-finite values. `mu` pairs large finite
+        // values with tiny offsets (differences down to ~1e-116); `l` spans ~1e-150 .. ~1e-50.
+        // Row 0 additionally sums 1e16 + 1 − 1e16, which rounds to a different result
+        // depending on the accumulation order — a bit-for-bit sensitivity probe.
+        let mu = DVector::from_iterator(p, [
+            0.0, 0.0, 0.0, 1e100 + 1e84, -1e100 + 1e84, 1e-100 + 1e-116,
+            3.0000000000000004, -7.000000000000001,
+        ]);
+        let mut l = DMatrix::zeros(p, p);
+        for i in 0..p {
+            for j in 0..p {
+                let sign = if (i + j) % 2 == 0 { 1.0 } else { -1.0 };
+                l[(i, j)] = sign * 10f64.powi((i as i32 * 3 + j as i32 * 7) % 101 - 150) * (1.0 + 1e-16 * j as f64);
+            }
+        }
+        l[(0, 0)] = 1.0;
+        l[(0, 1)] = 1.0;
+        l[(0, 2)] = 1.0;
+        assert!(mu.iter().chain(l.iter()).all(|v| v.is_finite()));
+        let prior = Prior { mu, l };
+
+        let inputs = [
+            DVector::from_iterator(p, [1e16, 1.0, -1e16, 1e100, -1e100, 1e-100, 3.0, -7.0]),
+            DVector::from_iterator(p, [1e16, -1.0, -1e16, -2.5, 1e99, -1e-99, 4.0, -0.125]),
+        ];
+
+        let mut prob = Problem::new(&c, &[xs.clone()], ys.clone(), None).unwrap();
+        let mut tr = Tracker::new(1000.0, &[], prob.inv_scale);
+        let mut prob_ref = Problem::new(&c, &[xs], ys, None).unwrap();
+        let mut tr_ref = Tracker::new(1000.0, &[], prob_ref.inv_scale);
+        {
+            let mut full = FullLsq::new(&mut prob, &mut tr, Some(&prior));
+            let mut full_ref = FullLsq::new(&mut prob_ref, &mut tr_ref, None);
+            for (k, x) in inputs.iter().enumerate() {
+                // Scratch path: repeated calls, so any stale scratch would be visible.
+                let mut r = DVector::zeros(m + p);
+                let sse = full.residual(x, &mut r).unwrap();
+
+                // Original path: data rows from the unchanged no-prior residual, then the
+                // verbatim pre-scratch prior computation.
+                let mut r_ref = DVector::zeros(m + p);
+                let data = full_ref.residual(x, &mut r_ref).unwrap();
+                let expected_sse = data + original_prior_rows(x, &mut r_ref, &prior, m);
+
+                assert_eq!(r.len(), r_ref.len());
+                for i in 0..r.len() {
+                    assert_eq!(r[i].to_bits(), r_ref[i].to_bits(), "residual[{k}][{i}] differs");
+                }
+                assert_eq!(sse.to_bits(), expected_sse.to_bits(), "sse[{k}] differs");
+            }
+        }
     }
 }
