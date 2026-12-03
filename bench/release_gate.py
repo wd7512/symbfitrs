@@ -31,13 +31,70 @@ from .sprt import (
 MANIFEST = CONFIG_DIR / "release.toml"
 EB_METHODS = {"independent", "pooled", "empirical_bayes", "empirical_bayes_pooled"}
 
+# Hard release-policy bounds. A candidate may tighten these in its manifest, but it
+# cannot weaken the gate past these limits or drop a benchmark that must ship.
+MIN_SLOWDOWN_FLOOR = 0.90
+MAX_LOSS_RTOL = 0.01
+MAX_DEADLINE_LOSS_RTOL = 0.10
+MAX_TAU_DROP = 0.05
+MIN_REPEATS = 3
+MAX_REPEATS = 21
+MAX_LOSS_ATOL = 1e-6
+MAX_DEADLINE_CLOCK_RTOL = 0.10
+REQUIRED_BENCHMARKS = frozenset(
+    {"test", "rank", "empirical-bayes", "nist_strd", "mgh", "synthetic_scale"}
+)
 
-def matrix(manifest):
+
+def _bounded(settings, name, low, high, *, upper_open=False):
+    value = settings.get(name)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+        or float(value) < low
+        or (float(value) >= high if upper_open else float(value) > high)
+    ):
+        upper = "<" if upper_open else "<="
+        raise ValueError(f"{name} must be in [{low}, {upper} {high}] (got {value!r})")
+    return value
+
+
+def validate_settings(settings, label="release settings"):
+    """Reject thresholds that would weaken the release gate beyond its policy bounds."""
+    repeats = settings.get("repeats")
+    if isinstance(repeats, bool) or not isinstance(repeats, int):
+        raise ValueError(f"{label}: repeats must be an integer")
+    if not MIN_REPEATS <= repeats <= MAX_REPEATS:
+        raise ValueError(
+            f"{label}: repeats must be in [{MIN_REPEATS}, {MAX_REPEATS}] (got {repeats})"
+        )
+    _bounded(settings, "slowdown_floor", MIN_SLOWDOWN_FLOOR, 1.0, upper_open=True)
+    _bounded(settings, "loss_rtol", 0.0, MAX_LOSS_RTOL)
+    _bounded(settings, "loss_atol", 0.0, MAX_LOSS_ATOL)
+    _bounded(settings, "deadline_loss_rtol", 0.0, MAX_DEADLINE_LOSS_RTOL)
+    _bounded(settings, "deadline_clock_rtol", 0.0, MAX_DEADLINE_CLOCK_RTOL)
+    _bounded(settings, "max_tau_drop", 0.0, MAX_TAU_DROP)
+    return settings
+
+
+def validate_manifest(manifest):
     entries = indexed_cases(
         manifest["benchmark"], lambda entry: entry["name"], "release benchmarks"
     )
     if not entries or any(e.get("shards", 1) < 1 for e in entries.values()):
         raise ValueError("the release manifest must contain benchmarks with positive shard counts")
+    missing = REQUIRED_BENCHMARKS - set(entries)
+    if missing:
+        raise ValueError(f"release manifest is missing required benchmarks: {sorted(missing)!r}")
+    validate_settings(manifest, "release manifest")
+    for name, entry in entries.items():
+        validate_settings({**manifest, **entry}, f"release benchmark {name!r}")
+    return entries
+
+
+def matrix(manifest):
+    entries = validate_manifest(manifest)
     return [
         {"name": name, "shard": shard}
         for name, entry in entries.items()
@@ -163,24 +220,39 @@ def score_round(
             hard_failures.append(failure)
         elif deadline:
             budget = max(budgets)
-            # Give the candidate a small clock allowance near the deadline.
-            # Each loss must actually have been available by its cutoff.
-            base_loss = best_at(
-                np.asarray(b["hist_t_ms"]),
-                np.asarray(b["hist_loss"]),
-                budget * (1 - deadline_clock_rtol),
-            )
-            cand_loss = best_at(
-                np.asarray(c["hist_t_ms"]),
-                np.asarray(c["hist_loss"]),
-                budget,
-            )
-            if math.isfinite(base_loss):
+
+            def achieved(record, cutoff):
+                return best_at(
+                    np.asarray(record["hist_t_ms"]),
+                    np.asarray(record["hist_loss"]),
+                    cutoff,
+                )
+
+            # Both sides are judged at the same wall-clock budget. In particular a
+            # converged/stalled baseline is never evaluated before its final sample.
+            checks = [(achieved(b, budget), achieved(c, budget))]
+            # Also compare the achieved final losses. The clock tolerance only lets
+            # an endpoint that landed just past the budget count as the deadline
+            # result; it never moves the baseline's cutoff earlier.
+            end_tolerance = budget * (1 + deadline_clock_rtol)
+            b_end = np.asarray(b["hist_t_ms"], dtype=float)
+            c_end = np.asarray(c["hist_t_ms"], dtype=float)
+            if (
+                b_end.size
+                and c_end.size
+                and float(np.nanmax(b_end)) <= end_tolerance
+                and float(np.nanmax(c_end)) <= end_tolerance
+            ):
+                checks.append((float(b["best_loss"]), float(c["best_loss"])))
+            for base_loss, cand_loss in checks:
+                if not math.isfinite(base_loss):
+                    continue
                 timed_score, _ = score_quality_pair(
                     base_loss, cand_loss, rtol=deadline_loss_rtol, atol=cfg.loss_atol
                 )
                 if timed_score < 0:
                     regressions.add((f"loss@{budget:g}ms", k))
+                    break
         elif q < 0:
             if kind == "eb":
                 regressions.add(("loss", k))
@@ -204,12 +276,11 @@ def score_round(
 
 
 def run(entry, manifest, args):
+    if "benchmark" in manifest:
+        validate_manifest(manifest)
     settings = {**manifest, **entry}
+    validate_settings(settings, f"release benchmark {entry['name']!r}")
     repeats = settings["repeats"]
-    if repeats < 3 or repeats % 2 != 1:
-        raise ValueError("release repeats must be odd and at least three")
-    if not 0 < settings["slowdown_floor"] < 1:
-        raise ValueError("slowdown_floor must be between zero and one")
     if args.min_speedup is not None and not (
         math.isfinite(args.min_speedup) and args.min_speedup > 1
     ):
@@ -222,8 +293,6 @@ def run(entry, manifest, args):
         path, expected = fixture(entry, args.shard, args.out)
         spec["fixture"] = str(path)
     deadline_clock_rtol = settings["deadline_clock_rtol"]
-    if not 0 <= deadline_clock_rtol < 1:
-        raise ValueError("deadline_clock_rtol must be in [0, 1)")
     speed_floor = args.min_speedup or settings["slowdown_floor"]
     cfg = DualGateConfig(
         loss_rtol=settings["loss_rtol"],
@@ -238,38 +307,61 @@ def run(entry, manifest, args):
     hard_failures = []
     pythons = (args.base_python, args.cand_python)
     expected_cases = None
-    for repeat in range(repeats):
+    measured_rounds = 0
+
+    def round_paths(index):
         paths = []
         for side in ("base", "cand"):
-            path = args.out / f"{repeat}-{side}" / "records.jsonl"
+            path = args.out / f"{index}-{side}" / "records.jsonl"
             path.parent.mkdir(exist_ok=True)
             paths.append(path)
-        order = [0, 1] if repeat % 2 == 0 else [1, 0]
+        return paths
+
+    def run_round(index):
+        paths = round_paths(index)
+        # Alternate which side goes first. Odd indexes start with the candidate,
+        # even indexes with the baseline, so the measured sample is order-balanced.
+        order = [0, 1] if index % 2 == 0 else [1, 0]
         for i in order:
             run_worker(spec, paths[i], pythons[i])
-        cases, misses, samples = score_round(
-            entry,
-            paths,
-            expected,
-            cfg,
-            hard_failures,
-            settings["deadline_loss_rtol"],
-            deadline_clock_rtol,
-        )
-        if expected_cases is None:
-            expected_cases = cases
-        else:
-            paired_keys(expected_cases, cases, "release cases across repeats")
-        regressions.update(misses)
-        for key, value in samples.items():
-            timing.setdefault(key, []).append(value)
+        return paths
+
+    # Warm up both interpreters/harnesses before measuring. The first round pays
+    # cold-start costs and is discarded for both timing and quality.
+    run_round(0)
+
+    for repeat in range(repeats):
+        for half in range(2):
+            index = 1 + 2 * repeat + half
+            paths = run_round(index)
+            cases, misses, samples = score_round(
+                entry,
+                paths,
+                expected,
+                cfg,
+                hard_failures,
+                settings["deadline_loss_rtol"],
+                deadline_clock_rtol,
+            )
+            measured_rounds += 1
+            if expected_cases is None:
+                expected_cases = cases
+            else:
+                paired_keys(expected_cases, cases, "release cases across repeats")
+            regressions.update(misses)
+            for key, value in samples.items():
+                timing.setdefault(key, []).append(value)
+            if hard_failures:
+                break
         if hard_failures:
             break
 
+    # A regression seen in any measured round blocks the release. Per-case
+    # majorities let a candidate rotate which case regresses in each repeat.
     confirmed = [
-        f"{metric} regressed on {case} in {n}/{repeats} repeats"
+        f"{metric} regressed on {case} in {n}/{measured_rounds} measured rounds"
         for (metric, case), n in regressions.items()
-        if n > repeats // 2
+        if n
     ]
     report_quality = [0] * len(expected_cases)
     reports = [
@@ -314,6 +406,7 @@ def main():
     parser.add_argument("--min-speedup", type=float)
     parser.add_argument("--out", type=Path, default=Path("release-results"))
     args = parser.parse_args()
+    validate_manifest(manifest)
     if args.action == "matrix":
         print(json.dumps({"include": matrix(manifest)}))
     elif args.action == "datasets":
