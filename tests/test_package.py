@@ -104,8 +104,11 @@ def test_fit_many_unreadable_model_cannot_trigger_unused_bounds_error(bad):
 
 def test_fit_many_mixed_job_lengths_still_detect_bound_typos():
     m = sf.compile("a*x")
-    jobs = [(m, X, 2 * X, [1.0]), (m, X, 2 * X, [1.0], np.ones_like(X)),
-            (m, X, 2 * X, None, None, None)]
+    jobs = [
+        (m, X, 2 * X, [1.0]),
+        (m, X, 2 * X, [1.0], np.ones_like(X)),
+        (m, X, 2 * X, None, None, None),
+    ]
     results = sf.Pool(2).fit_many(jobs, bounds={"a": (0, None)}, budget_ms=20, progress=False)
     assert [r.status for r in results] == ["converged", "converged", "error"]
     for r in results[:2]:
