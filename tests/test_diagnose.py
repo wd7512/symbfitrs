@@ -141,6 +141,34 @@ def test_indefinite_prior_is_rejected():
         m.diagnose(X, Y, [2, 0.7, 0.3], prior=([2, 0.7, 0.3], np.diag([1, -1, 1])))
 
 
+@pytest.mark.parametrize("mean,cov", [([np.nan], [[1.0]]), ([0.0], [[np.nan]])])
+def test_nonfinite_prior_is_rejected(mean, cov):
+    m = sf.compile("a*x")
+    with pytest.raises(ValueError, match="finite"):
+        m.diagnose([2], [4], [2], prior=(mean, cov))
+
+
+@pytest.mark.parametrize("v,want", [(1e308, 0.25), (1e-320, 0.0)])
+def test_extreme_finite_prior_covariance(v, want):
+    m = sf.compile("a*x")
+    _, factor = sf._prior(1, ([0], [[v]]))
+    assert np.all(np.isfinite(factor))
+    d = m.diagnose([2], [4], [2], prior=([0], [[v]]))
+    np.testing.assert_allclose(d.cov, [[want]])
+
+
+def test_nonsymmetric_prior_covariance_is_symmetrised():
+    m = sf.compile("a*x + b")
+    x, y = np.linspace(0, 1, 20), np.linspace(1, 4, 20)
+    w = np.full(x.size, 10.0)
+    cov = np.array([[0.25, 0.04], [0.0, 0.04]])  # symmetrisation is positive definite
+    r = m.fit(x, y, weights=w, prior=([2.0, 0.0], cov), budget_ms=100)
+    a = np.column_stack([x, np.ones_like(x)]) * w[:, None]
+    prec = np.linalg.inv(0.5 * (cov + cov.T))
+    exact = np.linalg.solve(a.T @ a + prec, a.T @ (w * y) + prec @ [2.0, 0.0])
+    np.testing.assert_allclose(r.params, exact, rtol=1e-8)
+
+
 def test_known_noise_with_no_residual_degrees_of_freedom():
     m = sf.compile("a*x")
     d = m.diagnose([2], [4], [2], weights=[1])

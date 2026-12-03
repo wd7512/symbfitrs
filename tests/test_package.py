@@ -421,7 +421,7 @@ def test_prior_gives_the_map_estimate():
     x = np.linspace(0, 1, 20)
     y = 3 * x + 1 + np.random.default_rng(0).normal(0, 0.1, x.size)
     w = np.full(x.size, 10.0)  # 1 / sigma
-    mean, cov = np.array([2.0, 0.0]), np.diag([0.5, 0.2]) ** 2
+    mean, cov = np.array([2.0, 0.0]), np.array([[0.25, 0.04], [0.04, 0.04]])
     r = m.fit(x, y, weights=w, prior=(mean, cov), budget_ms=100)
     # linear model + Gaussian prior: the MAP estimate is the ridge solution
     a = np.column_stack([x, np.ones_like(x)]) * w[:, None]
@@ -457,6 +457,65 @@ def test_empirical_bayes_recovers_the_population_and_shrinks():
     np.testing.assert_allclose(np.median(eb.sigma), 0.5, rtol=0.1)
     with pytest.raises(ValueError, match="two curves"):
         sf.empirical_bayes(m, curves[:1])
+
+
+@pytest.mark.parametrize("max_iter", [0, 1])
+@pytest.mark.parametrize("bad_curve", [False, True])
+def test_empirical_bayes_posterior_covariance_uses_final_prior(max_iter, bad_curve):
+    model = sf.compile("a*x")
+    x = np.arange(1.0, 5.0)
+    weights = np.full_like(x, 2.0)
+    curves = [(x, a * x, weights) for a in (1, 2, 3)]
+    # A bad curve should be excluded without interrupting the other fits.
+    if bad_curve:
+        curves.append((x[:-1], x, weights))
+    eb = sf.empirical_bayes(model, curves, max_iter=max_iter, threads=2, budget_ms=100)
+    expected = 1 / (np.sum((x * weights) ** 2) + 1 / eb.cov[0, 0])
+    np.testing.assert_allclose(eb.posterior_cov[:3, 0, 0], expected)
+    if bad_curve:
+        assert not eb.used[-1]
+        assert np.isnan(eb.posterior_cov[-1]).all()
+
+
+@pytest.mark.parametrize("max_iter", [0, 1])
+def test_empirical_bayes_posterior_is_nan_without_finite_curvature(monkeypatch, max_iter):
+    # A finite fit is not enough: its posterior needs a finite Jacobian and factorisation.
+    m = sf.compile("a*x")
+    x = np.arange(1.0, 5.0)
+    curves = [(x, a * x) for a in (1, 2, 3)]
+    jacobian = m.jacobian
+
+    def broken_jacobian(x, params):
+        j = jacobian(x, params)
+        j[0, 0] = np.nan
+        return j
+
+    monkeypatch.setattr(m, "jacobian", broken_jacobian)
+    eb = sf.empirical_bayes(m, curves, max_iter=max_iter, threads=2, budget_ms=100)
+    assert np.isfinite(eb.params).all()
+    assert np.isnan(eb.posterior_cov).all()
+
+
+def test_empirical_bayes_posterior_matches_diagnose():
+    rng = np.random.default_rng(4)
+    m = sf.compile("a*exp(-b*x)+c")
+    x = np.linspace(0, 5, 30)
+    w = np.full(x.size, 20.0)
+    curves = [
+        (
+            x,
+            (2 + 0.1 * rng.normal()) * np.exp(-(0.7 + 0.02 * rng.normal()) * x)
+            + 0.3
+            + 0.01 * rng.normal(x.size),
+            w,
+        )
+        for _ in range(4)
+    ]
+    eb = sf.empirical_bayes(m, curves, max_iter=2, threads=2, budget_ms=200)
+    assert eb.used.all()
+    for i, (curve, fit) in enumerate(zip(curves, eb.fits, strict=True)):
+        d = m.diagnose(curve[0], curve[1], fit, weights=w, prior=(eb.mean, eb.cov))
+        np.testing.assert_allclose(eb.posterior_cov[i], d.cov, rtol=1e-8, atol=1e-12)
 
 
 def test_empirical_bayes_pooled_init():
