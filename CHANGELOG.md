@@ -18,6 +18,8 @@ not listed here.
   priors are factored directly from their covariance instead of inverting it first, so symmetric
   covariances near the floating-point limit and finite non-symmetric ones work; non-finite inputs
   get a clear error.
+- Variable projection reuses linear-coefficient and iterative-refinement buffers between trials
+  instead of allocating them on every residual evaluation. The solve remains bit-for-bit identical.
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 
