@@ -73,6 +73,20 @@ def test_fit_many_keeps_order_and_isolates_errors():
         np.testing.assert_allclose(out[i + 4].params, [-2.0, 0.7, -0.3], rtol=1e-8)
 
 
+@pytest.mark.parametrize("bounds", [None, {"a": (0, None)}])
+def test_fit_many_isolates_malformed_jobs(bounds):
+    model = sf.compile("a*x")
+    valid = (model, X, 2 * X)
+    jobs = [valid, (model, X), (*valid, None, None, None), ([], X, Y),
+            (*valid, [object()]), valid]  # fmt: skip
+    results = sf.Pool(2).fit_many(jobs, bounds=bounds, budget_ms=100, progress=False)
+    assert len(results) == len(jobs)
+    for result in results[1:-1]:
+        assert result.status == "error"
+    for result in (results[0], results[-1]):
+        np.testing.assert_allclose(result.params, [2.0])
+
+
 @pytest.mark.parametrize("count", [0, 1, 64])
 def test_fit_many_reports_every_completed_job(monkeypatch, count):
     from tqdm import auto
