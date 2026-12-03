@@ -249,11 +249,16 @@ def _prior(p: int, prior):
     cov = np.atleast_2d(np.asarray(cov, dtype=float))
     if mean.shape != (p,) or cov.shape != (p, p):
         raise ValueError(f"prior must be (mean of {p} values, {p} x {p} covariance)")
+    if not (np.all(np.isfinite(mean)) and np.all(np.isfinite(cov))):
+        raise ValueError("the prior mean and covariance must be finite")
+    if not np.array_equal(cov, cov.T):
+        cov = 0.5 * cov + 0.5 * cov.T
     try:
-        c = np.linalg.cholesky(np.linalg.inv(0.5 * (cov + cov.T)))  # cov⁻¹ = C Cᵀ, L = Cᵀ
+        c = np.linalg.cholesky(cov)
+        factor = np.linalg.solve(c, np.eye(p))  # cov = C Cᵀ, so L = C⁻¹
     except np.linalg.LinAlgError as e:
         raise ValueError("the prior covariance must be symmetric positive definite") from e
-    return (mean.tolist(), np.ascontiguousarray(c.T).ravel().tolist())
+    return (mean.tolist(), factor.ravel().tolist())
 
 
 def _stack_columns(per_curve: list) -> list:
