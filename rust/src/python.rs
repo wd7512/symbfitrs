@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use pyo3::exceptions::PyValueError;
@@ -181,10 +181,16 @@ fn fit_many<'py>(
     let mut interrupt: Option<PyErr> = None;
     let results = py.detach(|| {
         std::thread::scope(|s| {
-            let worker = s.spawn(|| driver::fit_many(batch, budget_ms, threads, &done, &cancel));
+            let (notify, completion) = mpsc::channel();
+            let (done_count, cancel_flag) = (&done, &cancel);
+            let worker = s.spawn(move || {
+                let results = driver::fit_many(batch, budget_ms, threads, done_count, cancel_flag);
+                let _ = notify.send(());
+                results
+            });
             let mut reported = 0;
+            let mut finished = false;
             loop {
-                let finished = worker.is_finished();
                 let d = done.load(Ordering::Relaxed);
                 let err = Python::attach(|py| -> PyResult<()> {
                     py.check_signals()?;
@@ -201,7 +207,8 @@ fn fit_many<'py>(
                 if finished || reported == n {
                     return worker.join().expect("fit_many worker panicked");
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                // Wake on completion (or worker panic). Timeouts service signals and progress.
+                finished = !matches!(completion.recv_timeout(Duration::from_millis(20)), Err(mpsc::RecvTimeoutError::Timeout));
             }
         })
     });

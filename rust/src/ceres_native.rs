@@ -18,6 +18,18 @@ use symbfitrs::tracker::Tracker;
 
 pub const NAME: &str = "ceres_rs";
 pub const NAME_TIGHT: &str = "ceres_rs_tight";
+/// tight + Powell dogleg; tight + dense normal-equations Cholesky (cheaper for small p)
+pub const NAME_DOGLEG: &str = "ceres_rs_dogleg";
+pub const NAME_CHOL: &str = "ceres_rs_chol";
+
+pub fn mode(name: &str) -> i32 {
+    match name {
+        NAME_TIGHT => 1,
+        NAME_DOGLEG => 3,
+        NAME_CHOL => 5,
+        _ => 0,
+    }
+}
 
 /// The model tape `f` as flat arrays for the C++ side.
 pub struct Encoded {
@@ -149,7 +161,7 @@ pub fn fit(
     tape: &Encoded,
     x: &[Vec<f64>],
     theta0: &[f64],
-    tight: bool,
+    tight: i32,
     tr: &mut Tracker,
 ) -> Status {
     let mut theta = theta0.to_vec();
@@ -174,7 +186,7 @@ pub fn fit(
             pb.y_eff.as_ptr(),
             pb.w.as_ref().map_or(std::ptr::null(), |w| w.as_ptr()),
             theta.as_mut_ptr(),
-            i32::from(tight),
+            tight,
             &mut ctx as *mut Ctx as *mut c_void,
             ready,
             before,

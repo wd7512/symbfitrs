@@ -270,6 +270,8 @@ extern "C" int symbfitrs_ceres_fit(int32_t n, const int32_t* code, const int32_t
     opt.gradient_tolerance = 1e-15;
     opt.parameter_tolerance = 1e-15;
   }
+  if (tight & 2) opt.trust_region_strategy_type = ceres::DOGLEG;
+  if (tight & 4) opt.linear_solver_type = ceres::DENSE_NORMAL_CHOLESKY;
   Abort abort_cb(&stop);
   opt.callbacks.push_back(&abort_cb);
   ceres::Solver::Summary summary;
