@@ -415,6 +415,24 @@ def test_empirical_bayes_recovers_the_population_and_shrinks():
         sf.empirical_bayes(m, curves[:1])
 
 
+@pytest.mark.parametrize("max_iter", [0, 1])
+@pytest.mark.parametrize("bad_curve", [False, True])
+def test_empirical_bayes_posterior_covariance_uses_final_prior(max_iter, bad_curve):
+    model = sf.compile("a*x")
+    x = np.arange(1.0, 5.0)
+    weights = np.full_like(x, 2.0)
+    curves = [(x, a * x, weights) for a in (1, 2, 3)]
+    # A bad curve should be excluded without interrupting the other fits.
+    if bad_curve:
+        curves.append((x[:-1], x, weights))
+    eb = sf.empirical_bayes(model, curves, max_iter=max_iter, threads=2, budget_ms=100)
+    expected = 1 / (np.sum((x * weights) ** 2) + 1 / eb.cov[0, 0])
+    np.testing.assert_allclose(eb.posterior_cov[:3, 0, 0], expected)
+    if bad_curve:
+        assert not eb.used[-1]
+        assert np.isnan(eb.posterior_cov[-1]).all()
+
+
 def test_empirical_bayes_pooled_init():
     rng = np.random.default_rng(2)
     m = sf.compile("a + b*x")

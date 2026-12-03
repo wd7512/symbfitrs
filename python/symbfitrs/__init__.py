@@ -723,8 +723,9 @@ class EmpiricalBayesResult:
     `fits` are the MAP fits under the final prior (their `loss` includes the prior term);
     `independent` are the first, unregularised fits. `sigma` is each curve's noise level
     (estimated from its independent fit unless weights were given), `posterior_cov` each curve's
-    Laplace posterior covariance at its MAP fit, `history` the (mean, cov) after each EM
-    iteration and `converged` whether the prior stopped changing within `tol`. Curves whose
+    Laplace posterior covariance at its MAP fit (NaN when the fit fails), `history` the
+    (mean, cov) after each EM iteration and `converged` whether the prior stopped changing
+    within `tol`. Curves whose
     independent fit failed are left out of the estimate (`used` marks the ones kept); they still
     get a MAP fit."""
 
@@ -812,6 +813,13 @@ def empirical_bayes(
         jobs = [(model, xs[i], ys[i], theta[i], weights[i]) for i in range(n)]
         return pool.fit_many(jobs, budget_ms=budget_ms, progress=progress, prior=prior)
 
+    def has_estimate(result):
+        return (
+            result.params.shape == (p,)
+            and np.all(np.isfinite(result.params))
+            and np.isfinite(result.loss)
+        )
+
     independent = fit_all([start] * n, ws, None)
     sigma = np.ones(n)
     for i, r in enumerate(independent):
@@ -823,7 +831,7 @@ def empirical_bayes(
         ws[i] if ws[i] is not None else np.full(ys[i].size, 1.0 / max(sigma[i], 1e-300))
         for i in range(n)
     ]
-    used = np.array([np.all(np.isfinite(r.params)) and np.isfinite(r.loss) for r in independent])
+    used = np.array([has_estimate(r) for r in independent])
     if used.sum() < 2:
         raise ValueError("fewer than two curves could be fitted on their own")
     theta = np.array([r.params if used[i] else start for i, r in enumerate(independent)])
@@ -865,7 +873,19 @@ def empirical_bayes(
     cov = regularise(np.diag(np.maximum(mad, 1e-12 * np.maximum(np.abs(mean), 1.0)) ** 2))
     if cov is None:
         raise ValueError("the curves' fits are not finite enough to start a prior from")
-    history, converged, fits, post = [], False, independent, np.zeros((n, p, p))
+
+    def posterior_cov(i, params, cov, prec):
+        with np.errstate(all="ignore"):
+            jac = model.jacobian(xs[i], params) * weights[i][:, None]
+            if np.all(np.isfinite(jac)):
+                with contextlib.suppress(np.linalg.LinAlgError):
+                    c = np.linalg.inv(jac.T @ jac + prec)
+                    if np.all(np.isfinite(c)):
+                        return c
+        return cov  # the prior, where the data say nothing usable (overflow, singular)
+
+    history, converged = [], False
+    post = np.full((n, p, p), np.nan)
     iterations = 0
     for _ in range(max_iter):
         iterations += 1
@@ -874,21 +894,15 @@ def empirical_bayes(
         fits = fit_all([np.vstack([t, mean]) for t in theta], weights, (mean, cov))
         prec = np.linalg.inv(cov)
         for i, r in enumerate(fits):
-            if r.params.shape == (p,) and np.all(np.isfinite(r.params)) and np.isfinite(r.loss):
+            if has_estimate(r):
                 theta[i] = r.params  # otherwise the curve keeps its previous estimate
-            with np.errstate(all="ignore"):
-                jac = model.jacobian(xs[i], theta[i]) * weights[i][:, None]
-            post[i] = cov  # the prior, where the data say nothing usable (overflow, singular)
-            if np.all(np.isfinite(jac)):
-                with contextlib.suppress(np.linalg.LinAlgError):
-                    c = np.linalg.inv(jac.T @ jac + prec)
-                    if np.all(np.isfinite(c)):
-                        post[i] = c
+            if used[i]:
+                post[i] = posterior_cov(i, theta[i], cov, prec)
         ok = used & np.all(np.isfinite(theta), axis=1) & np.all(np.isfinite(post), axis=(1, 2))
         if ok.sum() < 2:
             break  # nothing left to estimate the prior from: keep the last one
-        d = theta[ok] - theta[ok].mean(axis=0)
         new_mean = theta[ok].mean(axis=0)
+        d = theta[ok] - new_mean
         new_cov = regularise((d.T @ d + post[ok].sum(axis=0)) / ok.sum())
         if new_cov is None:
             break  # an overflowed update: keep the last finite prior (converged stays False)
@@ -900,6 +914,9 @@ def empirical_bayes(
             converged = True
             break
     fits = fit_all(theta, weights, (mean, cov))  # final MAP fits under the final prior
+    prec = np.linalg.inv(cov)
+    for i, r in enumerate(fits):
+        post[i] = posterior_cov(i, r.params, cov, prec) if has_estimate(r) else np.nan
     return EmpiricalBayesResult(
         tuple(model.params), mean, cov, fits, independent, sigma, post, used, iterations, converged,
         history,
