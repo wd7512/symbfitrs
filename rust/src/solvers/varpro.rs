@@ -155,14 +155,14 @@ impl Lsq for VarPro<'_> {
         self.tr
     }
     fn residual(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
-        self.tr.check()?;
-        let t = std::time::Instant::now();
+        let t0 = self.tr.check_ns()?;
         let sse = self.project(beta, r);
+        let t1 = self.tr.elapsed_ns();
         self.tr.nfev += 1;
-        self.tr.fev_ns += t.elapsed().as_nanos() as u64;
+        self.tr.fev_ns += t1 - t0;
         if self.trial.is_some() {
             let theta = std::mem::take(&mut self.theta);
-            self.tr.record(&theta, sse);
+            self.tr.record_at(&theta, sse, t1);
             self.theta = theta;
         } else {
             self.tr.n_nonfinite += 1;

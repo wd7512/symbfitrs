@@ -46,18 +46,35 @@ impl<'a> FullLsq<'a> {
         let buf = &mut self.buf;
         let has_prior = self.prior.is_some();
         let data = &mut r.as_mut_slice()[..m];
-        let sse = match j {
-            None => self.tr.timed(|| prob.residual(x.as_slice(), data))?,
-            Some(j) if !has_prior => self.tr.timed(|| prob.residual_jacobian(x.as_slice(), data, j))?,
-            Some(j) => {
-                let sse = self.tr.timed(|| prob.residual_jacobian(x.as_slice(), data, buf))?;
-                j.rows_mut(0, m).copy_from(buf);
-                j.rows_mut(m, self.prob.p).copy_from(&self.prior.unwrap().l);
-                sse
+        // `timed_at` ends with the model evaluation. Without a prior that *is* the end of
+        // the trial, so its timestamp can be passed to `record_at` (2 clock reads total).
+        // With a prior, the Jacobian block copies and `prior_rows` are part of the trial too:
+        // discard the early timestamp and take a fresh one after them (3 reads, down from 4),
+        // so history/checkpoint crossings keep their original "after all evaluation work"
+        // semantics even for large p.
+        let (sse, record_t) = if has_prior {
+            let sse = match j {
+                None => {
+                    // The model end timestamp is deliberately dropped: prior rows follow.
+                    let (sse, _) = self.tr.timed_at(|| prob.residual(x.as_slice(), data))?;
+                    sse
+                }
+                Some(j) => {
+                    let (sse, _) = self.tr.timed_at(|| prob.residual_jacobian(x.as_slice(), data, buf))?;
+                    j.rows_mut(0, m).copy_from(buf);
+                    j.rows_mut(m, self.prob.p).copy_from(&self.prior.unwrap().l);
+                    sse
+                }
+            };
+            let sse = sse + self.prior_rows(x, r);
+            (sse, self.tr.elapsed_ns())
+        } else {
+            match j {
+                None => self.tr.timed_at(|| prob.residual(x.as_slice(), data))?,
+                Some(j) => self.tr.timed_at(|| prob.residual_jacobian(x.as_slice(), data, j))?,
             }
         };
-        let sse = sse + self.prior_rows(x, r);
-        self.tr.record(x.as_slice(), sse);
+        self.tr.record_at(x.as_slice(), sse, record_t);
         Ok(sse)
     }
 }
