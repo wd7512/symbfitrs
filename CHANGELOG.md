@@ -5,6 +5,9 @@ not listed here.
 
 ## Unreleased
 
+- `expwerfc(a, b)` now compensates for rounding in `b²` when `a` nearly cancels it. This avoids
+  errors of more than 20 orders of magnitude for large `b`; special-function edge cases and
+  high-precision reference values now have regression coverage.
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 
