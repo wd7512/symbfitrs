@@ -73,6 +73,47 @@ def test_fit_many_keeps_order_and_isolates_errors():
         np.testing.assert_allclose(out[i + 4].params, [-2.0, 0.7, -0.3], rtol=1e-8)
 
 
+@pytest.mark.parametrize("bounds", [None, {"a": (0, None)}])
+def test_fit_many_isolates_malformed_jobs(bounds):
+    model = sf.compile("a*x")
+    valid = (model, X, 2 * X)
+    jobs = [valid, (model, X), (*valid, None, None, None), ([], X, Y),
+            (*valid, [object()]), valid]  # fmt: skip
+    results = sf.Pool(2).fit_many(jobs, bounds=bounds, budget_ms=100, progress=False)
+    assert len(results) == len(jobs)
+    for result in results[1:-1]:
+        assert result.status == "error"
+    for result in (results[0], results[-1]):
+        np.testing.assert_allclose(result.params, [2.0])
+
+
+def test_fit_many_malformed_job_cannot_trigger_unused_bounds_error():
+    x = np.linspace(0, 5, 10)
+    jobs = [("k*x", x, 2 * x), ("a*x", x, 2 * x, None, None, None)]  # only job 1 has "a"
+    results = sf.Pool(2).fit_many(jobs, bounds={"a": (0, None)}, budget_ms=20, progress=False)
+    assert [r.status for r in results] == ["converged", "error"]
+    np.testing.assert_allclose(results[0].params, [2.0], rtol=1e-8)
+
+
+@pytest.mark.parametrize("bad", [("a*x", X), ([], X, Y), ("a*x(", X, Y)])
+def test_fit_many_unreadable_model_cannot_trigger_unused_bounds_error(bad):
+    jobs = [("k*x", X, 2 * X), bad]  # only the malformed job could have parameter "a"
+    results = sf.Pool(2).fit_many(jobs, bounds={"a": (0, None)}, budget_ms=20, progress=False)
+    assert [r.status for r in results] == ["converged", "error"]
+
+
+def test_fit_many_mixed_job_lengths_still_detect_bound_typos():
+    m = sf.compile("a*x")
+    jobs = [(m, X, 2 * X, [1.0]), (m, X, 2 * X, [1.0], np.ones_like(X)),
+            (m, X, 2 * X, None, None, None)]
+    results = sf.Pool(2).fit_many(jobs, bounds={"a": (0, None)}, budget_ms=20, progress=False)
+    assert [r.status for r in results] == ["converged", "converged", "error"]
+    for r in results[:2]:
+        np.testing.assert_allclose(r.params, [2.0], rtol=1e-8)
+    with pytest.raises(ValueError, match="no job"):
+        sf.Pool(1).fit_many(jobs, bounds={"typo": (0, None)}, progress=False)
+
+
 @pytest.mark.parametrize("count", [0, 1, 64])
 def test_fit_many_reports_every_completed_job(monkeypatch, count):
     from tqdm import auto

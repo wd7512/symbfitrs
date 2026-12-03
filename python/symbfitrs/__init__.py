@@ -653,28 +653,38 @@ class Pool:
         A 2-D `p0` gives that job several starts, as in `Model.fit`. `trace`, `max_steps` and
         `bounds` apply to every job; each job uses the entries of `bounds` that name its model's
         parameters, so one mapping serves a batch of different expressions. A name in `bounds`
-        that is a parameter of no job's model raises ValueError (it is most likely a typo).
+        that is a parameter of no job's model raises ValueError when every model can be read
+        (it is most likely a typo).
         `method` and `lr` choose the solver for every job, as in `Model.fit`. `prior=(mean, cov)`
         applies one Gaussian prior to every job (whose models must all have its p parameters)."""
         variables = list(variables)
         raw, errors = [], {}
         params_of: dict[tuple, list[str]] = {}
         seen: set[str] = set()  # parameter names of the jobs whose model could be read
-        for i, (model, x, y, *rest) in enumerate(jobs):
-            p0, weights = (*rest, None, None)[:2]
+        unreadable = False  # an unreadable model leaves its bounds names unknown
+        for i, job in enumerate(jobs):
+            model_read = False
             try:
+                model, x, y, *rest = job
                 if isinstance(model, Model):
                     src, names, params = model._core, model.variables, model.params
-                else:
+                elif isinstance(model, str):
                     src, names, params = model, variables, None
                     if bounds:  # bounds are by name, so the expression's parameters are needed here
                         key = (model, tuple(variables))
                         if key not in params_of:
                             params_of[key] = compile(model, variables).params
                         params = params_of[key]
+                else:
+                    raise TypeError("a fit job needs a compiled Model or an expression string")
+                if bounds:
+                    seen.update(params)  # before the rest of the job is validated
+                model_read = True
+                if len(rest) > 2:
+                    raise ValueError("a fit job accepts at most five items")
+                p0, weights = (*rest, None, None)[:2]
                 lower, upper = (None, None)
                 if bounds:
-                    seen.update(params)
                     lower, upper = _bounds(params, bounds, strict=False)
                 first, more = _starts(p0)
                 pr = None
@@ -684,10 +694,14 @@ class Pool:
                 raw.append(
                     (src, names, *_args(names, x, y, weights, first), more, (lower, upper, pr))
                 )
-            except ValueError as e:
+            except (TypeError, ValueError, OverflowError) as e:
+                if not model_read:
+                    unreadable = True
                 errors[i] = str(e)
                 raw.append(("", variables, [], b"", None, None, [], (None, None, None)))
-        if bounds and seen and (unused := [n for n in bounds if n not in seen]):
+        # A malformed job must not abort the batch; without all its parameters a bound name
+        # cannot be judged a typo. With readable models, typos in bounds are still reported.
+        if bounds and not unreadable and seen and (unused := [n for n in bounds if n not in seen]):
             raise ValueError(f"bounds for parameters that no job's model has: {unused}")
         bar = None
         if progress:
