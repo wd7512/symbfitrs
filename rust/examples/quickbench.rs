@@ -1,7 +1,7 @@
 //! A seconds-long solver benchmark over the synthetic families used by `bench/configs/quick.toml`.
 //!
-//!   cargo run --profile quick --example quickbench -- [--reps 25] [--case exp8] [--binding]
-//!                                                    [--budget-ms 25] [--json]
+//!   cargo run --profile quick --features bench --example quickbench --
+//!       [--reps 25] [--case exp8] [--binding] [--budget-ms 25] [--json]
 //!
 //! Compiling and binding are done once per case; `--binding` re-binds the problem for every
 //! repetition too. The report is CSV on stdout by default, or JSON with `--json`: name,

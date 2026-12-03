@@ -27,7 +27,8 @@ path = "examples/mghprof.rs"
 required-features = ["bench"]
 
 [features]
-default = ["bench"]
+# the fitter builds slim by default; benchmark code (binaries, examples, baselines) is opt-in
+default = []
 # the Python extension module (built by maturin, see pyproject.toml)
 python = ["dep:pyo3"]
 # symbfitrs-bench and its varpro-crate baseline; varpro 0.14 is built on nalgebra 0.34
@@ -38,7 +39,7 @@ gsl = ["bench", "dep:cc"]
 ceres = ["bench", "dep:cc"]
 
 [dependencies]
-nalgebra = "0.35"
+nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"], optional = true }
 varpro = { version = "0.14", optional = true }
 nalgebra034 = { package = "nalgebra", version = "0.34", optional = true }
