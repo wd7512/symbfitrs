@@ -90,6 +90,10 @@ class DualGateConfig:
     quality_min_samples: int = 1
     loss_rtol: float = 1e-6
     loss_atol: float = 1e-12
+    # Deadline-limited fits finish a variable number of steps. Keep the strict
+    # settled-fit tolerance above, but allow a small band for achieved loss when
+    # either side hit its wall-clock budget.
+    deadline_loss_rtol: float = 0.05
     # Speedup SPRT over paired log-speedup s_i = ln(t_base / t_cand)
     require_speedup: bool = True
     null_speedup: float | None = None
@@ -265,6 +269,11 @@ def score_quality_pair(
     return 0, None
 
 
+def _deadline(*statuses: object) -> bool:
+    """Whether any fit ended at its wall-clock budget."""
+    return any(str(status).lower().startswith("deadline") for status in statuses)
+
+
 def indexed_cases(records, key, label):
     """Index records while rejecting repeated case identities."""
     indexed = {}
@@ -351,6 +360,8 @@ def evaluate_paired_frames(
         brow, crow = b.iloc[i], c.iloc[i]
         b_ok = [bool(brow[col]) for col in ok_cols]
         c_ok = [bool(crow[col]) for col in ok_cols]
+        b_status = str(brow.get("status", "converged"))
+        c_status = str(crow.get("status", "converged"))
         q, fail = score_quality_pair(
             float(brow["best_loss"]),
             float(crow["best_loss"]),
@@ -358,9 +369,9 @@ def evaluate_paired_frames(
             cand_ok=c_ok,
             base_nonfinite=int(brow.get("n_nonfinite", 0) or 0),
             cand_nonfinite=int(crow.get("n_nonfinite", 0) or 0),
-            base_status=str(brow.get("status", "converged")),
-            cand_status=str(crow.get("status", "converged")),
-            rtol=cfg.loss_rtol,
+            base_status=b_status,
+            cand_status=c_status,
+            rtol=cfg.deadline_loss_rtol if _deadline(b_status, c_status) else cfg.loss_rtol,
             atol=cfg.loss_atol,
             label=f"{brow['problem']}@{brow['start']}",
         )
@@ -414,8 +425,9 @@ def evaluate_round_pairs(
     """Evaluate alternating ``(base_summary, cand_summary)`` pairs from ``bench.jobqueue``."""
     cfg = cfg or DualGateConfig()
     pairs = list(round_pairs)
-    if discard_first and len(pairs) > 1:
-        pairs = pairs[1:]
+    # The cold first round is only unreliable for timing. Quality outcomes from
+    # that round are still real fits, so keep them and drop just the timing pair.
+    discard_first_round = discard_first and len(pairs) > 1
 
     log_speedups: list[float] = []
     hard_failures: list[str] = []
@@ -436,19 +448,21 @@ def evaluate_round_pairs(
                 bc, cc = b_cases[name], c_cases[name]
                 b_total += float(bc["median_ms"])
                 c_total += float(cc["median_ms"])
+                b_status = str(bc.get("status", "Converged"))
+                c_status = str(cc.get("status", "Converged"))
                 q, fail = score_quality_pair(
                     float(bc["loss"]),
                     float(cc["loss"]),
-                    base_status=str(bc.get("status", "Converged")),
-                    cand_status=str(cc.get("status", "Converged")),
-                    rtol=1e-9,
+                    base_status=b_status,
+                    cand_status=c_status,
+                    rtol=cfg.deadline_loss_rtol if _deadline(b_status, c_status) else 1e-9,
                     atol=1e-12,
                     label=f"round{r_idx}/{name}",
                 )
                 quality_by_key[name] = min(q, quality_by_key.get(name, q))
                 if fail:
                     hard_failures.append(fail)
-            if b_total > 0 and c_total > 0:
+            if b_total > 0 and c_total > 0 and not (discard_first_round and r_idx == 0):
                 log_speedups.append(math.log(b_total / c_total))
         elif suite == "quick-package":
             b_checkpoints, b_cases, b_runs = _package_runs(base, "baseline package")
@@ -461,15 +475,24 @@ def evaluate_round_pairs(
             for i, (b_run, c_run) in enumerate(zip(b_runs, c_runs, strict=True), start=1):
                 for key in keys:
                     br, cr = b_run[key], c_run[key]
-                    _, fail = score_quality_pair(
+                    b_status = str(br["status"])
+                    c_status = str(cr["status"])
+                    q, fail = score_quality_pair(
                         float(br["best_loss"]),
                         float(cr["best_loss"]),
+                        base_ok=br["ok"],
+                        cand_ok=cr["ok"],
                         base_nonfinite=int(br["n_nonfinite"]),
                         cand_nonfinite=int(cr["n_nonfinite"]),
-                        base_status=br["status"],
-                        cand_status=cr["status"],
+                        base_status=b_status,
+                        cand_status=c_status,
+                        rtol=cfg.deadline_loss_rtol
+                        if _deadline(b_status, c_status)
+                        else cfg.loss_rtol,
+                        atol=cfg.loss_atol,
                         label=f"round{r_idx}/rep{i}/{key}",
                     )
+                    quality_by_key[key] = min(q, quality_by_key.get(key, q))
                     if fail:
                         hard_failures.append(fail)
             b_ms, c_ms = [], []
@@ -487,7 +510,8 @@ def evaluate_round_pairs(
                 quality_by_key[key] = min(q, quality_by_key.get(key, q))
                 b_ms.append(float(bc["elapsed_ms"]))
                 c_ms.append(float(cc["elapsed_ms"]))
-            log_speedups.append(math.log(sum(b_ms) / sum(c_ms)))
+            if not (discard_first_round and r_idx == 0):
+                log_speedups.append(math.log(sum(b_ms) / sum(c_ms)))
         else:
             raise ValueError(f"unsupported paired suite {suite!r}")
 

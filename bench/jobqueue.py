@@ -618,10 +618,13 @@ def cmd_compare(args, conn) -> None:
     else:
         b = base["per_budget"]
         c = cand["per_budget"]
+        if set(b) != set(c):
+            raise SystemExit(f"different budgets: {sorted(set(b) ^ set(c), key=float)}")
+        b_targets, c_targets = base.get("targets"), cand.get("targets")
+        if b_targets is not None and c_targets is not None and b_targets != c_targets:
+            raise SystemExit(f"different targets: {b_targets} vs {c_targets}")
         rows = []
         for key in sorted(b, key=float):
-            if key not in c:
-                continue
             delta = 100 * (
                 c[key].get("success_loose_median", c[key].get("success_1e-06", 0.0))
                 - b[key].get("success_loose_median", b[key].get("success_1e-06", 0.0))
@@ -635,6 +638,12 @@ def cmd_compare(args, conn) -> None:
             rows.append((key, delta, total_ratio, med_ratio))
             if delta < -args.max_success_drop * 100:
                 failures.append(f"{key} ms: success {delta:+.1f} pp")
+            if args.min_speedup is not None and b_total and c_total:
+                speedup = b_total / c_total
+                if speedup < args.min_speedup:
+                    failures.append(
+                        f"{key} ms: total {speedup:.3f}x < required {args.min_speedup:.3f}x"
+                    )
         out.update(budgets=[{"ms": float(k), "success_delta_pp": d, "total_ratio": t,
                               "median_ratio": m} for k, d, t, m in rows])  # fmt: skip
         print(f"quick-package: base #{base_job['id']} -> candidate #{cand_job['id']}")

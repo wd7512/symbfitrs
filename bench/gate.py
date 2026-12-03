@@ -273,6 +273,8 @@ def merge_gate_shards(parts: list[Path], out: Path) -> Path:
         fits.extend(rows)
     if len(indices) != signature[0]:
         raise ValueError(f"expected {signature[0]} shards, received {sorted(indices)}")
+    if not fits:
+        raise ValueError("shards contain no fits")
 
     out.parent.mkdir(parents=True, exist_ok=True)
     merged = {k: v for k, v in metas[0].items() if k != "shard"}
@@ -393,7 +395,7 @@ def run(
     out.parent.mkdir(parents=True, exist_ok=True)
     budgets = RANK_BUDGETS if tier == "rank" else BUDGETS
     bench_package(problems, out, budgets, shard=shard)
-    if baseline is not None and sprt:
+    if baseline is not None and (sprt or strict):
         compare_records(
             baseline,
             out,

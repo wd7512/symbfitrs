@@ -218,3 +218,92 @@ def test_requested_speedup_is_a_minimum():
     cfg = DualGateConfig(target_speedup=1.05, speed_min_samples=3)
     result = combine_dual_gate([0], [math.log(1.03)] * 3, cfg)
     assert result.decision == "fail"
+
+
+def _package_summary(losses, elapsed_ms=1.0):
+    runs = [
+        {
+            "budgets": [5.0],
+            "targets": [1e-6],
+            "cases": [
+                {
+                    "key": "p::s",
+                    "status": "converged",
+                    "best_loss": loss,
+                    "elapsed_ms": elapsed_ms,
+                    "n_nonfinite": 0,
+                    "ok": [loss <= 1e-6],
+                }
+            ],
+        }
+        for loss in losses
+    ]
+    middle = sorted(losses)[len(losses) // 2]
+    return {
+        "suite": "quick-package",
+        "reps": len(losses),
+        "budgets": [5.0],
+        "targets": [1e-6],
+        "cases": [
+            {
+                "key": "p::s",
+                "status": "converged",
+                "best_loss": middle,
+                "elapsed_ms": elapsed_ms,
+                "n_nonfinite": 0,
+                "ok": [sum(loss <= 1e-6 for loss in losses) > len(losses) // 2],
+            }
+        ],
+        "runs": runs,
+    }
+
+
+def test_package_loss_regression_in_any_repetition_fails():
+    base = _package_summary([0.0, 0.0, 0.0])
+    cand = _package_summary([0.0, 1.0, 0.0])  # the median still looks clean
+    res = evaluate_round_pairs(
+        [(base, cand)], DualGateConfig(require_speedup=False), discard_first=False
+    )
+    assert res.decision == "fail"
+    assert res.quality.status == "reject"
+
+
+def test_warmup_discard_drops_timing_but_keeps_quality():
+    def micro(loss):
+        return {
+            "suite": "quick-micro",
+            "cases": [{"name": "c0", "median_ms": 1.0, "loss": loss, "status": "Converged"}],
+        }
+
+    # The cold round is both slower and a genuine loss regression.
+    pairs = [(micro(0.0), micro(1.0))] + [(micro(0.0), micro(0.0)) for _ in range(3)]
+    res = evaluate_round_pairs(
+        pairs,
+        DualGateConfig(require_speedup=False, quality_min_samples=1),
+        discard_first=True,
+    )
+    assert res.quality.status == "reject"
+    assert res.speed.n == 3  # only the timing sample is discarded
+
+
+def test_deadline_loss_tolerance_applies_to_paired_frames():
+    def frame(loss):
+        return pd.DataFrame(
+            [
+                {
+                    "problem": "p",
+                    "start": "s",
+                    "best_loss": loss,
+                    "elapsed_ms": 25.0,
+                    "status": "deadline",
+                    "n_nonfinite": 0,
+                }
+            ]
+        )
+
+    cfg = DualGateConfig(require_speedup=False, quality_min_samples=1)
+    jitter = evaluate_paired_frames(frame(0.010), frame(0.0102), [25.0], cfg=cfg)
+    assert jitter.decision == "pass"
+
+    regression = evaluate_paired_frames(frame(0.010), frame(0.020), [25.0], cfg=cfg)
+    assert regression.decision == "fail"

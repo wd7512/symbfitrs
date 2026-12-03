@@ -139,14 +139,19 @@ def compare_throughput(
         bf, cf = b_fits.get(n, {}), c_fits.get(n, {})
         for k in paired_keys(bf, cf, f"throughput at {n} workers"):
             br, cr = bf[k], cf[k]
+            b_status = str(br.get("status", "converged"))
+            c_status = str(cr.get("status", "converged"))
+            deadline = b_status.lower().startswith("deadline") or c_status.lower().startswith(
+                "deadline"
+            )
             q, fail = score_quality_pair(
                 float(br["best_loss"]),
                 float(cr["best_loss"]),
                 base_nonfinite=int(br.get("n_nonfinite", 0) or 0),
                 cand_nonfinite=int(cr.get("n_nonfinite", 0) or 0),
-                base_status=str(br.get("status", "converged")),
-                cand_status=str(cr.get("status", "converged")),
-                rtol=RTOL,
+                base_status=b_status,
+                cand_status=c_status,
+                rtol=0.05 if deadline else RTOL,
                 atol=ATOL,
                 label=f"t{n}/{k[0]}/{k[1]}@{k[2]}",
             )

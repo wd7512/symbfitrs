@@ -201,6 +201,18 @@ def run_pr_smoke(
                     hard_failures.append(fail)
                 elif settled and q < 0:
                     hard_failures.append(f"{k}: settled final loss regressed")
+                elif not settled:
+                    deadline_q, deadline_fail = score_quality_pair(
+                        float(br["best_loss"]),
+                        float(cr["best_loss"]),
+                        rtol=cfg.deadline_loss_rtol,
+                        atol=cfg.loss_atol,
+                        label=f"r{rnd}/{k} deadline",
+                    )
+                    if deadline_fail:
+                        hard_failures.append(deadline_fail)
+                    elif deadline_q < 0:
+                        hard_failures.append(f"{k}: deadline final loss regressed")
                 if not warmup:
                     for checkpoint in ("ok_main", "ok_end"):
                         b_hit, c_hit = bool(br[checkpoint]), bool(cr[checkpoint])

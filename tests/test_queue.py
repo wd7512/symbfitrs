@@ -581,3 +581,61 @@ def test_quick_package_saved_checkpoints_are_recovered_and_checked(package_summa
     baseline["runs"][-1]["targets"] = [1e-8]
     with pytest.raises(ValueError, match="inconsistent targets across repetitions"):
         evaluate_round_pairs([(baseline, baseline)], cfg)
+
+
+def _package_summary(total_ms, budget=5):
+    return {
+        "suite": "quick-package",
+        "per_budget": {
+            f"{budget}": {
+                "success_loose_median": 1.0,
+                "total_ms_median": total_ms,
+                "median_ms_median": total_ms,
+            }
+        },
+    }
+
+
+def test_compare_package_enforces_min_speedup(monkeypatch, capsys):
+    from argparse import Namespace
+
+    summaries = {"b": _package_summary(10.0), "c": _package_summary(1000.0)}
+    monkeypatch.setattr(jq, "_load_summary", lambda conn, ref, db: ({"id": 1}, summaries[ref]))
+    args = Namespace(
+        base="b",
+        candidate="c",
+        db=None,
+        sprt=False,
+        json=False,
+        strict=True,
+        min_speedup=1.05,
+        max_slowdown=0.05,
+        min_case_ms=0.5,
+        max_success_drop=0.005,
+    )
+    with pytest.raises(SystemExit) as exc:
+        jq.cmd_compare(args, None)
+    assert exc.value.code == 1
+    assert "total 0.010x < required 1.050x" in capsys.readouterr().out
+
+
+def test_compare_package_rejects_mismatched_budgets(monkeypatch):
+    from argparse import Namespace
+
+    summaries = {"b": _package_summary(10.0, budget=5), "c": _package_summary(10.0, budget=25)}
+    monkeypatch.setattr(jq, "_load_summary", lambda conn, ref, db: ({"id": 1}, summaries[ref]))
+    args = Namespace(
+        base="b",
+        candidate="c",
+        db=None,
+        sprt=False,
+        json=False,
+        strict=True,
+        min_speedup=None,
+        max_slowdown=0.05,
+        min_case_ms=0.5,
+        max_success_drop=0.005,
+    )
+    with pytest.raises(SystemExit) as exc:
+        jq.cmd_compare(args, None)
+    assert "different budgets" in str(exc.value)
