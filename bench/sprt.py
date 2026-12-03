@@ -92,7 +92,7 @@ class DualGateConfig:
     loss_atol: float = 1e-12
     # Speedup SPRT over paired log-speedup s_i = ln(t_base / t_cand)
     require_speedup: bool = True
-    null_speedup: float = 1.00
+    null_speedup: float | None = None
     target_speedup: float = 1.05
     speed_min_samples: int = 3
     speed_max_looks: int = 1
@@ -197,8 +197,8 @@ def combine_dual_gate(
         "reject" if losses else "accept" if len(q_arr) >= cfg.quality_min_samples else "continue"
     )
     q_state = QualityState(len(q_arr), sum(q_arr) / len(q_arr) if q_arr else None, quality_status)
-    mu0_s = math.log(cfg.null_speedup)
     mu1_s = math.log(cfg.target_speedup)
+    mu0_s = math.log(cfg.null_speedup) if cfg.null_speedup is not None else mu1_s
     s_state = evaluate_speed(log_speedups, mu0_s, mu1_s, cfg.speed_config())
 
     if failures:

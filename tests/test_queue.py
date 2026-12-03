@@ -393,6 +393,36 @@ def test_compare_with_sprt_flag(tmp_path, capsys):
     assert "1.4286x" in out
 
 
+def test_strict_saved_pair_requires_speed_evidence(tmp_path, capsys):
+    repo = make_repo(tmp_path)
+    db = tmp_path / "q.db"
+    conn = jq.connect(db)
+    try:
+        a = submit_cmd(conn, repo, "base", write_summary_argv(1.0))
+        b = submit_cmd(conn, repo, "cand", write_summary_argv(2.0))
+        for median in (1.0, 2.0):
+            job = jq.claim(conn)
+            jq.finish(conn, int(job["id"]), "done", 0, _summary(median), None)
+    finally:
+        conn.close()
+    with pytest.raises(SystemExit) as exc:
+        jq.main(
+            [
+                "compare",
+                str(a),
+                str(b),
+                "--db",
+                str(db),
+                "--sprt",
+                "--strict",
+                "--min-speedup",
+                "1.05",
+            ]
+        )
+    assert exc.value.code == 1
+    assert "run jobqueue sprt for sufficient paired timing rounds" in capsys.readouterr().out
+
+
 def test_sprt_alternates_order_and_stops_early(tmp_path, capsys):
     (tmp_path / "base").mkdir()
     (tmp_path / "cand").mkdir()

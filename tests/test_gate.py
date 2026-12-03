@@ -97,3 +97,53 @@ def test_merge_gate_shards_and_compare_records(tmp_path):
     res = compare_records(b_merged, c_merged, tier="test", min_speedup=1.05, strict=True)
     assert res.decision == "pass"
     assert res.speedup_geo > 1.2
+
+
+@pytest.mark.parametrize(
+    ("candidate_history", "candidate_times", "regressed"),
+    [
+        ([10.0], [0.0], True),
+        ([10.0, 0.01], [0.0, 101.0], True),
+        ([10.0, 0.01], [0.0, 99.0], False),
+    ],
+)
+def test_release_throughput_checks_loss_by_deadline(
+    tmp_path, candidate_history, candidate_times, regressed
+):
+    from bench.release_gate import score_round
+    from bench.sprt import DualGateConfig
+
+    base = {
+        "type": "fit",
+        "solver": "symbfitrs_t1",
+        "problem": "p",
+        "start": "s",
+        "status": "deadline",
+        "best_loss": 0.01,
+        "hist_t_ms": [0.0, 40.0, 90.0],
+        "hist_loss": [10.0, 1.0, 0.01],
+    }
+    candidate = {
+        **base,
+        "hist_t_ms": candidate_times,
+        "hist_loss": candidate_history,
+        "best_loss": min(candidate_history),
+    }
+    paths = [tmp_path / "base.jsonl", tmp_path / "candidate.jsonl"]
+    for path, record in zip(paths, (base, candidate), strict=True):
+        rows = [{"type": "meta", "wall_s": {"1": 0.1}}, record, {"type": "end", "completed": 1}]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    failures = []
+    _, regressions, times = score_round(
+        {"kind": "throughput", "threads": [1], "budgets": [100.0]},
+        paths,
+        {("p", "s")},
+        DualGateConfig(),
+        failures,
+        deadline_loss_rtol=0.05,
+        deadline_clock_rtol=0.05,
+    )
+    assert not failures
+    assert times == {1: 0}
+    assert bool(regressions) is regressed

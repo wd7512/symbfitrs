@@ -120,8 +120,7 @@ def run_pr_smoke(
     if min_rounds < 1 or rounds - int(discard_first and rounds > 1) < min_rounds:
         raise ValueError("rounds must cover the minimum measured rounds after warmup")
     cfg = DualGateConfig(
-        target_speedup=min_speedup if min_speedup > 1.0 else 1.05,
-        null_speedup=min(min_speedup, 1.0),
+        target_speedup=min_speedup,
         require_speedup=require_speedup,
         speed_min_samples=min_rounds,
         speed_max_looks=rounds - int(discard_first and rounds > 1) - min_rounds + 1,

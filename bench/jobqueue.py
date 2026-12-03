@@ -648,13 +648,16 @@ def cmd_compare(args, conn) -> None:
             quality_min_samples=1,
             speed_min_samples=1,
             require_speedup=args.min_speedup is not None,
-            target_speedup=args.min_speedup or 1.05,
+            target_speedup=args.min_speedup if args.min_speedup is not None else 1.05,
         )
         res = evaluate_round_pairs([(base, cand)], sprt_cfg, discard_first=False)
         out["sprt"] = res.to_dict()
         print("\n" + res.to_markdown(f"Paired compare ({suite})"))
-        if args.strict and res.decision == "fail":
-            failures.append(res.reason)
+        if args.strict and res.decision != "pass":
+            reason = res.reason
+            if res.speed.status == "continue" and sprt_cfg.require_speedup:
+                reason += "; run jobqueue sprt for sufficient paired timing rounds"
+            failures.append(reason)
     if args.json:
         print(json.dumps(out, indent=2))
     if failures and args.strict:

@@ -212,3 +212,9 @@ def test_speed_spends_alpha_across_looks():
     assert fixed.status == "accept"
     assert sequential.status == "continue"
     assert sequential.lower < fixed.lower < fixed.upper < sequential.upper
+
+
+def test_requested_speedup_is_a_minimum():
+    cfg = DualGateConfig(target_speedup=1.05, speed_min_samples=3)
+    result = combine_dual_gate([0], [math.log(1.03)] * 3, cfg)
+    assert result.decision == "fail"

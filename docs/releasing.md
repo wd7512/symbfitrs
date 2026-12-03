@@ -37,8 +37,10 @@ and verifies case identities. The x86-64 Linux wheel under test is an artifact o
 the same run that publishes it.
 
 A new numerical failure or a settled fit whose loss worsens beyond tolerance fails
-the release. Deadline-limited fits compare loss at the last step both completed, with a
-separate configurable tolerance. Time-sensitive regressions, including missed checkpoints, block release
+the release. Deadline-limited fits compare the achieved loss within the wall-clock budget.
+The manifest allows a 5% clock margin by default, so the candidate has to match
+loss that the baseline achieved by 95% of the budget. A separate 5% loss
+tolerance applies to this comparison. Time-sensitive regressions, including missed checkpoints, block release
 when they recur in a majority of paired repetitions. Routine releases require
 paired timing evidence against the configured slowdown floor, which defaults to
 0.95×. An explicit speedup target also requires the measured ratio to meet the

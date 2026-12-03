@@ -12,12 +12,13 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from .config import CONFIG_DIR, SINGLE_THREAD_ENV
 from .gate import BASELINE, FITTER, RULE_COLS, build, score_gate
 from .report import load_records
-from .scoring import fill_reference, ranking_scores
+from .scoring import best_at, fill_reference, ranking_scores
 from .sprt import (
     DualGateConfig,
     combine_dual_gate,
@@ -88,7 +89,9 @@ def run_worker(spec, output, python):
     subprocess.run(cmd, check=True, env=env)
 
 
-def score_round(entry, paths, expected, cfg, hard_failures, deadline_loss_rtol):
+def score_round(
+    entry, paths, expected, cfg, hard_failures, deadline_loss_rtol, deadline_clock_rtol
+):
     kind = entry["kind"]
     budgets = entry.get("budgets", [])
     timing = {}
@@ -146,26 +149,40 @@ def score_round(entry, paths, expected, cfg, hard_failures, deadline_loss_rtol):
         b, c = base[k], cand[k]
         deadline = kind != "eb" and "deadline" in (b["status"], c["status"])
         losses = (float(b["best_loss"]), float(c["best_loss"]))
-        if deadline:
-            # The final samples may reflect different numbers of accepted
-            # steps. Compare loss at the last step both fits completed.
-            common = min(len(b["hist_loss"]), len(c["hist_loss"]))
-            if common:
-                losses = (min(b["hist_loss"][:common]), min(c["hist_loss"][:common]))
         q, failure = score_quality_pair(
             *losses,
             base_status=b.get("status", ""),
             cand_status=c.get("status", ""),
             base_nonfinite=b.get("n_nonfinite", 0),
             cand_nonfinite=c.get("n_nonfinite", 0),
-            rtol=deadline_loss_rtol if deadline else cfg.loss_rtol,
+            rtol=cfg.loss_rtol,
             atol=cfg.loss_atol,
             label=str(k),
         )
         if failure:
             hard_failures.append(failure)
+        elif deadline:
+            budget = max(budgets)
+            # Give the candidate a small clock allowance near the deadline.
+            # Each loss must actually have been available by its cutoff.
+            base_loss = best_at(
+                np.asarray(b["hist_t_ms"]),
+                np.asarray(b["hist_loss"]),
+                budget * (1 - deadline_clock_rtol),
+            )
+            cand_loss = best_at(
+                np.asarray(c["hist_t_ms"]),
+                np.asarray(c["hist_loss"]),
+                budget,
+            )
+            if math.isfinite(base_loss):
+                timed_score, _ = score_quality_pair(
+                    base_loss, cand_loss, rtol=deadline_loss_rtol, atol=cfg.loss_atol
+                )
+                if timed_score < 0:
+                    regressions.add((f"loss@{budget:g}ms", k))
         elif q < 0:
-            if deadline or kind == "eb":
+            if kind == "eb":
                 regressions.add(("loss", k))
             else:
                 hard_failures.append(f"{k}: settled final loss {losses[0]} -> {losses[1]}")
@@ -204,12 +221,14 @@ def run(entry, manifest, args):
     if entry["kind"] != "eb":
         path, expected = fixture(entry, args.shard, args.out)
         spec["fixture"] = str(path)
+    deadline_clock_rtol = settings["deadline_clock_rtol"]
+    if not 0 <= deadline_clock_rtol < 1:
+        raise ValueError("deadline_clock_rtol must be in [0, 1)")
     speed_floor = args.min_speedup or settings["slowdown_floor"]
     cfg = DualGateConfig(
         loss_rtol=settings["loss_rtol"],
         loss_atol=settings["loss_atol"],
         max_tau_drop=settings["max_tau_drop"],
-        null_speedup=speed_floor,
         target_speedup=speed_floor,
         speed_min_samples=repeats,
         require_speedup=True,
@@ -229,7 +248,13 @@ def run(entry, manifest, args):
         for i in order:
             run_worker(spec, paths[i], pythons[i])
         cases, misses, samples = score_round(
-            entry, paths, expected, cfg, hard_failures, settings["deadline_loss_rtol"]
+            entry,
+            paths,
+            expected,
+            cfg,
+            hard_failures,
+            settings["deadline_loss_rtol"],
+            deadline_clock_rtol,
         )
         if expected_cases is None:
             expected_cases = cases

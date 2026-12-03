@@ -64,7 +64,10 @@ uv run python -m bench.jobqueue sprt /path/to/main /path/to/candidate \
 default. Each fixed case contributes one quality result. A loss on any case fails
 the quality check, even if other cases improve. Repeated rounds supply paired
 timing samples for the Student t stopping rule, with the error budget divided
-across the planned looks. Strict mode requires a pass by the round limit. Paired
+across the planned looks. An explicit speed minimum applies to the lower
+decision bound. Strict mode requires a pass by the round limit. A saved-job
+comparison supplies one timing pair. Use the multi-round command for a strict
+statistical speed decision. Paired
 quick-package runs use the current queue harness, one fixture and both installed
 revisions. Comparisons of saved jobs require per-case summaries.
 
