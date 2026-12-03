@@ -1,0 +1,221 @@
+name: Benchmark Sweep (Layer 4)
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Baseline git ref (default: main)"
+        default: "main"
+        required: true
+      cand_ref:
+        description: "Candidate git ref (default: dev)"
+        default: "dev"
+        required: true
+      min_speedup:
+        description: "Required speedup ratio for dual gate"
+        default: "1.05"
+        required: true
+      require_speedup:
+        description: "Require speedup > min_speedup (false = non-regression only)"
+        type: boolean
+        default: true
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.cand_ref || 'dev' }}
+          path: cand
+      - uses: astral-sh/setup-uv@v6
+      - name: cache external benchmark datasets
+        uses: actions/cache@v4
+        with:
+          path: cand/data/external
+          key: symbfitrs-ext-data-v1
+      - name: fetch external datasets
+        working-directory: cand
+        run: |
+          uv sync --no-default-groups --group bench
+          uv run --no-default-groups --group bench python -m bench.fetch nist fitbenchmarking sagefit stringer2019
+      - name: export gate tiers (test + rank)
+        working-directory: cand
+        run: |
+          uv run --no-default-groups --group bench python -m bench gate build --allow-live-ref
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate-fixtures
+          path: cand/data/gate/*.json
+          retention-days: 2
+
+  sweep-gate:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [test, rank]
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base_ref || 'main' }}
+          path: base
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.cand_ref || 'dev' }}
+          path: cand
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: gate-fixtures
+          path: fixtures
+      - name: run baseline shard ${{ matrix.tier }} [${{ matrix.shard }}/4]
+        working-directory: base
+        run: |
+          mkdir -p data/gate results/gate
+          cp ../fixtures/*.json data/gate/
+          uv sync --no-default-groups --group bench
+          uv run --no-default-groups --group bench python -m bench gate run \
+            --tier ${{ matrix.tier }} \
+            --shard-index ${{ matrix.shard }} \
+            --num-shards 4 \
+            --out results/gate/base_${{ matrix.tier }}_s${{ matrix.shard }}.jsonl
+      - name: run candidate shard ${{ matrix.tier }} [${{ matrix.shard }}/4]
+        working-directory: cand
+        run: |
+          mkdir -p data/gate results/gate
+          cp ../fixtures/*.json data/gate/
+          uv sync --no-default-groups --group bench
+          uv run --no-default-groups --group bench python -m bench gate run \
+            --tier ${{ matrix.tier }} \
+            --shard-index ${{ matrix.shard }} \
+            --num-shards 4 \
+            --out results/gate/cand_${{ matrix.tier }}_s${{ matrix.shard }}.jsonl
+      - name: collect shard outputs
+        run: |
+          mkdir -p out
+          cp base/results/gate/base_${{ matrix.tier }}_s${{ matrix.shard }}.jsonl out/
+          cp cand/results/gate/cand_${{ matrix.tier }}_s${{ matrix.shard }}.jsonl out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate-shard-${{ matrix.tier }}-${{ matrix.shard }}
+          path: out/
+          retention-days: 2
+
+  sweep-eb-throughput:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base_ref || 'main' }}
+          path: base
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.cand_ref || 'dev' }}
+          path: cand
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - name: restore external datasets
+        uses: actions/cache@v4
+        with:
+          path: cand/data/external
+          key: symbfitrs-ext-data-v1
+      - name: link external data into baseline
+        run: |
+          mkdir -p base/data
+          ln -s "$(pwd)/cand/data/external" base/data/external
+      - name: run baseline EB & throughput
+        working-directory: base
+        run: |
+          uv sync --no-default-groups --group bench
+          uv run --no-default-groups --group bench python -m bench.eb run --out results/eb
+          uv run --no-default-groups --group bench python -m bench.fitter.package_run \
+            nist_strd mgh synthetic_scale --threads 1 2 4 --budget-ms 100 --kind throughput --results results
+      - name: run candidate EB & throughput
+        working-directory: cand
+        run: |
+          uv sync --no-default-groups --group bench
+          uv run --no-default-groups --group bench python -m bench.eb run --out results/eb
+          uv run --no-default-groups --group bench python -m bench.fitter.package_run \
+            nist_strd mgh synthetic_scale --threads 1 2 4 --budget-ms 100 --kind throughput --results results
+      - name: collect eb & throughput outputs
+        run: |
+          mkdir -p out/base/eb out/cand/eb
+          cp base/results/eb/records.jsonl out/base/eb/
+          cp cand/results/eb/records.jsonl out/cand/eb/
+          cp -r base/results/*_throughput out/base/
+          cp -r cand/results/*_throughput out/cand/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eb-throughput-results
+          path: out/
+          retention-days: 2
+
+  aggregate-gate:
+    needs: [sweep-gate, sweep-eb-throughput]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.cand_ref || 'dev' }}
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: merge shards and evaluate dual gate
+        run: |
+          uv sync --no-default-groups --group bench
+          mkdir -p merged base_res cand_res
+          cp -r artifacts/eb-throughput-results/base/* base_res/ || true
+          cp -r artifacts/eb-throughput-results/cand/* cand_res/ || true
+
+          SPEED_FLAG="--min-speedup ${{ inputs.min_speedup || '1.05' }}"
+          if [ "${{ inputs.require_speedup }}" = "false" ]; then
+            SPEED_FLAG="$SPEED_FLAG --no-require-speedup"
+          fi
+
+          for tier in test rank; do
+            uv run --no-default-groups --group bench python -m bench gate merge \
+              --parts artifacts/gate-shard-${tier}-*/base_${tier}_s*.jsonl \
+              --out merged/base_${tier}.jsonl
+            uv run --no-default-groups --group bench python -m bench gate merge \
+              --parts artifacts/gate-shard-${tier}-*/cand_${tier}_s*.jsonl \
+              --out merged/cand_${tier}.jsonl
+            uv run --no-default-groups --group bench python -m bench gate compare \
+              --tier "$tier" \
+              --baseline merged/base_${tier}.jsonl \
+              --candidate merged/cand_${tier}.jsonl \
+              $SPEED_FLAG \
+              --strict \
+              --summary-out "merged/summary_${tier}.md"
+          done
+
+          uv run --no-default-groups --group bench python -m bench.eb compare \
+            --baseline base_res/eb/records.jsonl \
+            --candidate cand_res/eb/records.jsonl \
+            $SPEED_FLAG \
+            --strict \
+            --summary-out merged/summary_eb.md
+
+          uv run --no-default-groups --group bench python -m bench.throughput \
+            --baseline base_res \
+            --results cand_res \
+            $SPEED_FLAG \
+            --strict \
+            --summary-out merged/summary_throughput.md
+      - if: always()
+        name: publish sweep summary
+        run: |
+          for f in merged/summary_*.md; do
+            [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          done

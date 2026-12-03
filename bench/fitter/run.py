@@ -135,6 +135,7 @@ def bench_package(
     seed: int = 42,
     max_wall_s: float = float("inf"),
     options: dict[str, dict] | None = None,
+    shard: tuple[int, int] | None = None,
 ) -> list[dict]:
     """Fit every (problem, start) with ``symbfitrs.Pool(threads).fit_many``; records follow the
     Python harness schema. ``threads`` is a thread count, or {solver label: thread count} to run
@@ -150,9 +151,16 @@ def bench_package(
     doc = json.loads(problems_json.read_text())
     t_import = time.perf_counter() - t_start
 
+    raw_problems = doc["problems"]
+    if shard is not None:
+        idx, total = shard
+        if total < 1 or not (0 <= idx < total):
+            raise ValueError(f"invalid shard {shard!r}")
+        raw_problems = raw_problems[idx::total]
+
     t0 = time.perf_counter()
     models, skipped, probs = {}, dict(doc["meta"].get("skipped", {})), []
-    for pb in doc["problems"]:
+    for pb in raw_problems:
         key = (pb["expr"], tuple(pb["variables"]), tuple(pb["params"]))
         if key not in models:
             try:
@@ -201,6 +209,7 @@ def bench_package(
         numpy=np.__version__,
         machine=platform.machine(),
         wall_s={},
+        **({"shard": list(shard)} if shard is not None else {}),
     )
     out = [meta]
     t_loop = time.perf_counter()

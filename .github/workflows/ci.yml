@@ -20,6 +20,46 @@ jobs:
       - run: uv run python -m bench run quick --no-plot
       - run: uv run python -m bench run quick --fitter --no-plot
 
+  pr-paired-smoke:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cand
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - name: install base and candidate wheels into isolated venvs
+        run: |
+          uv venv /tmp/base-venv --python 3.12
+          uv pip install --python /tmp/base-venv numpy ./base
+          uv venv /tmp/cand-venv --python 3.12
+          uv pip install --python /tmp/cand-venv numpy ./cand
+      - name: run Layer 2 paired smoke & speed check
+        working-directory: cand
+        run: |
+          uv sync --no-default-groups --group bench
+          uv run --no-default-groups --group bench python -m bench.pr_smoke \
+            --base-python /tmp/base-venv/bin/python \
+            --cand-python /tmp/cand-venv/bin/python \
+            --rounds 5 \
+            --min-rounds 2 \
+            --min-speedup 0.95 \
+            --strict \
+            --summary-out smoke-summary.md \
+            --json-out smoke-summary.json
+      - if: always()
+        name: publish paired smoke summary
+        run: |
+          if [ -f cand/smoke-summary.md ]; then
+            cat cand/smoke-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   rust:
     runs-on: ubuntu-latest
     steps:

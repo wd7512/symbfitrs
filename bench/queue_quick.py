@@ -88,7 +88,7 @@ def run_micro(args, code: Path, out: Path) -> dict:
 
 def _package_metrics(records: Path, budgets: list[float], targets: list[float]) -> dict:
     from bench.report import load_records
-    from bench.scoring import score
+    from bench.scoring import ok_col, score
 
     meta, fits, tail = load_records(records)
     if fits.empty:
@@ -105,11 +105,25 @@ def _package_metrics(records: Path, budgets: list[float], targets: list[float]) 
             row[f"success_{tg:.0e}"] = float(scored[f"ok_{tg:.0e}_{b:g}ms"].mean())
         row["failures"] = int(fits.status.astype(str).str.startswith("fail").sum())
         per_budget[f"{b:g}"] = row
+    ok_cols = [ok_col(tg, b) for b in budgets for tg in targets]
+    cols = ["problem", "start", "best_loss", "elapsed_ms", "status", "n_nonfinite", *ok_cols]
+    cases = [
+        {
+            "key": f"{row['problem']}::{row['start']}",
+            "best_loss": float(row["best_loss"]),
+            "elapsed_ms": float(row["elapsed_ms"]),
+            "status": str(row["status"]),
+            "n_nonfinite": int(row["n_nonfinite"]),
+            "ok": [bool(row[col]) for col in ok_cols],
+        }
+        for row in scored[cols].sort_values(["problem", "start"]).to_dict("records")
+    ]
     return {
         "n_fits": int(len(fits)),
         "budgets": [float(b) for b in budgets],
         "targets": [float(t) for t in targets],
         "per_budget": per_budget,
+        "cases": cases,
         "median_elapsed_ms": float(fits.elapsed_ms.median()),
         "status": {str(k): int(v) for k, v in fits.status.value_counts().items()},
         "meta": meta,
@@ -162,6 +176,24 @@ def run_package(args, code: Path, out: Path) -> dict:
                 "runs": len(runs),
             }
         summary["per_budget"] = per_budget
+        if runs and "cases" in runs[0]:
+            by_key: dict[str, list[dict]] = {}
+            for r in runs:
+                for c in r.get("cases", []):
+                    by_key.setdefault(c["key"], []).append(c)
+            summary["cases"] = [
+                {
+                    "key": k,
+                    "best_loss": sorted(x["best_loss"] for x in xs)[len(xs) // 2],
+                    "elapsed_ms": sorted(x["elapsed_ms"] for x in xs)[len(xs) // 2],
+                    "status": xs[len(xs) // 2]["status"],
+                    "n_nonfinite": max(x["n_nonfinite"] for x in xs),
+                    "ok": [
+                        sum(x["ok"][j] for x in xs) > len(xs) // 2 for j in range(len(xs[0]["ok"]))
+                    ],
+                }
+                for k, xs in sorted(by_key.items())
+            ]
         summary["runs"] = runs
     summary.update(
         total_s=total_s,

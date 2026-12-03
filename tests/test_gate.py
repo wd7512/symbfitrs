@@ -2,7 +2,14 @@ import json
 
 import numpy as np
 
-from bench.gate import RULE_COLS, _sample, _side, score_gate
+from bench.gate import (
+    RULE_COLS,
+    _sample,
+    _side,
+    compare_records,
+    merge_gate_shards,
+    score_gate,
+)
 
 
 def test_side_is_deterministic_per_group():
@@ -34,3 +41,47 @@ def test_rules_replace_the_stored_reference(tmp_path):
     assert not score_gate(path, [1.0])["ok_1"].iloc[0]
     rules = score_gate(path, [1.0]).assign(ref_loss=0.45).groupby("problem")[RULE_COLS].first()
     assert score_gate(path, [1.0], rules)["ok_1"].iloc[0]
+
+
+def _gate_fit(pid, elapsed_ms, best_loss=1e-10):
+    return {
+        "type": "fit",
+        "problem": pid,
+        "dataset": "d",
+        "model": "m",
+        "suite": "nist_strd",
+        "start": "s0",
+        "solver": "symbfitrs",
+        "status": "converged",
+        "elapsed_ms": elapsed_ms,
+        "n_nonfinite": 0,
+        "loss0": 1.0,
+        "best_loss": best_loss,
+        "hist_t_ms": [elapsed_ms],
+        "hist_loss": [best_loss],
+        "ref_loss": 0.0,
+        "ref_mode": "given",
+        "gate_mode": "absolute",
+        "gate_target": 1e-6,
+        "gate_floor": 1e-20,
+    }
+
+
+def test_merge_gate_shards_and_compare_records(tmp_path):
+    meta = {"type": "meta", "n_jobs": 20}
+    b0 = tmp_path / "b0.jsonl"
+    b1 = tmp_path / "b1.jsonl"
+    c0 = tmp_path / "c0.jsonl"
+    c1 = tmp_path / "c1.jsonl"
+    b_rows = [_gate_fit(f"p{i}", 2.0) for i in range(40)]
+    c_rows = [_gate_fit(f"p{i}", 1.5) for i in range(40)]
+    b0.write_text("\n".join([json.dumps(meta), *(json.dumps(r) for r in b_rows[:20])]) + "\n")
+    b1.write_text("\n".join([json.dumps(meta), *(json.dumps(r) for r in b_rows[20:])]) + "\n")
+    c0.write_text("\n".join([json.dumps(meta), *(json.dumps(r) for r in c_rows[:20])]) + "\n")
+    c1.write_text("\n".join([json.dumps(meta), *(json.dumps(r) for r in c_rows[20:])]) + "\n")
+
+    b_merged = merge_gate_shards([b0, b1], tmp_path / "b.jsonl")
+    c_merged = merge_gate_shards([c0, c1], tmp_path / "c.jsonl")
+    res = compare_records(b_merged, c_merged, tier="test", min_speedup=1.05, strict=True)
+    assert res.decision == "pass"
+    assert res.speedup_geo > 1.2

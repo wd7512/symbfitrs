@@ -47,11 +47,20 @@ prints its summary path; `status` lists recent jobs. Before running a local `car
 build, `wait-idle` blocks until no timing job is queued or running, so compiler work does not
 steal CPU from a measurement.
 
-## Compare
+## Compare & SPRT
 
 ```bash
-uv run python -m bench.jobqueue compare <baseline-id> <candidate-id>
+uv run python -m bench.jobqueue compare <baseline-id> <candidate-id> [--sprt]
 ```
+
+To run alternating `(base, candidate)` pairs automatically with Stockfish-style sequential early stopping on both quality non-regression and speedup (`bench/sprt.py`):
+
+```bash
+uv run python -m bench.jobqueue sprt /path/to/main /path/to/candidate \
+    --suite quick-micro --reps 21 --min-speedup 1.05 --strict
+```
+
+`sprt` alternates execution order across rounds (`base/cand`, `cand/base`), discards cold round 1 by default, and exits early once both quality non-regression and speedup (or a regression/slowdown) cross the Wald LLR bounds.
 
 For `quick-micro` the important number is **total milliseconds** (the sum of per-case medians):
 tiny cases have high relative timing noise, while the large cases carry the time. The table

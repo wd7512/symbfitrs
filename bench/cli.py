@@ -51,18 +51,65 @@ def main(argv: list[str] | None = None) -> None:
                 help="parallel workers (bare flag: 4; with --fitter, Pool threads); timings get noisier",
             )  # fmt: skip
     gp = sub.add_parser("gate")
-    gp.add_argument("action", choices=["build", "run"])
+    gp.add_argument("action", choices=["build", "run", "compare", "merge"])
     gp.add_argument("--tier", choices=["quick", "dev", "test", "rank"], default="quick")
     gp.add_argument("--baseline", type=Path, help="records of an earlier gate run to compare with")
+    gp.add_argument("--candidate", type=Path, help="candidate gate records (for compare)")
+    gp.add_argument("--out", type=Path, default=None, help="output records/merged JSONL path")
+    gp.add_argument("--summary-out", type=Path, default=None, help="markdown report output path")
+    gp.add_argument("--shard-index", type=int, default=None)
+    gp.add_argument("--num-shards", type=int, default=None)
+    gp.add_argument("--parts", type=Path, nargs="+", default=None, help="shard JSONLs for merge")
+    gp.add_argument("--sprt", action="store_true", help="evaluate paired dual-gate SPRT")
+    gp.add_argument("--min-speedup", type=float, default=1.05)
+    gp.add_argument("--no-require-speedup", action="store_true")
+    gp.add_argument(
+        "--allow-live-ref",
+        action="store_true",
+        help="keep best_found/given_or_best when no local merged run exists",
+    )
+    gp.add_argument("--strict", action="store_true")
     args = ap.parse_args(argv)
 
     if args.cmd == "gate":
         from . import gate
 
+        shard = None
+        if args.shard_index is not None or args.num_shards is not None:
+            if args.shard_index is None or args.num_shards is None:
+                sys.exit("--shard-index and --num-shards must be specified together")
+            shard = (args.shard_index, args.num_shards)
+
         if args.action == "build":
-            gate.build()
+            gate.build(allow_live_ref=args.allow_live_ref)
+        elif args.action == "merge":
+            if not args.parts or not args.out:
+                sys.exit("gate merge requires --parts ... --out ...")
+            gate.merge_gate_shards(args.parts, args.out)
+        elif args.action == "compare":
+            if not args.baseline or not args.candidate:
+                sys.exit("gate compare requires --baseline and --candidate")
+            gate.compare_records(
+                args.baseline,
+                args.candidate,
+                tier=args.tier,
+                min_speedup=args.min_speedup,
+                require_speedup=not args.no_require_speedup,
+                strict=args.strict,
+                summary_out=args.summary_out,
+            )
         else:
-            gate.run(args.tier, args.baseline)
+            gate.run(
+                args.tier,
+                args.baseline,
+                out=args.out,
+                shard=shard,
+                sprt=args.sprt,
+                min_speedup=args.min_speedup,
+                require_speedup=not args.no_require_speedup,
+                strict=args.strict,
+                summary_out=args.summary_out,
+            )
         return
 
     from .experiment import load_config  # validates the TOML before spawning anything

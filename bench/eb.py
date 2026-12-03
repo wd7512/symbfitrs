@@ -561,19 +561,70 @@ def figure_all(recs: list[dict], out: Path = Path("docs")) -> None:
         plt.close(fig)
 
 
+def compare_eb(
+    baseline: Path,
+    candidate: Path,
+    min_speedup: float = 1.05,
+    require_speedup: bool = True,
+    strict: bool = False,
+    summary_out: Path | None = None,
+):
+    from .sprt import DualGateConfig, evaluate_eb_pairs
+
+    base_recs = load(baseline)
+    cand_recs = load(candidate)
+    cfg = DualGateConfig(
+        target_speedup=min_speedup,
+        require_speedup=require_speedup,
+        quality_min_samples=4,
+        speed_min_samples=2,
+    )
+    res = evaluate_eb_pairs(base_recs, cand_recs, cfg=cfg)
+    text = res.to_markdown("Empirical Bayes paired dual-gate")
+    if summary_out is not None:
+        summary_out.parent.mkdir(parents=True, exist_ok=True)
+        summary_out.write_text(text + "\n")
+    print(text)
+    if strict and (res.decision == "fail" or (require_speedup and res.decision != "pass")):
+        raise SystemExit(1)
+    return res
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="python -m bench.eb", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
-    ap.add_argument("action", choices=["run", "figure"])
+    ap.add_argument("action", choices=["run", "figure", "compare"])
     ap.add_argument("--quick", action="store_true", help="one equation, few curves (seconds)")
     ap.add_argument("--threads", type=int, default=1, help="Pool threads for symbfitrs fits")
     ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument(
+        "--baseline", type=Path, default=None, help="baseline records.jsonl for compare"
+    )
+    ap.add_argument(
+        "--candidate", type=Path, default=None, help="candidate records.jsonl for compare"
+    )
+    ap.add_argument("--min-speedup", type=float, default=1.05)
+    ap.add_argument("--no-require-speedup", action="store_true")
+    ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--summary-out", type=Path, default=None)
     ap.add_argument("--resume", action="store_true", help="keep finished settings, run the rest")
     ap.add_argument("--suites", nargs="+", default=["synthetic", "stringer"],
                     choices=["synthetic", "stringer", "stringer_all"])  # fmt: skip
     ap.add_argument("--equations", nargs="+", default=None,
                     help="stringer_all: equations to run (default: all ten)")  # fmt: skip
     args = ap.parse_args(argv)
+    if args.action == "compare":
+        if not args.baseline or not args.candidate:
+            ap.error("compare requires --baseline and --candidate")
+        compare_eb(
+            args.baseline,
+            args.candidate,
+            min_speedup=args.min_speedup,
+            require_speedup=not args.no_require_speedup,
+            strict=args.strict,
+            summary_out=args.summary_out,
+        )
+        return
     if args.action == "figure":
         recs = load(args.out / "records.jsonl")
         figure(recs)

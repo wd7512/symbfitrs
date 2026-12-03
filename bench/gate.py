@@ -84,7 +84,12 @@ def _sample(cases: list[tuple[int, int]], groups: list[str], n: int, rng) -> lis
     return [c for *_, c in sorted(ranked)[:n]]
 
 
-def build(results: Path = Path("results"), out: Path = GATE_DIR, seed: int = 0) -> None:
+def build(
+    results: Path = Path("results"),
+    out: Path = GATE_DIR,
+    seed: int = 0,
+    allow_live_ref: bool = False,
+) -> None:
     rng = np.random.default_rng(seed)
     tiers: dict[str, list] = {t: [] for t in [*TIERS, "rank"]}
     for suite in SUITES:
@@ -104,17 +109,24 @@ def build(results: Path = Path("results"), out: Path = GATE_DIR, seed: int = 0) 
         probs = doc["problems"]
         for i, pb in enumerate(probs):
             rec = pb["record"]
+            ref_mode = "given"
             if rec["ref_mode"] in ("best_found", "given_or_best"):
-                if pb["pid"] not in refs.index:
+                if pb["pid"] in refs.index:
+                    ref = float(refs[pb["pid"]])
+                elif allow_live_ref:
+                    ref = (
+                        float(rec["ref_loss"]) if rec.get("ref_loss") is not None else float("nan")
+                    )
+                    ref_mode = rec["ref_mode"]
+                else:
                     raise SystemExit(f"{suite}: no merged run with {pb['pid']}; run it first")
-                ref = float(refs[pb["pid"]])
             else:
                 ref = 0.0 if rec["ref_mode"] == "none" else float(rec["ref_loss"])
             group = f"{suite}/{rec['model']}"
             rec.update(
                 suite=suite,
-                ref_loss=ref,
-                ref_mode="given",
+                ref_loss=None if np.isnan(ref) else ref,
+                ref_mode=ref_mode,
                 gate_group=group,
                 gate_mode=cfg.get("success", "absolute"),
                 gate_target=cfg["targets"][0],
@@ -218,7 +230,132 @@ def rank_table(df: pd.DataFrame) -> str:
     return "\n".join(lines)
 
 
-def run(tier: str, baseline: Path | None = None, out: Path | None = None) -> None:
+def merge_gate_shards(parts: list[Path], out: Path) -> Path:
+    """Concatenate sharded gate JSONL records under one meta record."""
+    metas, fits = [], []
+    for path in parts:
+        for line in path.read_text().splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if rec.get("type") == "meta":
+                metas.append(rec)
+            elif rec.get("type") == "fit":
+                fits.append(rec)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    records = []
+    if metas:
+        records.append({**metas[0], "n_jobs": len(fits), "merged_shards": len(parts)})
+    records.extend(fits)
+    records.append({"type": "end", "completed": len(fits)})
+    out.write_text("".join(json.dumps(r) + "\n" for r in records))
+    return out
+
+
+def _rank_regressions(
+    base_df: pd.DataFrame, cand_df: pd.DataFrame, max_tau_drop: float
+) -> list[str]:
+    from .scoring import ranking_scores
+
+    failures: list[str] = []
+    for suite in sorted(set(cand_df["suite"])):
+        b_sub = base_df[base_df["suite"] == suite]
+        c_sub = cand_df[cand_df["suite"] == suite]
+        if b_sub.empty or c_sub.empty:
+            continue
+        b_rank = ranking_scores(b_sub, RANK_BUDGETS)
+        c_rank = ranking_scores(c_sub, RANK_BUDGETS)
+        if (
+            b_rank is None
+            or c_rank is None
+            or BASELINE not in b_rank.index
+            or FITTER not in c_rank.index
+        ):
+            continue
+        for b in RANK_BUDGETS:
+            bt = float(b_rank.loc[BASELINE, ("tau", b)])
+            ct = float(c_rank.loc[FITTER, ("tau", b)])
+            if np.isfinite(bt) and (not np.isfinite(ct) or ct < bt - max_tau_drop):
+                failures.append(f"{suite} tau@{b:g}ms regressed {bt:.3f} -> {ct:.3f}")
+    return failures
+
+
+def compare_records(
+    baseline: Path,
+    candidate: Path,
+    tier: str = "test",
+    min_speedup: float = 1.05,
+    require_speedup: bool = True,
+    strict: bool = False,
+    summary_out: Path | None = None,
+):
+    """Compare paired baseline and candidate gate records with the dual SPRT gate."""
+    from .report import load_records
+    from .scoring import fill_reference
+    from .sprt import DualGateConfig, evaluate_paired_frames
+
+    budgets = RANK_BUDGETS if tier == "rank" else BUDGETS
+    _, b_raw, _ = load_records(baseline)
+    _, c_raw, _ = load_records(candidate)
+    b_raw = b_raw.query("solver == @FITTER")
+    c_raw = c_raw.query("solver == @FITTER")
+    if b_raw.empty:
+        raise SystemExit(f"{baseline} has no {FITTER} fits")
+    if c_raw.empty:
+        raise SystemExit(f"{candidate} has no {FITTER} fits")
+    shared = fill_reference(pd.concat([b_raw, c_raw], ignore_index=True))
+    rules = shared.groupby("problem")[RULE_COLS].first()
+    rules["ref_loss"] = shared.groupby("problem")["ref"].first()
+    rules["ref_mode"] = "given"
+    base_df = score_gate(baseline, budgets, rules).query("solver == @FITTER")
+    cand_df = score_gate(candidate, budgets, rules).query("solver == @FITTER")
+    if set(zip(base_df.problem, base_df.start, strict=True)) != set(
+        zip(cand_df.problem, cand_df.start, strict=True)
+    ):
+        raise SystemExit(
+            f"{baseline} and {candidate} were not run on the same (problem, start) cases"
+        )
+
+    both = pd.concat([base_df.assign(solver=BASELINE), cand_df])
+    text = rank_table(both) if tier == "rank" else table(both, BASELINE)
+
+    cfg = DualGateConfig(
+        target_speedup=min_speedup,
+        require_speedup=require_speedup,
+        quality_min_samples=min(20, len(cand_df)),
+        speed_min_samples=min(3, max(1, len(cand_df) // 20)),
+    )
+    res = evaluate_paired_frames(base_df, cand_df, budgets, cfg=cfg)
+    if tier == "rank":
+        rank_fails = _rank_regressions(base_df.assign(solver=BASELINE), cand_df, cfg.max_tau_drop)
+        if rank_fails:
+            res.hard_failures.extend(rank_fails)
+            res.decision = "fail"
+            res.reason = rank_fails[0]
+
+    report = text + "\n\n" + res.to_markdown(f"Gate {tier} paired dual-gate") + "\n"
+    if summary_out is not None:
+        summary_out.parent.mkdir(parents=True, exist_ok=True)
+        summary_out.write_text(report)
+    print(report)
+    if strict and res.decision == "fail":
+        raise SystemExit(1)
+    if strict and require_speedup and res.decision != "pass":
+        raise SystemExit(1)
+    return res
+
+
+def run(
+    tier: str,
+    baseline: Path | None = None,
+    out: Path | None = None,
+    shard: tuple[int, int] | None = None,
+    sprt: bool = False,
+    min_speedup: float = 1.05,
+    require_speedup: bool = True,
+    strict: bool = False,
+    summary_out: Path | None = None,
+) -> None:
     from .fitter.run import bench_package
 
     problems = GATE_DIR / f"{tier}.json"
@@ -227,7 +364,18 @@ def run(tier: str, baseline: Path | None = None, out: Path | None = None) -> Non
     out = out or Path("results") / "gate" / f"{tier}_{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     budgets = RANK_BUDGETS if tier == "rank" else BUDGETS
-    bench_package(problems, out, budgets)
+    bench_package(problems, out, budgets, shard=shard)
+    if baseline is not None and sprt:
+        compare_records(
+            baseline,
+            out,
+            tier=tier,
+            min_speedup=min_speedup,
+            require_speedup=require_speedup,
+            strict=strict,
+            summary_out=summary_out or out.with_suffix(".md"),
+        )
+        return
     df = score_gate(out, budgets)
     if baseline is not None:
         rules = df.groupby("problem")[RULE_COLS].first()
@@ -240,5 +388,5 @@ def run(tier: str, baseline: Path | None = None, out: Path | None = None) -> Non
             raise SystemExit(f"{baseline} was not run on the same cases as {problems}")
         df = pd.concat([old.assign(solver=BASELINE), df])
     text = rank_table(df) if tier == "rank" else table(df, BASELINE)
-    out.with_suffix(".md").write_text(text + "\n")
+    (summary_out or out.with_suffix(".md")).write_text(text + "\n")
     print(text)
