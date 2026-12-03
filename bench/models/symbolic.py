@@ -48,7 +48,8 @@ def _np_expwerfc(a, b):
 class wrap(sp.Function):  # noqa: N801 - SymPy function name
     is_extended_real = True
     is_real = True
-    """Angle wrapped to (-pi, pi]: atan2(sin d, cos d). Derivative 1 (away from the cut)."""
+    """Angle wrapped to [-pi, pi] via atan2(sin d, cos d) (NumPy-compatible).
+    Derivative 1 (away from the cut)."""
 
     nargs = 1
 

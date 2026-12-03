@@ -94,7 +94,8 @@ def load_stringer(data_dir: Path, n_cells: int, seed: int) -> Data:
 # 2. equations
 # ---------------------------------------------------------------------------------------------
 
-# wrap(u) maps an angle into (-π, π]; step(u) is 1 for u ≥ 0, else 0. Parameters in order.
+# wrap(u) maps an angle into [−π, π] via atan2(sin, cos) (NumPy-compatible); step(u) is 1 for
+# u ≥ 0, else 0. Parameters in order.
 _P = "pi"
 EQUATIONS = {
     "double_gaussian": (["b", "a1", "a2", "m", "s"],

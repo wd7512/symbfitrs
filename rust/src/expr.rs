@@ -7,10 +7,10 @@
 //!
 //! Grammar: numbers, names, `+ - * / ^ **`, parentheses, unary minus, and the functions
 //! `exp log ln sqrt sin cos tan tanh sinh cosh atan arctan asin arcsin acos arccos abs sign
-//! erf erfc`, `wrap` (angle wrapped to (−π, π], derivative 1), `step` (1 where the argument is
-//! ≥ 0, else 0), and two-argument `max min pow atan2` and `expwerfc` (exp(a)·erfc(b) without
-//! overflow). `pi` is π. A name is a variable when listed as one and a parameter otherwise, in
-//! order of first appearance unless the order is given.
+//! erf erfc`, `wrap` (angle to [−π, π] via atan2(sin x, cos x), NumPy-compatible; derivative 1),
+//! `step` (1 where the argument is ≥ 0, else 0), and two-argument `max min pow atan2` and
+//! `expwerfc` (exp(a)·erfc(b) without overflow). `pi` is π. A name is a variable when listed as
+//! one and a parameter otherwise, in order of first appearance unless the order is given.
 
 use std::collections::HashMap;
 use std::sync::Arc;

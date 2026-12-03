@@ -8,7 +8,8 @@ each solver drives the MSE down, and how candidate equations rank per cell.
 
 Data: ``data/external/stringer2019/gratings.npz`` from ``python -m bench.fetch
 stringer2019`` (orientation-tuned cells, responses scaled to norm 100). ``wrap`` maps an angle
-to (-pi, pi]; ``step(d)`` = [d >= 0] selects left/right widths.
+to [-pi, pi] via atan2(sin, cos) (NumPy-compatible); ``step(d)`` = [d >= 0] selects
+left/right widths.
 Parameters are unconstrained here (the paper model's clips are not applied).
 """
 
