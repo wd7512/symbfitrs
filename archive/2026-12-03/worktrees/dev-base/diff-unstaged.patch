@@ -1,0 +1,14 @@
+diff --git a/rust/Cargo.toml b/rust/Cargo.toml
+index 66ac50f..ca26ff2 100644
+--- a/rust/Cargo.toml
++++ b/rust/Cargo.toml
+@@ -42,3 +42,9 @@ lto = "fat"
+ codegen-units = 1
+ debug = false
+ panic = "unwind"
++
++[profile.quick]
++inherits = "release"
++lto = "thin"
++codegen-units = 4
++incremental = true

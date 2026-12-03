@@ -1,0 +1,116 @@
+name: Release benchmarks
+
+on:
+  workflow_call:
+    inputs:
+      base_sha:
+        required: true
+        type: string
+      candidate_sha:
+        required: true
+        type: string
+      min_speedup:
+        required: false
+        type: string
+      report_only:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.manifest.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - id: manifest
+        run: |
+          uv sync --locked --no-default-groups --group bench
+          echo "matrix=$(uv run --no-sync python -m bench.release_gate matrix)" >> "$GITHUB_OUTPUT"
+          read -ra datasets <<< "$(uv run --no-sync python -m bench.release_gate datasets)"
+          uv run --no-sync python -m bench.fetch "${datasets[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-benchmark-data
+          path: |
+            data/external
+            !data/external/stringer2019/*.npy
+          if-no-files-found: error
+          retention-days: 7
+
+  sweep:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          path: cand
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base_sha }}
+          path: base
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-benchmark-data
+          path: cand/data/external
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-ubuntu-latest-x86_64
+          path: wheels
+      - name: Install both fitters with the candidate harness dependencies
+        working-directory: cand
+        run: |
+          UV_PROJECT_ENVIRONMENT=/tmp/base-bench uv sync --locked --no-default-groups --group bench --no-install-project
+          UV_PROJECT_ENVIRONMENT=/tmp/cand-bench uv sync --locked --no-default-groups --group bench --no-install-project
+          uv pip install --python /tmp/base-bench/bin/python --no-deps ../base
+          uv pip install --python /tmp/cand-bench/bin/python --no-deps ../wheels/*.whl
+      - name: Run paired benchmark
+        working-directory: cand
+        env:
+          BENCHMARK: ${{ matrix.name }}
+          SHARD: ${{ matrix.shard }}
+          MIN_SPEEDUP: ${{ inputs.min_speedup }}
+          REPORT_ONLY: ${{ inputs.report_only }}
+        shell: bash
+        run: |
+          speed=()
+          if [[ -n "$MIN_SPEEDUP" ]]; then
+            speed=(--min-speedup "$MIN_SPEEDUP")
+          fi
+          report=()
+          if [[ "$REPORT_ONLY" == "true" ]]; then
+            report=(--report-only)
+          fi
+          /tmp/cand-bench/bin/python -m bench.release_gate run \
+            --name "$BENCHMARK" --shard "$SHARD" \
+            --base-python /tmp/base-bench/bin/python --cand-python /tmp/cand-bench/bin/python \
+            "${speed[@]}" "${report[@]}"
+      - name: Publish benchmark summary
+        if: always()
+        run: |
+          if [[ -f cand/release-results/summary.md ]]; then
+            cat cand/release-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-results-${{ matrix.name }}-${{ matrix.shard }}
+          path: |
+            cand/release-results/summary.md
+            cand/release-results/summary.json
+          if-no-files-found: ignore

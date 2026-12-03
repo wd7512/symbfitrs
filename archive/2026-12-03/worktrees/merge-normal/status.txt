@@ -1,0 +1,3 @@
+## test/normal-merge
+M  rust/src/linalg.rs
+MM rust/src/solvers/varpro.rs

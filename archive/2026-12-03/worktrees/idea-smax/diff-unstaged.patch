@@ -1,0 +1,25 @@
+diff --git a/rust/src/linalg.rs b/rust/src/linalg.rs
+index cbcfc1a..c924045 100644
+--- a/rust/src/linalg.rs
++++ b/rust/src/linalg.rs
+@@ -135,13 +135,13 @@ fn normal_factor(
+     if !g.iter().all(|v| v.is_finite()) {
+         return None;
+     }
+-    // smax² = λmax(AᵀA). Only seeds and caps λ (see `core::solve`), so the Gershgorin row-sum
+-    // bound — an upper bound within a factor n — is enough and costs only n².
+-    let mut smax2 = 0.0_f64;
+-    for i in 0..n {
+-        smax2 = smax2.max((0..n).map(|j| ata[(i, j)].abs()).sum::<f64>());
+-    }
+-    let smax = smax2.sqrt();
++    let smax = a
++        .clone()
++        .svd(false, false)
++        .singular_values
++        .iter()
++        .cloned()
++        .fold(0.0_f64, f64::max);
+     if !smax.is_finite() {
+         return None;
+     }

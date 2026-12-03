@@ -1,0 +1,149 @@
+diff --git a/rust/src/expr.rs b/rust/src/expr.rs
+index c553ffe..eb3b3a9 100644
+--- a/rust/src/expr.rs
++++ b/rust/src/expr.rs
+@@ -444,10 +444,42 @@ impl Graph {
+                 _ => {}
+             }
+         }
++        // A negation feeding exp is folded into ExpNeg when nothing else needs the negated
++        // register: exp(-u) then costs one pass instead of two.
++        let mut uses = vec![0usize; self.nodes.len()];
++        for &o in outputs {
++            uses[o as usize] += 1;
++        }
++        for (i, n) in self.nodes.iter().enumerate() {
++            if !needed[i] {
++                continue;
++            }
++            match *n {
++                Node::Un(_, a) | Node::PowI(a, _) => uses[a as usize] += 1,
++                Node::Bin(_, a, b) => {
++                    uses[a as usize] += 1;
++                    uses[b as usize] += 1;
++                }
++                _ => {}
++            }
++        }
++        let mut fused = vec![false; self.nodes.len()];
++        for (i, n) in self.nodes.iter().enumerate() {
++            if !needed[i] {
++                continue;
++            }
++            if let Node::Un(Un::Exp, a) = *n {
++                if let Node::Un(Un::Neg, _) = self.nodes[a as usize] {
++                    if uses[a as usize] == 1 {
++                        fused[a as usize] = true;
++                    }
++                }
++            }
++        }
+         let mut reg = vec![u32::MAX; self.nodes.len()];
+         let mut ops = Vec::new();
+         for (i, n) in self.nodes.iter().enumerate() {
+-            if !needed[i] {
++            if !needed[i] || fused[i] {
+                 continue;
+             }
+             let r = |id: Id| reg[id as usize];
+@@ -456,28 +488,30 @@ impl Graph {
+                 Node::Var(j) => Op::Var(j),
+                 Node::Param(j) => Op::Param(j),
+                 Node::PowI(a, k) => Op::PowI(r(a), k),
+-                Node::Un(u, a) => {
+-                    let a = r(a);
++                Node::Un(u, a_id) => {
+                     match u {
+-                        Un::Neg => Op::Neg(a),
+-                        Un::Sqrt => Op::Sqrt(a),
+-                        Un::Exp => Op::Exp(a),
+-                        Un::Log => Op::Log(a),
+-                        Un::Sin => Op::Sin(a),
+-                        Un::Cos => Op::Cos(a),
+-                        Un::Tan => Op::Tan(a),
+-                        Un::Tanh => Op::Tanh(a),
+-                        Un::Sinh => Op::Sinh(a),
+-                        Un::Cosh => Op::Cosh(a),
+-                        Un::Atan => Op::Atan(a),
+-                        Un::Asin => Op::Asin(a),
+-                        Un::Acos => Op::Acos(a),
+-                        Un::Abs => Op::Abs(a),
+-                        Un::Sign => Op::Sign(a),
+-                        Un::Erf => Op::Erf(a),
+-                        Un::Erfc => Op::Erfc(a),
+-                        Un::Step => Op::Step(a),
+-                        Un::Wrap => Op::Wrap(a),
++                        Un::Neg => Op::Neg(r(a_id)),
++                        Un::Sqrt => Op::Sqrt(r(a_id)),
++                        Un::Exp => match self.nodes[a_id as usize] {
++                            Node::Un(Un::Neg, inner) if fused[a_id as usize] => Op::ExpNeg(r(inner)),
++                            _ => Op::Exp(r(a_id)),
++                        },
++                        Un::Log => Op::Log(r(a_id)),
++                        Un::Sin => Op::Sin(r(a_id)),
++                        Un::Cos => Op::Cos(r(a_id)),
++                        Un::Tan => Op::Tan(r(a_id)),
++                        Un::Tanh => Op::Tanh(r(a_id)),
++                        Un::Sinh => Op::Sinh(r(a_id)),
++                        Un::Cosh => Op::Cosh(r(a_id)),
++                        Un::Atan => Op::Atan(r(a_id)),
++                        Un::Asin => Op::Asin(r(a_id)),
++                        Un::Acos => Op::Acos(r(a_id)),
++                        Un::Abs => Op::Abs(r(a_id)),
++                        Un::Sign => Op::Sign(r(a_id)),
++                        Un::Erf => Op::Erf(r(a_id)),
++                        Un::Erfc => Op::Erfc(r(a_id)),
++                        Un::Step => Op::Step(r(a_id)),
++                        Un::Wrap => Op::Wrap(r(a_id)),
+                     }
+                 }
+                 Node::Bin(o, a, b) => {
+@@ -879,6 +913,18 @@ mod tests {
+         assert_eq!(sep[0], vec![0.0; 3]); // c(β) = 0
+     }
+ 
++    #[test]
++    fn folds_negated_exp_into_one_op() {
++        let c = compile("exp(-b*x)", &vars(), None).unwrap();
++        assert!(!c.fj.ops.iter().any(|o| matches!(o, crate::tape::Op::Neg(_))), "{:?}", c.fj.ops);
++        assert!(c.fj.ops.iter().any(|o| matches!(o, crate::tape::Op::ExpNeg(_))));
++        let x = [0.0, 0.5, 2.0];
++        let out = eval(&c.fj, &x, &[0.7]);
++        for (i, &xi) in x.iter().enumerate() {
++            assert!((out[0][i] - (-0.7 * xi).exp()).abs() < 1e-15);
++        }
++    }
++
+     #[test]
+     fn precedence_and_functions() {
+         let c = compile("-a^2 + b**2*x/2 - max(x, a) + pow(x, 0.5)", &vars(), None).unwrap();
+diff --git a/rust/src/tape.rs b/rust/src/tape.rs
+index 1082280..2dc429f 100644
+--- a/rust/src/tape.rs
++++ b/rust/src/tape.rs
+@@ -32,6 +32,8 @@ pub enum Op {
+     Neg(u32),
+     Sqrt(u32),
+     Exp(u32),
++    /// exp(-a), fused so a negation does not need its own pass over the data.
++    ExpNeg(u32),
+     Log(u32),
+     Sin(u32),
+     Cos(u32),
+@@ -57,7 +59,7 @@ impl Op {
+             Const(_) | Var(_) | Param(_) => (None, None),
+             Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | PowF(a, b) | Max(a, b) | Min(a, b)
+             | ExpWErfc(a, b) | Atan2(a, b) => (Some(a), Some(b)),
+-            PowI(a, _) | Neg(a) | Sqrt(a) | Exp(a) | Log(a) | Sin(a) | Cos(a) | Tan(a)
++            PowI(a, _) | Neg(a) | Sqrt(a) | Exp(a) | ExpNeg(a) | Log(a) | Sin(a) | Cos(a) | Tan(a)
+             | Tanh(a) | Sinh(a) | Cosh(a) | Atan(a) | Asin(a) | Acos(a) | Abs(a) | Sign(a)
+             | Erf(a) | Erfc(a) | Wrap(a) | Step(a) => (Some(a), None),
+         }
+@@ -239,6 +241,7 @@ impl Bound {
+             Neg(a) => unary(buf, o, at(a).0, w, |x| -x),
+             Sqrt(a) => unary(buf, o, at(a).0, w, f64::sqrt),
+             Exp(a) => unary(buf, o, at(a).0, w, f64::exp),
++            ExpNeg(a) => unary(buf, o, at(a).0, w, |x| (-x).exp()),
+             Log(a) => unary(buf, o, at(a).0, w, f64::ln),
+             Sin(a) => unary(buf, o, at(a).0, w, f64::sin),
+             Cos(a) => unary(buf, o, at(a).0, w, f64::cos),

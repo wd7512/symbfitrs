@@ -1,0 +1,15 @@
+diff --git a/rust/src/solvers/core.rs b/rust/src/solvers/core.rs
+index 5e96208..a56bcb3 100644
+--- a/rust/src/solvers/core.rs
++++ b/rust/src/solvers/core.rs
+@@ -53,8 +53,8 @@ pub struct Opts {
+ 
+ impl Default for Opts {
+     fn default() -> Self {
+-        // 1e-27 mean-square is below every certified NIST fit but stops noise-free problems
+-        // from polishing round-off for the rest of the budget.
++        // 1e-27 mean-square is 10x below the NIST strict target (1e-10 x the 1e-16 floor),
++        // but stops noise-free problems polishing round-off for the rest of the budget.
+         Opts { method: Method::Lm, adam: AdamOpts::default(), prior: None, ftol: 1e-15, xtol: 1e-15, gtol: 1e-15, tau: 1e-3, loss_floor: 1e-27, lower: None, upper: None }
+     }
+ }

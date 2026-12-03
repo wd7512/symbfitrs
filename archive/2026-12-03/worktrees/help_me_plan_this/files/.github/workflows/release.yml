@@ -1,0 +1,195 @@
+name: Release dev to main
+
+on:
+  pull_request:
+    paths: ["rust/**", "python/**", "pyproject.toml", ".github/workflows/release.yml"]
+  workflow_dispatch:
+    inputs:
+      min_speedup:
+        description: "Optional speedup ratio above 1.0 (e.g. 1.05)"
+        type: string
+        required: false
+      report_only:
+        description: "Run the benchmark gate in report-only mode; never promote"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'production-release' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.refs.outputs.base }}
+      candidate: ${{ steps.refs.outputs.candidate }}
+      tag: ${{ steps.refs.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: refs
+        name: Pin the release and validate its version
+        run: |
+          test "$GITHUB_REF" = refs/heads/dev
+          test "$(git rev-parse origin/dev)" = "$GITHUB_SHA"
+          base=$(git rev-parse origin/main)
+          test "$base" != "$GITHUB_SHA"
+          git merge-base --is-ancestor "$base" "$GITHUB_SHA"
+          tag="v$(python3 .github/version.py)"
+          python3 .github/version.py --notes > notes.md
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "::error::Tag $tag already exists"
+            exit 1
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "candidate=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: notes.md
+
+  wheels:
+    needs: plan
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.plan.result == 'success') }}
+    name: wheel ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64, smoke: true }
+          - { os: ubuntu-latest, target: aarch64 }
+          - { os: macos-latest, target: x86_64 }
+          - { os: macos-latest, target: aarch64, smoke: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: auto
+          args: --release --out dist
+      - if: matrix.smoke
+        uses: astral-sh/setup-uv@v6
+      - if: matrix.smoke
+        name: install the wheel into a clean environment and fit
+        run: |
+          uv venv /tmp/smoke --python 3.10
+          uv pip install --python /tmp/smoke dist/*.whl
+          /tmp/smoke/bin/python -c "
+          import numpy as np, symbfitrs as sf
+          x = np.linspace(0, 5, 50)
+          r = sf.compile('a*exp(-b*x) + c').fit(x, 2*np.exp(-0.7*x) + 0.3, budget_ms=50)
+          assert r.success and abs(r['b'] - 0.7) < 1e-8, r
+          print(r)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.os }}-${{ matrix.target }}
+          path: dist
+
+  sdist:
+    needs: plan
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.plan.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist
+
+  release-tests:
+    if: github.event_name == 'workflow_dispatch'
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+    with:
+      test_ref: ${{ needs.plan.outputs.candidate }}
+
+  benchmarks:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [plan, wheels, sdist]
+    uses: ./.github/workflows/benchmark-sweep.yml
+    with:
+      base_sha: ${{ needs.plan.outputs.base }}
+      candidate_sha: ${{ needs.plan.outputs.candidate }}
+      min_speedup: ${{ inputs.min_speedup }}
+      report_only: ${{ inputs.report_only }}
+
+  promote:
+    if: ${{ !inputs.report_only }}
+    needs: [plan, benchmarks, release-tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.candidate }}
+      - name: Promote the tested commit and create its tag atomically
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "$CANDIDATE"
+          main=$(git ls-remote origin refs/heads/main | cut -f1)
+          tagged=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
+          if [[ "$main" == "$CANDIDATE" && "$tagged" == "$CANDIDATE" ]]; then
+            exit 0
+          fi
+          test "$main" = "$BASE"
+          test -z "$tagged"
+          git push --atomic             --force-with-lease="refs/heads/main:$BASE"             --force-with-lease="refs/tags/$TAG:"             origin "$CANDIDATE:refs/heads/main" "$CANDIDATE:refs/tags/$TAG"
+
+  publish:
+    needs: promote
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/symbfitrs/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: [plan, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+      - run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.md --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}

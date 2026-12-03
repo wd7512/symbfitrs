@@ -1,0 +1,2 @@
+## idea/smax
+ M rust/src/linalg.rs
