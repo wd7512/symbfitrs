@@ -249,11 +249,16 @@ def _prior(p: int, prior):
     cov = np.atleast_2d(np.asarray(cov, dtype=float))
     if mean.shape != (p,) or cov.shape != (p, p):
         raise ValueError(f"prior must be (mean of {p} values, {p} x {p} covariance)")
+    if not (np.all(np.isfinite(mean)) and np.all(np.isfinite(cov))):
+        raise ValueError("the prior mean and covariance must be finite")
+    if not np.array_equal(cov, cov.T):
+        cov = 0.5 * cov + 0.5 * cov.T
     try:
-        c = np.linalg.cholesky(np.linalg.inv(0.5 * (cov + cov.T)))  # cov⁻¹ = C Cᵀ, L = Cᵀ
+        c = np.linalg.cholesky(cov)
+        factor = np.linalg.solve(c, np.eye(p))  # cov = C Cᵀ, so L = C⁻¹
     except np.linalg.LinAlgError as e:
         raise ValueError("the prior covariance must be symmetric positive definite") from e
-    return (mean.tolist(), np.ascontiguousarray(c.T).ravel().tolist())
+    return (mean.tolist(), factor.ravel().tolist())
 
 
 def _stack_columns(per_curve: list) -> list:
@@ -722,11 +727,14 @@ class EmpiricalBayesResult:
 
     `fits` are the MAP fits under the final prior (their `loss` includes the prior term);
     `independent` are the first, unregularised fits. `sigma` is each curve's noise level
-    (estimated from its independent fit unless weights were given), `posterior_cov` each curve's
-    Laplace posterior covariance at its MAP fit, `history` the (mean, cov) after each EM
+    (estimated from its independent fit unless weights were given), `posterior_cov` the Laplace
+    posterior covariance at each curve's MAP fit, `history` the (mean, cov) after each EM
     iteration and `converged` whether the prior stopped changing within `tol`. Curves whose
     independent fit failed are left out of the estimate (`used` marks the ones kept); they still
-    get a MAP fit."""
+    get a MAP fit. Any fit with a finite estimate gets local curvature, whatever its status
+    ("deadline", "stalled", ...); `posterior_cov` is NaN when the final fit has no finite
+    parameters/loss or a non-finite Jacobian/curvature. Inside EM, unusable curvature falls back
+    to the current prior covariance so the prior update stays finite."""
 
     names: tuple[str, ...]
     mean: np.ndarray
@@ -812,6 +820,13 @@ def empirical_bayes(
         jobs = [(model, xs[i], ys[i], theta[i], weights[i]) for i in range(n)]
         return pool.fit_many(jobs, budget_ms=budget_ms, progress=progress, prior=prior)
 
+    def has_estimate(result):
+        return (
+            result.params.shape == (p,)
+            and np.all(np.isfinite(result.params))
+            and np.isfinite(result.loss)
+        )
+
     independent = fit_all([start] * n, ws, None)
     sigma = np.ones(n)
     for i, r in enumerate(independent):
@@ -823,7 +838,7 @@ def empirical_bayes(
         ws[i] if ws[i] is not None else np.full(ys[i].size, 1.0 / max(sigma[i], 1e-300))
         for i in range(n)
     ]
-    used = np.array([np.all(np.isfinite(r.params)) and np.isfinite(r.loss) for r in independent])
+    used = np.array([has_estimate(r) for r in independent])
     if used.sum() < 2:
         raise ValueError("fewer than two curves could be fitted on their own")
     theta = np.array([r.params if used[i] else start for i, r in enumerate(independent)])
@@ -865,30 +880,42 @@ def empirical_bayes(
     cov = regularise(np.diag(np.maximum(mad, 1e-12 * np.maximum(np.abs(mean), 1.0)) ** 2))
     if cov is None:
         raise ValueError("the curves' fits are not finite enough to start a prior from")
-    history, converged, fits, post = [], False, independent, np.zeros((n, p, p))
+
+    def prior_precision(mean, cov):
+        # the same factor the MAP fits get from _prior: Lᵀ L = cov⁻¹, no explicit inv(cov)
+        _, flat = _prior(p, (mean, cov))
+        factor = np.asarray(flat).reshape(p, p)
+        return factor.T @ factor
+
+    def posterior_cov(i, params, cov, prec, fallback):
+        with np.errstate(all="ignore"):
+            jac = model.jacobian(xs[i], params) * weights[i][:, None]
+            if np.all(np.isfinite(jac)):
+                with contextlib.suppress(np.linalg.LinAlgError):
+                    c = np.linalg.solve(jac.T @ jac + prec, np.eye(p))
+                    if np.all(np.isfinite(c)):
+                        return c
+        return fallback  # the prior inside EM; NaN in the reported result
+
+    history, converged = [], False
+    post = np.full((n, p, p), np.nan)
     iterations = 0
     for _ in range(max_iter):
         iterations += 1
         # two starts per curve, its previous estimate and the prior mean, the lower MAP objective
         # kept: a curve stuck on a flat, far-off region (an overflowed width) comes back
         fits = fit_all([np.vstack([t, mean]) for t in theta], weights, (mean, cov))
-        prec = np.linalg.inv(cov)
+        prec = prior_precision(mean, cov)
         for i, r in enumerate(fits):
-            if r.params.shape == (p,) and np.all(np.isfinite(r.params)) and np.isfinite(r.loss):
+            if has_estimate(r):
                 theta[i] = r.params  # otherwise the curve keeps its previous estimate
-            with np.errstate(all="ignore"):
-                jac = model.jacobian(xs[i], theta[i]) * weights[i][:, None]
-            post[i] = cov  # the prior, where the data say nothing usable (overflow, singular)
-            if np.all(np.isfinite(jac)):
-                with contextlib.suppress(np.linalg.LinAlgError):
-                    c = np.linalg.inv(jac.T @ jac + prec)
-                    if np.all(np.isfinite(c)):
-                        post[i] = c
+            if used[i]:
+                post[i] = posterior_cov(i, theta[i], cov, prec, cov)
         ok = used & np.all(np.isfinite(theta), axis=1) & np.all(np.isfinite(post), axis=(1, 2))
         if ok.sum() < 2:
             break  # nothing left to estimate the prior from: keep the last one
-        d = theta[ok] - theta[ok].mean(axis=0)
         new_mean = theta[ok].mean(axis=0)
+        d = theta[ok] - new_mean
         new_cov = regularise((d.T @ d + post[ok].sum(axis=0)) / ok.sum())
         if new_cov is None:
             break  # an overflowed update: keep the last finite prior (converged stays False)
@@ -900,6 +927,9 @@ def empirical_bayes(
             converged = True
             break
     fits = fit_all(theta, weights, (mean, cov))  # final MAP fits under the final prior
+    prec = prior_precision(mean, cov)
+    for i, r in enumerate(fits):
+        post[i] = posterior_cov(i, r.params, cov, prec, np.nan) if has_estimate(r) else np.nan
     return EmpiricalBayesResult(
         tuple(model.params), mean, cov, fits, independent, sigma, post, used, iterations, converged,
         history,

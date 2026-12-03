@@ -5,6 +5,14 @@ not listed here.
 
 ## Unreleased
 
+- `empirical_bayes` reports `posterior_cov` at the final MAP fits under the final estimated prior
+  (before, it kept the last EM iteration's prior; failed fits reported zero). It is NaN when the
+  final fit has no finite estimate or the final Jacobian/curvature is not finite; any fit with a
+  finite estimate gets local curvature whatever its status ("deadline", "stalled", ...). Gaussian
+  priors are factored directly from their covariance instead of inverting it first, so symmetric
+  covariances near the floating-point limit and finite non-symmetric ones work; non-finite inputs
+  get a clear error.
+
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 
