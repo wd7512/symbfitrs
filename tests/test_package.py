@@ -173,6 +173,15 @@ def test_wrap_step_expwerfc_and_declared_pi():
     assert sf.compile("pi*x", params=["pi"]).predict(X, [2.0])[1] == 2.0 * X[1]
 
 
+def test_wrap_boundaries_match_numpy_negative_cut():
+    x = np.array([-3 * np.pi, -np.pi, 0.0, np.pi, 3 * np.pi])
+    got = sf.compile("a + wrap(x)").predict(x, [0.0])
+    np.testing.assert_allclose(got, np.angle(np.exp(1j * x)), rtol=0, atol=1e-14)
+    # atan2(sin, cos) puts the cut at -pi: odd negative multiples stay at -pi, not +pi
+    assert got[0] < 0 and got[1] < 0 and got[3] > 0 and got[4] > 0
+    assert got[1] == pytest.approx(-np.pi, abs=1e-14)
+
+
 def test_fit_many_takes_models_with_their_own_variables_and_weights():
     m = sf.compile("a*u + b", variables=["u"])
     w = np.r_[np.ones(59), 0.0]
