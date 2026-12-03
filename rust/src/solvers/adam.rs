@@ -145,4 +145,28 @@ mod tests {
         solve(&mut FullLsq::new(&mut prob, &mut tr, None), &DVector::from_vec(vec![0.0, 1.0]), &o, &a);
         assert!(tr.best_theta.unwrap()[1] >= 0.0);
     }
+
+    #[test]
+    fn adam_uses_the_opts_floor_unchanged() {
+        assert_eq!(Opts::default().loss_floor, 1e-32); // Adam's default, not the LM floor
+        let c = compile("a*x + b", &["x".into()], None).unwrap();
+        let x: Vec<f64> = (0..20).map(|i| i as f64 / 10.0).collect();
+        let y: Vec<f64> = x.iter().map(|v| 0.7 * v - 0.3).collect();
+        let mut prob = Problem::new(&c, &[x], y, None).unwrap();
+        // start off by 1e-2: normalised loss 1e-4, below a 1e-3 floor but far above 1e-32
+        let start = DVector::from_vec(vec![0.7, -0.29]);
+        let a = AdamOpts { lr: 0.01, ..AdamOpts::default() };
+
+        let mut raised = Tracker::new(2000.0, &[], prob.inv_scale);
+        raised.enable_trace(false, Some(20));
+        let o = Opts { loss_floor: 1e-3, ..Opts::default() };
+        assert_eq!(solve(&mut FullLsq::new(&mut prob, &mut raised, None), &start, &o, &a), Status::Converged);
+        assert_eq!(raised.steps, 0);
+
+        let mut default = Tracker::new(2000.0, &[], prob.inv_scale);
+        default.enable_trace(false, Some(20));
+        let st = solve(&mut FullLsq::new(&mut prob, &mut default, None), &start, &Opts::default(), &a);
+        assert_eq!(st, Status::MaxSteps);
+        assert!(default.steps > 0);
+    }
 }

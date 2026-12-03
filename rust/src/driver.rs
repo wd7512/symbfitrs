@@ -268,6 +268,41 @@ mod tests {
         Data { x: vec![x], y, ..Default::default() }
     }
 
+    /// The `exp32` case from `quickbench`, with the exact generating parameters as the start
+    /// and noise-free targets. The projected solve leaves a loss of only ~2e-31, so the LM
+    /// convergence floor decides whether the run stops at once or keeps polishing round-off.
+    fn exp32_case() -> (Compiled, Vec<f64>, Vec<f64>, Vec<f64>) {
+        let mut theta = Vec::with_capacity(32);
+        let mut terms = Vec::with_capacity(16);
+        for i in 0..16 {
+            let a = if i % 2 == 0 { 1.0 } else { -0.85 } / (1.0 + 0.15 * i as f64);
+            theta.push(a);
+            theta.push(0.4 + 0.55 * i as f64);
+            terms.push(format!("a{i}*exp(-b{i}*x)"));
+        }
+        let c = compile(&terms.join(" + "), &["x".into()], None).unwrap();
+        let x: Vec<f64> = (0..128).map(|i| i as f64 / 127.0).collect();
+        let y = predict(&c, &[x.clone()], &theta).unwrap();
+        (c, x, y, theta)
+    }
+
+    #[test]
+    fn noise_free_exp32_stops_at_the_lm_loss_floor() {
+        use crate::fit::fit_with;
+        use crate::problem::Problem;
+        use crate::solvers::core::Opts;
+        use crate::tracker::Tracker;
+        let (c, x, y, theta) = exp32_case();
+        let mut prob = Problem::new(&c, &[x], y, None).unwrap();
+        // A generous wall-clock budget: the caps below count work, not time.
+        let mut tr = Tracker::new(1e9, &[], prob.inv_scale);
+        let status = fit_with(&mut prob, &theta, &mut tr, &Opts::default()).0;
+        assert_eq!(status, Status::Converged, "loss {}", tr.best_loss);
+        assert!(tr.best_loss <= 1e-27, "loss {} is above the LM floor", tr.best_loss);
+        assert!(tr.nfev <= 8, "{} evaluations: the round-off tail did not stop at the floor", tr.nfev);
+        assert!(tr.steps <= 2, "{} steps: the round-off tail did not stop at the floor", tr.steps);
+    }
+
     #[test]
     fn fits_an_exponential() {
         let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
