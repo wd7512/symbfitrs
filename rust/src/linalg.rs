@@ -16,7 +16,9 @@
 //!
 //! The Levenberg–Marquardt loop itself uses [`lm_factor`]: the same normal-equations path, but a
 //! plain Householder QR with a Givens solve per λ (MINPACK's `qrsolv`) where [`factor`] would
-//! add an SVD of R. The LM step never needs singular vectors or a rank-truncated solve.
+//! add an SVD of R. Gate-failing *tall* systems above the size thresholds take [`factor`]'s
+//! rank-revealing SVD instead, where the extra Givens iterations cost more than one SVD; wide
+//! systems keep the QR path.
 
 use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
@@ -499,11 +501,16 @@ impl Normal {
 ///   (MINPACK's `qrsolv`). This replaces QR followed by an SVD of R on every Jacobian, which
 ///   was most of an LM iteration on small or ill-conditioned problems; the LM step never needs
 ///   singular vectors or a rank-truncated solve, since λ > 0 regularises it.
+/// * Tall A whose normal equations fail the gate and which is large enough (see
+///   [`SVD_SMALL_MIN`] and [`SVD_LARGE_M`]): [`factor`]'s rank-revealing SVD, so a rejected
+///   damping value only costs a diagonal solve. Never used for wide or square A, whose QR path
+///   is cheaper.
 pub struct LmFactor {
     n: usize,
     kind: LmKind,
     /// An upper bound on σmax(A) (the Gershgorin bound on the normal path, ‖R‖_F on the QR
-    /// path): caps the damping. [`LmFactor::smax_init`] gives the value that seeds it.
+    /// path, the largest singular value on the SVD path): caps the damping.
+    /// [`LmFactor::smax_init`] gives the value that seeds it.
     pub smax: f64,
 }
 
@@ -515,6 +522,8 @@ enum LmKind {
     Qr { rt: Vec<f64>, qtb: Vec<f64> },
     /// [`factor`]'s normal path, for larger n where nalgebra's kernels are faster
     Large(Box<Factor>),
+    /// [`factor`]'s rank-revealing path, for tall gate-failing systems
+    Svd(Box<Factor>),
 }
 
 /// Above this many columns the normal path uses [`factor`]'s (nalgebra) kernels.
@@ -534,9 +543,28 @@ pub fn lm_factor(a: &DMatrix<f64>, b: &DVector<f64>, min_spread: f64) -> Option<
         } else if let Some(f) = lm_normal(a, b, min_spread) {
             return Some(f);
         }
+        // Only tall systems whose gate failed reach here. At these sizes the extra Givens
+        // iterations of the QR path cost more than the one-off SVD; short and narrow ones
+        // converge in fewer iterations on QR.
+        if n >= SVD_SMALL_MIN || (n >= 4 && m >= SVD_LARGE_M) {
+            if !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            let f = svd_factor(a, b, false)?;
+            return Some(LmFactor { n, smax: f.smax, kind: LmKind::Svd(Box::new(f)) });
+        }
     }
     lm_qr(a, b)
 }
+
+/// Gate-failing tall systems with at least this many columns take the rank-revealing SVD path.
+/// Narrower ones (many MGH cases) converge in fewer iterations on QR.
+const SVD_SMALL_MIN: usize = 8;
+
+/// Long, narrow gate-failing systems also take SVD: at these row counts the per-iteration QR
+/// saving does not pay for the extra iterations. The 1,024-row threshold keeps shorter spectra
+/// on QR.
+const SVD_LARGE_M: usize = 1024;
 
 /// x · y with four independent partial sums, so the compiler can vectorise it (a single
 /// running sum is an ordered reduction it must keep scalar).
@@ -700,9 +728,10 @@ impl LmFactor {
         matches!(self.kind, LmKind::Normal { .. } | LmKind::Large(_))
     }
 
-    /// σmax(A) to seed the damping: the Gershgorin bound on the normal path (as [`factor`]), and
-    /// on the QR path σmax(R) from its singular values, as the QR→SVD path this replaces had
-    /// them. The LM loop asks only once per fit. (An approximate value — power iteration to
+    /// σmax(A) to seed the damping: the Gershgorin bound on the normal path (as [`factor`]),
+    /// σmax(R) from its singular values on the QR path (as the QR→SVD path this replaces had
+    /// them), and the largest singular value on the SVD path. The LM loop asks only once per fit.
+    /// (An approximate value — power iteration to
     /// 1e-10 — sent NIST MGH10 from start 1 to a different local minimum: that fit's outcome
     /// depends on the damping seed to the last digits.)
     pub fn smax_init(&self) -> f64 {
@@ -720,8 +749,10 @@ impl LmFactor {
     /// (used by the refinement of very small normal-path solves).
     pub fn step(&self, a: &DMatrix<f64>, lam: f64, out: &mut DVector<f64>) -> f64 {
         let n = self.n;
-        let (d, pred) = match &self.kind {
-            LmKind::Large(f) => return f.step(a, lam, out),
+        // Every arm writes its step into `out` and returns the predicted reduction; the
+        // finiteness fallback below therefore applies to the boxed factors too.
+        let pred = match &self.kind {
+            LmKind::Large(f) | LmKind::Svd(f) => f.step(a, lam, out),
             LmKind::Normal { ata, g } => {
                 let mut l = ata.clone();
                 for i in 0..n {
@@ -745,7 +776,8 @@ impl LmFactor {
                 }
                 let pred = -g.iter().zip(&d).map(|(p, q)| p * q).sum::<f64>()
                     + lam * d.iter().map(|v| v * v).sum::<f64>();
-                (d, pred)
+                out.as_mut_slice().copy_from_slice(&d);
+                pred
             }
             LmKind::Qr { rt, qtb } => {
                 let mut s = rt.clone();
@@ -797,14 +829,14 @@ impl LmFactor {
                 r_mul(rt, n, &z, &mut rz);
                 let pred: f64 = qtb.iter().zip(&rz).map(|(q, r)| (2.0 * q - r) * r).sum();
                 z.iter_mut().for_each(|v| *v = -*v);
-                (z, pred)
+                out.as_mut_slice().copy_from_slice(&z);
+                pred
             }
         };
-        if !pred.is_finite() || !d.iter().all(|v| v.is_finite()) {
+        if !pred.is_finite() || !out.as_slice().iter().all(|v| v.is_finite()) {
             out.fill(0.0);
             return 0.0;
         }
-        out.as_mut_slice().copy_from_slice(&d);
         pred
     }
 }
@@ -1109,5 +1141,113 @@ mod tests {
         let mut b2 = b.clone();
         b2[4] = f64::INFINITY;
         assert!(lm_factor(&a, &b2, LM_PIVOT_SPREAD).is_none());
+    }
+
+    /// A near-duplicate column: cond ≳ 1e3, so the LM pivot-spread gate fails, but every
+    /// singular value stays far above the rank-truncation tolerance. The perturbation is a
+    /// frequency outside the first `n` cosine columns, so the matrix is full rank (unlike an
+    /// exact duplicate) and an independent SVD can serve as the reference.
+    fn gate_failing_tall(m: usize, n: usize) -> DMatrix<f64> {
+        let mut a = tall(m, n);
+        let extra = tall(m, n + 1);
+        for i in 0..m {
+            a[(i, n - 1)] = a[(i, 0)] + 1e-3 * extra[(i, n)];
+        }
+        a
+    }
+
+    #[test]
+    fn lm_svd_path_solves_the_damped_problem() {
+        let (m, n) = (64, 8);
+        let a = gate_failing_tall(m, n);
+        let b = DVector::from_iterator(m, (0..m).map(|i| (0.3 * i as f64).cos()));
+        let f = lm_factor(&a, &b, LM_PIVOT_SPREAD).unwrap();
+        assert!(matches!(f.kind, LmKind::Svd(_)), "gate failure at n=8 must use SVD");
+        let smax = a.singular_values().max();
+        assert!(f.smax_init() <= smax * (1.0 + 1e-12) && f.smax_init() >= 0.9 * smax);
+        assert!(f.smax >= smax * (1.0 - 1e-12), "the damping cap must bound σmax");
+        for lam in [0.0, 1e-6, 1e-3, 0.37, 50.0] {
+            let mut d = DVector::zeros(n);
+            let pred = f.step(&a, lam, &mut d);
+            let dref = damped_reference(&a, &b, lam);
+            assert!((&d - &dref).norm() <= 1e-7 * (1.0 + dref.norm()), "lam={lam}: {d} vs {dref}");
+            let red = reduction(&a, &b, &d);
+            assert!((pred - red).abs() <= 1e-9 * b.norm_squared(), "lam={lam}: {pred} vs {red}");
+        }
+    }
+
+    #[test]
+    fn lm_svd_path_handles_rank_deficiency_and_zero_columns() {
+        let (m, n) = (64, 8);
+        let mut a = tall(m, n);
+        for i in 0..m {
+            a[(i, n - 1)] = a[(i, 0)]; // exactly duplicate column
+            a[(i, 3)] = 0.0; // zero column
+        }
+        let b = DVector::from_iterator(m, (0..m).map(|i| (0.1 * i as f64).sin()));
+        let f = lm_factor(&a, &b, LM_PIVOT_SPREAD).unwrap();
+        assert!(matches!(f.kind, LmKind::Svd(_)));
+        for lam in [0.0, 1e-8, 0.37] {
+            let mut d = DVector::zeros(n);
+            let pred = f.step(&a, lam, &mut d);
+            assert!(pred.is_finite() && d.iter().all(|v| v.is_finite()), "lam={lam}");
+            assert!(reduction(&a, &b, &d) >= -1e-10 * b.norm_squared(), "lam={lam}: step increases the residual");
+            if lam == 0.0 {
+                // λ = 0 is the rank-truncated Gauss–Newton step: its predicted reduction is
+                // the reduction measured on the original A, including the zero singular values.
+                assert!((pred - reduction(&a, &b, &d)).abs() <= 1e-9 * b.norm_squared());
+            }
+        }
+    }
+
+    #[test]
+    fn lm_svd_path_rejects_non_finite_input() {
+        let (m, n) = (64, 8);
+        let mut a = gate_failing_tall(m, n);
+        let b = DVector::from_element(m, 1.0);
+        a[(2, 1)] = f64::NAN;
+        assert!(lm_factor(&a, &b, LM_PIVOT_SPREAD).is_none());
+        let a = gate_failing_tall(m, n);
+        let mut b2 = b.clone();
+        b2[4] = f64::INFINITY;
+        assert!(lm_factor(&a, &b2, LM_PIVOT_SPREAD).is_none());
+    }
+
+    #[test]
+    fn lm_factor_keeps_the_cheap_path_for_well_conditioned_and_non_tall_systems() {
+        let b = DVector::from_iterator(64, (0..64).map(|i| (0.1 * i as f64).sin()));
+        let f = lm_factor(&tall(64, 8), &b, LM_PIVOT_SPREAD).unwrap();
+        assert!(matches!(f.kind, LmKind::Normal { .. }), "well-conditioned n=8 stays flat");
+        let f = lm_factor(&tall(64, 17), &b, LM_PIVOT_SPREAD).unwrap();
+        assert!(matches!(f.kind, LmKind::Large(_)), "well-conditioned n=17 stays on the normal path");
+        // Wide and square systems are never normal-equations candidates; they must keep QR.
+        let wide = tall(8, 6).transpose();
+        let f = lm_factor(&wide, &DVector::from_element(6, 1.0), LM_PIVOT_SPREAD).unwrap();
+        assert!(matches!(f.kind, LmKind::Qr { .. }), "wide n=8 stays on QR");
+        let f = lm_factor(&tall(8, 8), &DVector::from_element(8, 1.0), LM_PIVOT_SPREAD).unwrap();
+        assert!(matches!(f.kind, LmKind::Qr { .. }), "square n=8 stays on QR");
+    }
+
+    #[test]
+    fn gate_failure_svd_path_depends_on_size_and_shape() {
+        for (m, n, svd) in [(64, 4, false), (64, 6, false), (64, 8, true), (1100, 6, true)] {
+            let mut a = tall(m, n);
+            for i in 0..m {
+                a[(i, n - 1)] = a[(i, 0)];
+            }
+            let b = DVector::from_iterator(m, (0..m).map(|i| (0.3 * i as f64).cos()));
+            let f = lm_factor(&a, &b, LM_PIVOT_SPREAD).unwrap();
+            match (&f.kind, svd) {
+                (LmKind::Svd(_), true) | (LmKind::Qr { .. }, false) => {}
+                _ => panic!("m={m} n={n}: unexpected factor kind"),
+            }
+        }
+        // A wide gate-failing system still stays on QR.
+        let mut wide = tall(8, 6).transpose();
+        for i in 0..6 {
+            wide[(i, 7)] = wide[(i, 0)];
+        }
+        let f = lm_factor(&wide, &DVector::from_element(6, 1.0), LM_PIVOT_SPREAD).unwrap();
+        assert!(matches!(f.kind, LmKind::Qr { .. }));
     }
 }
