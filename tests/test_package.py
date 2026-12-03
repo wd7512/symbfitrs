@@ -559,3 +559,32 @@ def test_a_rank_one_linear_model_gets_the_least_squares_answer(k):
         np.arange(1, k + 1) * i.sum() / (i**2).sum() / (np.arange(1, k + 1) ** 2).sum(),
         rtol=1e-10,
     )
+
+
+@pytest.mark.parametrize("m,n", [(4, 2), (17, 4), (64, 8), (64, 12), (8, 12)])
+@pytest.mark.parametrize("defect", ["none", "duplicate", "zero"])
+@pytest.mark.parametrize("repeat", range(2))
+@pytest.mark.parametrize("weighted", [False, True])
+def test_linear_solve_matches_lstsq_on_tall_wide_and_rank_deficient_designs(
+    m, n, defect, repeat, weighted
+):
+    # 60 cases: tall/wide x full-rank/duplicate/zero column x two draws x weighted/unweighted.
+    rng = np.random.default_rng(
+        (m, n, ["none", "duplicate", "zero"].index(defect), repeat, int(weighted))
+    )
+    a = rng.standard_normal((m, n))
+    if defect == "duplicate":
+        a[:, -1] = a[:, 0]
+    elif defect == "zero":
+        a[:, n // 2] = 0.0
+    y = a @ rng.standard_normal(n) + 0.1 * rng.standard_normal(m)
+    w = rng.uniform(0.5, 2.0, m) if weighted else None
+    model = sf.compile(" + ".join(f"b{j}*x{j}" for j in range(n)), [f"x{j}" for j in range(n)])
+    r = model.fit(a.T, y, weights=w, budget_ms=25)  # x rows are variables, x columns are points
+    assert r.status == "converged"
+    aw, yw = (a * w[:, None], y * w) if weighted else (a, y)
+    want = np.linalg.lstsq(aw, yw, rcond=None)[0]
+    np.testing.assert_allclose(r.params, want, rtol=1e-9, atol=1e-12)  # minimum-norm coefficients
+    np.testing.assert_allclose(a @ r.params, a @ want, rtol=1e-9, atol=1e-12)  # fitted subspace
+    with pytest.raises(ValueError, match="x must give"):
+        model.fit(a, y)  # wrong orientation: (m, n) instead of (n, m)
