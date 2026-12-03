@@ -76,7 +76,7 @@ pythonpath = ["."]
 addopts = "-ra"
 
 [tool.uv]
-default-groups = ["dev", "bench", "baselines"]
+default-groups = ["dev", "bench"]
 # rebuild the extension when the Rust sources change
 cache-keys = [{ file = "pyproject.toml" }, { file = "rust/Cargo.toml" }, { file = "rust/src/**/*.rs" }]
 

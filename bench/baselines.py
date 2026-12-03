@@ -55,6 +55,12 @@ REQUIRES: dict[str, tuple[str, ...]] = {
     "lmfit_leastsq": ("lmfit",),
     "gsl_lm": ("cmd:cc", "cmd:gsl-config"),  # the shim is compiled against the system GSL
     "torch_adam": ("torch", "sympy"),
+    "optx_gauss_newton": ("jax", "optimistix"),
+    "optx_lm": ("jax", "optimistix"),
+    "optx_indirect_lm": ("jax", "optimistix"),
+    "optx_dogleg": ("jax", "optimistix"),
+    "ceres_lm": ("pyceres",),
+    "varpropy": ("varpropy",),
 }
 
 
