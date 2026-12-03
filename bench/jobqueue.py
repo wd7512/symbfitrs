@@ -46,6 +46,11 @@ SINGLE_THREAD_ENV = {
     "BLIS_NUM_THREADS": "1",
 }
 
+# A claimed job has no child PID until `execute` spawns it. `cancel --force`
+# waits at most this long for that PID before reporting that it could not cancel.
+CANCEL_PID_WAIT_S = 5.0
+CANCEL_PID_POLL_S = 0.05
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
@@ -177,8 +182,14 @@ def get_job(conn: sqlite3.Connection, ref: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def claim(conn: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
-    """Atomically take the highest-priority queued job, or return None."""
+def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """Atomically take the highest-priority queued job, or return None.
+
+    ``jobs.pid`` stays NULL until ``execute`` has actually spawned the child and
+    recorded its session-leader PID. Storing the worker's PID here would leave a
+    window in which ``cancel --force`` could signal the worker's own process group
+    instead of the job.
+    """
     conn.execute("BEGIN IMMEDIATE")
     try:
         row = conn.execute(
@@ -189,9 +200,9 @@ def claim(conn: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
             return None
         now = time.time()
         cur = conn.execute(
-            "UPDATE jobs SET state='running', started_at=?, heartbeat_at=?, pid=?, attempts=attempts+1 "
+            "UPDATE jobs SET state='running', started_at=?, heartbeat_at=?, pid=NULL, attempts=attempts+1 "
             "WHERE id=? AND state='queued'",
-            (now, now, pid, row["id"]),
+            (now, now, row["id"]),
         )
         if cur.rowcount != 1:
             conn.rollback()
@@ -370,7 +381,7 @@ def run_worker(
         idle_since = time.time()
         try:
             while True:
-                job = claim(conn, os.getpid())
+                job = claim(conn)
                 if job is None:
                     if once:
                         return
@@ -639,6 +650,27 @@ def cmd_reap(args, conn) -> None:
     print(f"reaped {n} stale job(s)")
 
 
+def _wait_for_child_pid(conn: sqlite3.Connection, job_id: int) -> int | None:
+    """Wait briefly for `execute` to publish the job's child/session-leader PID.
+
+    A running job can have ``pid=NULL`` in the window between ``claim`` and the
+    child's spawn. Polling that PID here is what keeps `cancel --force` from ever
+    signalling a stale worker PID instead of the job's own process group.
+    """
+    deadline = time.monotonic() + CANCEL_PID_WAIT_S
+    while True:
+        row = conn.execute("SELECT pid, state FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            return None
+        if row["pid"]:
+            return int(row["pid"])
+        if row["state"] != "running":
+            return None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(CANCEL_PID_POLL_S)
+
+
 def cmd_cancel(args, conn) -> None:
     job = _state(conn, args.job)
     if job["state"] == "queued":
@@ -647,14 +679,23 @@ def cmd_cancel(args, conn) -> None:
         )
         conn.commit()
         print(f"cancelled {job['id']}")
-    elif job["state"] == "running" and args.force and job["pid"]:
-        # pid is the job's session leader (see `execute`); the worker records the failure.
+    elif job["state"] == "running" and args.force:
+        # pid is the job's own session leader, recorded by `execute` only after
+        # the child exists. While it is NULL there is nothing safe to signal, so
+        # wait for the child rather than risking the worker's process group.
+        pid = job["pid"] or _wait_for_child_pid(conn, int(job["id"]))
+        if not pid:
+            print(
+                f"job {job['id']} is starting and has no child PID yet; "
+                "retry `cancel --force` shortly"
+            )
+            raise SystemExit(1)
         try:
-            os.killpg(job["pid"], signal.SIGTERM)
+            os.killpg(pid, signal.SIGTERM)
         except ProcessLookupError:
-            print(f"job {job['id']} process {job['pid']} already exited")
+            print(f"job {job['id']} process {pid} already exited")
             return
-        print(f"sent SIGTERM to job {job['id']} (process group {job['pid']})")
+        print(f"sent SIGTERM to job {job['id']} (process group {pid})")
     else:
         print(f"job {job['id']} is {job['state']}; use --force to stop a running job")
 
