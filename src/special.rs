@@ -1,7 +1,7 @@
 //! Special functions not in `libm`: the scaled complementary error function and
 //! the overflow-safe product exp(a)·erfc(b) used by Mantid's BackToBackExponential.
 
-use crate::expr::Un;
+use crate::tape::Un;
 
 pub(crate) const FUNCS: &[(&str, Un)] = &[
     ("exp", Un::Exp),
