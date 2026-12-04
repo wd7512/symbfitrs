@@ -1,4 +1,4 @@
-//! Builds the native Ceres baseline (rust/ceres/) when the `ceres` feature is on.
+//! Builds the native Ceres baseline (bench/native/ceres/) when the `ceres` feature is on.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

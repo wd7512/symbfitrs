@@ -45,12 +45,15 @@ baselines = [
     "lmfit>=1.3",
 ]
 dev = [
-    "pytest>=8",
-    "ruff>=0.6",
+    "pytest>=8.3",
+    "pytest-timeout>=2.3",
+    "pytest-xdist>=3.6",
+    "ruff>=0.11",
+    "ty>=0.0.1a0",
 ]
 
 [tool.maturin]
-manifest-path = "rust/Cargo.toml"
+manifest-path = "Cargo.toml"
 python-source = "python"
 module-name = "symbfitrs._core"
 features = ["python"]
@@ -76,9 +79,9 @@ pythonpath = ["."]
 addopts = "-ra"
 
 [tool.uv]
-default-groups = ["dev", "bench", "baselines"]
+default-groups = ["dev", "bench"]
 # rebuild the extension when the Rust sources change
-cache-keys = [{ file = "pyproject.toml" }, { file = "rust/Cargo.toml" }, { file = "rust/src/**/*.rs" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "src/**/*.rs" }]
 
 [tool.uv.sources]
 varpropy = { git = "https://github.com/ProfLear/VarProPy.git", rev = "26cba7f573fee857dfbc9ad71e5aac8635cf4f4e" }

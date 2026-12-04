@@ -1,4 +1,4 @@
-//! Baseline: native Ceres Solver (C++, `rust/ceres/ceres_fit.cc`) with automatic
+//! Baseline: native Ceres Solver (C++, `bench/native/ceres/ceres_fit.cc`) with automatic
 //! differentiation through `ceres::Jet`, on the same compiled model tapes as symbfitrs.
 //!
 //! `ceres_rs` runs Ceres's default `Solver::Options` (Levenberg–Marquardt, DENSE_QR,
@@ -62,7 +62,6 @@ pub fn encode(prog: &Program) -> Result<Encoded, String> {
             Max(x, y) => (8, x as i32, y as i32, 0.0),
             Min(x, y) => (9, x as i32, y as i32, 0.0),
             ExpWErfc(x, y) => (10, x as i32, y as i32, 0.0),
-            Atan2(x, y) => (11, x as i32, y as i32, 0.0),
             PowI(x, n) => (12, x as i32, n, 0.0),
             Neg(x) => (13, x as i32, 0, 0.0),
             Sqrt(x) => (14, x as i32, 0, 0.0),

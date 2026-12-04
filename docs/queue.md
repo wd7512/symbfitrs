@@ -86,7 +86,7 @@ alternating rounds rather than a single pair.
 
 ## Suites
 
-- `quick-micro` builds `rust/examples/quickbench` with the `quick` cargo profile and times
+- `quick-micro` builds `bench/native/examples/quickbench` with the `quick` cargo profile and times
   `fit_with` directly. It reports median/min ms, `nfev`, steps, final loss and status per case.
 - `quick-package` runs `symbfitrs.Pool(1).fit_many` through `bench.fitter.run.bench_package` on
   a fixed problems JSON and scores it with `bench.scoring.score`. It runs the whole suite once

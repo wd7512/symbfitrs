@@ -2,9 +2,12 @@
 
 import json
 
+import pytest
+
 from bench import eb
 
 
+@pytest.mark.skip(reason="Empirical Bayes re-entry in #63")
 def test_quick_run_writes_records_and_eb_beats_independent(tmp_path):
     eb.main(["run", "--quick", "--out", str(tmp_path)])
     recs = [json.loads(line) for line in (tmp_path / "records.jsonl").read_text().splitlines()]

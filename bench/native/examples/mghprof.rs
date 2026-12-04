@@ -15,10 +15,10 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use serde_json::Value;
+use symbfitrs_native::residual_jacobian;
 use symbfitrs::expr::{compile, Compiled};
-use symbfitrs::fit::fit_with;
+use symbfitrs::fit::fit;
 use symbfitrs::problem::Problem;
-use symbfitrs::solvers::core::Opts;
 use symbfitrs::tracker::Tracker;
 
 fn f64s(v: &Value) -> Vec<f64> {
@@ -105,7 +105,7 @@ fn main() {
             let mut r = vec![0.0; pb.m];
             let mut j = nalgebra::DMatrix::zeros(pb.m, pb.p);
             let n = 200;
-            pb.residual_jacobian(&cs.theta0, &mut r, &mut j);
+            residual_jacobian(&mut pb, &cs.theta0, &mut r, &mut j);
             let t = Instant::now();
             for _ in 0..n {
                 pb.residual(&cs.theta0, &mut r);
@@ -113,7 +113,7 @@ fn main() {
             let tf = t.elapsed().as_secs_f64() * 1e6 / n as f64;
             let t = Instant::now();
             for _ in 0..n {
-                pb.residual_jacobian(&cs.theta0, &mut r, &mut j);
+                residual_jacobian(&mut pb, &cs.theta0, &mut r, &mut j);
             }
             let tj = t.elapsed().as_secs_f64() * 1e6 / n as f64;
             println!("{}: f {tf:.2}us fj {tj:.2}us", cs.name);
@@ -128,7 +128,7 @@ fn main() {
             pb.inv_scale = 1.0 / (pb.m as f64 * cs.denom);
             let mut tr = Tracker::new(25.0, &[], pb.inv_scale);
             let bind_ms = t.elapsed().as_secs_f64() * 1e3;
-            let _ = fit_with(&mut pb, &cs.theta0, &mut tr, &Opts::default());
+            let _ = fit(&mut pb, &cs.theta0, &mut tr);
             let sfl = tr.best_loss;
             let l0 = tr.hist_loss.first().copied().unwrap_or(f64::NAN);
             let mut tr2 = Tracker::new(25.0, &[], pb.inv_scale);

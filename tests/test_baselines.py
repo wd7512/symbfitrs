@@ -127,6 +127,7 @@ def test_baselines_stop_at_the_deadline(name):
 
 @pytest.mark.parametrize("expr", ["A*tanh(k*x)", "A*exp(-k*x) + k"])  # no split; k in the offset
 def test_varpropy_declines_problems_it_cannot_express(expr):
+    pytest.importorskip("varpropy")
     x = np.linspace(0, 3, 50)
     model = SymbolicModel("d", expr, ["A", "k"], ["x"], x, linear=[] if "tanh" in expr else ["A"])
     pb = Problem("t/d/0", "t", "d", "0", model, model.predict(np.array([1.2, 0.5])),

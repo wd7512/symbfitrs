@@ -2,7 +2,7 @@
 ``symbfitrs`` package and with the native ``varpro`` crate baseline (``varpro_rs``), report.
 
 symbfitrs runs through its public API (``compile`` + ``Pool.fit_many``) from the local build in
-``python/`` (``uv run`` rebuilds it when ``rust/src`` changes), never an installed release.
+``python/`` (``uv run`` rebuilds it when ``src/`` changes), never an installed release.
 Problems are built exactly as the Python worker builds them (same config, same seed), so these
 records are merged with a Python run of the same config when one exists and scored against
 shared best-found references.
@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -24,11 +25,9 @@ from ..config import MAX_THETA_P
 from ..watchdog import merge_shards
 
 ROOT = Path(__file__).resolve().parents[2]
-RUST_DIR = ROOT / "rust"
+RUST_DIR = ROOT / "bench" / "native"
 BINARY = RUST_DIR / "target" / "release" / "symbfitrs-bench"
 FITTER = "symbfitrs"
-# further package runs: solver label -> fit options (Adam at its defaults, lr 1e-3)
-VARIANTS = {"symbfitrs_adam": {"method": "adam"}}
 CHUNK = 2000  # fits per fit_many call, so the wall-time cap is checked between chunks
 
 
@@ -80,7 +79,9 @@ def local_package():
     info = {
         "version": symbfitrs.__version__,
         "git_sha": git("rev-parse", "HEAD").strip(),
-        "git_dirty": bool(git("status", "--porcelain", "--", "rust", "python").strip()),
+        "git_dirty": bool(
+            git("status", "--porcelain", "--", "src", "Cargo.toml", "python").strip()
+        ),
     }
     return symbfitrs, info
 
@@ -99,11 +100,22 @@ def export_config(cfg, path: Path) -> dict:
     return info
 
 
+def _best_params(result):
+    return result.params.tolist() if np.isfinite(result.loss) else None
+
+
 def _fit_record(pb: dict, model, start: str, loss0: float, r, theta_at, solver: str) -> dict:
     denom = pb["denom"]
     small = len(model.params) <= MAX_THETA_P
     failed = r.status in ("failure", "error")
-    best = r.loss / denom if np.isfinite(r.loss) else sys.float_info.max
+    finite = np.isfinite(r.loss)
+    best = r.loss / denom if finite else sys.float_info.max
+    if hasattr(r, "history_loss"):
+        history_ms = r.history_ms.tolist()
+        history_loss = (r.history_loss / denom).tolist()
+    else:
+        history_ms = [r.time_ms] if finite else []
+        history_loss = [best] if finite else []
     return {
         "type": "fit",
         **pb["record"],
@@ -111,7 +123,7 @@ def _fit_record(pb: dict, model, start: str, loss0: float, r, theta_at, solver: 
         "p": len(model.params),
         "m": len(pb["y"]),
         "n_linear": len(model.linear),
-        "loss0": loss0 if np.isfinite(loss0) else None,
+        "loss0": loss0 if loss0 is not None and np.isfinite(loss0) else None,
         "start": start,
         "solver": solver,
         "solver_label": solver,
@@ -120,14 +132,14 @@ def _fit_record(pb: dict, model, start: str, loss0: float, r, theta_at, solver: 
         "elapsed_ms": r.time_ms,
         "job_wall_ms": r.time_ms,
         "best_loss": best,
-        "best_theta": r.params.tolist() if small and r.history_loss.size else None,
+        "best_theta": _best_params(r) if small else None,
         "theta_at": theta_at if small else None,
         "nfev": r.nfev,
         "fev_ms": None,  # the package does not time evaluations separately
-        "n_nonfinite": r.n_nonfinite,
+        "n_nonfinite": getattr(r, "n_nonfinite", None),
         "n_trials": None,
-        "hist_t_ms": r.history_ms.tolist(),
-        "hist_loss": (r.history_loss / denom).tolist(),
+        "hist_t_ms": history_ms,
+        "hist_loss": history_loss,
     }
 
 
@@ -142,7 +154,7 @@ def bench_package(
 ) -> list[dict]:
     """Fit every (problem, start) with ``symbfitrs.Pool(threads).fit_many``; records follow the
     Python harness schema. ``threads`` is a thread count, or {solver label: thread count} to run
-    the same jobs once per entry. Each fit gets the largest budget; ``theta_at`` (parameters at
+    the same jobs once per entry. Before compiled batch jobs return, use Model.fit on the same jobs. Each fit gets the largest budget; ``theta_at`` (parameters at
     each checkpoint, for problems with reference parameters) comes from refits at the smaller
     ones. ``wall_s`` in the meta record is the time spent in ``fit_many`` per thread count.
     ``options`` gives fit options per solver label (``{"symbfitrs_adam": {"method": "adam"}}``)
@@ -176,8 +188,13 @@ def bench_package(
 
     def loss0(i, s):
         pb, model, x, y, w = probs[i]
+        start, theta = pb["starts"][s]
+        if "start_loss" in pb:
+            return pb["start_loss"].get(start)
+        if not hasattr(model, "predict"):
+            return None
         with np.errstate(all="ignore"):
-            r = model.predict(x, pb["starts"][s][1]) - y
+            r = model.predict(x, theta) - y
             if w is not None:
                 r = r * w
             return float(np.mean(r * r) / pb["denom"])
@@ -190,6 +207,7 @@ def bench_package(
     meta.update(
         type="meta",
         engine="symbfitrs (python package)",
+        history="best-so-far when available, final result otherwise",
         package=pkg,
         threads=runs,
         n_jobs=len(jobs) * len(runs),
@@ -209,17 +227,28 @@ def bench_package(
     out = [meta]
     t_loop = time.perf_counter()
     done = 0
+    compiled_batch = hasattr(sf.Model, "predict")
     for solver, n in runs.items():
         pool = sf.Pool(threads=n)
-        if probs:  # warm-up: caches, page faults, thread start
-            pb, model, x, y, w = probs[0]
-            pool.fit_many([(model, x, y, pb["starts"][0][1], w)], budget_ms=5.0, progress=False)
 
         def fit_jobs(batch, budget, pool=pool, solver=solver):
             spec = [(probs[i][1], *probs[i][2:4], probs[i][0]["starts"][s][1], probs[i][4])
                     for i, s in batch]  # fmt: skip
-            return pool.fit_many(spec, budget_ms=budget, progress=False, **options.get(solver, {}))
+            kwargs = options.get(solver, {})
+            if compiled_batch:
+                return pool.fit_many(spec, budget_ms=budget, progress=False, **kwargs)
 
+            def fit_one(job):
+                model, x, y, p0, weights = job
+                return model.fit(x, y, p0=p0, weights=weights, budget_ms=budget, **kwargs)
+
+            if pool.threads == 1:
+                return [fit_one(job) for job in spec]
+            with ThreadPoolExecutor(max_workers=pool.threads) as executor:
+                return list(executor.map(fit_one, spec))
+
+        if jobs:
+            fit_jobs(jobs[:1], 5.0)  # warm caches before measuring
         fit_s = 0.0
         for c in range(0, len(jobs), CHUNK):
             if time.perf_counter() - t_start >= max_wall_s:
@@ -234,10 +263,10 @@ def bench_package(
             snaps = {k: [] for k in need}
             for b in [b for b in budgets if b < deadline] if need else []:
                 for k, r in zip(need, fit_jobs([batch[k] for k in need], b), strict=True):
-                    snaps[k].append(r.params.tolist() if r.history_loss.size else None)
+                    snaps[k].append(_best_params(r))
             for k, ((i, s), r) in enumerate(zip(batch, results, strict=True)):
                 pb, model = probs[i][:2]
-                best = r.params.tolist() if r.history_loss.size else None
+                best = _best_params(r)
                 theta_at = snaps[k] + [best] if k in snaps else None
                 out.append(_fit_record(pb, model, pb["starts"][s][0], losses0[c + k], r,
                                        theta_at, solver))  # fmt: skip
@@ -340,10 +369,7 @@ def run(
         + (f"; skipped {len(info['skipped'])} (no symbolic form)" if info["skipped"] else "")
     )
     ours = out_dir / "records_symbfitrs.jsonl"
-    runs = {FITTER: jobs, **dict.fromkeys(VARIANTS, jobs)}
-    bench_package(
-        problems_json, ours, cfg.budgets_ms, runs, cfg.seed, cfg.worker_deadline_s, VARIANTS
-    )
+    bench_package(problems_json, ours, cfg.budgets_ms, jobs, cfg.seed, cfg.worker_deadline_s)
     extra = ("--seed", str(cfg.seed), "--max-wall-s", str(cfg.worker_deadline_s))
     natives = []
     for solver in native_solvers(ensure_binary()):  # varpro_rs, and ceres_rs* when built

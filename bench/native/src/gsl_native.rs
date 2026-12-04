@@ -1,4 +1,4 @@
-//! Baseline: GSL `multifit_nlinear` (C, `rust/gsl/gsl_native.c`) with the exact Jacobian from
+//! Baseline: GSL `multifit_nlinear` (C, `bench/native/gsl/gsl_native.c`) with the exact Jacobian from
 //! the derivative tape: `gslrs_lm`, `gslrs_lmaccel` (geodesic acceleration), `gslrs_dogleg`,
 //! `gslrs_subspace2d`. Tolerances 1e-15, up to 1000 iterations. Every evaluation is timed and
 //! recorded through the tracker; at the deadline the callback fails and GSL stops.
@@ -6,6 +6,7 @@
 use std::ffi::c_void;
 
 use nalgebra::DMatrix;
+use symbfitrs_native::residual_jacobian;
 use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
 use symbfitrs::tracker::Tracker;
@@ -59,7 +60,7 @@ extern "C" fn df(ctx: *mut c_void, x: *const f64, out: *mut f64) -> i32 {
     let (p, m) = (c.pb.p, c.pb.m);
     let th = unsafe { std::slice::from_raw_parts(x, p) };
     let Ctx { pb, tr, jac, r, .. } = c;
-    match tr.timed(|| pb.residual_jacobian(th, r, jac)) {
+    match tr.timed(|| residual_jacobian(pb, th, r, jac)) {
         Ok(sse) => {
             tr.record(th, sse);
             let out = unsafe { std::slice::from_raw_parts_mut(out, m * p) };

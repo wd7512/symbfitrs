@@ -7,7 +7,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["rust/**", "python/**", "pyproject.toml", ".github/workflows/release.yml"]
+    paths: ["src/**", "Cargo.toml", "Cargo.lock", "python/**", "pyproject.toml", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 jobs:

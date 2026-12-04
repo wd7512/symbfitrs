@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> None:
     for name in ("run", "report"):
         sp = sub.add_parser(name)
         sp.add_argument("config", help="TOML path or config name")
-        sp.add_argument("--fitter", action="store_true", help="the Rust fitter (rust/)")
+        sp.add_argument("--fitter", action="store_true", help="the Rust fitter (src/)")
         sp.add_argument("--out", type=Path, default=None, help="default: results/<name>")
         sp.add_argument("--no-plot", action="store_true")
         if name == "run":

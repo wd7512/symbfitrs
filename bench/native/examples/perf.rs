@@ -30,7 +30,6 @@ fn case(name: &str, k: usize, m: usize, kind: &str, reps: usize) {
     for _ in 0..reps {
         let mut prob = Problem::new(&c, std::slice::from_ref(&x), y.clone(), None).unwrap();
         let mut tr = Tracker::new(1e9, &[], 1.0);
-        tr.enable_trace(false, Some(20));
         let t = std::time::Instant::now();
         let _ = fit(&mut prob, &theta0, &mut tr);
         times.push(t.elapsed().as_secs_f64() * 1e6);

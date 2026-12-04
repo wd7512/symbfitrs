@@ -4,33 +4,36 @@ A fast CPU fitter for nonlinear equations, written in Rust, for symbolic regress
 
 ## Install
 
+The `dev-2-0` branch stages the v0.2.0 core. Install the published Python release with:
+
 ```bash
 uv pip install symbfitrs  # Linux, macOS
 ```
+
+Build the staged Python package with `uv run maturin develop --release`. To use a checkout as a
+Rust dependency, run `cargo add symbfitrs --path /path/to/symbfitrs` from your Rust project.
 
 ## Usage
 
 ```python
 import symbfitrs
 
-# one fit
 model = symbfitrs.compile("a*exp(-b*x) + c")
 result = model.fit(x, y, budget_ms=5)
-
-# on request, after the fit: rank, conditioning, standard errors, and any parameter
-# combination the data do not determine (costs nothing unless called)
-d = model.diagnose(x, y, result)
-d.stderr, d.cond, d.warnings
-
-# a batch, in parallel
-symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...])
-
-# many curves sharing one equation: shrunken fits under a learned population prior
-eb = symbfitrs.empirical_bayes("a*exp(-k*x) + c", [(x1, y1), (x2, y2), ...])
-eb.params, eb.mean, eb.cov
+results = symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...])
 ```
 
-See [docs/empirical-bayes.md](docs/empirical-bayes.md) for how `empirical_bayes` works and how it scores.
+```rust
+use symbfitrs::{compile, Data, FitOptions};
+
+let model = compile("a*x + b", &["x".into()], None)?;
+let data = Data {
+    x: vec![vec![0.0, 1.0, 2.0]],
+    y: vec![1.0, 3.0, 5.0],
+    ..Default::default()
+};
+let result = model.fit(data, &FitOptions::default())?;
+```
 
 ## Benchmarks
 

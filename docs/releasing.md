@@ -9,13 +9,13 @@
 
 ## Release X.Y.Z
 
-1. On a branch from `dev`, set `version = "X.Y.Z"` in `rust/Cargo.toml` (the only place it is
+1. On a branch from `dev`, set `version = "X.Y.Z"` in `Cargo.toml` (the only place it is
    written; `pyproject.toml` reads it) and run
-   `cargo update --workspace --manifest-path rust/Cargo.toml`. Rename
+   `cargo update --workspace --manifest-path Cargo.toml`. Rename
    `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` and add a fresh `## Unreleased` above it. Merge
    this into `dev`.
 2. Open a PR from `dev` into `main` titled `Release X.Y.Z`. The `release` check confirms that
-   `rust/Cargo.lock` agrees, that `CHANGELOG.md` has the section and that tag `vX.Y.Z` does
+   `Cargo.lock` agrees, that `CHANGELOG.md` has the section and that tag `vX.Y.Z` does
    not exist yet. Merge it with a merge commit, not a squash, so `dev` and `main` keep the same
    commits.
 3. Tag the merge commit and push the tag:
