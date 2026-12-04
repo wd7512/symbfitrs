@@ -240,7 +240,7 @@ impl Graph {
             Node::Bin(op, a, b) => {
                 let da = self.diff(a, j, memo);
                 let db = self.diff(b, j, memo);
-                self.bin_deriv(op, a, b, da, db, id)
+                self.bin_deriv(op, [a, b], [da, db], id)
             }
         };
         memo.insert(id, d);
@@ -304,7 +304,7 @@ impl Graph {
         }
     }
 
-    fn bin_deriv(&mut self, op: Bin, a: Id, b: Id, da: Id, db: Id, f: Id) -> Id {
+    fn bin_deriv(&mut self, op: Bin, [a, b]: [Id; 2], [da, db]: [Id; 2], f: Id) -> Id {
         match op {
             Bin::Add => self.bin(Bin::Add, da, db),
             Bin::Sub => self.bin(Bin::Sub, da, db),
@@ -429,29 +429,7 @@ impl Graph {
                 Node::Var(j) => Op::Var(j),
                 Node::Param(j) => Op::Param(j),
                 Node::PowI(a, k) => Op::PowI(r(a), k),
-                Node::Un(u, a) => {
-                    let a = r(a);
-                    match u {
-                        Un::Neg => Op::Neg(a),
-                        Un::Sqrt => Op::Sqrt(a),
-                        Un::Exp => Op::Exp(a),
-                        Un::Log => Op::Log(a),
-                        Un::Sin => Op::Sin(a),
-                        Un::Cos => Op::Cos(a),
-                        Un::Tan => Op::Tan(a),
-                        Un::Tanh => Op::Tanh(a),
-                        Un::Sinh => Op::Sinh(a),
-                        Un::Cosh => Op::Cosh(a),
-                        Un::Atan => Op::Atan(a),
-                        Un::Asin => Op::Asin(a),
-                        Un::Acos => Op::Acos(a),
-                        Un::Abs => Op::Abs(a),
-                        Un::Sign => Op::Sign(a),
-                        Un::Erf => Op::Erf(a),
-                        Un::Erfc => Op::Erfc(a),
-                        Un::Step => Op::Step(a),
-                    }
-                }
+                Node::Un(u, a) => u.tape_op(r(a)),
                 Node::Bin(o, a, b) => {
                     let (a, b) = (r(a), r(b));
                     match o {
@@ -471,6 +449,31 @@ impl Graph {
         Program {
             ops,
             outputs: outputs.iter().map(|&o| vec![reg[o as usize]]).collect(),
+        }
+    }
+}
+
+impl Un {
+    fn tape_op(self, a: u32) -> Op {
+        match self {
+            Un::Neg => Op::Neg(a),
+            Un::Sqrt => Op::Sqrt(a),
+            Un::Exp => Op::Exp(a),
+            Un::Log => Op::Log(a),
+            Un::Sin => Op::Sin(a),
+            Un::Cos => Op::Cos(a),
+            Un::Tan => Op::Tan(a),
+            Un::Tanh => Op::Tanh(a),
+            Un::Sinh => Op::Sinh(a),
+            Un::Cosh => Op::Cosh(a),
+            Un::Atan => Op::Atan(a),
+            Un::Asin => Op::Asin(a),
+            Un::Acos => Op::Acos(a),
+            Un::Abs => Op::Abs(a),
+            Un::Sign => Op::Sign(a),
+            Un::Erf => Op::Erf(a),
+            Un::Erfc => Op::Erfc(a),
+            Un::Step => Op::Step(a),
         }
     }
 }

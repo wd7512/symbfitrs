@@ -9,7 +9,7 @@ from scipy.special import erfc
 import symbfitrs as sf
 from bench.suites import nist
 
-NIST = Path(__file__).resolve().parents[1] / "data" / "external" / "nist"
+NIST = Path(__file__).resolve().parents[2] / "data" / "external" / "nist"
 X = np.linspace(0, 5, 60)
 Y = 2.0 * np.exp(-0.7 * X) + 0.3
 

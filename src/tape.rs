@@ -116,8 +116,7 @@ fn unary(buf: &mut [f64], out: usize, a: usize, w: usize, f: impl Fn(f64) -> f64
 fn binary(
     buf: &mut [f64],
     out: usize,
-    (a, wa): (usize, usize),
-    (b, wb): (usize, usize),
+    [(a, wa), (b, wb)]: [(usize, usize); 2],
     w: usize,
     f: impl Fn(f64, f64) -> f64,
 ) {
@@ -218,18 +217,24 @@ impl Bound {
                 }
             }
         }
-        for o in &bound.outputs {
+        bound.validate_outputs()?;
+        Ok(bound)
+    }
+
+    fn validate_outputs(&self) -> Result<(), String> {
+        let m = self.m;
+        for o in &self.outputs {
             if o.len() != 1 && o.len() != m {
                 return Err(format!(
                     "output has {} registers, expected 1 or {m}",
                     o.len()
                 ));
             }
-            if o.len() > 1 && o.iter().any(|&r| bound.width[r as usize] != 1) {
+            if o.len() > 1 && o.iter().any(|&r| self.width[r as usize] != 1) {
                 return Err("row-wise outputs must be scalar registers".into());
             }
         }
-        Ok(bound)
+        Ok(())
     }
 
     pub fn n_dynamic_ops(&self) -> usize {
@@ -247,14 +252,14 @@ impl Bound {
             Const(c) => buf[o] = c,
             Var(_) => {}
             Param(j) => buf[o] = theta[j as usize],
-            Add(a, b) => binary(buf, o, at(a), at(b), w, |x, y| x + y),
-            Sub(a, b) => binary(buf, o, at(a), at(b), w, |x, y| x - y),
-            Mul(a, b) => binary(buf, o, at(a), at(b), w, |x, y| x * y),
-            Div(a, b) => binary(buf, o, at(a), at(b), w, |x, y| x / y),
-            PowF(a, b) => binary(buf, o, at(a), at(b), w, f64::powf),
-            Max(a, b) => binary(buf, o, at(a), at(b), w, f64::max),
-            Min(a, b) => binary(buf, o, at(a), at(b), w, f64::min),
-            ExpWErfc(a, b) => binary(buf, o, at(a), at(b), w, expwerfc),
+            Add(a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x + y),
+            Sub(a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x - y),
+            Mul(a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x * y),
+            Div(a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x / y),
+            PowF(a, b) => binary(buf, o, [at(a), at(b)], w, f64::powf),
+            Max(a, b) => binary(buf, o, [at(a), at(b)], w, f64::max),
+            Min(a, b) => binary(buf, o, [at(a), at(b)], w, f64::min),
+            ExpWErfc(a, b) => binary(buf, o, [at(a), at(b)], w, expwerfc),
             PowI(a, n) => {
                 let a = at(a).0;
                 match n {

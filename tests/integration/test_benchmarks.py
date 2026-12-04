@@ -20,7 +20,7 @@ from bench.models.families import make_family
 from bench.scoring import tolerance
 from bench.suites import fitbenchmarking, mgh, nist
 
-EXT = Path(__file__).resolve().parents[1] / "data" / "external"
+EXT = Path(__file__).resolve().parents[2] / "data" / "external"
 
 
 def needs(d):

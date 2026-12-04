@@ -1,0 +1,89 @@
+"""Enforce the production tree and package boundaries from the v0.2.0 plan."""
+
+import subprocess
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TOP_LEVEL = {
+    ".github",
+    ".gitignore",
+    ".python-version",
+    "CHANGELOG.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "LICENSE",
+    "README.md",
+    "pyproject.toml",
+    "uv.lock",
+    "src",
+    "python",
+    "bench",
+    "tests",
+    "docs",
+    "examples",
+}
+BUDGETS = {
+    "src/lib.rs": 40,
+    "src/special.rs": 70,
+    "src/fit.rs": 90,
+    "src/tracker.rs": 150,
+    "src/python.rs": 220,
+    "src/problem.rs": 250,
+    "src/driver.rs": 260,
+    "src/linalg.rs": 320,
+    "src/tape.rs": 380,
+    "src/solvers/mod.rs": 70,
+    "src/solvers/full.rs": 90,
+    "src/solvers/core.rs": 220,
+    "src/solvers/varpro.rs": 220,
+    "src/expr.rs": 750,
+    "python/symbfitrs/__init__.py": 250,
+}
+EXCLUDED = ("bench/", "tests/", "docs/", "examples/", ".github/")
+
+
+def output(*command: str) -> str:
+    return subprocess.check_output(command, cwd=ROOT, text=True, timeout=120)
+
+
+def test_tracked_layout():
+    tracked = set(output("git", "ls-files", "-z").strip("\0").split("\0"))
+    unexpected = {path.split("/")[0] for path in tracked} - TOP_LEVEL
+    assert not unexpected, f"Disallowed top-level entries: {sorted(unexpected)}"
+    unexpected = {path for path in tracked if path.startswith("src/")} - BUDGETS.keys()
+    assert not unexpected, f"Disallowed src/ entries: {sorted(unexpected)}"
+
+
+def test_production_line_budgets():
+    over_budget = []
+    for path, budget in BUDGETS.items():
+        code = (ROOT / path).read_text(encoding="utf-8").splitlines()
+        if path.endswith(".rs") and "#[cfg(test)]" in code:
+            code = code[: code.index("#[cfg(test)]")]
+        comment = "//" if path.endswith(".rs") else "#"
+        lines = sum(bool(line.strip()) and not line.lstrip().startswith(comment) for line in code)
+        if lines > budget:
+            over_budget.append(f"{path}: {lines} production lines, budget {budget}")
+    assert not over_budget, "\n".join(over_budget)
+
+
+def test_root_cargo_dependencies():
+    manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    assert manifest["features"]["default"] == []
+    dependencies = manifest["dependencies"]
+    unexpected = dependencies.keys() - {"nalgebra", "libm", "pyo3"}
+    assert not unexpected, f"Disallowed root dependencies: {sorted(unexpected)}"
+    assert dependencies["pyo3"]["optional"]
+    assert manifest["features"]["python"] == ["dep:pyo3"]
+    for key in ("build-dependencies", "dev-dependencies", "target", "workspace"):
+        assert key not in manifest, f"Disallowed root Cargo.toml section: {key}"
+    assert "build" not in manifest["package"], "Root manifest specifies a build script"
+    assert not (ROOT / "build.rs").exists(), "Root build.rs is disallowed"
+
+
+def test_cargo_package_contents():
+    files = output("cargo", "package", "--list", "--allow-dirty").splitlines()
+    unexpected = [path for path in files if path.startswith(EXCLUDED)]
+    assert not unexpected, f"Development files in Cargo package: {unexpected}"
+    assert {"Cargo.toml", "LICENSE", "src/lib.rs"} <= set(files)

@@ -6,27 +6,22 @@ on:
   pull_request:
 
 jobs:
-  python:
+  static:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: astral-sh/setup-uv@v6
-      - run: sudo apt-get update && sudo apt-get install -y libgsl-dev  # the GSL baseline
-      - run: uv sync
-      - run: uv run ruff check
-      - run: uv run ruff format --check
-      - run: uv run pytest
+      - run: sudo apt-get update && sudo apt-get install -y libgsl-dev
+      - run: uv sync --locked
+      - run: uv run check
+      - run: uv run gate
       - run: uv run python -m bench run quick --no-plot
       - run: uv run python -m bench run quick --fitter --no-plot
-
-  rust:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --release --no-default-features
-      - run: cargo test --release --features python
 
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:
