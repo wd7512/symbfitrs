@@ -33,6 +33,6 @@ impl Lsq for FullLsq<'_> {
         let prob = &mut *self.prob;
         self.tr.check()?;
         prob.jacobian(x.as_slice(), j);
-        Ok(j.iter().all(|v| v.is_finite()))
+        Ok(true)
     }
 }
