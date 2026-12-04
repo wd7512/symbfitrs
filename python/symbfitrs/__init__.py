@@ -38,15 +38,15 @@ class FitResult:
     time_ms: float = 0.0
     steps: int = 0
     n_nonfinite: int = 0
-    _history: bytes = field(default=b"", repr=False, compare=False)
+    _history: _core._History | None = field(default=None, repr=False, compare=False)
 
     @property
     def history_ms(self) -> np.ndarray:
-        return np.frombuffer(self._history, dtype=np.float64)[::2]
+        return np.asarray(self._history.ms if self._history else [])
 
     @property
     def history_loss(self) -> np.ndarray:
-        return np.frombuffer(self._history, dtype=np.float64)[1::2]
+        return np.asarray(self._history.loss if self._history else [])
 
     @property
     def converged(self) -> bool:

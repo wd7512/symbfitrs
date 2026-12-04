@@ -39,18 +39,24 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
 }
 
 type Summary = (Vec<String>, Vec<f64>, f64, &'static str, String, usize, f64);
-type History = (usize, usize, Vec<u8>);
-type PyOutcome = (Summary, History);
+type PyOutcome = (Summary, (usize, usize, History));
+
+#[pyclass(frozen, module = "symbfitrs._core", name = "_History")]
+struct History {
+    #[pyo3(get)]
+    ms: Vec<f64>,
+    #[pyo3(get)]
+    loss: Vec<f64>,
+}
 
 fn out(o: FitResult) -> PyOutcome {
     let summary = (
         o.names, o.params, o.loss, o.status, o.message, o.nfev, o.time_ms,
     );
-    let mut history = Vec::with_capacity(16 * o.history_ms.len());
-    for (t, loss) in o.history_ms.into_iter().zip(o.history_loss) {
-        history.extend_from_slice(&t.to_ne_bytes());
-        history.extend_from_slice(&loss.to_ne_bytes());
-    }
+    let history = History {
+        ms: o.history_ms,
+        loss: o.history_loss,
+    };
     (summary, (o.steps, o.n_nonfinite, history))
 }
 
