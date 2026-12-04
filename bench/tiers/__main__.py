@@ -13,7 +13,7 @@ from pathlib import Path
 from .cases import build_cases
 from .report import compare, loc_at, write_report
 
-ROUNDS = {"tier1": 4, "tier2": 8}
+ROUNDS = {"tier1": 4, "tier2": 8, "tier3": 12}
 WORKER = Path(__file__).with_name("worker.py")
 
 
@@ -77,6 +77,8 @@ def run(args):
         "advisory_speed": args.advisory_speed,
         "rounds": ROUNDS[args.tier],
         "passed": False,
+        "base_bytes": args.base_bytes,
+        "cand_bytes": args.cand_bytes,
     }
     try:
         summary["base_sha"] = resolve(args.base_sha)
@@ -123,6 +125,8 @@ def main():
     )
     run_parser.add_argument("--reproducer", action="append", default=[])
     run_parser.add_argument("--noise", type=float, default=0.015)
+    run_parser.add_argument("--base-bytes", type=int)
+    run_parser.add_argument("--cand-bytes", type=int)
     run_parser.add_argument("--aa", action="store_true")
     run_parser.add_argument("--advisory-speed", action="store_true")
     run_parser.add_argument("--summary-md", type=Path, required=True)
@@ -130,6 +134,8 @@ def main():
     args = parser.parse_args()
     if not 0 <= args.noise < 1:
         parser.error("--noise must be in [0, 1)")
+    if args.tier == "tier3" and (args.aa or args.advisory_speed):
+        parser.error("Tier 3 requires a strict comparison of two different builds")
     return run(args)
 
 

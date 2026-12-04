@@ -22,7 +22,21 @@ def pack(case, result, elapsed):
     if case["truth"] is not None:
         truth = np.array(case["truth"])
         param_error = finite(float(np.max(np.abs(params - truth) / np.maximum(np.abs(truth), 1))))
+    loss = float(result.loss)
+    history = zip(
+        getattr(result, "history_ms", [result.time_ms]),
+        getattr(result, "history_loss", [loss]),
+        strict=True,
+    )
+    target_ms = next(
+        (finite(float(t)) for t, value in history if value <= case["target_loss"]), None
+    )
+    minimum_norm = case.get("minimum_norm")
     return {
+        "target_ms": target_ms,
+        "rank_error": finite(abs(float(np.linalg.norm(params)) - minimum_norm))
+        if minimum_norm is not None
+        else None,
         "id": case["id"],
         "status": result.status,
         "loss": finite(float(result.loss)),

@@ -75,3 +75,26 @@ def test_pull_request_and_integration_push_baseline_sources():
     assert select("pull_request", pr, "branch", "merge") == ("base", "head")
     assert select("push", {"before": "before"}, "dev-2-0", "head") == ("before", "head")
     assert options({"body": "Gate: speed batch_ms\n"}) == ("speed", "batch_ms", "")
+
+
+def test_tier3_requires_speed_quality_and_smaller_artifact():
+    c = case("a")
+    base = {"wall_ms": 3.0, "batch_ms": 6.0, "cases": [observation("a", 0.0, rust_ms=3.0)]}
+    cand = {"wall_ms": 2.0, "batch_ms": 4.0, "cases": [observation("a", 0.0, rust_ms=2.0)]}
+    summary = {
+        "measurement_s": 1.0,
+        "base_loc": 100,
+        "cand_loc": 70,
+        "base_bytes": 100,
+        "cand_bytes": 85,
+    }
+    options = SimpleNamespace(
+        tier="tier3", mode="speed", metric="wall_ms", aa=False, advisory_speed=False, noise=0.015
+    )
+    compare(summary, [c], [(base, cand)] * 12, options)
+    assert summary["passed"]
+
+    summary.update(cand_bytes=99, failures=[])
+    compare(summary, [c], [(base, cand)] * 12, options)
+    assert not summary["passed"]
+    assert any("10% smaller" in reason for reason in summary["failures"])
