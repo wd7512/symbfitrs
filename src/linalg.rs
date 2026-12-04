@@ -68,12 +68,17 @@ fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
         .try_svd_unordered(true, true, f64::EPSILON, 10_000)
     {
         let (u, s, v) = (svd.u?, svd.singular_values, svd.v_t?.transpose());
-        let mut error = a * &v;
-        for j in 0..s.len() {
-            error.column_mut(j).axpy(-s[j], &u.column(j), 1.0);
-        }
         let bound = 32.0 * f64::EPSILON * a.nrows().max(a.ncols()) as f64 * a.amax();
-        if error.iter().all(|e| e.abs() <= bound) {
+        let product = a * &v;
+        let verified = product.column_iter().zip(u.column_iter()).zip(&s).all(
+            |((calculated, left), &sigma)| {
+                calculated
+                    .iter()
+                    .zip(left.iter())
+                    .all(|(&entry, &vector)| (entry - sigma * vector).abs() <= bound)
+            },
+        );
+        if verified {
             return Some((u, s, v));
         }
     }
