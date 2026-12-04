@@ -1,7 +1,7 @@
 """Deterministic workloads shared by both sides of a run."""
 
-from dataclasses import asdict, dataclass
-from itertools import cycle
+from dataclasses import asdict, dataclass, field
+from itertools import cycle, permutations
 
 import numpy as np
 
@@ -27,6 +27,7 @@ class Case:
     param_tol: float = 1e-5
     batch: bool = False
     rank_deficient: bool = False
+    equivalent_truth: list[list[float]] = field(default_factory=list)
 
 
 def _synthetic(index, family, rng, size):
@@ -101,6 +102,31 @@ def _reproducers():
     )
 
 
+def _exchanged_truth(model, truth):
+    # These models are sums of exchangeable terms. The certified parameter values
+    # describe one ordering of the same function.
+    groups = {
+        "MGH17": ((1, 3), (2, 4)),
+        "Lanczos1": ((0, 1), (2, 3), (4, 5)),
+        "Lanczos2": ((0, 1), (2, 3), (4, 5)),
+        "Lanczos3": ((0, 1), (2, 3), (4, 5)),
+        "Gauss1": ((2, 3, 4), (5, 6, 7)),
+        "Gauss2": ((2, 3, 4), (5, 6, 7)),
+        "Gauss3": ((2, 3, 4), (5, 6, 7)),
+    }.get(model)
+    if groups is None or truth is None:
+        return []
+    alternatives = []
+    for ordering in permutations(groups):
+        if ordering == groups:
+            continue
+        values = truth.copy()
+        for source, dest in zip(ordering, groups, strict=True):
+            values[list(dest)] = truth[list(source)]
+        alternatives.append(values.tolist())
+    return alternatives
+
+
 def _suite(name, budget_ms, *, staging=True):
     cfg = load_config(CONFIG_DIR / f"{name}.toml")
     problems = build_problems(cfg, np.random.default_rng(cfg.seed))
@@ -144,6 +170,7 @@ def _suite(name, budget_ms, *, staging=True):
                 weights=pb.weights.tolist() if pb.weights is not None else None,
                 truth=pb.ref_params.tolist() if pb.ref_params is not None else None,
                 param_tol=1e-4,
+                equivalent_truth=_exchanged_truth(pb.model_name, pb.ref_params),
             )
 
 
