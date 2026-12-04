@@ -119,7 +119,6 @@ def test_predict_and_history():
     assert r.history_ms[-1] <= r.time_ms and r.n_nonfinite == 0
 
 
-@pytest.mark.skip(reason="Re-entry in #58, #59")
 def test_wrap_step_expwerfc_and_declared_pi():
     x = np.linspace(-6, 6, 80)
     m = sf.compile("a*wrap(x - b) + c*step(x - 1) + expwerfc(d*x, 2 - x)")
@@ -140,11 +139,20 @@ def test_fit_many_takes_models_with_their_own_variables_and_weights():
     np.testing.assert_allclose(out[1].params, [2.0, 0.7, 0.3], rtol=1e-8)
 
 
-@pytest.mark.skip(reason="Re-entry in #58, #59")
 def test_atan2_matches_numpy():
     x = np.linspace(-3, 3, 41)
     m = sf.compile("atan2(a*x - 1, b)")
     np.testing.assert_allclose(m.predict(x, [1.2, -0.5]), np.arctan2(1.2 * x - 1, -0.5), rtol=1e-15)
+
+
+def test_extended_functions_support_fitting_and_declared_pi():
+    x = np.linspace(-4.0, 4.0, 97)
+    m = sf.compile("a*wrap(x) + b*step(x) + c*atan2(x,1) + d*expwerfc(x,0)")
+    y = 2.0 * np.angle(np.exp(1j * x)) + 3.0 * (x >= 0) - 0.5 * np.arctan2(x, 1) + 0.1 * np.exp(x)
+    r = m.fit(x, y, budget_ms=100)
+    np.testing.assert_allclose(r.params, [2, 3, -0.5, 0.1], atol=1e-9)
+    pi = sf.compile("pi*x", params=["pi"]).fit(x, 3.0 * x, budget_ms=100)
+    assert pi["pi"] == pytest.approx(3.0)
 
 
 def _exp_problem():
