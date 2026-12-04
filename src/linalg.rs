@@ -57,6 +57,12 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
 type ThinSvd = (DMatrix<f64>, DVector<f64>, DMatrix<f64>);
 
 fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
+    if a.shape() == (1, 1) {
+        let entry = a[(0, 0)];
+        let u = DMatrix::from_element(1, 1, entry.signum());
+        let s = DVector::from_element(1, entry.abs());
+        return Some((u, s, DMatrix::identity(1, 1)));
+    }
     if let Some(svd) = a
         .clone()
         .try_svd_unordered(true, true, f64::EPSILON, 10_000)
