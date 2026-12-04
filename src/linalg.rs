@@ -169,12 +169,27 @@ impl Factor {
 }
 
 pub(crate) enum LmFactor {
+    Normal(DMatrix<f64>, DVector<f64>),
     Qr(DMatrix<f64>, DVector<f64>),
     Svd(Factor),
 }
 
 impl LmFactor {
     pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>, seed: bool) -> Option<(f64, Self)> {
+        if a.ncols() >= 32 && a.nrows() > a.ncols() {
+            let gram = a.tr_mul(a);
+            if let Some(chol) = gram.clone().cholesky() {
+                let pivots = chol.l_dirty().diagonal();
+                if pivots.max().is_finite() && pivots.min() > 1e-2 * pivots.max() {
+                    let scale = gram
+                        .row_iter()
+                        .map(|row| row.iter().map(|v| v.abs()).sum::<f64>())
+                        .fold(0.0, f64::max)
+                        .sqrt();
+                    return Some((scale, Self::Normal(gram, a.tr_mul(b))));
+                }
+            }
+        }
         if a.nrows() >= a.ncols() && a.ncols() > 0 {
             let qr = a.clone().qr();
             let r = qr.r();
@@ -200,6 +215,20 @@ impl LmFactor {
 
     pub(crate) fn step(&self, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
+            Self::Normal(gram, gradient) => {
+                let mut damped = gram.clone();
+                for i in 0..damped.ncols() {
+                    damped[(i, i)] += lambda;
+                }
+                let Some(chol) = damped.cholesky() else {
+                    out.fill(0.0);
+                    return 0.0;
+                };
+                out.copy_from(gradient);
+                out.scale_mut(-1.0);
+                chol.solve_mut(out);
+                -gradient.dot(out) + lambda * out.norm_squared()
+            }
             Self::Svd(factor) => factor.step(lambda, out),
             Self::Qr(r, qtb) => {
                 qrsolv(r.clone(), qtb, lambda.sqrt(), out);
