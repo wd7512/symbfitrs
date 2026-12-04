@@ -96,8 +96,8 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    (names, params, *details), counts, history = raw
-    return FitResult(tuple(names), np.asarray(params), *details, *counts, history)
+    summary, history = raw
+    return FitResult(tuple(summary[0]), np.asarray(summary[1]), *summary[2:], *history)
 
 
 class Model:
