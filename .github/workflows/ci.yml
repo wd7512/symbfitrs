@@ -49,8 +49,6 @@ jobs:
           || (inputs.calibration_tier == 'tier1' && '["tier1"]' || '["tier2"]')) }}
     env:
       BENCH_TIER: ${{ matrix.tier }}
-      BENCH_ROOT: ${{ runner.temp }}/symbfitrs-paired
-      CARGO_TARGET_DIR: ${{ runner.temp }}/symbfitrs-cargo
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,6 +56,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: astral-sh/setup-uv@v6
+      - name: Set isolated build directories
+        run: |
+          echo "BENCH_ROOT=$RUNNER_TEMP/symbfitrs-paired" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/symbfitrs-cargo" >> "$GITHUB_ENV"
       - run: uv sync --locked --no-install-project
       - name: Pin benchmark commits
         id: revisions
