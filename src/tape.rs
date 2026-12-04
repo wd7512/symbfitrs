@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use crate::expr::Graph;
 use crate::special::{expwerfc, sign, step, wrap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -76,6 +77,25 @@ impl Op {
 pub struct Program {
     pub ops: Vec<Op>,
     pub outputs: Vec<Vec<u32>>,
+}
+
+impl Program {
+    pub(crate) fn nonlinear_derivatives(
+        g: &Graph,
+        grads: &[u32],
+        linear: &[usize],
+    ) -> Option<Arc<Self>> {
+        if linear.len() < 4 || linear.len() == grads.len() {
+            return None;
+        }
+        let outputs: Vec<_> = grads
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(j, derivative)| (!linear.contains(&j)).then_some(derivative))
+            .collect();
+        Some(Arc::new(g.program(&outputs)))
+    }
 }
 
 /// A program bound to data: widths, offsets and pre-evaluated static registers.

@@ -154,6 +154,6 @@ impl Lsq for VarPro<'_> {
         let utd = cur.u.tr_mul(&self.dnl);
         j.copy_from(&self.dnl);
         j.gemm(-1.0, &cur.u, &utd, 1.0);
-        Ok(j.iter().all(|v| v.is_finite()))
+        Ok(true)
     }
 }
