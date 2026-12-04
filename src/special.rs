@@ -1,6 +1,33 @@
 //! Special functions not in `libm`: the scaled complementary error function and
 //! the overflow-safe product exp(a)·erfc(b) used by Mantid's BackToBackExponential.
 
+use crate::expr::Un;
+
+pub(crate) const FUNCS: &[(&str, Un)] = &[
+    ("exp", Un::Exp),
+    ("log", Un::Log),
+    ("ln", Un::Log),
+    ("sqrt", Un::Sqrt),
+    ("sin", Un::Sin),
+    ("cos", Un::Cos),
+    ("tan", Un::Tan),
+    ("tanh", Un::Tanh),
+    ("sinh", Un::Sinh),
+    ("cosh", Un::Cosh),
+    ("atan", Un::Atan),
+    ("arctan", Un::Atan),
+    ("asin", Un::Asin),
+    ("arcsin", Un::Asin),
+    ("acos", Un::Acos),
+    ("arccos", Un::Acos),
+    ("abs", Un::Abs),
+    ("sign", Un::Sign),
+    ("erf", Un::Erf),
+    ("erfc", Un::Erfc),
+    ("step", Un::Step),
+    ("wrap", Un::Wrap),
+];
+
 const SQRT_PI: f64 = 1.772_453_850_905_516;
 
 /// erfcx(x) = exp(x²)·erfc(x): direct below 2, continued fraction (backward recurrence,
@@ -23,6 +50,28 @@ pub fn expwerfc(a: f64, b: f64) -> f64 {
     } else {
         a.exp() * libm::erfc(b)
     }
+}
+
+pub(crate) fn sign(x: f64) -> f64 {
+    if x == 0.0 {
+        0.0
+    } else {
+        x.signum()
+    }
+}
+
+pub(crate) fn step(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0
+    } else if x < 0.0 {
+        0.0
+    } else {
+        f64::NAN
+    }
+}
+
+pub(crate) fn wrap(x: f64) -> f64 {
+    x.sin().atan2(x.cos())
 }
 
 #[cfg(test)]
