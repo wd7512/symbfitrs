@@ -69,11 +69,11 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         if scale_and_max_cosine(&jac, &mut js, &mut d, &r) <= o.gtol {
             return Ok(Status::Converged);
         }
-        let Some(fac) = LmFactor::new(&js, &r) else {
+        let Some((scale, fac)) = LmFactor::new(&js, &r, damping.lambda < 0.0) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
-        damping.initialize(o.tau, fac.scale());
+        damping.initialize(o.tau, scale);
         let (pred, sse_t) = loop {
             let pred = fac.step(damping.lambda, &mut step);
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
@@ -86,7 +86,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
                 damping.accept((sse - sse_t) / pred);
                 break (pred, sse_t);
             }
-            if damping.exhausted(fac.scale()) {
+            if damping.exhausted(scale) {
                 return Ok(Status::Stalled);
             }
         };

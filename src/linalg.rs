@@ -100,12 +100,16 @@ impl Factor {
 }
 
 pub(crate) enum LmFactor {
-    Qr(DMatrix<f64>, DVector<f64>, f64),
+    Qr(DMatrix<f64>, DVector<f64>),
     Svd(Factor),
 }
 
 impl LmFactor {
-    pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Self> {
+    pub(crate) fn new(
+        a: &DMatrix<f64>,
+        b: &DVector<f64>,
+        seed_damping: bool,
+    ) -> Option<(f64, Self)> {
         if a.nrows() >= a.ncols() && a.ncols() > 0 {
             let qr = a.clone().qr();
             let r = qr.r();
@@ -114,23 +118,25 @@ impl LmFactor {
             if largest.is_finite() && pivots.min() > 1e-2 * largest {
                 let mut qtb = b.clone();
                 qr.q_tr_mul(&mut qtb);
-                return Some(Self::Qr(r, qtb.rows(0, a.ncols()).into_owned(), largest));
+                // Preserve the SVD solver's spectral scale when starting the damping sequence.
+                let scale = if seed_damping {
+                    r.clone()
+                        .try_svd_unordered(false, false, f64::EPSILON, 10_000)?
+                        .singular_values
+                        .max()
+                } else {
+                    largest
+                };
+                return Some((scale, Self::Qr(r, qtb.rows(0, a.ncols()).into_owned())));
             }
         }
-        factor(a, b, false).map(Self::Svd)
-    }
-
-    pub(crate) fn scale(&self) -> f64 {
-        match self {
-            Self::Qr(_, _, largest) => *largest,
-            Self::Svd(factor) => factor.smax,
-        }
+        factor(a, b, false).map(|f| (f.smax, Self::Svd(f)))
     }
 
     pub(crate) fn step(&self, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
-            Self::Qr(r, qtb, _) => {
+            Self::Qr(r, qtb) => {
                 qrsolv(r.clone(), qtb, lambda.sqrt(), out);
                 let delta = r * &*out;
                 -2.0 * delta.dot(qtb) - delta.norm_squared()
@@ -247,7 +253,7 @@ mod tests {
     fn qr_damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
         let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
-        let factor = LmFactor::new(&a, &b).unwrap();
+        let (_, factor) = LmFactor::new(&a, &b, true).unwrap();
         assert!(matches!(factor, LmFactor::Qr(..)));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {
