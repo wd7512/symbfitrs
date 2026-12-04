@@ -8,7 +8,7 @@ x = np.linspace(0.0, 3.0, 60)
 params = [2.0, 0.7, 0.3]
 y = 2.0 * np.exp(-0.7 * x) + 0.3
 m = sf.compile("a*exp(-b*x) + c")
-r = m.fit(x, y, budget_ms=100.0)
+r = m.fit(x, y, budget_ms=100.0, record_history=True)
 assert r.converged == (r.status == "converged")
 assert r.history_loss[-1] == r.loss and r.history_ms[-1] <= r.time_ms
 assert r.steps >= 0 and r.loss < 1e-20

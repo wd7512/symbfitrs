@@ -19,12 +19,12 @@ WORKER = Path(__file__).with_name("worker.py")
 
 
 @contextmanager
-def worker(python, cases):
+def worker(python, cases, tier):
     env = os.environ | dict.fromkeys(
         ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"), "1"
     )
     with subprocess.Popen(
-        [python, "-I", str(WORKER), str(cases)],
+        [python, "-I", str(WORKER), str(cases), tier],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -54,8 +54,8 @@ def measure(args, cases, directory):
     encoded = json.dumps(cases, allow_nan=False, separators=(",", ":")).encode()
     casefile.write_bytes(encoded)
     with ExitStack() as stack:
-        a = stack.enter_context(worker(args.base_python, casefile))
-        b = stack.enter_context(worker(args.cand_python, casefile))
+        a = stack.enter_context(worker(args.base_python, casefile, args.tier))
+        b = stack.enter_context(worker(args.cand_python, casefile, args.tier))
         fingerprints = [block(proc, "warm")["runtime_sha256"] for proc in (a, b)]
         if (
             not args.aa

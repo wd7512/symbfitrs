@@ -1,6 +1,7 @@
 """Measure a block in a venv containing one installed symbfitrs build."""
 
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -50,8 +51,18 @@ def pack(case, result, elapsed):
     }
 
 
+def history_options(method):
+    return (
+        {"record_history": True}
+        if "tier3" in sys.argv[2:] and "record_history" in inspect.signature(method).parameters
+        else {}
+    )
+
+
 def measure(cases, use_batch):
     prepared = [(case, np.array(case["x"]), np.array(case["y"])) for case in cases]
+    options = history_options(symbfitrs.Model.fit)
+    batch_options = history_options(symbfitrs.Pool.fit_many)
     records = []
     wall_ns = 0
     for case, x, y in prepared:
@@ -61,7 +72,7 @@ def measure(cases, use_batch):
         except ValueError as exc:
             raise ValueError(f"{case['id']}: {exc}") from exc
         result = model.fit(
-            x, y, p0=case["p0"], weights=case["weights"], budget_ms=case["budget_ms"]
+            x, y, p0=case["p0"], weights=case["weights"], budget_ms=case["budget_ms"], **options
         )
         elapsed = time.perf_counter_ns() - start
         wall_ns += elapsed
@@ -73,7 +84,7 @@ def measure(cases, use_batch):
         jobs = [(case["expr"], x, y, case["p0"]) for case, x, y in batch]
         pool = symbfitrs.Pool(threads=4)
         start = time.perf_counter_ns()
-        results = pool.fit_many(jobs, budget_ms=10.0, progress=False)
+        results = pool.fit_many(jobs, budget_ms=10.0, progress=False, **batch_options)
         batch_ms = (time.perf_counter_ns() - start) / 1e6
         affinity(CPUS[:1])
         records.extend(
