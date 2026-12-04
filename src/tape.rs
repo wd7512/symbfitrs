@@ -17,76 +17,58 @@ use std::sync::Arc;
 use crate::expr::Graph;
 use crate::special::{expwerfc, sign, step, wrap};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Un {
+    Neg,
+    Sqrt,
+    Exp,
+    Log,
+    Sin,
+    Cos,
+    Tan,
+    Tanh,
+    Sinh,
+    Cosh,
+    Atan,
+    Asin,
+    Acos,
+    Abs,
+    Sign,
+    Erf,
+    Erfc,
+    Step,
+    Wrap,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Bin {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+    Max,
+    Min,
+    Atan2,
+    ExpWErfc,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
     Const(f64),
     Var(u32),
     Param(u32),
-    Add(u32, u32),
-    Sub(u32, u32),
-    Mul(u32, u32),
-    Div(u32, u32),
-    PowF(u32, u32),
-    Max(u32, u32),
-    Min(u32, u32),
-    ExpWErfc(u32, u32),
-    Atan2(u32, u32),
+    Unary(Un, u32),
+    Binary(Bin, u32, u32),
     PowI(u32, i32),
-    Neg(u32),
-    Sqrt(u32),
-    Exp(u32),
-    Log(u32),
-    Sin(u32),
-    Cos(u32),
-    Tan(u32),
-    Tanh(u32),
-    Sinh(u32),
-    Cosh(u32),
-    Atan(u32),
-    Asin(u32),
-    Acos(u32),
-    Abs(u32),
-    Sign(u32),
-    Erf(u32),
-    Erfc(u32),
-    Wrap(u32),
-    Step(u32),
 }
 
 impl Op {
     fn args(&self) -> [Option<u32>; 2] {
-        use Op::*;
         match *self {
-            Const(_) | Var(_) | Param(_) => [None, None],
-            Add(a, b)
-            | Sub(a, b)
-            | Mul(a, b)
-            | Div(a, b)
-            | PowF(a, b)
-            | Max(a, b)
-            | Min(a, b)
-            | ExpWErfc(a, b)
-            | Atan2(a, b) => [Some(a), (a != b).then_some(b)],
-            PowI(a, _)
-            | Neg(a)
-            | Sqrt(a)
-            | Exp(a)
-            | Log(a)
-            | Sin(a)
-            | Cos(a)
-            | Tan(a)
-            | Tanh(a)
-            | Sinh(a)
-            | Cosh(a)
-            | Atan(a)
-            | Asin(a)
-            | Acos(a)
-            | Abs(a)
-            | Sign(a)
-            | Erf(a)
-            | Erfc(a)
-            | Wrap(a)
-            | Step(a) => [Some(a), None],
+            Self::Const(_) | Self::Var(_) | Self::Param(_) => [None, None],
+            Self::Unary(_, a) | Self::PowI(a, _) => [Some(a), None],
+            Self::Binary(_, a, b) => [Some(a), (a != b).then_some(b)],
         }
     }
 }
@@ -298,15 +280,15 @@ impl Bound {
             Const(c) => buf[o] = c,
             Var(_) => {}
             Param(j) => buf[o] = theta[j as usize],
-            Add(a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x + y),
-            Sub(a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x - y),
-            Mul(a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x * y),
-            Div(a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x / y),
-            PowF(a, b) => binary(buf, o, [at(a), at(b)], w, f64::powf),
-            Max(a, b) => binary(buf, o, [at(a), at(b)], w, f64::max),
-            Min(a, b) => binary(buf, o, [at(a), at(b)], w, f64::min),
-            ExpWErfc(a, b) => binary(buf, o, [at(a), at(b)], w, expwerfc),
-            Atan2(a, b) => binary(buf, o, [at(a), at(b)], w, f64::atan2),
+            Binary(Bin::Add, a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x + y),
+            Binary(Bin::Sub, a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x - y),
+            Binary(Bin::Mul, a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x * y),
+            Binary(Bin::Div, a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x / y),
+            Binary(Bin::Pow, a, b) => binary(buf, o, [at(a), at(b)], w, f64::powf),
+            Binary(Bin::Max, a, b) => binary(buf, o, [at(a), at(b)], w, f64::max),
+            Binary(Bin::Min, a, b) => binary(buf, o, [at(a), at(b)], w, f64::min),
+            Binary(Bin::ExpWErfc, a, b) => binary(buf, o, [at(a), at(b)], w, expwerfc),
+            Binary(Bin::Atan2, a, b) => binary(buf, o, [at(a), at(b)], w, f64::atan2),
             PowI(a, n) => {
                 let a = at(a).0;
                 match n {
@@ -317,25 +299,25 @@ impl Bound {
                     _ => unary(buf, o, a, w, |x| x.powi(n)),
                 }
             }
-            Neg(a) => unary(buf, o, at(a).0, w, |x| -x),
-            Sqrt(a) => unary(buf, o, at(a).0, w, f64::sqrt),
-            Exp(a) => unary(buf, o, at(a).0, w, f64::exp),
-            Log(a) => unary(buf, o, at(a).0, w, f64::ln),
-            Sin(a) => unary(buf, o, at(a).0, w, f64::sin),
-            Cos(a) => unary(buf, o, at(a).0, w, f64::cos),
-            Tan(a) => unary(buf, o, at(a).0, w, f64::tan),
-            Tanh(a) => unary(buf, o, at(a).0, w, f64::tanh),
-            Sinh(a) => unary(buf, o, at(a).0, w, f64::sinh),
-            Cosh(a) => unary(buf, o, at(a).0, w, f64::cosh),
-            Atan(a) => unary(buf, o, at(a).0, w, f64::atan),
-            Asin(a) => unary(buf, o, at(a).0, w, f64::asin),
-            Acos(a) => unary(buf, o, at(a).0, w, f64::acos),
-            Abs(a) => unary(buf, o, at(a).0, w, f64::abs),
-            Sign(a) => unary(buf, o, at(a).0, w, sign),
-            Erf(a) => unary(buf, o, at(a).0, w, libm::erf),
-            Erfc(a) => unary(buf, o, at(a).0, w, libm::erfc),
-            Wrap(a) => unary(buf, o, at(a).0, w, wrap),
-            Step(a) => unary(buf, o, at(a).0, w, step),
+            Unary(Un::Neg, a) => unary(buf, o, at(a).0, w, |x| -x),
+            Unary(Un::Sqrt, a) => unary(buf, o, at(a).0, w, f64::sqrt),
+            Unary(Un::Exp, a) => unary(buf, o, at(a).0, w, f64::exp),
+            Unary(Un::Log, a) => unary(buf, o, at(a).0, w, f64::ln),
+            Unary(Un::Sin, a) => unary(buf, o, at(a).0, w, f64::sin),
+            Unary(Un::Cos, a) => unary(buf, o, at(a).0, w, f64::cos),
+            Unary(Un::Tan, a) => unary(buf, o, at(a).0, w, f64::tan),
+            Unary(Un::Tanh, a) => unary(buf, o, at(a).0, w, f64::tanh),
+            Unary(Un::Sinh, a) => unary(buf, o, at(a).0, w, f64::sinh),
+            Unary(Un::Cosh, a) => unary(buf, o, at(a).0, w, f64::cosh),
+            Unary(Un::Atan, a) => unary(buf, o, at(a).0, w, f64::atan),
+            Unary(Un::Asin, a) => unary(buf, o, at(a).0, w, f64::asin),
+            Unary(Un::Acos, a) => unary(buf, o, at(a).0, w, f64::acos),
+            Unary(Un::Abs, a) => unary(buf, o, at(a).0, w, f64::abs),
+            Unary(Un::Sign, a) => unary(buf, o, at(a).0, w, sign),
+            Unary(Un::Erf, a) => unary(buf, o, at(a).0, w, libm::erf),
+            Unary(Un::Erfc, a) => unary(buf, o, at(a).0, w, libm::erfc),
+            Unary(Un::Wrap, a) => unary(buf, o, at(a).0, w, wrap),
+            Unary(Un::Step, a) => unary(buf, o, at(a).0, w, step),
         }
     }
 
@@ -382,13 +364,13 @@ mod tests {
                 Op::Param(0),
                 Op::Param(1),
                 Op::Var(0),
-                Op::Mul(1, 2),
-                Op::Neg(3),
-                Op::Exp(4),
-                Op::Mul(0, 5),
+                Op::Binary(Bin::Mul, 1, 2),
+                Op::Unary(Un::Neg, 3),
+                Op::Unary(Un::Exp, 4),
+                Op::Binary(Bin::Mul, 0, 5),
                 Op::Const(2.0),
                 Op::Var(0),
-                Op::Mul(7, 8),
+                Op::Binary(Bin::Mul, 7, 8),
             ],
             outputs: vec![vec![6], vec![9], vec![0]],
         };
@@ -410,9 +392,9 @@ mod tests {
     #[test]
     fn vector_chain_reuses_dead_registers() {
         let m = 100;
-        let mut ops = vec![Op::Var(0), Op::Param(0), Op::Mul(0, 1)];
+        let mut ops = vec![Op::Var(0), Op::Param(0), Op::Binary(Bin::Mul, 0, 1)];
         for i in 3..100 {
-            ops.push(Op::Add(i - 1, 0));
+            ops.push(Op::Binary(Bin::Add, i - 1, 0));
         }
         let program = Program {
             ops,
