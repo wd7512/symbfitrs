@@ -1,7 +1,6 @@
 from collections.abc import Callable
 
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
-RawJob = tuple[str, list[str], list[bytes], bytes, bytes | None, list[float] | None]
 RawResult = tuple[list[str], list[float], float, str, str, int, float]
 
 class Model:
@@ -12,6 +11,9 @@ class Model:
     @property
     def linear(self) -> list[int]: ...
     def fit(self, raw: RawData, budget_ms: float) -> RawResult: ...
+    def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
+
+RawJob = tuple[str | Model, list[str], RawData]
 
 def compile(expr: str, variables: list[str], params: list[str] | None = None) -> Model: ...
 def fit_many(

@@ -131,7 +131,6 @@ def test_wrap_step_expwerfc_and_declared_pi():
     assert sf.compile("pi*x", params=["pi"]).predict(X, [2.0])[1] == 2.0 * X[1]
 
 
-@pytest.mark.skip(reason="Re-entry in #58")
 def test_fit_many_takes_models_with_their_own_variables_and_weights():
     m = sf.compile("a*u + b", variables=["u"])
     w = np.r_[np.ones(59), 0.0]
@@ -380,7 +379,6 @@ def test_adam_matches_torch():
     np.testing.assert_allclose(r.trace, np.array(ref), rtol=1e-12, atol=1e-14)
 
 
-@pytest.mark.skip(reason="Re-entry in #58")
 def test_jacobian_matches_finite_differences():
     m = sf.compile("a*exp(-b*x) + c")
     th = np.array([2.0, 0.7, 0.3])

@@ -109,6 +109,19 @@ class Model:
         raw = self._core.fit(_args(self.variables, x, y, weights, p0), float(budget_ms))
         return _result(raw)
 
+    def _evaluate(self, x, params, jacobian):
+        cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
+        values = self._core.evaluate(cols, list(map(float, params)), jacobian)
+        return np.asarray(values).reshape(len(values), len(cols[0]) // 8 if cols else 1)
+
+    def predict(self, x, params) -> np.ndarray:
+        """Evaluate the model at the supplied parameters."""
+        return self._evaluate(x, params, False)[0]
+
+    def jacobian(self, x, params) -> np.ndarray:
+        """Return one observation per row and one parameter per column."""
+        return self._evaluate(x, params, True).T
+
     def __repr__(self) -> str:
         return f"Model(params={self.params}, variables={self.variables}, linear={self.linear})"
 
@@ -137,19 +150,21 @@ class Pool:
         budget_ms: float = 5.0,
         progress: bool = True,
     ) -> list[FitResult]:
-        """Each job is (expr, x, y) or (expr, x, y, p0). Results come back in job order; a job
+        """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
         starts when a thread picks it up. Repeated expressions are compiled once."""
         variables = list(variables)
         raw, errors = [], {}
         for i, (expr, x, y, *rest) in enumerate(jobs):
             try:
-                raw.append(
-                    (expr, variables, *_args(variables, x, y, None, rest[0] if rest else None))
+                model, names = (
+                    (expr._core, expr.variables) if isinstance(expr, Model) else (expr, variables)
                 )
+                start, weights = (rest + [None, None])[:2]
+                raw.append((model, names, _args(names, x, y, weights, start)))
             except ValueError as e:
                 errors[i] = str(e)
-                raw.append((expr, variables, [], b"", None, None))  # placeholder, replaced below
+                raw.append((model, names, ([], b"", None, None)))
         bar = None
         if progress:
             from tqdm.auto import tqdm
