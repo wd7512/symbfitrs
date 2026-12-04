@@ -14,10 +14,14 @@ The artifact records the input commit SHAs, a hash of the workload, all per-case
 and the paired timing bounds. The hosted A/A runs compared two installs of commit
 `77de4bdd` and finished measurement in 1.05 seconds (Tier 1) and 5.99 seconds (Tier 2).
 The greatest one-sided deviations from equal speed were 0.385% and 2.025%, respectively.
-The non-regression floors therefore use noise margins of 0.5% and 2.1%. A timing-only miss
-within one additional noise margin adds one balanced set of rounds, then recomputes the
-bounds across both sets.
+The non-regression floors use noise margins of 0.5% and 2.1%. For Tier 1 non-regression
+checks, a timing-only miss adds one balanced set of rounds if every metric's confidence
+interval reaches the original floor. The reported decision uses all rounds and the same
+floor. The repeated hosted A/A calibration measured Tier 1 deviations of 0.617%, 0.684%,
+and 10.916% on byte-identical builds. Tier 2 keeps its borderline retry within one additional
+noise margin.
 [Tier 1 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47241941366)
+[Repeated Tier 1 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47303922280)
 [Tier 2 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47241951065).
 Tier 2 runs on staging integration pushes as well so a release candidate has evidence on
 its exact SHA. Its helical valley case uses the principal-angle expression in the stripped
