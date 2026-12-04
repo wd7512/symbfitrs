@@ -13,12 +13,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::special::{expwerfc, sign, step, wrap, FUNCS};
 use crate::tape::{Op, Program};
 
 type Id = u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Un {
+pub(crate) enum Un {
     Neg,
     Sqrt,
     Exp,
@@ -37,6 +38,7 @@ enum Un {
     Erf,
     Erfc,
     Step,
+    Wrap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -48,6 +50,8 @@ enum Bin {
     Pow,
     Max,
     Min,
+    Atan2,
+    ExpWErfc,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -76,26 +80,11 @@ fn un_f(op: Un, x: f64) -> f64 {
         Un::Asin => x.asin(),
         Un::Acos => x.acos(),
         Un::Abs => x.abs(),
-        Un::Sign => {
-            if x > 0.0 {
-                1.0
-            } else if x < 0.0 {
-                -1.0
-            } else {
-                x * 0.0
-            }
-        }
+        Un::Sign => sign(x),
         Un::Erf => libm::erf(x),
         Un::Erfc => libm::erfc(x),
-        Un::Step => {
-            if x >= 0.0 {
-                1.0
-            } else if x < 0.0 {
-                0.0
-            } else {
-                f64::NAN
-            }
-        }
+        Un::Step => step(x),
+        Un::Wrap => wrap(x),
     }
 }
 
@@ -108,6 +97,8 @@ fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
         Bin::Pow => a.powf(b),
         Bin::Max => a.max(b),
         Bin::Min => a.min(b),
+        Bin::Atan2 => a.atan2(b),
+        Bin::ExpWErfc => expwerfc(a, b),
     }
 }
 
@@ -182,16 +173,11 @@ impl Graph {
             Bin::Div if ka == Some(0.0) => return self.c(0.0),
             Bin::Div if kb == Some(1.0) => return a,
             Bin::Div if kb == Some(-1.0) => return self.neg(a),
-            Bin::Pow => {
-                if let Some(e) = kb {
-                    if e == e.trunc() && e.abs() <= 64.0 {
-                        return self.powi(a, e as i32);
-                    }
-                    if e == 0.5 {
-                        return self.un(Un::Sqrt, a);
-                    }
-                }
-            }
+            Bin::Pow => match kb {
+                Some(e) if e == e.trunc() && e.abs() <= 64.0 => return self.powi(a, e as i32),
+                Some(0.5) => return self.un(Un::Sqrt, a),
+                _ => {}
+            },
             _ => {}
         }
         // canonical operand order for commutative ops, so a*b and b*a share a node
@@ -294,6 +280,7 @@ impl Graph {
             }
             Un::Abs => self.un(Un::Sign, a),
             Un::Sign | Un::Step => self.c(0.0),
+            Un::Wrap => one,
             Un::Erf | Un::Erfc => {
                 let k = self
                     .c(if op == Un::Erf { 1.0 } else { -1.0 } * 2.0 / std::f64::consts::PI.sqrt());
@@ -337,6 +324,7 @@ impl Graph {
                 let s = self.bin(Bin::Add, x, y);
                 self.bin(Bin::Mul, f, s)
             }
+            Bin::Atan2 | Bin::ExpWErfc => self.special_deriv(op, [a, b], [da, db], f),
             Bin::Max | Bin::Min => {
                 // step(a - b) picks a for max; step(b - a) for min
                 let d = if op == Bin::Max {
@@ -351,6 +339,26 @@ impl Graph {
                 let y = self.bin(Bin::Mul, t, db);
                 self.bin(Bin::Add, x, y)
             }
+        }
+    }
+
+    fn special_deriv(&mut self, op: Bin, [a, b]: [Id; 2], [da, db]: [Id; 2], f: Id) -> Id {
+        let b2 = self.powi(b, 2);
+        if op == Bin::Atan2 {
+            let bda = self.bin(Bin::Mul, b, da);
+            let adb = self.bin(Bin::Mul, a, db);
+            let num = self.bin(Bin::Sub, bda, adb);
+            let a2 = self.powi(a, 2);
+            let den = self.bin(Bin::Add, a2, b2);
+            self.bin(Bin::Div, num, den)
+        } else {
+            let exponent = self.bin(Bin::Sub, a, b2);
+            let exp = self.un(Un::Exp, exponent);
+            let k = self.c(-2.0 / std::f64::consts::PI.sqrt());
+            let slope = self.bin(Bin::Mul, k, exp);
+            let from_b = self.bin(Bin::Mul, slope, db);
+            let from_a = self.bin(Bin::Mul, f, da);
+            self.bin(Bin::Add, from_a, from_b)
         }
     }
 
@@ -441,6 +449,8 @@ impl Graph {
                         Bin::Pow => Op::PowF(a, b),
                         Bin::Max => Op::Max(a, b),
                         Bin::Min => Op::Min(a, b),
+                        Bin::Atan2 => Op::Atan2(a, b),
+                        Bin::ExpWErfc => Op::ExpWErfc(a, b),
                     }
                 }
             };
@@ -475,6 +485,7 @@ impl Un {
             Un::Erf => Op::Erf(a),
             Un::Erfc => Op::Erfc(a),
             Un::Step => Op::Step(a),
+            Un::Wrap => Op::Wrap(a),
         }
     }
 }
@@ -546,29 +557,6 @@ struct Parser<'a> {
     params: Vec<String>,
     fixed_params: bool,
 }
-
-const FUNCS: &[(&str, Un)] = &[
-    ("exp", Un::Exp),
-    ("log", Un::Log),
-    ("ln", Un::Log),
-    ("sqrt", Un::Sqrt),
-    ("sin", Un::Sin),
-    ("cos", Un::Cos),
-    ("tan", Un::Tan),
-    ("tanh", Un::Tanh),
-    ("sinh", Un::Sinh),
-    ("cosh", Un::Cosh),
-    ("atan", Un::Atan),
-    ("arctan", Un::Atan),
-    ("asin", Un::Asin),
-    ("arcsin", Un::Asin),
-    ("acos", Un::Acos),
-    ("arccos", Un::Acos),
-    ("abs", Un::Abs),
-    ("sign", Un::Sign),
-    ("erf", Un::Erf),
-    ("erfc", Un::Erfc),
-];
 
 impl Parser<'_> {
     fn peek(&self) -> Option<&Tok> {
@@ -675,11 +663,11 @@ impl Parser<'_> {
                 if let Some(j) = self.vars.iter().position(|v| *v == name) {
                     return Ok(self.g.var(j as u32));
                 }
-                if name == "pi" {
+                if name == "pi" && !self.params.iter().any(|p| p == &name) {
                     return Ok(self.g.c(std::f64::consts::PI));
                 }
                 if FUNCS.iter().any(|(f, _)| *f == name)
-                    || ["max", "min", "pow"].contains(&name.as_str())
+                    || ["max", "min", "pow", "atan2", "expwerfc"].contains(&name.as_str())
                 {
                     return Err(format!("{name} is a function: write {name}(...)"));
                 }
@@ -708,6 +696,8 @@ impl Parser<'_> {
             "max" => Some(Bin::Max),
             "min" => Some(Bin::Min),
             "pow" => Some(Bin::Pow),
+            "atan2" => Some(Bin::Atan2),
+            "expwerfc" => Some(Bin::ExpWErfc),
             _ => None,
         };
         if let Some(op) = bin {

@@ -21,8 +21,9 @@ def pack(case, result, elapsed):
     params = np.asarray(result.params)
     param_error = None
     if case["truth"] is not None:
-        truth = np.array(case["truth"])
-        param_error = finite(float(np.max(np.abs(params - truth) / np.maximum(np.abs(truth), 1))))
+        targets = np.array([case["truth"], *case.get("equivalent_truth", [])])
+        relative = np.abs(params - targets) / np.maximum(np.abs(targets), 1)
+        param_error = finite(float(np.min(np.max(relative, axis=1))))
     loss = float(result.loss)
     history = zip(
         getattr(result, "history_ms", [result.time_ms]),

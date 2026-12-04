@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use crate::special::expwerfc;
+use crate::special::{expwerfc, sign, step, wrap};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
@@ -29,6 +29,7 @@ pub enum Op {
     Max(u32, u32),
     Min(u32, u32),
     ExpWErfc(u32, u32),
+    Atan2(u32, u32),
     PowI(u32, i32),
     Neg(u32),
     Sqrt(u32),
@@ -63,7 +64,8 @@ impl Op {
             | PowF(a, b)
             | Max(a, b)
             | Min(a, b)
-            | ExpWErfc(a, b) => [Some(a), (a != b).then_some(b)],
+            | ExpWErfc(a, b)
+            | Atan2(a, b) => [Some(a), (a != b).then_some(b)],
             PowI(a, _)
             | Neg(a)
             | Sqrt(a)
@@ -160,19 +162,6 @@ fn binary(
                 *d = f(x, y);
             }
         }
-    }
-}
-
-#[inline(always)]
-fn sign(x: f64) -> f64 {
-    if x > 0.0 {
-        1.0
-    } else if x < 0.0 {
-        -1.0
-    } else if x == 0.0 {
-        0.0
-    } else {
-        f64::NAN
     }
 }
 
@@ -297,6 +286,7 @@ impl Bound {
             Max(a, b) => binary(buf, o, [at(a), at(b)], w, f64::max),
             Min(a, b) => binary(buf, o, [at(a), at(b)], w, f64::min),
             ExpWErfc(a, b) => binary(buf, o, [at(a), at(b)], w, expwerfc),
+            Atan2(a, b) => binary(buf, o, [at(a), at(b)], w, f64::atan2),
             PowI(a, n) => {
                 let a = at(a).0;
                 match n {
@@ -324,16 +314,8 @@ impl Bound {
             Sign(a) => unary(buf, o, at(a).0, w, sign),
             Erf(a) => unary(buf, o, at(a).0, w, libm::erf),
             Erfc(a) => unary(buf, o, at(a).0, w, libm::erfc),
-            Wrap(a) => unary(buf, o, at(a).0, w, |x| x.sin().atan2(x.cos())),
-            Step(a) => unary(buf, o, at(a).0, w, |x| {
-                if x >= 0.0 {
-                    1.0
-                } else if x < 0.0 {
-                    0.0
-                } else {
-                    f64::NAN
-                }
-            }),
+            Wrap(a) => unary(buf, o, at(a).0, w, wrap),
+            Step(a) => unary(buf, o, at(a).0, w, step),
         }
     }
 
