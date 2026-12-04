@@ -93,7 +93,16 @@ def test_python_clean_installs(tmp_path):
     (archive,) = sdist.glob("*.tar.gz")
     from_sdist = tmp_path / "from-sdist"
     # Rebuild using the sdist as the sole project input, with build isolation.
-    run("uv", "build", "--wheel", "--out-dir", str(from_sdist), str(archive), cwd=tmp_path)
+    run(
+        "uv",
+        "build",
+        "--wheel",
+        "--out-dir",
+        str(from_sdist),
+        str(archive),
+        cwd=tmp_path,
+        env={"CARGO_TARGET_DIR": str(tmp_path / "sdist-target")},
+    )
     install_wheel(from_sdist, tmp_path / "sdist-venv")
 
 
