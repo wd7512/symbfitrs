@@ -191,7 +191,7 @@ fn load(v: &Value, models: &mut HashMap<Key, Compiled>) -> Result<BenchProblem, 
     let y = f64s(&v["y"], "y").map_err(err)?;
     let w = if v["w"].is_null() { None } else { Some(f64s(&v["w"], "w").map_err(err)?) };
     let denom = v["denom"].as_f64().ok_or_else(|| err("denom missing".into()))?;
-    let mut pb = Problem::new(&models[&key], &x, y, w).map_err(err)?;
+    let mut pb = Problem::new(&models[&key], x.as_slice(), y, w).map_err(err)?;
     pb.inv_scale = 1.0 / (pb.m as f64 * denom);
     #[cfg(feature = "ceres")]
     let native = (ceres_native::encode(&models[&key].f).map_err(err)?, x);
