@@ -19,6 +19,7 @@ pub struct Tracker {
     pub snapshots: Vec<Option<Vec<f64>>>,
     pub best_loss: f64,
     pub best_theta: Option<Vec<f64>>,
+    /// Record loss history and sample evaluation timings (not needed in ordinary fits).
     pub record_history: bool,
     pub hist_t_ms: Vec<f64>,
     pub hist_loss: Vec<f64>,
@@ -81,10 +82,10 @@ impl Tracker {
     #[inline]
     pub fn timed<T>(&mut self, f: impl FnOnce() -> T) -> Res<T> {
         self.check()?;
-        let t = Instant::now();
+        let t = self.record_history.then(Instant::now);
         let out = f();
         self.nfev += 1;
-        self.fev_ns += t.elapsed().as_nanos() as u64;
+        self.fev_ns += t.map_or(0, |t| t.elapsed().as_nanos() as u64);
         Ok(out)
     }
 
@@ -96,7 +97,9 @@ impl Tracker {
             return loss;
         }
         self.n_trials += 1;
-        let t = self.elapsed_ns();
+        let t = (self.record_history || !self.snap_ns.is_empty())
+            .then(|| self.elapsed_ns())
+            .unwrap_or_default();
         while self.snapshots.len() < self.snap_ns.len() && t > self.snap_ns[self.snapshots.len()] {
             self.snapshots.push(self.best_theta.clone());
         }

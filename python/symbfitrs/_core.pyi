@@ -3,7 +3,7 @@ from collections.abc import Callable
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
 _History = tuple[list[float], list[float]]
 RawSummary = tuple[list[str], list[float], float, str, str, int, float]
-RawResult = tuple[RawSummary, tuple[int, int], _History | None]
+RawResult = tuple[RawSummary, tuple[int, int, _History | None]]
 
 class Model:
     @property
