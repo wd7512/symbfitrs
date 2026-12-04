@@ -82,8 +82,6 @@ jobs:
           extra=()
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             extra+=(--aa)
-          elif [[ "$BENCH_TIER" == tier1 ]]; then
-            extra+=(--advisory-speed)
           fi
           if [[ -n "$REPRODUCERS" ]]; then
             IFS=, read -ra cases <<< "$REPRODUCERS"

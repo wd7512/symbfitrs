@@ -186,6 +186,8 @@ def _release_quality(table, failures):
 
 def _release_scores(summary, table, failures):
     _release_quality(table, failures)
+    if "batch_ms" not in summary["metrics"]:
+        failures.append("Tier 3 requires a batch throughput result")
     for name, stats in summary["metrics"].items():
         if stats["median"] <= 1.01 or stats["lcb95"] < 1.0:
             failures.append(f"{name}: Tier 3 requires median speedup > 1.01 and LCB >= 1.00")

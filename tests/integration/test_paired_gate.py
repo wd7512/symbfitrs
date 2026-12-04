@@ -78,9 +78,23 @@ def test_pull_request_and_integration_push_baseline_sources():
 
 
 def test_tier3_requires_speed_quality_and_smaller_artifact():
-    c = case("a")
-    base = {"wall_ms": 3.0, "batch_ms": 6.0, "cases": [observation("a", 0.0, rust_ms=3.0)]}
-    cand = {"wall_ms": 2.0, "batch_ms": 4.0, "cases": [observation("a", 0.0, rust_ms=2.0)]}
+    c = {**case("a"), "batch": True}
+    base = dict(
+        wall_ms=3.0,
+        batch_ms=6.0,
+        cases=[
+            observation("a", 0.0, rust_ms=3.0),
+            observation("batch/a", 0.0),
+        ],
+    )
+    cand = dict(
+        wall_ms=2.0,
+        batch_ms=4.0,
+        cases=[
+            observation("a", 0.0, rust_ms=2.0),
+            observation("batch/a", 0.0),
+        ],
+    )
     summary = {
         "measurement_s": 1.0,
         "base_loc": 100,
