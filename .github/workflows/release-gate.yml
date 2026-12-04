@@ -1,0 +1,119 @@
+name: Tier 3 release gate
+
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
+      operation:
+        required: true
+        type: string
+    outputs:
+      baseline:
+        value: ${{ jobs.tier3.outputs.baseline }}
+      tag:
+        value: ${{ jobs.tier3.outputs.tag }}
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  tier3:
+    name: Release Tier 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    outputs:
+      baseline: ${{ steps.revisions.outputs.baseline }}
+      tag: ${{ steps.revisions.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify pinned revisions and pre-release evidence
+        id: revisions
+        env:
+          CANDIDATE: ${{ inputs.candidate_sha }}
+          OPERATION: ${{ inputs.operation }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+          test "$CANDIDATE" = "$(git rev-parse HEAD)"
+          baseline=$(git rev-parse 'v0.1.3^{commit}')
+          version=$(python3 .github/version.py)
+          main=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$OPERATION" == promote ]]; then
+            [[ "$GITHUB_REF_NAME" == dev-2-0 || "$GITHUB_REF_NAME" == dev ]]
+            test "$version" = 0.2.0
+            python3 .github/version.py --notes > /dev/null
+            staging=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+            test "$staging" = "$CANDIDATE"
+            if [[ "$main" == "$CANDIDATE" ]]; then
+              test "$(git ls-remote origin "refs/tags/v$version" | cut -f1)" = "$CANDIDATE"
+            else
+              test "$main" = "$baseline"
+              test -z "$(git ls-remote origin "refs/tags/v$version")"
+              git merge-base --is-ancestor "$baseline" "$CANDIDATE"
+            fi
+            bash .github/release-evidence.sh "$CANDIDATE" gate/tier2
+            for issue in {50..59}; do
+              gh api "repos/$GITHUB_REPOSITORY/issues/$issue" --jq '
+                .state == "closed" and .state_reason == "completed"
+              ' | grep -qx true || { echo "Required issue #$issue is still pending" >&2; exit 1; }
+            done
+          fi
+          echo "baseline=$baseline" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-ubuntu-latest-x86_64
+          path: candidate-wheel
+      - run: uv sync --locked
+      - name: Install the released baseline and built candidate wheels
+        id: wheels
+        run: uv run --no-sync python .github/release-wheels.py "$RUNNER_TEMP/wheels" candidate-wheel
+      - if: inputs.operation == 'promote'
+        name: Check required Python release surface on the candidate wheel
+        run: |
+          "$RUNNER_TEMP/wheels/candidate-env/bin/python" -I .github/release-surface.py
+      - name: Fetch fixed release datasets
+        run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - name: Compare the full suite on this runner
+        env:
+          BASE_SHA: ${{ steps.revisions.outputs.baseline }}
+          CAND_SHA: ${{ inputs.candidate_sha }}
+          BASE_BYTES: ${{ steps.wheels.outputs.base_bytes }}
+          CAND_BYTES: ${{ steps.wheels.outputs.cand_bytes }}
+          BASE_DIGEST: ${{ steps.wheels.outputs.base_digest }}
+          CAND_DIGEST: ${{ steps.wheels.outputs.cand_digest }}
+        run: |
+          mkdir -p gate
+          printf 'base %s\ncandidate %s\n' "$BASE_DIGEST" "$CAND_DIGEST" > gate/wheels.sha256
+          uv run --no-sync python -m bench.tiers run \
+            --tier tier3 --mode speed --base-sha "$BASE_SHA" --cand-sha "$CAND_SHA" \
+            --base-python "$RUNNER_TEMP/wheels/base-env/bin/python" \
+            --cand-python "$RUNNER_TEMP/wheels/candidate-env/bin/python" \
+            --base-bytes "$BASE_BYTES" --cand-bytes "$CAND_BYTES" \
+            --summary-md gate/summary.md --summary-json gate/summary.json
+      - name: Check native benchmark baselines on this runner
+        run: |
+          sudo apt-get update && sudo apt-get install -y libgsl-dev
+          uv run --no-sync python -m bench run quick --fitter --no-plot --out gate/native
+          test -s gate/native/summary.md
+          test -s gate/native/records.jsonl
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier3-summary
+          path: gate/
+          if-no-files-found: error
+      - if: always()
+        run: |
+          if [[ -f gate/summary.md ]]; then
+            sed '/^<details>/,$d' gate/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
