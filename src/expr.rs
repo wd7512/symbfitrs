@@ -7,15 +7,11 @@
 //!
 //! Grammar: numbers, names, `+ - * / ^ **`, parentheses, unary minus, and the functions
 //! `exp log ln sqrt sin cos tan tanh sinh cosh atan arctan asin arcsin acos arccos abs sign
-//! erf erfc`, `wrap` (angle wrapped to (−π, π], derivative 1), `step` (1 where the argument is
-//! ≥ 0, else 0), and two-argument `max min pow atan2` and `expwerfc` (exp(a)·erfc(b) without
-//! overflow). `pi` is π. A name is a variable when listed as one and a parameter otherwise, in
-//! order of first appearance unless the order is given.
+//! erf erfc` and two-argument `max min pow`. `pi` is π. A name is a variable when listed as one
+//! and a parameter otherwise, in order of first appearance unless the order is given.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use crate::special::expwerfc;
 use crate::tape::{Op, Program};
 
 type Id = u32;
@@ -40,7 +36,6 @@ enum Un {
     Erf,
     Erfc,
     Step,
-    Wrap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,8 +47,6 @@ enum Bin {
     Pow,
     Max,
     Min,
-    ExpWErfc,
-    Atan2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,7 +95,6 @@ fn un_f(op: Un, x: f64) -> f64 {
                 f64::NAN
             }
         }
-        Un::Wrap => x.sin().atan2(x.cos()),
     }
 }
 
@@ -115,8 +107,6 @@ fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
         Bin::Pow => a.powf(b),
         Bin::Max => a.max(b),
         Bin::Min => a.min(b),
-        Bin::ExpWErfc => expwerfc(a, b),
-        Bin::Atan2 => a.atan2(b),
     }
 }
 
@@ -303,9 +293,9 @@ impl Graph {
             }
             Un::Abs => self.un(Un::Sign, a),
             Un::Sign | Un::Step => self.c(0.0),
-            Un::Wrap => self.c(1.0),
             Un::Erf | Un::Erfc => {
-                let k = self.c(if op == Un::Erf { 1.0 } else { -1.0 } * 2.0 / std::f64::consts::PI.sqrt());
+                let k = self
+                    .c(if op == Un::Erf { 1.0 } else { -1.0 } * 2.0 / std::f64::consts::PI.sqrt());
                 let a2 = self.powi(a, 2);
                 let na2 = self.neg(a2);
                 let e = self.un(Un::Exp, na2);
@@ -346,34 +336,13 @@ impl Graph {
                 let s = self.bin(Bin::Add, x, y);
                 self.bin(Bin::Mul, f, s)
             }
-            Bin::Atan2 => {
-                // d atan2(a, b) = (b·da − a·db) / (a² + b²)
-                let bda = self.bin(Bin::Mul, b, da);
-                let adb = self.bin(Bin::Mul, a, db);
-                let num = self.bin(Bin::Sub, bda, adb);
-                let a2 = self.powi(a, 2);
-                let b2 = self.powi(b, 2);
-                let den = self.bin(Bin::Add, a2, b2);
-                self.bin(Bin::Div, num, den)
-            }
-            Bin::ExpWErfc => {
-                // ∂/∂a = f; ∂/∂b = −2/√π · exp(a − b²)
-                let x = self.bin(Bin::Mul, f, da);
-                let y = if self.konst(db) == Some(0.0) {
-                    self.c(0.0)
-                } else {
-                    let k = self.c(-2.0 / std::f64::consts::PI.sqrt());
-                    let b2 = self.powi(b, 2);
-                    let e = self.bin(Bin::Sub, a, b2);
-                    let e = self.un(Un::Exp, e);
-                    let ke = self.bin(Bin::Mul, k, e);
-                    self.bin(Bin::Mul, ke, db)
-                };
-                self.bin(Bin::Add, x, y)
-            }
             Bin::Max | Bin::Min => {
                 // step(a - b) picks a for max; step(b - a) for min
-                let d = if op == Bin::Max { self.bin(Bin::Sub, a, b) } else { self.bin(Bin::Sub, b, a) };
+                let d = if op == Bin::Max {
+                    self.bin(Bin::Sub, a, b)
+                } else {
+                    self.bin(Bin::Sub, b, a)
+                };
                 let s = self.un(Un::Step, d);
                 let one = self.c(1.0);
                 let t = self.bin(Bin::Sub, one, s);
@@ -420,7 +389,10 @@ impl Graph {
                 Node::Param(k) => d[k as usize / 64] |= 1 << (k % 64),
                 Node::Un(_, a) | Node::PowI(a, _) => d.copy_from_slice(&deps[a as usize]),
                 Node::Bin(_, a, b) => {
-                    for (w, (x, y)) in d.iter_mut().zip(deps[a as usize].iter().zip(&deps[b as usize])) {
+                    for (w, (x, y)) in d
+                        .iter_mut()
+                        .zip(deps[a as usize].iter().zip(&deps[b as usize]))
+                    {
                         *w = x | y;
                     }
                 }
@@ -478,7 +450,6 @@ impl Graph {
                         Un::Erf => Op::Erf(a),
                         Un::Erfc => Op::Erfc(a),
                         Un::Step => Op::Step(a),
-                        Un::Wrap => Op::Wrap(a),
                     }
                 }
                 Node::Bin(o, a, b) => {
@@ -491,15 +462,16 @@ impl Graph {
                         Bin::Pow => Op::PowF(a, b),
                         Bin::Max => Op::Max(a, b),
                         Bin::Min => Op::Min(a, b),
-                        Bin::ExpWErfc => Op::ExpWErfc(a, b),
-                        Bin::Atan2 => Op::Atan2(a, b),
                     }
                 }
             };
             reg[i] = ops.len() as u32;
             ops.push(op);
         }
-        Program::new(ops, outputs.iter().map(|&o| vec![reg[o as usize]]).collect())
+        Program {
+            ops,
+            outputs: outputs.iter().map(|&o| vec![reg[o as usize]]).collect(),
+        }
     }
 }
 
@@ -520,7 +492,9 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
         let ch = c[i];
         if ch.is_whitespace() {
             i += 1;
-        } else if ch.is_ascii_digit() || (ch == '.' && c.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+        } else if ch.is_ascii_digit()
+            || (ch == '.' && c.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
+        {
             let start = i;
             while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.') {
                 i += 1;
@@ -538,7 +512,9 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 }
             }
             let t: String = c[start..i].iter().collect();
-            out.push(Tok::Num(t.parse().map_err(|_| format!("bad number {t:?}"))?));
+            out.push(Tok::Num(
+                t.parse().map_err(|_| format!("bad number {t:?}"))?,
+            ));
         } else if ch.is_alphabetic() || ch == '_' {
             let start = i;
             while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
@@ -588,16 +564,6 @@ const FUNCS: &[(&str, Un)] = &[
     ("sign", Un::Sign),
     ("erf", Un::Erf),
     ("erfc", Un::Erfc),
-    ("wrap", Un::Wrap),
-    ("step", Un::Step),
-];
-
-const BIN_FUNCS: &[(&str, Bin)] = &[
-    ("max", Bin::Max),
-    ("min", Bin::Min),
-    ("pow", Bin::Pow),
-    ("atan2", Bin::Atan2),
-    ("expwerfc", Bin::ExpWErfc),
 ];
 
 impl Parser<'_> {
@@ -705,21 +671,23 @@ impl Parser<'_> {
                 if let Some(j) = self.vars.iter().position(|v| *v == name) {
                     return Ok(self.g.var(j as u32));
                 }
-                // a declared or already-seen parameter wins over `pi` and function names
-                if let Some(j) = self.params.iter().position(|p| *p == name) {
-                    return Ok(self.g.param(j as u32));
-                }
                 if name == "pi" {
                     return Ok(self.g.c(std::f64::consts::PI));
                 }
-                if FUNCS.iter().any(|(f, _)| *f == name) || BIN_FUNCS.iter().any(|(f, _)| *f == name) {
+                if FUNCS.iter().any(|(f, _)| *f == name)
+                    || ["max", "min", "pow"].contains(&name.as_str())
+                {
                     return Err(format!("{name} is a function: write {name}(...)"));
                 }
-                if self.fixed_params {
-                    return Err(format!("unknown name {name:?}"));
-                }
-                self.params.push(name);
-                Ok(self.g.param((self.params.len() - 1) as u32))
+                let j = match self.params.iter().position(|p| *p == name) {
+                    Some(j) => j,
+                    None if self.fixed_params => return Err(format!("unknown name {name:?}")),
+                    None => {
+                        self.params.push(name);
+                        self.params.len() - 1
+                    }
+                };
+                Ok(self.g.param(j as u32))
             }
             _ => Err(format!("expected a value, found {}", self.found())),
         }
@@ -732,7 +700,13 @@ impl Parser<'_> {
             args.push(self.sum()?);
         }
         self.expect(')')?;
-        if let Some(&(_, op)) = BIN_FUNCS.iter().find(|(f, _)| *f == name) {
+        let bin = match name {
+            "max" => Some(Bin::Max),
+            "min" => Some(Bin::Min),
+            "pow" => Some(Bin::Pow),
+            _ => None,
+        };
+        if let Some(op) = bin {
             return match args[..] {
                 [a, b] => Ok(self.g.bin(op, a, b)),
                 _ => Err(format!("{name} takes 2 arguments, got {}", args.len())),
@@ -758,18 +732,20 @@ pub struct Compiled {
     /// Parameters the model is jointly linear in (eliminated by variable projection).
     pub linear: Vec<usize>,
     /// outputs: [f]
-    pub f: Arc<Program>,
+    pub f: Program,
     /// outputs: [f, ∂f/∂θ_0, …]
-    pub fj: Arc<Program>,
-    /// outputs: [∂f/∂θ_j] for the nonlinear θ_j only; None without linear params
-    pub fj_nonlin: Option<Arc<Program>>,
+    pub fj: Program,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
-    pub sep: Option<Arc<Program>>,
+    pub sep: Option<Program>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
 /// every name that is not a variable is a parameter, in order of first appearance.
-pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> Result<Compiled, String> {
+pub fn compile(
+    expr: &str,
+    variables: &[String],
+    params: Option<&[String]>,
+) -> Result<Compiled, String> {
     let mut g = Graph::default();
     let toks = lex(expr)?;
     if let Some(p) = params {
@@ -794,7 +770,9 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
     if n == 0 {
         return Err("the expression has no parameters".into());
     }
-    let grads: Vec<Id> = (0..n as u32).map(|j| g.diff(f, j, &mut HashMap::new())).collect();
+    let grads: Vec<Id> = (0..n as u32)
+        .map(|j| g.diff(f, j, &mut HashMap::new()))
+        .collect();
 
     // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
     let deps = g.depends(n);
@@ -806,15 +784,6 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
             linear.push(j);
         }
     }
-    let nonlin: Vec<usize> = (0..n).filter(|j| !linear.contains(j)).collect();
-    // A second tape pays off when it can drop several linear-derivative outputs; for one or
-    // two linear parameters the full `fj` tape is cheaper to bind and just as fast.
-    let fj_nonlin = if linear.len() >= 4 && !nonlin.is_empty() {
-        let outs: Vec<Id> = nonlin.iter().map(|&j| grads[j]).collect();
-        Some(Arc::new(g.program(&outs)))
-    } else {
-        None
-    };
     let sep = if linear.is_empty() {
         None
     } else {
@@ -825,14 +794,13 @@ pub fn compile(expr: &str, variables: &[String], params: Option<&[String]>) -> R
         let c = g.zeroed(f, &zero, &mut HashMap::new());
         let mut outs = vec![c];
         outs.extend(linear.iter().map(|&k| grads[k]));
-        Some(Arc::new(g.program(&outs)))
+        Some(g.program(&outs))
     };
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
     Ok(Compiled {
-        f: Arc::new(g.program(&[f])),
-        fj: Arc::new(g.program(&fj_out)),
-        fj_nonlin,
+        f: g.program(&[f]),
+        fj: g.program(&fj_out),
         sep,
         params,
         variables: variables.to_vec(),
@@ -845,7 +813,7 @@ mod tests {
     use super::*;
     use crate::tape::Bound;
 
-    fn eval(p: &Arc<Program>, x: &[f64], theta: &[f64]) -> Vec<Vec<f64>> {
+    fn eval(p: &Program, x: &[f64], theta: &[f64]) -> Vec<Vec<f64>> {
         let mut b = Bound::new(p, &[x.to_vec()], x.len(), theta.len()).unwrap();
         b.eval(theta);
         (0..b.n_outputs())
@@ -889,11 +857,6 @@ mod tests {
         assert!(compile("a*", &vars(), None).is_err());
         assert!(compile("foo(x)*a", &vars(), None).is_err());
         assert!(compile("2*x", &vars(), None).is_err());
-        assert!(compile("wrap*x", &vars(), None).is_err());
-        let named = compile("pi*x", &vars(), Some(&["pi".to_string()])).unwrap();
-        assert_eq!(named.params, ["pi"]);
-        let v = eval(&named.f, &[2.0], &[3.0])[0][0];
-        assert_eq!(v, 6.0); // the declared parameter, not π
     }
 
     #[test]
@@ -903,8 +866,6 @@ mod tests {
             "a*tanh(b*x) + log(1 + c*x) + sqrt(d + x)",
             "erf(a*x) * erfc(b - x) + atan(c*x) * abs(d - x) + x^c",
             "exp(-((x - a)/b)^2) * cosh(c) + acos(d/(1 + d^2))",
-            "a*wrap(x - b) + step(x - c)*d + expwerfc(a*x, b - x)",
-            "atan2(a*x - 1, b + c*x^2) + atan2(d, a)",
         ];
         let x = [0.3, 0.7, 1.9];
         let th = [1.3, 0.7, 0.4, 0.9];
@@ -919,7 +880,10 @@ mod tests {
                 let (fp, fm) = (eval(&c.f, &x, &tp), eval(&c.f, &x, &tm));
                 for i in 0..x.len() {
                     let fd = (fp[0][i] - fm[0][i]) / (2.0 * h);
-                    assert!((base[1 + j][i] - fd).abs() < 1e-6 * (1.0 + fd.abs()), "{e} ∂{j} at {i}");
+                    assert!(
+                        (base[1 + j][i] - fd).abs() < 1e-6 * (1.0 + fd.abs()),
+                        "{e} ∂{j} at {i}"
+                    );
                 }
             }
         }

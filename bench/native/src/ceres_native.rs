@@ -62,7 +62,6 @@ pub fn encode(prog: &Program) -> Result<Encoded, String> {
             Max(x, y) => (8, x as i32, y as i32, 0.0),
             Min(x, y) => (9, x as i32, y as i32, 0.0),
             ExpWErfc(x, y) => (10, x as i32, y as i32, 0.0),
-            Atan2(x, y) => (11, x as i32, y as i32, 0.0),
             PowI(x, n) => (12, x as i32, n, 0.0),
             Neg(x) => (13, x as i32, 0, 0.0),
             Sqrt(x) => (14, x as i32, 0, 0.0),

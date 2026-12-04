@@ -8,6 +8,8 @@ from scipy.optimize import curve_fit
 
 import symbfitrs as sf
 
+pytestmark = pytest.mark.skip(reason="Diagnostics re-entry in #61")
+
 RNG = np.random.default_rng(0)
 X = np.linspace(0, 5, 100)
 Y = 2.0 * np.exp(-0.7 * X) + 0.3 + 0.01 * RNG.standard_normal(X.size)

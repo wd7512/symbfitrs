@@ -11,9 +11,8 @@ use std::time::Instant;
 
 use serde_json::json;
 use symbfitrs::expr::compile;
-use symbfitrs::fit::fit_with;
+use symbfitrs::fit::fit;
 use symbfitrs::problem::Problem;
-use symbfitrs::solvers::core::Opts;
 use symbfitrs::tracker::Tracker;
 
 struct Case {
@@ -100,7 +99,11 @@ fn tanh_case(p: usize) -> Case {
 /// Evaluate a case's expression directly with the library (the case is its own ground truth).
 fn eval(expr: &str, x: &[f64], theta: &[f64]) -> Vec<f64> {
     let c = compile(expr, &["x".to_string()], None).unwrap();
-    symbfitrs::driver::predict(&c, &[x.to_vec()], theta).unwrap()
+    let mut tape = symbfitrs::tape::Bound::new(&c.f, &[x.to_vec()], x.len(), theta.len()).unwrap();
+    tape.eval(theta);
+    let mut y = vec![0.0; x.len()];
+    tape.output_into(0, &mut y);
+    y
 }
 
 struct Args {
@@ -183,26 +186,24 @@ fn main() {
         let mut prob = bound();
         for _ in 0..2 {
             let mut tr = Tracker::new(1_000.0, &[], prob.inv_scale);
-            fit_with(&mut prob, &case.start, &mut tr, &Opts::default());
+            fit(&mut prob, &case.start, &mut tr);
         }
         let mut times = Vec::with_capacity(args.reps);
-        let (mut nfev, mut steps, mut loss, mut status) = (0, 0, 0.0, String::new());
+        let (mut nfev, mut loss, mut status) = (0, 0.0, String::new());
         for _ in 0..args.reps {
             let t0 = Instant::now();
             let mut tr = Tracker::new(args.budget_ms, &[], prob.inv_scale);
             if args.binding {
                 let (x, y) = data();
                 let mut p = Problem::new(&c, &x, y, None).unwrap();
-                let (s, _) = fit_with(&mut p, &case.start, &mut tr, &Opts::default());
+                let (s, _) = fit(&mut p, &case.start, &mut tr);
                 status = format!("{:?}", s);
                 nfev = tr.nfev;
-                steps = tr.steps;
                 loss = tr.best_loss;
             } else {
-                let (s, _) = fit_with(&mut prob, &case.start, &mut tr, &Opts::default());
+                let (s, _) = fit(&mut prob, &case.start, &mut tr);
                 status = format!("{:?}", s);
                 nfev = tr.nfev;
-                steps = tr.steps;
                 loss = tr.best_loss;
             }
             times.push(t0.elapsed().as_secs_f64() * 1e3);
@@ -216,13 +217,13 @@ fn main() {
                 "median_ms": median,
                 "min_ms": min,
                 "nfev": nfev,
-                "steps": steps,
+                "steps": null,
                 "loss": loss,
                 "status": status,
             }));
         } else {
             println!(
-                "{},{median:.4},{min:.4},{nfev},{steps},{loss:.3e},{status}",
+                "{},{median:.4},{min:.4},{nfev},,{loss:.3e},{status}",
                 case.name
             );
         }

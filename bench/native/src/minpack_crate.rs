@@ -13,6 +13,7 @@ use nalgebra034::{storage::Owned, DMatrix, DVector, Dyn};
 use levenberg_marquardt::{LeastSquaresProblem, LevenbergMarquardt};
 
 use nalgebra::DMatrix as Mat35;
+use symbfitrs_native::residual_jacobian;
 use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
 use symbfitrs::tracker::Tracker;
@@ -68,7 +69,7 @@ impl LeastSquaresProblem<f64, Dyn, Dyn> for Lsq<'_, '_> {
         let mut r = vec![0.0; m];
         let mut j = Mat35::zeros(m, p);
         let th = self.theta.as_slice();
-        match tr.timed(|| pb.residual_jacobian(th, &mut r, &mut j)) {
+        match tr.timed(|| residual_jacobian(pb, th, &mut r, &mut j)) {
             Ok(sse) => {
                 tr.record(th, sse);
                 let ok = j.iter().all(|v| v.is_finite());

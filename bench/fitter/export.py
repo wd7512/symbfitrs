@@ -147,6 +147,11 @@ def export_problems(problems: list[Problem], meta: dict, path: Path) -> dict:
                 "w": _list(pb.weights),
                 "denom": float(pb.denom),
                 "starts": [[k, _list(v)] for k, v in pb.starts.items() if np.all(np.isfinite(v))],
+                "start_loss": {
+                    k: _finite_or_none(pb.loss_at(v))
+                    for k, v in pb.starts.items()
+                    if np.all(np.isfinite(v))
+                },
                 "record": record,
             }
         )

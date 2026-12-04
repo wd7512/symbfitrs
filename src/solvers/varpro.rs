@@ -8,15 +8,13 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::{factor, Factor, VARPRO_PIVOT_SPREAD};
+use crate::linalg::factor;
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
 struct Proj {
     alpha: DVector<f64>,
-    /// Φ's factorisation, kept so that the projection basis is formed only if a Jacobian is
-    /// taken here (most trial points are rejected or end the fit).
-    fac: Factor,
+    u: DMatrix<f64>,
 }
 
 pub struct VarPro<'a> {
@@ -29,8 +27,6 @@ pub struct VarPro<'a> {
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
-    /// θ = [α, β] of the current (last accepted) iterate.
-    theta_cur: Vec<f64>,
 }
 
 impl<'a> VarPro<'a> {
@@ -44,14 +40,16 @@ impl<'a> VarPro<'a> {
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
             current: None,
-            theta_cur: vec![0.0; p],
             prob,
             tr,
         }
     }
 
     pub fn beta_of(&self, theta: &[f64]) -> DVector<f64> {
-        DVector::from_iterator(self.prob.nonlin.len(), self.prob.nonlin.iter().map(|&i| theta[i]))
+        DVector::from_iterator(
+            self.prob.nonlin.len(),
+            self.prob.nonlin.iter().map(|&i| theta[i]),
+        )
     }
 
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
@@ -64,60 +62,42 @@ impl<'a> VarPro<'a> {
             self.theta[i] = 0.0;
         }
         prob.separable(&self.theta, self.c.as_mut_slice(), &mut self.phi);
+        if !(self.c.iter().all(|v| v.is_finite()) && self.phi.iter().all(|v| v.is_finite())) {
+            self.trial = None;
+            r.fill(f64::INFINITY);
+            return f64::INFINITY;
+        }
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some(fac) = factor(&self.phi, &self.target, true, VARPRO_PIVOT_SPREAD) else {
+        let Some(fac) = factor(&self.phi, &self.target, true) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
         };
         let mut alpha = DVector::zeros(prob.lin.len());
-        fac.solve_with_g(&self.phi, &mut alpha);
+        fac.solve_with_g(&mut alpha);
         // r = Φ α − target
         r.copy_from(&self.target);
         r.gemv(1.0, &self.phi, &alpha, -1.0);
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
         }
-        self.trial = Some(Proj { alpha, fac });
+        let rank = fac.rank();
+        let u = fac
+            .u
+            .expect("u requested")
+            .columns(0, fac.s.len())
+            .into_owned();
+        // keep only the numerically independent directions of range(Φ)
+        let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
+        let u = if rank == fac.s.len() {
+            u
+        } else {
+            u.select_columns(&keep)
+        };
+        self.trial = Some(Proj { alpha, u });
         r.norm_squared()
-    }
-}
-
-impl VarPro<'_> {
-    /// Where the full problem should take over when the current iterate's basis Φ(β) is
-    /// rank-deficient (numerical rank below min(m, k)); `None` when Φ has full rank.
-    ///
-    /// The projected problem assumes Φ has constant rank near β. Where the rank drops, the
-    /// reduced residual jumps (the projection onto range(Φ) loses a direction that every
-    /// nearby β has) and the Kaufman Jacobian, built from the minimum-norm α, misses the
-    /// dependence of f on β through the lost column: in `a*(1 - b**i)` at b = 1, Φ = 0, α = 0
-    /// and the projected Jacobian is zero, so a stationarity test on it means nothing. The
-    /// minimum-norm α also sits on a saddle of the full problem (α = 0 there), so the full
-    /// problem restarts from the same β and the α nearest `theta0`'s among those with the same
-    /// fitted values: α = α_mn + (I − V Vᵀ) α₀, V the right singular vectors of Φ kept by the
-    /// rank truncation. The loss is unchanged, and the full Jacobian is a valid certificate.
-    pub fn rank_deficient_restart(&self, theta0: &[f64]) -> Option<Vec<f64>> {
-        let cur = self.current.as_ref()?;
-        let fac = &cur.fac;
-        let k = self.prob.lin.len();
-        if fac.is_normal() || fac.rank() >= self.prob.m.min(k) {
-            return None;
-        }
-        let alpha0 = DVector::from_iterator(k, self.prob.lin.iter().map(|&i| theta0[i]));
-        let mut alpha = &cur.alpha + &alpha0;
-        for i in 0..fac.s.len() {
-            if fac.s[i] > fac.tol {
-                let vi = fac.v.column(i);
-                alpha.axpy(-vi.dot(&alpha0), &vi, 1.0);
-            }
-        }
-        let mut theta = self.theta_cur.clone();
-        for (&i, &a) in self.prob.lin.iter().zip(alpha.iter()) {
-            theta[i] = a;
-        }
-        theta.iter().all(|v| v.is_finite()).then_some(theta)
     }
 }
 
@@ -149,98 +129,27 @@ impl Lsq for VarPro<'_> {
     fn accept(&mut self) {
         if self.trial.is_some() {
             self.current = self.trial.take();
-            self.theta_cur.copy_from_slice(&self.theta);
         }
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         self.tr.check()?;
-        let cur = self.current.as_mut().expect("jacobian before an accepted residual");
+        let cur = self
+            .current
+            .as_ref()
+            .expect("jacobian before an accepted residual");
         let prob = &mut *self.prob;
-        // nonlin and lin indices partition theta, so every entry is overwritten
-        let theta = &mut self.theta;
+        let mut theta = vec![0.0; prob.p];
         for (&i, &b) in prob.nonlin.iter().zip(beta.iter()) {
             theta[i] = b;
         }
         for (&i, &a) in prob.lin.iter().zip(cur.alpha.iter()) {
             theta[i] = a;
         }
-        prob.jacobian_nonlinear(theta, &mut self.dnl);
-        Ok(cur.fac.project(&self.phi, &self.dnl, j))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::linalg::factor;
-
-    #[derive(Clone, Copy, Debug)]
-    enum Defect {
-        None,
-        /// last column duplicates the first: range(R) stays spanned by leading unit vectors
-        DupLast,
-        /// a middle column is a combination of others: a near-zero diagonal of R mid-matrix
-        DupMiddle,
-        /// an all-zero column: a zero Householder axis
-        ZeroColumn,
-    }
-
-    fn check_projection(m: usize, k: usize, defect: Defect, sign: f64) {
-        let mut phi = DMatrix::from_fn(m, k, |i, j| {
-            sign * (((i * 17 + j * 13) % 23) as f64 - 11.0
-                + 0.01 * i as f64
-                + 0.37 * ((i * j) as f64).sin())
-        });
-        match defect {
-            Defect::None => {}
-            Defect::DupLast => {
-                let c = phi.column(0).into_owned();
-                phi.set_column(k - 1, &c);
-            }
-            Defect::DupMiddle => {
-                let c = phi.column(2) - phi.column(3);
-                phi.set_column(1, &c);
-            }
-            Defect::ZeroColumn => phi.column_mut(2).fill(0.0),
-        }
-        let target = DVector::from_iterator(m, (0..m).map(|i| (i as f64 * 0.3).sin()));
-        let fac = factor(&phi, &target, true, VARPRO_PIVOT_SPREAD).unwrap();
-        let dnl = DMatrix::from_fn(m, 3, |i, j| ((i * 7 + j * 11) % 19) as f64 - 9.0);
-        let mut j = DMatrix::zeros(m, 3);
-        assert!(fac.project(&phi, &dnl, &mut j));
-
-        // Reference: the factor's own basis when it has one (the normal path has none and is
-        // well conditioned enough for an independent SVD), restricted to the numerical range.
-        let expected = match fac.u() {
-            Some(full) => {
-                let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-                let u = full.select_columns(&keep);
-                &dnl - &(&u * &u.tr_mul(&dnl))
-            }
-            None => {
-                let svd = phi.clone().try_svd_unordered(true, false, f64::EPSILON, 10_000).unwrap();
-                let s = svd.singular_values;
-                let tol = s.max() * (m.max(k) as f64) * f64::EPSILON;
-                let keep: Vec<usize> = (0..s.len()).filter(|&i| s[i] > tol).collect();
-                let u = svd.u.unwrap().select_columns(&keep);
-                &dnl - &(&u * &u.tr_mul(&dnl))
-            }
-        };
-        let err = (&j - &expected).norm() / (1.0 + expected.norm());
-        assert!(err < 1e-10, "m={m} k={k} {defect:?} sign={sign}: rel err {err:e}");
-        // A sign-dropping basis still spans range(Φ) but yields a J with a Φ component.
-        let leak = (phi.tr_mul(&j)).norm() / (1.0 + phi.norm() * j.norm());
-        assert!(leak < 1e-10, "m={m} k={k} {defect:?} sign={sign}: Φᵀ J = {leak:e}");
-    }
-
-    #[test]
-    fn projected_jacobian_matches_explicit_basis() {
-        for &(m, k) in &[(24, 4), (24, 7), (24, 8), (40, 12), (64, 20), (4, 8)] {
-            for defect in [Defect::None, Defect::DupLast, Defect::DupMiddle, Defect::ZeroColumn] {
-                for sign in [1.0, -1.0] {
-                    check_projection(m, k, defect, sign);
-                }
-            }
-        }
+        prob.jacobian_nonlinear(&theta, &mut self.dnl);
+        // J = D − U (Uᵀ D)
+        let utd = cur.u.tr_mul(&self.dnl);
+        j.copy_from(&self.dnl);
+        j.gemm(-1.0, &cur.u, &utd, 1.0);
+        Ok(j.iter().all(|v| v.is_finite()))
     }
 }
