@@ -22,3 +22,8 @@ bounds across both sets.
 Tier 2 runs on staging integration pushes as well so a release candidate has evidence on
 its exact SHA. Its helical valley case uses the principal-angle expression in the stripped
 grammar. Tier 3 uses the suite's original `atan2` expression.
+
+For feature and simplification checks, byte-identical installed package code
+establishes timing equivalence. The report still shows the paired timings and
+enforces per-case quality. Speed and accuracy claims require distinct installed
+code.

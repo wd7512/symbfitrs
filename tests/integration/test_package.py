@@ -462,7 +462,6 @@ def test_empirical_bayes_pooled_init():
         sf.empirical_bayes(m, curves, init="nope")
 
 
-@pytest.mark.skip(reason="Re-entry in #53")
 def test_a_zero_basis_column_at_the_start_is_not_convergence():
     # Beale's problem: at b = 1 the basis column 1 - b**i is zero, and variable projection
     # used to stop there at once (loss 4.73) instead of reaching the minimum at (3, 0.5).
