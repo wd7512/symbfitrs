@@ -1,5 +1,6 @@
 """Measure a block in a venv containing one installed symbfitrs build."""
 
+import hashlib
 import json
 import math
 import os
@@ -81,7 +82,13 @@ if __name__ == "__main__":
     for command in sys.stdin:
         if command.strip() == "warm":
             measure(cases[:32], False)
-            print("{}", flush=True)
+            package = Path(symbfitrs.__file__).parent
+            digest = hashlib.sha256()
+            for path in sorted(package.iterdir()):
+                if path.suffix in (".py", ".so", ".pyd"):
+                    digest.update(path.name.encode())
+                    digest.update(path.read_bytes())
+            print(json.dumps({"runtime_sha256": digest.hexdigest()}), flush=True)
         else:
             print(
                 json.dumps(measure(cases, command.strip() == "batch"), allow_nan=False), flush=True
