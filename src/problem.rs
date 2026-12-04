@@ -4,10 +4,21 @@
 //! For separable models f = Φ(β) α + c(β), the `sep` program outputs [c, Φ_0, …, Φ_{k-1}]
 //! (α set to zero), with α = θ[linear_idx], β = θ[nonlinear_idx].
 
+use std::sync::Arc;
+
 use nalgebra::DMatrix;
 
 use crate::expr::Compiled;
-use crate::tape::Bound;
+use crate::tape::{Bound, Program};
+
+pub struct Tape(Arc<Program>, Option<Bound>);
+
+impl Tape {
+    fn get(&mut self, x: &[Vec<f64>], m: usize, p: usize) -> &mut Bound {
+        self.1
+            .get_or_insert_with(|| Bound::new(&self.0, x, m, p).expect("validated compiled model"))
+    }
+}
 
 pub struct Problem {
     pub p: usize,
@@ -17,32 +28,30 @@ pub struct Problem {
     pub inv_scale: f64, // 1 / (m · denom)
     pub lin: Vec<usize>,
     pub nonlin: Vec<usize>,
-    pub f: Bound,
-    pub fj: Bound,
-    pub sep: Option<Bound>,
+    x: Vec<Vec<f64>>,
+    f: Tape,
+    fj: Tape,
+    pub sep: Option<Tape>,
 }
 
 impl Problem {
     /// Bind a compiled model to data: `x` holds one column per variable; loss = mean of r².
     pub fn new(
         c: &Compiled,
-        x: &[Vec<f64>],
+        x: impl Into<Vec<Vec<f64>>>,
         y: Vec<f64>,
         w: Option<Vec<f64>>,
     ) -> Result<Problem, String> {
+        let x = x.into();
         let (m, p) = (y.len(), c.params.len());
-        if x.len() != c.variables.len() {
+        let (columns, expected) = (x.len(), c.variables.len());
+        if columns != expected {
             return Err(format!(
-                "expected {} variable columns, got {}",
-                c.variables.len(),
-                x.len()
+                "expected {expected} variable columns, got {columns}"
             ));
         }
-        if let Some(col) = x.iter().find(|col| col.len() != m) {
-            return Err(format!(
-                "x has a column of length {}, y has length {m}",
-                col.len()
-            ));
+        if let Some(n) = x.iter().map(Vec::len).find(|n| *n != m) {
+            return Err(format!("x has a column of length {n}, y has length {m}"));
         }
         if w.as_ref().is_some_and(|w| w.len() != m) {
             return Err(format!("weights must have length {m}"));
@@ -63,9 +72,10 @@ impl Problem {
             inv_scale: 1.0 / m as f64,
             nonlin: (0..p).filter(|i| !lin.contains(i)).collect(),
             lin,
-            f: Bound::new(&c.f, x, m, p)?,
-            fj: Bound::new(&c.fj, x, m, p)?,
-            sep: c.sep.as_ref().map(|s| Bound::new(s, x, m, p)).transpose()?,
+            f: Tape(c.f.clone(), None),
+            fj: Tape(c.fj.clone(), None),
+            sep: c.sep.clone().map(|p| Tape(p, None)),
+            x,
         })
     }
 
@@ -80,8 +90,9 @@ impl Problem {
 
     /// r = w (f − y); returns Σ r² (non-finite if the model overflowed).
     pub fn residual(&mut self, theta: &[f64], out: &mut [f64]) -> f64 {
-        self.f.eval(theta);
-        self.f.output_into(0, out);
+        let f = self.f.get(&self.x, self.m, self.p);
+        f.eval(theta);
+        f.output_into(0, out);
         self.weight(out);
         let mut sse = 0.0;
         for (o, y) in out.iter_mut().zip(&self.y_eff) {
@@ -91,14 +102,19 @@ impl Problem {
         sse
     }
 
+    pub fn derivative_tape(&mut self) -> &mut Bound {
+        self.fj.get(&self.x, self.m, self.p)
+    }
+
     /// Weighted Jacobian of the full model, m × p (column-major).
     pub fn jacobian(&mut self, theta: &[f64], jac: &mut DMatrix<f64>) {
-        self.fj.eval(theta);
         let m = self.m;
+        let fj = self.fj.get(&self.x, m, self.p);
+        fj.eval(theta);
         let s = jac.as_mut_slice();
         for j in 0..self.p {
             let col = &mut s[j * m..(j + 1) * m];
-            self.fj.output_into(1 + j, col);
+            fj.output_into(1 + j, col);
         }
         if let Some(w) = &self.w {
             for j in 0..self.p {
@@ -111,11 +127,12 @@ impl Problem {
 
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
     pub fn jacobian_nonlinear(&mut self, theta: &[f64], out: &mut DMatrix<f64>) {
-        self.fj.eval(theta);
         let m = self.m;
+        let fj = self.fj.get(&self.x, m, self.p);
+        fj.eval(theta);
         let s = out.as_mut_slice();
         for (c, &j) in self.nonlin.iter().enumerate() {
-            self.fj.output_into(1 + j, &mut s[c * m..(c + 1) * m]);
+            fj.output_into(1 + j, &mut s[c * m..(c + 1) * m]);
         }
         if let Some(w) = &self.w {
             for c in 0..self.nonlin.len() {
@@ -133,6 +150,7 @@ impl Problem {
             .sep
             .as_mut()
             .expect("separable() on a model without linear params");
+        let sep = sep.get(&self.x, m, self.p);
         sep.eval(theta);
         sep.output_into(0, c);
         let s = phi.as_mut_slice();

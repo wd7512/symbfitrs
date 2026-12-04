@@ -50,10 +50,10 @@ pub enum Op {
 }
 
 impl Op {
-    fn args(&self) -> (Option<u32>, Option<u32>) {
+    fn args(&self) -> [Option<u32>; 2] {
         use Op::*;
         match *self {
-            Const(_) | Var(_) | Param(_) => (None, None),
+            Const(_) | Var(_) | Param(_) => [None, None],
             Add(a, b)
             | Sub(a, b)
             | Mul(a, b)
@@ -61,7 +61,7 @@ impl Op {
             | PowF(a, b)
             | Max(a, b)
             | Min(a, b)
-            | ExpWErfc(a, b) => (Some(a), Some(b)),
+            | ExpWErfc(a, b) => [Some(a), (a != b).then_some(b)],
             PowI(a, _)
             | Neg(a)
             | Sqrt(a)
@@ -81,7 +81,7 @@ impl Op {
             | Erf(a)
             | Erfc(a)
             | Wrap(a)
-            | Step(a) => (Some(a), None),
+            | Step(a) => [Some(a), None],
         }
     }
 }
@@ -105,9 +105,25 @@ pub struct Bound {
 }
 
 #[inline(always)]
+fn input<'a>(
+    pre: &'a [f64],
+    post: &'a [f64],
+    output_width: usize,
+    (offset, width): (usize, usize),
+) -> &'a [f64] {
+    if offset < pre.len() {
+        &pre[offset..offset + width]
+    } else {
+        let start = offset - pre.len() - output_width;
+        &post[start..start + width]
+    }
+}
+
+#[inline(always)]
 fn unary(buf: &mut [f64], out: usize, a: usize, w: usize, f: impl Fn(f64) -> f64) {
-    let (src, dst) = buf.split_at_mut(out);
-    for (d, &s) in dst[..w].iter_mut().zip(&src[a..a + w]) {
+    let (pre, tail) = buf.split_at_mut(out);
+    let (dst, post) = tail.split_at_mut(w);
+    for (d, &s) in dst.iter_mut().zip(input(pre, post, w, (a, w))) {
         *d = f(s);
     }
 }
@@ -120,24 +136,26 @@ fn binary(
     w: usize,
     f: impl Fn(f64, f64) -> f64,
 ) {
-    let (src, dst) = buf.split_at_mut(out);
-    let dst = &mut dst[..w];
+    let (pre, tail) = buf.split_at_mut(out);
+    let (dst, post) = tail.split_at_mut(w);
+    let a = input(pre, post, w, (a, wa));
+    let b = input(pre, post, w, (b, wb));
     match (wa == 1, wb == 1) {
-        (true, true) => dst[0] = f(src[a], src[b]),
+        (true, true) => dst[0] = f(a[0], b[0]),
         (true, false) => {
-            let x = src[a];
-            for (d, &y) in dst.iter_mut().zip(&src[b..b + w]) {
+            let x = a[0];
+            for (d, &y) in dst.iter_mut().zip(b) {
                 *d = f(x, y);
             }
         }
         (false, true) => {
-            let y = src[b];
-            for (d, &x) in dst.iter_mut().zip(&src[a..a + w]) {
+            let y = b[0];
+            for (d, &x) in dst.iter_mut().zip(a) {
                 *d = f(x, y);
             }
         }
         (false, false) => {
-            for ((d, &x), &y) in dst.iter_mut().zip(&src[a..a + w]).zip(&src[b..b + w]) {
+            for ((d, &x), &y) in dst.iter_mut().zip(a).zip(b) {
                 *d = f(x, y);
             }
         }
@@ -155,6 +173,34 @@ fn sign(x: f64) -> f64 {
     } else {
         f64::NAN
     }
+}
+
+fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, usize) {
+    let args = |op: &Op| op.args().into_iter().flatten().map(|r| r as usize);
+    let mut last = vec![usize::MAX; width.len()];
+    for (i, op) in prog.ops.iter().enumerate() {
+        for r in args(op) {
+            last[r] = i;
+        }
+    }
+    for &r in prog.outputs.iter().flatten() {
+        last[r as usize] = usize::MAX;
+    }
+    let pool = |i| usize::from(width[i] != 1);
+    let mut free = [Vec::new(), Vec::new()];
+    let mut off = Vec::with_capacity(width.len());
+    let mut total = 0;
+    for (i, op) in prog.ops.iter().enumerate() {
+        let reused = dynamic[i].then(|| free[pool(i)].pop()).flatten();
+        off.push(reused.unwrap_or_else(|| {
+            total += width[i];
+            total - width[i]
+        }));
+        for r in args(op).filter(|&r| dynamic[r] && last[r] == i) {
+            free[pool(r)].push(off[r]);
+        }
+    }
+    (off, total)
 }
 
 impl Bound {
@@ -183,20 +229,14 @@ impl Bound {
                     is_dyn[i] = true;
                 }
                 _ => {
-                    let (a, b) = op.args();
-                    for r in [a, b].into_iter().flatten() {
+                    for r in op.args().into_iter().flatten() {
                         width[i] = width[i].max(width[r as usize]);
                         is_dyn[i] |= is_dyn[r as usize];
                     }
                 }
             }
         }
-        let mut off = Vec::with_capacity(n);
-        let mut total = 0usize;
-        for &w in &width {
-            off.push(total);
-            total += w;
-        }
+        let (off, total) = offsets(prog, &width, &is_dyn);
         let mut bound = Bound {
             ops: prog.ops.clone(),
             outputs: prog.outputs.clone(),
@@ -222,13 +262,10 @@ impl Bound {
     }
 
     fn validate_outputs(&self) -> Result<(), String> {
-        let m = self.m;
         for o in &self.outputs {
-            if o.len() != 1 && o.len() != m {
-                return Err(format!(
-                    "output has {} registers, expected 1 or {m}",
-                    o.len()
-                ));
+            let (n, m) = (o.len(), self.m);
+            if n != 1 && n != m {
+                return Err(format!("output has {n} registers, expected 1 or {m}"));
             }
             if o.len() > 1 && o.iter().any(|&r| self.width[r as usize] != 1) {
                 return Err("row-wise outputs must be scalar registers".into());
@@ -366,5 +403,26 @@ mod tests {
         b.output_into(2, &mut out); // scalar broadcast
         assert_eq!(out, vec![2.0; 3]);
         assert_eq!(b.n_dynamic_ops(), 6);
+    }
+
+    #[test]
+    fn vector_chain_reuses_dead_registers() {
+        let m = 100;
+        let mut ops = vec![Op::Var(0), Op::Param(0), Op::Mul(0, 1)];
+        for i in 3..100 {
+            ops.push(Op::Add(i - 1, 0));
+        }
+        let program = Program {
+            ops,
+            outputs: vec![vec![99]],
+        };
+        let mut tape = Bound::new(&program, &[vec![2.0; m]], m, 1).unwrap();
+        assert!(tape.buf.len() <= 3 * m + 1);
+        let mut result = vec![0.0; m];
+        for parameter in [2.0, 5.0] {
+            tape.eval(&[parameter]);
+            tape.output_into(0, &mut result);
+            assert_eq!(result, vec![2.0 * (parameter + 97.0); m]);
+        }
     }
 }

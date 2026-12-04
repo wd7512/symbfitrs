@@ -180,7 +180,7 @@ fn main() {
         let data = || (vec![case.x.clone()], case.y.clone());
         let bound = || {
             let (x, y) = data();
-            Problem::new(&c, &x, y, None).unwrap()
+            Problem::new(&c, x.as_slice(), y, None).unwrap()
         };
         // warm up once, then keep one bound problem unless binding is measured
         let mut prob = bound();
@@ -195,7 +195,7 @@ fn main() {
             let mut tr = Tracker::new(args.budget_ms, &[], prob.inv_scale);
             if args.binding {
                 let (x, y) = data();
-                let mut p = Problem::new(&c, &x, y, None).unwrap();
+                let mut p = Problem::new(&c, x.as_slice(), y, None).unwrap();
                 let (s, _) = fit(&mut p, &case.start, &mut tr);
                 status = format!("{:?}", s);
                 nfev = tr.nfev;

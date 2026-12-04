@@ -11,6 +11,7 @@
 //! and a parameter otherwise, in order of first appearance unless the order is given.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::tape::{Op, Program};
 
@@ -735,11 +736,11 @@ pub struct Compiled {
     /// Parameters the model is jointly linear in (eliminated by variable projection).
     pub linear: Vec<usize>,
     /// outputs: [f]
-    pub f: Program,
+    pub f: Arc<Program>,
     /// outputs: [f, ∂f/∂θ_0, …]
-    pub fj: Program,
+    pub fj: Arc<Program>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
-    pub sep: Option<Program>,
+    pub sep: Option<Arc<Program>>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -802,9 +803,9 @@ pub fn compile(
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
     Ok(Compiled {
-        f: g.program(&[f]),
-        fj: g.program(&fj_out),
-        sep,
+        f: Arc::new(g.program(&[f])),
+        fj: Arc::new(g.program(&fj_out)),
+        sep: sep.map(Arc::new),
         params,
         variables: variables.to_vec(),
         linear,
