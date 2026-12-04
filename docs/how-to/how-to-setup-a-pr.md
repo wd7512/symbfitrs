@@ -11,7 +11,14 @@ Set a line in the PR description to `Gate: speed`, `Gate: accuracy`, `Gate: simp
 targeted accuracy case. The gate defaults to feature mode.
 
 The artifact records the input commit SHAs, a hash of the workload, all per-case results,
-and the paired timing bounds. Tier 1's speed finding is advisory during A/A calibration.
+and the paired timing bounds. The hosted A/A runs compared two installs of commit
+`77de4bdd` and finished measurement in 1.05 seconds (Tier 1) and 5.99 seconds (Tier 2).
+The greatest one-sided deviations from equal speed were 0.385% and 2.025%, respectively.
+The non-regression floors therefore use noise margins of 0.5% and 2.1%. A timing-only miss
+within one additional noise margin adds one balanced set of rounds, then recomputes the
+bounds across both sets.
+[Tier 1 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47241941366)
+[Tier 2 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47241951065).
 Tier 2 runs on staging integration pushes as well so a release candidate has evidence on
 its exact SHA. Its helical valley case uses the principal-angle expression in the stripped
 grammar. Tier 3 uses the suite's original `atan2` expression.

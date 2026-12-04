@@ -14,6 +14,7 @@ from .cases import build_cases
 from .report import compare, loc_at, write_report
 
 ROUNDS = {"tier1": 4, "tier2": 8}
+NOISE = {"tier1": 0.005, "tier2": 0.021}
 WORKER = Path(__file__).with_name("worker.py")
 
 
@@ -92,12 +93,36 @@ def run(args):
         summary["expected_cases"] = len(cases)
         with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
             pairs, elapsed, digest = measure(args, cases, Path(tmp))
-        summary.update(measurement_s=elapsed, case_sha256=digest)
-        compare(summary, cases, pairs, args)
+            summary.update(measurement_s=elapsed, case_sha256=digest)
+            compare(summary, cases, pairs, args)
+            if retry_timing(summary, args):
+                repeat, extra_time, repeat_digest = measure(args, cases, Path(tmp))
+                if repeat_digest != digest:
+                    raise ValueError("workload changed between paired measurements")
+                summary.update(
+                    rounds=len(pairs) + len(repeat),
+                    measurement_s=elapsed + extra_time,
+                    first_timing=summary["metrics"],
+                    failures=[],
+                )
+                compare(summary, cases, pairs + repeat, args)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         summary.setdefault("failures", []).append(str(exc))
     write_report(summary, args.summary_md, args.summary_json)
     return 0 if summary["passed"] else 1
+
+
+def retry_timing(summary, args):
+    failures = summary.get("failures", [])
+    if args.aa or not failures or failures != summary.get("speed_failures"):
+        return False
+    for name, timing in summary["metrics"].items():
+        if args.mode == "speed" and name == args.metric:
+            if timing["lcb95"] < 1.0 - args.noise or timing["median"] < 1.01 - args.noise:
+                return False
+        elif timing["lcb95"] < 1.0 - 2 * args.noise:
+            return False
+    return True
 
 
 def resolve(revision):
@@ -122,12 +147,14 @@ def main():
         "--metric", default="wall_ms", choices=("wall_ms", "rust_ms", "batch_ms")
     )
     run_parser.add_argument("--reproducer", action="append", default=[])
-    run_parser.add_argument("--noise", type=float, default=0.015)
+    run_parser.add_argument("--noise", type=float)
     run_parser.add_argument("--aa", action="store_true")
     run_parser.add_argument("--advisory-speed", action="store_true")
     run_parser.add_argument("--summary-md", type=Path, required=True)
     run_parser.add_argument("--summary-json", type=Path, required=True)
     args = parser.parse_args()
+    if args.noise is None:
+        args.noise = NOISE[args.tier]
     if not 0 <= args.noise < 1:
         parser.error("--noise must be in [0, 1)")
     return run(args)
