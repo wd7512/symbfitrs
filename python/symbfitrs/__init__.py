@@ -95,10 +95,10 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    (names, params, loss, status, message, nfev, time_ms), (steps, nonfinite, history) = raw
-    return FitResult(
-        tuple(names), np.asarray(params), loss, status, message, nfev, time_ms, steps, nonfinite, history
-    )
+    (names, params, loss, status, message, nfev, time_ms), history = raw
+    names = tuple(names)
+    params = np.asarray(params)
+    return FitResult(names, params, loss, status, message, nfev, time_ms, *history)
 
 
 class Model:
