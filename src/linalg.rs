@@ -175,9 +175,15 @@ pub(crate) enum LmFactor {
 }
 
 impl LmFactor {
-    pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>, seed: bool) -> Option<(f64, Self)> {
-        if a.ncols() > 0 && a.nrows() > a.ncols() {
-            let gram = a.tr_mul(a);
+    pub(crate) fn new(
+        a: &DMatrix<f64>,
+        b: &DVector<f64>,
+        gradient: DVector<f64>,
+        seed: bool,
+    ) -> Option<(f64, Self)> {
+        if a.ncols() >= 4 && a.nrows() > a.ncols() {
+            let mut gram = DMatrix::zeros(a.ncols(), a.ncols());
+            gram_into(a, gram.as_mut_slice());
             if let Some(chol) = gram.clone().cholesky() {
                 let pivots = chol.l_dirty().diagonal();
                 if pivots.max().is_finite() && pivots.min() > 1e-2 * pivots.max() {
@@ -186,7 +192,7 @@ impl LmFactor {
                         .map(|row| row.iter().map(|v| v.abs()).sum::<f64>())
                         .fold(0.0, f64::max)
                         .sqrt();
-                    return Some((scale, Self::Normal(gram, a.tr_mul(b))));
+                    return Some((scale, Self::Normal(gram, gradient)));
                 }
             }
         }
@@ -288,6 +294,17 @@ pub(crate) fn projected_fit(
     ))
 }
 
+fn gram_into(a: &DMatrix<f64>, gram: &mut [f64]) {
+    let n = a.ncols();
+    for j in 0..n {
+        for i in j..n {
+            let value = a.column(i).dot(&a.column(j));
+            gram[j * n + i] = value;
+            gram[i * n + j] = value;
+        }
+    }
+}
+
 fn normal_fit(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
@@ -298,11 +315,7 @@ fn normal_fit(
         return None;
     }
     let mut gram = [0.0; 16 * 16];
-    for j in 0..n {
-        for i in j..n {
-            gram[j * n + i] = a.column(i).dot(&a.column(j));
-        }
-    }
+    gram_into(a, &mut gram);
     let chol = DMatrix::from_column_slice(n, n, &gram[..n * n]).cholesky()?;
     let l = chol.l_dirty();
     let pivots = l.diagonal();
@@ -365,7 +378,7 @@ mod tests {
             }
         });
         let b = DVector::from_fn(80, |i, _| (i as f64).cos());
-        let (_, normal) = LmFactor::new(&a, &b, true).unwrap();
+        let (_, normal) = LmFactor::new(&a, &b, a.tr_mul(&b), true).unwrap();
         assert!(matches!(normal, LmFactor::Normal(..)));
         let mut step = DVector::zeros(32);
         for lambda in [1e-6, 0.2, 10.0] {
@@ -377,7 +390,7 @@ mod tests {
             assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-10);
         }
         a.set_column(31, &a.column(0).into_owned());
-        let (_, rank_deficient) = LmFactor::new(&a, &b, true).unwrap();
+        let (_, rank_deficient) = LmFactor::new(&a, &b, a.tr_mul(&b), true).unwrap();
         assert!(matches!(rank_deficient, LmFactor::Svd(..)));
     }
 
@@ -385,7 +398,7 @@ mod tests {
     fn qr_damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(2, 2, &[1.0, 0.2, 1.0, 2.0]);
         let b = DVector::from_vec(vec![1.0, 3.0]);
-        let (_, factor) = LmFactor::new(&a, &b, true).unwrap();
+        let (_, factor) = LmFactor::new(&a, &b, a.tr_mul(&b), true).unwrap();
         assert!(matches!(factor, LmFactor::Qr(..)));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {

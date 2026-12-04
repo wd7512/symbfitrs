@@ -45,13 +45,13 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>) -> Result<Status, Stop> {
             return Ok(Status::Converged);
         }
         f.jacobian(&x, &mut js)?;
-        let Some(cosine) = scale_and_max_cosine(&mut js, &mut d, &r) else {
+        let Some((cosine, gradient)) = scale_and_max_cosine(&mut js, &mut d, &r, sse.sqrt()) else {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         };
         if cosine <= TOL {
             return Ok(Status::Converged);
         }
-        let Some((scale, fac)) = LmFactor::new(&js, &r, damping.lambda < 0.0) else {
+        let Some((scale, fac)) = LmFactor::new(&js, &r, gradient, damping.lambda < 0.0) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
@@ -92,30 +92,27 @@ fn scale_and_max_cosine(
     js: &mut DMatrix<f64>,
     d: &mut DVector<f64>,
     r: &DVector<f64>,
-) -> Option<f64> {
-    // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
-    for (mut column, scale) in js.column_iter_mut().zip(d.iter_mut()) {
+    rn: f64,
+) -> Option<(f64, DVector<f64>)> {
+    let mut cosine = 0.0_f64;
+    let mut gradient = DVector::zeros(d.len());
+    for ((mut column, scale), g) in js
+        .column_iter_mut()
+        .zip(d.iter_mut())
+        .zip(gradient.iter_mut())
+    {
         let norm = column.norm();
         if !norm.is_finite() {
             return None;
         }
         *scale = (*scale).max(if norm > 0.0 { norm } else { 1.0 });
         column.unscale_mut(*scale);
+        *g = column.dot(r);
+        if norm > 0.0 {
+            cosine = cosine.max(g.abs() / (norm / *scale * rn));
+        }
     }
-    // gradient (cosine) test on the scaled problem
-    let rn = r.norm();
-    let grad = js.tr_mul(r);
-    let max_cosine = (0..js.ncols())
-        .map(|j| {
-            let cn = js.column(j).norm();
-            if cn > 0.0 {
-                grad[j].abs() / (cn * rn)
-            } else {
-                0.0_f64
-            }
-        })
-        .fold(0.0, f64::max);
-    Some(max_cosine)
+    Some((cosine, gradient))
 }
 
 struct Damping {
