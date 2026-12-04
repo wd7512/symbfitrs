@@ -99,6 +99,68 @@ impl Factor {
     }
 }
 
+pub(crate) enum LmFactor {
+    Qr(DMatrix<f64>, DVector<f64>, f64),
+    Svd(Factor),
+}
+
+impl LmFactor {
+    pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Self> {
+        if a.nrows() >= a.ncols() && a.ncols() > 0 {
+            let qr = a.clone().qr();
+            let r = qr.r();
+            let pivots = r.diagonal().abs();
+            let largest = pivots.max();
+            if largest.is_finite() && pivots.min() > 1e-2 * largest {
+                let mut qtb = b.clone();
+                qr.q_tr_mul(&mut qtb);
+                return Some(Self::Qr(r, qtb.rows(0, a.ncols()).into_owned(), largest));
+            }
+        }
+        factor(a, b, false).map(Self::Svd)
+    }
+
+    pub(crate) fn scale(&self) -> f64 {
+        match self {
+            Self::Qr(_, _, largest) => *largest,
+            Self::Svd(factor) => factor.smax,
+        }
+    }
+
+    pub(crate) fn step(&self, lambda: f64, out: &mut DVector<f64>) -> f64 {
+        match self {
+            Self::Svd(factor) => factor.step(lambda, out),
+            Self::Qr(r, qtb, _) => {
+                qrsolv(r.clone(), qtb, lambda.sqrt(), out);
+                let delta = r * &*out;
+                -2.0 * delta.dot(qtb) - delta.norm_squared()
+            }
+        }
+    }
+}
+
+fn qrsolv(mut r: DMatrix<f64>, qtb: &DVector<f64>, damping: f64, out: &mut DVector<f64>) {
+    out.copy_from(qtb);
+    out.scale_mut(-1.0);
+    let n = r.ncols();
+    let mut row = DVector::zeros(n);
+    for k in 0..n {
+        row.fill(0.0);
+        row[k] = damping;
+        let mut rhs = 0.0;
+        for i in k..n {
+            let diagonal = r[(i, i)];
+            let norm = diagonal.hypot(row[i]);
+            let (c, s) = (diagonal / norm, row[i] / norm);
+            for j in i..n {
+                (r[(i, j)], row[j]) = (c * r[(i, j)] + s * row[j], c * row[j] - s * r[(i, j)]);
+            }
+            (out[i], rhs) = (c * out[i] + s * rhs, c * rhs - s * out[i]);
+        }
+    }
+    r.solve_upper_triangular_mut(out);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +174,22 @@ mod tests {
         let pred = f.step(0.0, &mut d);
         assert!((&d - &x_true).norm() < 1e-12);
         assert!((pred - r.norm_squared()).abs() < 1e-10);
+    }
+
+    #[test]
+    fn qr_damping_matches_the_regularized_solution() {
+        let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
+        let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
+        let factor = LmFactor::new(&a, &b).unwrap();
+        assert!(matches!(factor, LmFactor::Qr(..)));
+        let mut step = DVector::zeros(2);
+        for lambda in [1e-6, 0.2, 10.0] {
+            let pred = factor.step(lambda, &mut step);
+            let g = -a.tr_mul(&b);
+            let gram = a.tr_mul(&a) + DMatrix::identity(2, 2) * lambda;
+            let want = gram.cholesky().unwrap().solve(&g);
+            assert!((&step - want).norm() < 1e-12);
+            assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-12);
+        }
     }
 }
