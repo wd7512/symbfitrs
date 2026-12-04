@@ -39,17 +39,20 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
 }
 
 type Summary = (Vec<String>, Vec<f64>, f64, &'static str, String, usize, f64);
-type History = (usize, usize, Vec<f64>, Vec<f64>);
+type History = (usize, usize, Vec<u8>);
 type PyOutcome = (Summary, History);
 
 fn out(o: FitResult) -> PyOutcome {
     let summary = (
         o.names, o.params, o.loss, o.status, o.message, o.nfev, o.time_ms,
     );
-    (
-        summary,
-        (o.steps, o.n_nonfinite, o.history_ms, o.history_loss),
-    )
+    let history = o
+        .history_ms
+        .into_iter()
+        .zip(o.history_loss)
+        .flat_map(|(t, loss)| [t.to_ne_bytes(), loss.to_ne_bytes()].into_iter().flatten())
+        .collect();
+    (summary, (o.steps, o.n_nonfinite, history))
 }
 
 #[pyclass(frozen, module = "symbfitrs._core")]

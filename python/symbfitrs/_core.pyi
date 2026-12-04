@@ -2,7 +2,7 @@ from collections.abc import Callable
 
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
 RawJob = tuple[str, list[str], list[bytes], bytes, bytes | None, list[float] | None]
-History = tuple[int, int, list[float], list[float]]
+History = tuple[int, int, bytes]
 Summary = tuple[list[str], list[float], float, str, str, int, float]
 RawResult = tuple[Summary, History]
 

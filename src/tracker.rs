@@ -98,11 +98,9 @@ impl Tracker {
         while self.snapshots.len() < self.snap_ns.len() && t > self.snap_ns[self.snapshots.len()] {
             self.snapshots.push(self.best_theta.clone());
         }
-        if self.hist_loss.is_empty() || loss < self.best_loss {
+        if loss < self.best_loss {
             self.hist_t_ms.push(t as f64 / 1e6);
             self.hist_loss.push(loss);
-        }
-        if loss < self.best_loss {
             self.best_loss = loss;
             match &mut self.best_theta {
                 Some(b) if b.len() == theta.len() => b.copy_from_slice(theta),

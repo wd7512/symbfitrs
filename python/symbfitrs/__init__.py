@@ -38,8 +38,15 @@ class FitResult:
     time_ms: float = 0.0
     steps: int = 0
     n_nonfinite: int = 0
-    history_ms: np.ndarray = field(default_factory=lambda: np.empty(0), repr=False, compare=False)
-    history_loss: np.ndarray = field(default_factory=lambda: np.empty(0), repr=False, compare=False)
+    _history: bytes = field(default=b"", repr=False, compare=False)
+
+    @property
+    def history_ms(self) -> np.ndarray:
+        return np.frombuffer(self._history, dtype=np.float64)[::2]
+
+    @property
+    def history_loss(self) -> np.ndarray:
+        return np.frombuffer(self._history, dtype=np.float64)[1::2]
 
     @property
     def converged(self) -> bool:
@@ -88,7 +95,7 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    summary, (steps, nonfinite, times, losses) = raw
+    summary, (steps, nonfinite, history) = raw
     names, params, *fit = summary
     return FitResult(
         tuple(names),
@@ -96,8 +103,7 @@ def _result(raw) -> FitResult:
         *fit,
         steps,
         nonfinite,
-        np.asarray(times),
-        np.asarray(losses),
+        history,
     )
 
 
