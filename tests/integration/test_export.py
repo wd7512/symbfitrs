@@ -15,7 +15,7 @@ from bench.models.families import make_family
 from bench.models.symbolic import MODULES, compile_sympy, expwerfc, step, wrap
 from bench.suites import build_problems, mgh, stringer2019
 
-NIST = Path(__file__).resolve().parents[1] / "data" / "external" / "nist"
+NIST = Path(__file__).resolve().parents[2] / "data" / "external" / "nist"
 
 
 def check(model, theta, rtol=1e-12):

@@ -55,8 +55,10 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
-    let mut lam = -1.0; // initialised from the first factorisation that needs it
-    let mut nu = 2.0;
+    let mut damping = Damping {
+        lambda: -1.0,
+        growth: 2.0,
+    };
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
@@ -64,37 +66,16 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         if !f.jacobian(&x, &mut jac)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
-        // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
-        for j in 0..n {
-            let cn = jac.column(j).norm();
-            d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
-            js.column_mut(j).copy_from(&(jac.column(j) / d[j]));
-        }
-        // gradient (cosine) test on the scaled problem
-        let rn = r.norm();
-        let grad = js.tr_mul(&r);
-        let gmax: f64 = (0..n)
-            .map(|j| {
-                let cn = js.column(j).norm();
-                if cn > 0.0 {
-                    grad[j].abs() / (cn * rn)
-                } else {
-                    0.0_f64
-                }
-            })
-            .fold(0.0, f64::max);
-        if gmax <= o.gtol {
+        if scale_and_max_cosine(&jac, &mut js, &mut d, &r) <= o.gtol {
             return Ok(Status::Converged);
         }
         let Some(fac) = factor(&js, &r, false) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
-        if lam < 0.0 {
-            lam = o.tau * fac.smax * fac.smax;
-        }
+        damping.initialize(o.tau, fac.smax);
         let (pred, sse_t) = loop {
-            let pred = fac.step(lam, &mut step);
+            let pred = fac.step(damping.lambda, &mut step);
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
@@ -102,27 +83,72 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             xt.copy_from(&(&x + &delta));
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
-                let rho = (sse - sse_t) / pred;
-                lam *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
-                nu = 2.0;
+                damping.accept((sse - sse_t) / pred);
                 break (pred, sse_t);
             }
-            lam *= nu;
-            nu *= 2.0;
-            if !lam.is_finite() || lam > 1e32 * fac.smax * fac.smax {
+            if damping.exhausted(fac.smax) {
                 return Ok(Status::Stalled);
             }
         };
         // accepted
-        let actual = sse - sse_t;
-        let small_f = actual <= o.ftol * sse && pred <= o.ftol * sse;
-        let small_x = step.norm() <= o.xtol * (o.xtol + xs_norm);
+        let small_f = sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
         f.accept();
-        if small_f || small_x {
+        if small_f {
             return Ok(Status::Converged);
         }
+    }
+}
+
+fn scale_and_max_cosine(
+    jac: &DMatrix<f64>,
+    js: &mut DMatrix<f64>,
+    d: &mut DVector<f64>,
+    r: &DVector<f64>,
+) -> f64 {
+    // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
+    for j in 0..jac.ncols() {
+        let cn = jac.column(j).norm();
+        d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
+        js.column_mut(j).copy_from(&(jac.column(j) / d[j]));
+    }
+    // gradient (cosine) test on the scaled problem
+    let rn = r.norm();
+    let grad = js.tr_mul(r);
+    (0..jac.ncols())
+        .map(|j| {
+            let cn = js.column(j).norm();
+            if cn > 0.0 {
+                grad[j].abs() / (cn * rn)
+            } else {
+                0.0_f64
+            }
+        })
+        .fold(0.0, f64::max)
+}
+
+struct Damping {
+    lambda: f64,
+    growth: f64,
+}
+
+impl Damping {
+    fn initialize(&mut self, tau: f64, smax: f64) {
+        if self.lambda < 0.0 {
+            self.lambda = tau * smax * smax;
+        }
+    }
+
+    fn accept(&mut self, rho: f64) {
+        self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
+        self.growth = 2.0;
+    }
+
+    fn exhausted(&mut self, smax: f64) -> bool {
+        self.lambda *= self.growth;
+        self.growth *= 2.0;
+        !self.lambda.is_finite() || self.lambda > 1e32 * smax * smax
     }
 }
