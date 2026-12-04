@@ -13,8 +13,8 @@ from pathlib import Path
 from .cases import build_cases
 from .report import compare, loc_at, write_report
 
-ROUNDS = {"tier1": 4, "tier2": 8}
-NOISE = {"tier1": 0.005, "tier2": 0.021}
+ROUNDS = {"tier1": 4, "tier2": 8, "tier3": 12}
+NOISE = {"tier1": 0.005, "tier2": 0.021, "tier3": 0.0}
 WORKER = Path(__file__).with_name("worker.py")
 
 
@@ -43,7 +43,10 @@ def block(proc, command):
     line = proc.stdout.readline()
     if not line:
         raise RuntimeError("benchmark worker exited before completing the block")
-    return json.loads(line)
+    payload = json.loads(line)
+    if "error" in payload:
+        raise RuntimeError(payload["error"])
+    return payload
 
 
 def measure(args, cases, directory):
@@ -85,6 +88,8 @@ def run(args):
         "advisory_speed": args.advisory_speed,
         "rounds": ROUNDS[args.tier],
         "passed": False,
+        "base_bytes": args.base_bytes,
+        "cand_bytes": args.cand_bytes,
     }
     try:
         summary["base_sha"] = resolve(args.base_sha)
@@ -123,7 +128,7 @@ def run(args):
 
 def retry_timing(summary, args):
     failures = summary.get("failures", [])
-    if args.aa or not failures or failures != summary.get("speed_failures"):
+    if args.aa or args.tier == "tier3" or not failures or failures != summary.get("speed_failures"):
         return False
     for name, timing in summary["metrics"].items():
         if args.mode == "speed" and name == args.metric:
@@ -157,6 +162,8 @@ def main():
     )
     run_parser.add_argument("--reproducer", action="append", default=[])
     run_parser.add_argument("--noise", type=float)
+    run_parser.add_argument("--base-bytes", type=int)
+    run_parser.add_argument("--cand-bytes", type=int)
     run_parser.add_argument("--aa", action="store_true")
     run_parser.add_argument("--advisory-speed", action="store_true")
     run_parser.add_argument("--summary-md", type=Path, required=True)
@@ -166,6 +173,8 @@ def main():
         args.noise = NOISE[args.tier]
     if not 0 <= args.noise < 1:
         parser.error("--noise must be in [0, 1)")
+    if args.tier == "tier3" and (args.aa or args.advisory_speed):
+        parser.error("Tier 3 requires a strict comparison of two different builds")
     return run(args)
 
 
