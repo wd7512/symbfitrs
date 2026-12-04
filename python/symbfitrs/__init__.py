@@ -36,9 +36,15 @@ class FitResult:
     message: str = ""
     nfev: int = 0
     time_ms: float = 0.0
-    steps: int = 0
-    n_nonfinite: int = 0
     _history: _core._History | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def steps(self) -> int:
+        return self._history.steps if self._history else 0
+
+    @property
+    def n_nonfinite(self) -> int:
+        return self._history.n_nonfinite if self._history else 0
 
     @property
     def history_ms(self) -> np.ndarray:
@@ -95,10 +101,8 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    (names, params, loss, status, message, nfev, time_ms), history = raw
-    names = tuple(names)
-    params = np.asarray(params)
-    return FitResult(names, params, loss, status, message, nfev, time_ms, *history)
+    names, params, *details = raw
+    return FitResult(tuple(names), np.asarray(params), *details)
 
 
 class Model:

@@ -1,10 +1,13 @@
 from collections.abc import Callable
 
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
-Summary = tuple[list[str], list[float], float, str, str, int, float]
-RawResult = tuple[Summary, tuple[int, int, _History]]
+RawResult = tuple[list[str], list[float], float, str, str, int, float, _History]
 
 class _History:
+    @property
+    def steps(self) -> int: ...
+    @property
+    def n_nonfinite(self) -> int: ...
     @property
     def ms(self) -> list[float]: ...
     @property

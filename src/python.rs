@@ -30,26 +30,35 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     })
 }
 
-type Summary = (Vec<String>, Vec<f64>, f64, &'static str, String, usize, f64);
-type PyOutcome = (Summary, (usize, usize, History));
+type PyOutcome = (
+    Vec<String>,
+    Vec<f64>,
+    f64,
+    &'static str,
+    String,
+    usize,
+    f64,
+    History,
+);
 
-#[pyclass(frozen, module = "symbfitrs._core", name = "_History")]
+#[pyclass(frozen, get_all, module = "symbfitrs._core", name = "_History")]
 struct History {
-    #[pyo3(get)]
+    steps: usize,
+    n_nonfinite: usize,
     ms: Vec<f64>,
-    #[pyo3(get)]
     loss: Vec<f64>,
 }
 
 fn out(o: FitResult) -> PyOutcome {
-    let summary = (
-        o.names, o.params, o.loss, o.status, o.message, o.nfev, o.time_ms,
-    );
     let history = History {
+        steps: o.steps,
+        n_nonfinite: o.n_nonfinite,
         ms: o.history_ms,
         loss: o.history_loss,
     };
-    (summary, (o.steps, o.n_nonfinite, history))
+    (
+        o.names, o.params, o.loss, o.status, o.message, o.nfev, o.time_ms, history,
+    )
 }
 
 #[pyclass(frozen, module = "symbfitrs._core")]
