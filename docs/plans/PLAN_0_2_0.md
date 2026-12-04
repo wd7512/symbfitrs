@@ -231,3 +231,270 @@ Each stripped user-facing feature gets its own issue and must pass the zero-over
 20. **Profile Likelihoods (`Model.profile`, `ProfileResult`)**.
 21. **Empirical Bayes (`symbfitrs.empirical_bayes`, `EmpiricalBayesResult`)**.
 22. **First-Order Optimizer (`method="adam"`, `lr=`)** (evaluate if wanted; otherwise omit from `v0.2.0`).
+
+---
+
+## 8. Detailed Execution Specification (Cold-Start Playbook)
+
+This section provides the exact manifests, type signatures, reference commit SHAs, architectural gate assertions, and statistical CLI contracts so any engineer or agent can execute this plan cold without ambiguity.
+
+### 8.1 Exact Root `Cargo.toml` & `pyproject.toml` Specifications
+
+#### Root `Cargo.toml`
+Move `rust/Cargo.toml` -> `Cargo.toml` and `rust/src/` -> `src/`. Strip out `build.rs`, `ceres/`, `gsl/`, `varpro`, `nalgebra034`, and `levenberg-marquardt` (moving those into `bench/native/`):
+
+```toml
+[package]
+name = "symbfitrs"
+version = "0.2.0-dev"
+edition = "2021"
+description = "Fast nonlinear least-squares fitter (variable projection + LM)"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/wd7512/symbfitrs"
+exclude = ["bench/**", "tests/**", "docs/**", "examples/**", ".github/**"]
+
+[lib]
+name = "symbfitrs"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+python = ["dep:pyo3"]
+
+[dependencies]
+nalgebra = "0.35"
+libm = "0.2"
+pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"], optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false
+panic = "unwind"
+```
+
+#### Root `pyproject.toml`
+Update `pyproject.toml` to point `maturin` at the root `Cargo.toml` and configure `wills-agentic-tools`:
+
+```toml
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "symbfitrs"
+dynamic = ["version"]
+description = "Fast nonlinear least-squares fitting on millisecond CPU budgets."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "William Dennis" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23", "tqdm>=4.60"]
+
+[dependency-groups]
+dev = [
+    "wills-agentic-tools",
+    "pytest>=8.3",
+    "pytest-timeout>=2.3",
+    "pytest-xdist>=3.6",
+    "ruff>=0.11",
+    "ty>=0.0.1a0",
+]
+bench = [
+    "scipy>=1.13",
+    "threadpoolctl>=3.5",
+    "pandas>=2.2",
+    "tabulate>=0.9",
+    "matplotlib>=3.9",
+    "sympy>=1.13",
+    "pydantic>=2.7",
+]
+
+[tool.maturin]
+manifest-path = "Cargo.toml"
+python-source = "python"
+module-name = "symbfitrs._core"
+features = ["python"]
+no-default-features = true
+include = [{ path = "LICENSE", format = "sdist" }]
+
+[tool.devtools.gate]
+source = "python/symbfitrs"
+tests = ["tests/unit", "tests/integration"]
+
+[tool.devtools.check]
+source_package = "python/symbfitrs"
+unit_tests = "tests/unit"
+tests_dir = "tests"
+mirror_exceptions = [
+    "tests/unit/test_architecture.py",
+    "tests/unit/test_rust_gate.py",
+]
+changelog_exempt = ["docs/", "bench/", "tests/"]
+base = "origin/dev-2-0"
+
+[tool.uv]
+default-groups = ["dev", "bench"]
+cache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "src/**/*.rs" }]
+
+[tool.uv.sources]
+wills-agentic-tools = { git = "https://github.com/wd7512/wills-agentic-tools", tag = "v0.2.1" }
+```
+
+*Note on how `uv run gate` executes the Rust gates*: Because `wills-agentic-tools` runs `pytest` on `[tool.devtools.gate].tests`, `tests/unit/test_rust_gate.py` runs `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --release --no-default-features`, and `cargo package --list --allow-dirty` as deterministic subprocess assertions. Thus a single `uv run gate` command checks both Python and Rust!
+
+---
+
+### 8.2 Exact Stripped Core Rust API & `FitOptions` Contract
+
+When stripping `src/` back to `v0.1.0` (`git checkout v0.1.0 -- ...`), introduce `FitOptions` immediately in `src/driver.rs` / `src/fit.rs` so no function ever takes >5 arguments:
+
+```rust
+// src/driver.rs (and re-exported in src/lib.rs)
+#[derive(Clone, Debug)]
+pub struct FitOptions {
+    pub budget_ms: f64,
+}
+
+impl Default for FitOptions {
+    fn default() -> Self {
+        Self { budget_ms: 5.0 }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FitResult {
+    pub names: Vec<String>,
+    pub params: Vec<f64>,
+    pub loss: f64,
+    pub status: &'static str,
+    pub message: String,
+    pub nfev: usize,
+    pub time_ms: f64,
+}
+```
+
+And in `src/lib.rs`, publicly export the clean Rust API so external Rust crates can use `symbfitrs` directly:
+```rust
+pub use driver::{compile, fit_many, CompiledModel as Model, FitJob, FitOptions, FitResult};
+```
+
+---
+
+### 8.3 Hard Repository Layout & LoC Budget Spec (`tests/unit/test_architecture.py`)
+
+`tests/unit/test_architecture.py` must enforce the following exact invariants:
+
+1. **Allowed Top-Level Tracked Entries (`git ls-files`)**:
+   ```python
+   ALLOWED_TOP_LEVEL = {
+       ".github", ".gitignore", ".python-version",
+       "CHANGELOG.md", "Cargo.lock", "Cargo.toml",
+       "LICENSE", "README.md", "pyproject.toml", "uv.lock",
+       "src", "python", "bench", "tests", "docs", "examples",
+   }
+   ```
+2. **Allowed Files Under `src/`**:
+   ```python
+   ALLOWED_RUST_SRC = {
+       "src/lib.rs", "src/expr.rs", "src/tape.rs", "src/special.rs",
+       "src/problem.rs", "src/linalg.rs", "src/tracker.rs", "src/fit.rs",
+       "src/driver.rs", "src/python.rs",
+       "src/solvers/mod.rs", "src/solvers/core.rs",
+       "src/solvers/varpro.rs", "src/solvers/full.rs",
+   }
+   ```
+3. **Production Line-of-Code (LoC) Budgets (Non-blank, non-comment lines before `#[cfg(test)]`)**:
+   - `src/lib.rs`: $\le 40$
+   - `src/special.rs`: $\le 70$
+   - `src/fit.rs`: $\le 90$
+   - `src/tracker.rs`: $\le 150$
+   - `src/python.rs`: $\le 220$
+   - `src/problem.rs`: $\le 250$
+   - `src/driver.rs`: $\le 260$
+   - `src/linalg.rs`: $\le 320$ (starts at ~100 in stripped v0.1.0; ceiling allows concise re-entry of Cholesky + `qrsolv` + Jacobi SVD)
+   - `src/tape.rs`: $\le 380$
+   - `src/solvers/mod.rs`: $\le 70$, `src/solvers/full.rs`: $\le 90$, `src/solvers/core.rs`: $\le 220$, `src/solvers/varpro.rs`: $\le 220$
+   - `src/expr.rs`: $\le 750$
+   - `python/symbfitrs/__init__.py`: $\le 250$ (starts at ~165 in stripped v0.1.0)
+4. **Root `Cargo.toml` Dependency & Packaging Hygiene**:
+   - Parse `Cargo.toml` with `tomllib`: assert `features["default"] == []`.
+   - Assert `"dependencies"` keys are a subset of `{"nalgebra", "libm", "pyo3"}`.
+   - Assert `"build-dependencies"` is absent.
+   - Run `cargo package --list --allow-dirty` and assert no path starts with `bench/`, `tests/`, `docs/`, or `examples/`.
+
+---
+
+### 8.4 Exact Reference Git Commits for Stripping & Re-Entry Issues
+
+Every milestone issue has an exact reference SHA in git history so the implementer can inspect the historical diff (`git show <sha>`) while crafting a cleaner, more concise version for `dev-2-0`:
+
+| Issue / Step | Reference Commit SHA | Key Files / Functions to Inspect | Target Net LoC Budget |
+| :--- | :--- | :--- | :--- |
+| **Phase A1: Strip to v0.1.0 Core** | `v0.1.0` (`3b42851`) | `rust/src/**`, `python/symbfitrs/__init__.py` | Baseline (~2,100 production LoC) |
+| **Phase B5: Tall Cholesky Normal Eqs + Refinement** | `0510067`, `0c3bb3f`, `8fd027b` | `linalg.rs` (`NormalFactor`, flat $p \le 16$ Gram/Cholesky, 1-step refinement) | $\le 50$ LoC |
+| **Phase B6: MINPACK `qrsolv` Givens Sweep** | `decdcc6` | `linalg.rs` (`qrsolv`, Householder QR + Givens damping sweep) | $\le 60$ LoC |
+| **Phase B7: Verified SVD + Jacobi SVD Fallback** | `ed577eb` | `linalg.rs` (`A V = U Σ` check + one-sided Jacobi SVD) | $\le 70$ LoC |
+| **Phase B8: VarPro Rank-Deficient Handover** | `ed577eb` | `fit.rs` (continue with full LM when VarPro ends at rank-deficient $\Phi$) | $\le 35$ LoC |
+| **Phase B9: Lazy Tape Binding & Live-Register Slot Sharing** | `04c5a07` | `tape.rs`, `problem.rs` (recycle dynamic register slots after last reader) | $\le 50$ LoC |
+| **Phase B10: In-Place Jacobian Scaling & VarPro Tape** | `48c9cda`, `710b225`, `81254c6` | `solvers/core.rs`, `solvers/varpro.rs` | $\le 40$ LoC |
+| **Phase B11: Immediate Worker Wakeup in `Pool.fit_many`** | `c88a8d0` | `driver.rs`, `python.rs` (`Condvar` notification on batch completion) | $\le 25$ LoC |
+| **Phase C12: Convergence & Step History** | `0f3b0b4`, `d0203b5` | `tracker.rs`, `FitResult` (`converged`, `steps`, `history_ms`, `history_loss`, `n_nonfinite`) | $\le 45$ LoC |
+| **Phase C13: `Model.predict`, `Model.jacobian` & `Model` in `Pool`** | `0f3b0b4`, `42ecd87` | `driver.rs`, `python.rs`, `python/symbfitrs/__init__.py` | $\le 45$ LoC |
+| **Phase C14: Special Functions (`atan2`, `wrap`, `step`, `expwerfc`)** | `cfeee78`, `0f3b0b4` | `expr.rs`, `special.rs`, `tape.rs` | $\le 55$ LoC |
+| **Phase C15: Parameter Bounds (`bounds=`)** | `3d34c92` | `solvers/core.rs`, `FitOptions` (active-set box constraints) | $\le 75$ LoC |
+| **Phase C16: Multi-Start Fitting (`2-D p0`)** | `0477767` | `driver.rs`, `FitOptions` | $\le 45$ LoC |
+| **Phase C17: Parameter Trace & `max_steps`** | `d0203b5` | `tracker.rs`, `FitOptions` | $\le 35$ LoC |
+| **Phase C18: Gaussian Priors (`prior=`)** | `42ecd87` | `problem.rs`, `FitOptions` | $\le 50$ LoC |
+| **Phase C19: Fit Diagnostics (`Model.diagnose`)** | `9785460`, `0f4b5d9` | `python/symbfitrs/__init__.py` (or dedicated `python/symbfitrs/diagnose.py`) | $\le 95$ LoC |
+| **Phase C20: Profile Likelihoods (`Model.profile`)** | `b40f92d` | `python/symbfitrs/__init__.py` | $\le 55$ LoC |
+| **Phase C21: Empirical Bayes (`empirical_bayes`)** | `42ecd87`, `a7e76eb` | `python/symbfitrs/__init__.py` (or `python/symbfitrs/eb.py`) | $\le 110$ LoC |
+
+---
+
+### 8.5 3-Tier Stockfish Benchmark CLI & Statistical Contract
+
+#### Unified CLI Entrypoint
+```bash
+uv run python -m bench.tiers run \
+  --tier {tier1,tier2,tier3} \
+  --base-python /tmp/base-venv/bin/python \
+  --cand-python /tmp/cand-venv/bin/python \
+  --base-sha "$BASE_SHA" \
+  --cand-sha "$CAND_SHA" \
+  --mode {speed,accuracy,feature,simplify} \
+  --summary-md gate-summary.md \
+  --summary-json gate-summary.json
+```
+
+#### Baseline SHA Resolution in `.github/workflows/ci.yml`
+```bash
+if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+  BASE_SHA="${{ github.event.pull_request.base.sha }}"
+elif [ "$GITHUB_REF_NAME" = "dev-2-0" ] || [ "$GITHUB_REF_NAME" = "dev" ]; then
+  BASE_SHA="${{ github.event.before }}"
+else
+  BASE_SHA="$(git merge-base HEAD origin/dev-2-0 2>/dev/null || git merge-base HEAD origin/dev)"
+fi
+```
+
+#### Order-Balanced Paired Execution & Decision Math
+1. **Execution Protocol**:
+   - Warmup round (discarded): run Base (`A`) and Candidate (`B`) once on a 32-case slice to warm OS page cache, Python imports, and CPU frequency scaling.
+   - Measured rounds ($R$ blocks; $R=4$ for Tier 1, $R=8$ for Tier 2, $R=12$ for Tier 3):
+     - Odd blocks run `A` then `B`; even blocks run `B` then `A` (`AB, BA, AB, BA, ...`).
+   - Each block records per-case `(loss, status, rust_ms)` and total block `(wall_ms, rust_ms_sum)` for single-threaded latency (`threads=1`), plus batch `wall_ms` for multi-threaded `Pool.fit_many(threads=4)`.
+2. **Quality & Reproducer Scoring**:
+   - Case $i$ is **solved** iff $\text{isfinite}(\text{loss}_i)$ and $\text{loss}_i \le \text{target\_loss}_i$ (and for uniquely identifiable synthetic models with true parameter vector $\theta^*_i$, $\max_j |\hat{\theta}_{i,j} - \theta^*_{i,j}| / \max(|\theta^*_{i,j}|, 1) \le \text{param\_tol}_i$).
+   - **Hard Non-Regression Check**: Any case $i$ solved by Base across all $R$ rounds that fails in Candidate is flagged as a `CASE_REGRESSION`.
+3. **Speed Ratio & Confidence Bound**:
+   - For each paired block $r \in \{1 \dots R\}$, compute log speed ratio $d_r = \ln(T_{\text{base}, r} / T_{\text{cand}, r})$ for both `wall_ms` and `rust_ms`.
+   - Mean speedup ratio $= \exp(\bar{d})$, with 95% lower confidence bound $\text{LCB}_{95} = \exp(\bar{d} - t_{0.95, R-1} \cdot s_d / \sqrt{R})$.
+   - **Pass Rule**:
+     - `simplify` ($\Delta \text{LoC} < 0$) / `feature` / `accuracy`: 0 `CASE_REGRESSION`s, $\Delta \text{solved} \ge 0$ (`> 0` or reproducer fixed for `accuracy`), and $\text{LCB}_{95} \ge 1 - \epsilon_{\text{noise}}$ (where $\epsilon_{\text{noise}}$ is calibrated by the A/A self-test, initially $0.015$).
+     - `speed`: 0 `CASE_REGRESSION`s, $\Delta \text{solved} \ge 0$, and median speedup $> 1.01\times$ with $\text{LCB}_{95} \ge 1.00\times$.
+
