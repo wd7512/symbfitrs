@@ -2,7 +2,7 @@
 //! module needs only the stable ABI; `python/symbfitrs` wraps it in the public API.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use pyo3::exceptions::PyValueError;
@@ -107,24 +107,20 @@ fn fit_many(
         })
         .collect::<PyResult<Vec<_>>>()?;
     let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let (completed, wake) = (Mutex::new(false), Condvar::new());
     let mut interrupt: Option<PyErr> = None;
     let results = py.detach(|| {
         std::thread::scope(|s| {
-            let (completion, wait) = mpsc::channel::<()>();
-            let (done_count, cancelled) = (&done, &cancel);
-            let worker = s.spawn(move || {
-                let _notify_on_exit = completion;
-                driver::fit_many(
-                    jobs,
-                    &FitOptions { budget_ms },
-                    threads,
-                    done_count,
-                    cancelled,
-                )
+            let worker = s.spawn(|| {
+                let results =
+                    driver::fit_many(jobs, &FitOptions { budget_ms }, threads, &done, &cancel);
+                *completed.lock().unwrap() = true;
+                wake.notify_one();
+                results
             });
             let mut reported = 0;
-            let mut finished = false;
             loop {
+                let finished = worker.is_finished() || *completed.lock().unwrap();
                 let d = done.load(Ordering::Relaxed);
                 let err = Python::attach(|py| -> PyResult<()> {
                     py.check_signals()?;
@@ -141,9 +137,11 @@ fn fit_many(
                 if finished || reported == n {
                     return worker.join().expect("fit_many worker panicked");
                 }
-                // Sender drop wakes the waiter on return or unwind.
-                finished = wait.recv_timeout(Duration::from_millis(20))
-                    == Err(mpsc::RecvTimeoutError::Disconnected);
+                drop(wake.wait_timeout_while(
+                    completed.lock().unwrap(),
+                    Duration::from_millis(20),
+                    |done| !*done,
+                ));
             }
         })
     });
