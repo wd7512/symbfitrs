@@ -87,6 +87,7 @@ jobs:
     if: inputs.operation == 'promote'
     needs: gate
     runs-on: ubuntu-latest
+    environment: crates-io
     concurrency:
       group: symbfitrs-promote
       cancel-in-progress: false
@@ -103,6 +104,15 @@ jobs:
         with:
           ref: ${{ inputs.candidate_sha }}
           fetch-depth: 0
+      - name: Verify first-publish credential is available
+        env:
+          INITIAL_TOKEN: ${{ secrets.CRATES_IO_INITIAL_TOKEN }}
+        run: |
+          state=$(bash .github/crates-io-state.sh "${RELEASE_TAG#v}")
+          if [[ "$state" == initial && -z "$INITIAL_TOKEN" ]]; then
+            echo "The crates-io environment needs CRATES_IO_INITIAL_TOKEN for the first publication" >&2
+            exit 1
+          fi
       - name: Atomically promote candidate and release tag
         run: |
           set -euo pipefail
@@ -204,6 +214,7 @@ jobs:
     if: needs.publish-evidence.outputs.complete != 'true'
     needs: publish-evidence
     runs-on: ubuntu-latest
+    environment: crates-io
     concurrency:
       group: crates-io-${{ github.ref_name }}
       cancel-in-progress: false
@@ -213,25 +224,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check whether the crate version already exists
+      - name: Check crates.io publication state
         id: registry
         env:
           VERSION: ${{ needs.publish-evidence.outputs.version }}
         run: |
-          status=$(curl -sSL --retry 3 -o /dev/null -w '%{http_code}' \
-            "https://crates.io/api/v1/crates/symbfitrs/$VERSION")
-          case "$status" in
-            200) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
-            404) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "unexpected crates.io response $status" >&2; exit 1 ;;
-          esac
-      - if: steps.registry.outputs.exists == 'false'
+          state=$(bash .github/crates-io-state.sh "$VERSION")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+      - if: steps.registry.outputs.state == 'existing'
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
         id: auth
-      - if: steps.registry.outputs.exists == 'false'
+      - if: steps.registry.outputs.state == 'initial' || steps.registry.outputs.state == 'existing'
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked
+          CARGO_REGISTRY_TOKEN: ${{ steps.registry.outputs.state == 'initial' && secrets.CRATES_IO_INITIAL_TOKEN || steps.auth.outputs.token }}
+        run: |
+          test -n "$CARGO_REGISTRY_TOKEN"
+          cargo publish --locked
 
   finish:
     needs: [pypi, cargo]
