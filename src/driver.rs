@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
@@ -103,11 +103,15 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     })
 }
 
-/// One batch job: an expression over `variables`, and its data.
+#[derive(Clone, Debug)]
+pub enum FitModel {
+    Expression(String, Vec<String>),
+    Compiled(Arc<CompiledModel>),
+}
+
 #[derive(Clone, Debug)]
 pub struct FitJob {
-    pub expr: String,
-    pub variables: Vec<String>,
+    pub model: FitModel,
     pub data: Data,
 }
 
@@ -121,34 +125,35 @@ pub fn fit_many(
     done: &AtomicUsize,
     cancel: &AtomicBool,
 ) -> Vec<Result<FitResult, String>> {
-    let mut models: HashMap<(&str, &[String]), Result<CompiledModel, String>> = HashMap::new();
-    for j in &jobs {
-        models
-            .entry((&j.expr, &j.variables))
-            .or_insert_with(|| compile(&j.expr, &j.variables, None));
-    }
-    let slots: Vec<Mutex<Option<Data>>> = jobs
-        .iter()
-        .map(|j| Mutex::new(Some(j.data.clone())))
+    let mut models = HashMap::new();
+    let slots: Vec<_> = jobs
+        .into_iter()
+        .map(|FitJob { model, data }| {
+            let model = match model {
+                FitModel::Expression(e, v) => models
+                    .entry((e, v))
+                    .or_insert_with_key(|(e, v)| compile(e, v, None).map(Arc::new))
+                    .clone(),
+                FitModel::Compiled(c) => Ok(c),
+            };
+            Mutex::new(Some((model, data)))
+        })
         .collect();
-    let results: Vec<Mutex<Result<FitResult, String>>> = jobs
+    let results: Vec<_> = slots
         .iter()
         .map(|_| Mutex::new(Err("cancelled".into())))
         .collect();
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
-        for _ in 0..threads.clamp(1, jobs.len().max(1)) {
+        for _ in 0..threads.clamp(1, slots.len().max(1)) {
             s.spawn(|| loop {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
                 let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(job) = jobs.get(i) else { return };
-                let data = slots[i].lock().unwrap().take().unwrap_or_default();
-                let r = match &models[&(job.expr.as_str(), job.variables.as_slice())] {
-                    Ok(c) => c.fit(data, options),
-                    Err(e) => Err(e.clone()),
-                };
+                let Some(slot) = slots.get(i) else { return };
+                let (model, data) = slot.lock().unwrap().take().expect("job picked once");
+                let r = model.and_then(|c| c.fit(data, options));
                 *results[i].lock().unwrap() = r;
                 done.fetch_add(1, Ordering::Relaxed);
             });
@@ -191,8 +196,7 @@ mod tests {
     fn batch_keeps_order_and_reports_bad_jobs() {
         let vars = vec!["x".to_string()];
         let job = |expr: &str, d: Data| FitJob {
-            expr: expr.into(),
-            variables: vars.clone(),
+            model: FitModel::Expression(expr.into(), vars.clone()),
             data: d,
         };
         let jobs = vec![
