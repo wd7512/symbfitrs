@@ -589,58 +589,33 @@ impl Parser<'_> {
         }
     }
 
-    // sum := term (('+'|'-') term)*
-    fn sum(&mut self) -> Result<Id, String> {
-        let mut acc = self.term()?;
+    fn expression(&mut self, minimum: u8) -> Result<Id, String> {
+        const POWER: u8 = 2;
+        let mut left = if self.eat('-') {
+            let value = self.expression(POWER)?;
+            self.g.neg(value)
+        } else if self.eat('+') {
+            self.expression(POWER)?
+        } else {
+            self.atom()?
+        };
         loop {
-            if self.eat('+') {
-                let t = self.term()?;
-                acc = self.g.bin(Bin::Add, acc, t);
-            } else if self.eat('-') {
-                let t = self.term()?;
-                acc = self.g.bin(Bin::Sub, acc, t);
-            } else {
-                return Ok(acc);
+            let (op, precedence) = match self.peek() {
+                Some(Tok::Op('+')) => (Bin::Add, 0),
+                Some(Tok::Op('-')) => (Bin::Sub, 0),
+                Some(Tok::Op('*')) => (Bin::Mul, 1),
+                Some(Tok::Op('/')) => (Bin::Div, 1),
+                Some(Tok::Op('^')) => (Bin::Pow, POWER),
+                _ => return Ok(left),
+            };
+            if precedence < minimum {
+                return Ok(left);
             }
+            self.pos += 1;
+            // Powers associate to the right. The other operators associate to the left.
+            let right = self.expression(precedence + u8::from(op != Bin::Pow))?;
+            left = self.g.bin(op, left, right);
         }
-    }
-
-    // term := unary (('*'|'/') unary)*
-    fn term(&mut self) -> Result<Id, String> {
-        let mut acc = self.unary()?;
-        loop {
-            if self.eat('*') {
-                let t = self.unary()?;
-                acc = self.g.bin(Bin::Mul, acc, t);
-            } else if self.eat('/') {
-                let t = self.unary()?;
-                acc = self.g.bin(Bin::Div, acc, t);
-            } else {
-                return Ok(acc);
-            }
-        }
-    }
-
-    // unary := ('-'|'+') unary | power      (so -x^2 = -(x^2))
-    fn unary(&mut self) -> Result<Id, String> {
-        if self.eat('-') {
-            let a = self.unary()?;
-            return Ok(self.g.neg(a));
-        }
-        if self.eat('+') {
-            return self.unary();
-        }
-        self.power()
-    }
-
-    // power := atom ('^' unary)?          (right-associative)
-    fn power(&mut self) -> Result<Id, String> {
-        let base = self.atom()?;
-        if self.eat('^') {
-            let e = self.unary()?;
-            return Ok(self.g.bin(Bin::Pow, base, e));
-        }
-        Ok(base)
     }
 
     fn atom(&mut self) -> Result<Id, String> {
@@ -651,7 +626,7 @@ impl Parser<'_> {
             }
             Some(Tok::Op('(')) => {
                 self.pos += 1;
-                let e = self.sum()?;
+                let e = self.expression(0)?;
                 self.expect(')')?;
                 Ok(e)
             }
@@ -687,9 +662,9 @@ impl Parser<'_> {
 
     fn call(&mut self, name: &str) -> Result<Id, String> {
         self.expect('(')?;
-        let mut args = vec![self.sum()?];
+        let mut args = vec![self.expression(0)?];
         while self.eat(',') {
-            args.push(self.sum()?);
+            args.push(self.expression(0)?);
         }
         self.expect(')')?;
         let bin = match name {
@@ -756,7 +731,7 @@ pub fn compile(
         params: params.map(<[String]>::to_vec).unwrap_or_default(),
         fixed_params: params.is_some(),
     };
-    let f = ps.sum()?;
+    let f = ps.expression(0)?;
     if ps.pos < ps.toks.len() {
         return Err(format!("unexpected {} after the expression", ps.found()));
     }

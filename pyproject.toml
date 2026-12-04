@@ -60,6 +60,7 @@ python-source = "python"
 module-name = "symbfitrs._core"
 features = ["python"]
 no-default-features = true
+strip = true
 include = [{ path = "LICENSE", format = "sdist" }]
 
 [tool.ruff]
