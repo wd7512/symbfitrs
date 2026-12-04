@@ -43,7 +43,10 @@ def block(proc, command):
     line = proc.stdout.readline()
     if not line:
         raise RuntimeError("benchmark worker exited before completing the block")
-    return json.loads(line)
+    payload = json.loads(line)
+    if "error" in payload:
+        raise RuntimeError(payload["error"])
+    return payload
 
 
 def measure(args, cases, directory):

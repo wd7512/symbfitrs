@@ -61,6 +61,11 @@ jobs:
               git merge-base --is-ancestor "$baseline" "$CANDIDATE"
             fi
             bash .github/release-evidence.sh "$CANDIDATE" gate/tier2
+            for issue in {50..59}; do
+              gh api "repos/$GITHUB_REPOSITORY/issues/$issue" --jq '
+                .state == "closed" and .state_reason == "completed"
+              ' | grep -qx true || { echo "Required issue #$issue is still pending" >&2; exit 1; }
+            done
           fi
           echo "baseline=$baseline" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
@@ -72,6 +77,10 @@ jobs:
       - name: Install the released baseline and built candidate wheels
         id: wheels
         run: uv run --no-sync python .github/release-wheels.py "$RUNNER_TEMP/wheels" candidate-wheel
+      - if: inputs.operation == 'promote'
+        name: Check required Python release surface on the candidate wheel
+        run: |
+          "$RUNNER_TEMP/wheels/candidate-env/bin/python" -I .github/release-surface.py
       - name: Fetch fixed release datasets
         run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
       - name: Compare the full suite on this runner

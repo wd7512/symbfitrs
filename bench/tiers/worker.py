@@ -90,20 +90,26 @@ def affinity(cpus):
         os.sched_setaffinity(0, cpus)
 
 
+def respond(cases, command):
+    if command == "warm":
+        measure(cases[:32], False)
+        package = Path(symbfitrs.__file__).parent
+        digest = hashlib.sha256()
+        for path in sorted(package.iterdir()):
+            if path.suffix in (".py", ".so", ".pyd"):
+                digest.update(path.name.encode())
+                digest.update(path.read_bytes())
+        return {"runtime_sha256": digest.hexdigest()}
+    return measure(cases, command == "batch")
+
+
 if __name__ == "__main__":
     affinity(CPUS[:1])
     cases = json.loads(Path(sys.argv[1]).read_text())
     for command in sys.stdin:
-        if command.strip() == "warm":
-            measure(cases[:32], False)
-            package = Path(symbfitrs.__file__).parent
-            digest = hashlib.sha256()
-            for path in sorted(package.iterdir()):
-                if path.suffix in (".py", ".so", ".pyd"):
-                    digest.update(path.name.encode())
-                    digest.update(path.read_bytes())
-            print(json.dumps({"runtime_sha256": digest.hexdigest()}), flush=True)
-        else:
-            print(
-                json.dumps(measure(cases, command.strip() == "batch"), allow_nan=False), flush=True
-            )
+        try:
+            result = respond(cases, command.strip())
+        except (RuntimeError, TypeError, ValueError, OverflowError) as exc:
+            print(json.dumps({"error": str(exc)}), flush=True)
+            break
+        print(json.dumps(result, allow_nan=False), flush=True)
