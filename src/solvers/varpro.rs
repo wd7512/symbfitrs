@@ -15,6 +15,7 @@ use crate::tracker::{Res, Tracker};
 struct Proj {
     alpha: DVector<f64>,
     u: DMatrix<f64>,
+    restart: Option<(DVector<f64>, DMatrix<f64>)>,
 }
 
 pub struct VarPro<'a> {
@@ -50,6 +51,23 @@ impl<'a> VarPro<'a> {
             self.prob.nonlin.len(),
             self.prob.nonlin.iter().map(|&i| theta[i]),
         )
+    }
+
+    pub(crate) fn restart_full(&self, initial: &[f64]) -> Option<DVector<f64>> {
+        let current = self.current.as_ref()?;
+        let (beta, determined) = current.restart.as_ref()?;
+        let linear = &self.prob.lin;
+        let alpha0 = DVector::from_iterator(linear.len(), linear.iter().map(|&i| initial[i]));
+        // Retain the component of the initial α in the numerical null space of Φ.
+        let alpha = &current.alpha + &alpha0 - determined * determined.tr_mul(&alpha0);
+        let mut theta = DVector::from_column_slice(initial);
+        for (&i, &value) in linear.iter().zip(alpha.iter()) {
+            theta[i] = value;
+        }
+        for (&i, &value) in self.prob.nonlin.iter().zip(beta.iter()) {
+            theta[i] = value;
+        }
+        theta.iter().all(|v| v.is_finite()).then_some(theta)
     }
 
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
@@ -96,7 +114,9 @@ impl<'a> VarPro<'a> {
         } else {
             u.select_columns(&keep)
         };
-        self.trial = Some(Proj { alpha, u });
+        let restart = (rank < prob.m.min(prob.lin.len()))
+            .then(|| (beta.clone(), fac.v.select_columns(&keep)));
+        self.trial = Some(Proj { alpha, u, restart });
         r.norm_squared()
     }
 }

@@ -176,7 +176,10 @@ def compare(summary, cases, pairs, args):
                 failures.append(f"candidate did not solve required reproducer {key}")
     speed_failures = _speed_failures(summary, args)
     summary["speed_failures"] = speed_failures
-    if not args.advisory_speed:
+    fingerprints = summary.get("runtime_sha256")
+    summary["identical_runtime"] = bool(fingerprints and fingerprints[0] == fingerprints[1])
+    identity_evidence = summary["identical_runtime"] and args.mode in ("feature", "simplify")
+    if not (args.advisory_speed or identity_evidence):
         failures.extend(speed_failures)
     if args.tier == "tier1" and summary["measurement_s"] >= 10:
         failures.append("Tier 1 measurement exceeded the 10 s limit")
@@ -241,6 +244,8 @@ def write_report(summary, markdown, machine):
             f"| {name} | {stat['median']:.4f}× | {stat['lcb95']:.4f}× |"
             for name, stat in summary["metrics"].items()
         )
+    if summary.get("identical_runtime") and not summary.get("calibration"):
+        lines += ["", "The separate builds installed byte-identical package code."]
     if "observed_noise" in summary:
         lines += ["", f"A/A observed noise floor {summary['observed_noise']:.2%}."]
     notes = summary.get("failures", []) or summary.get("speed_failures", [])
