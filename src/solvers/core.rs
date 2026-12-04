@@ -48,25 +48,24 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     }
     f.accept();
     let floor = o.loss_floor / f.tracker().inv_scale();
-    let mut jac = DMatrix::zeros(m, n);
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
-    let mut damping = Damping {
-        lambda: -1.0,
-        growth: 2.0,
-    };
+    let mut damping = Damping::default();
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
         }
-        if !f.jacobian(&x, &mut jac)? {
+        let cosine = f
+            .jacobian(&x, &mut js)?
+            .then(|| scale_and_max_cosine(&mut js, &mut d, &r));
+        let Some(cosine) = cosine.flatten() else {
             return Ok(Status::Failure("non-finite Jacobian".into()));
-        }
-        if scale_and_max_cosine(&jac, &mut js, &mut d, &r) <= o.gtol {
+        };
+        if cosine <= o.gtol {
             return Ok(Status::Converged);
         }
         let Some(fac) = factor(&js, &r, false) else {
@@ -103,21 +102,23 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
 }
 
 fn scale_and_max_cosine(
-    jac: &DMatrix<f64>,
     js: &mut DMatrix<f64>,
     d: &mut DVector<f64>,
     r: &DVector<f64>,
-) -> f64 {
+) -> Option<f64> {
     // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
-    for j in 0..jac.ncols() {
-        let cn = jac.column(j).norm();
-        d[j] = d[j].max(if cn > 0.0 { cn } else { 1.0 });
-        js.column_mut(j).copy_from(&(jac.column(j) / d[j]));
+    for (mut column, scale) in js.column_iter_mut().zip(d.iter_mut()) {
+        let norm = column.norm();
+        if !norm.is_finite() {
+            return None;
+        }
+        *scale = (*scale).max(if norm > 0.0 { norm } else { 1.0 });
+        column.unscale_mut(*scale);
     }
     // gradient (cosine) test on the scaled problem
     let rn = r.norm();
     let grad = js.tr_mul(r);
-    (0..jac.ncols())
+    let max_cosine = (0..js.ncols())
         .map(|j| {
             let cn = js.column(j).norm();
             if cn > 0.0 {
@@ -126,12 +127,22 @@ fn scale_and_max_cosine(
                 0.0_f64
             }
         })
-        .fold(0.0, f64::max)
+        .fold(0.0, f64::max);
+    Some(max_cosine)
 }
 
 struct Damping {
     lambda: f64,
     growth: f64,
+}
+
+impl Default for Damping {
+    fn default() -> Self {
+        Self {
+            lambda: -1.0,
+            growth: 2.0,
+        }
+    }
 }
 
 impl Damping {

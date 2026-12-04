@@ -31,6 +31,7 @@ pub struct Problem {
     x: Vec<Vec<f64>>,
     f: Tape,
     fj: Tape,
+    fj_nonlin: Option<Tape>,
     pub sep: Option<Tape>,
 }
 
@@ -74,6 +75,7 @@ impl Problem {
             lin,
             f: Tape(c.f.clone(), None),
             fj: Tape(c.fj.clone(), None),
+            fj_nonlin: c.fj_nonlin.clone().map(|p| Tape(p, None)),
             sep: c.sep.clone().map(|p| Tape(p, None)),
             x,
         })
@@ -128,11 +130,16 @@ impl Problem {
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
     pub fn jacobian_nonlinear(&mut self, theta: &[f64], out: &mut DMatrix<f64>) {
         let m = self.m;
-        let fj = self.fj.get(&self.x, m, self.p);
-        fj.eval(theta);
+        let (tape, nonlinear_only) = match &mut self.fj_nonlin {
+            Some(tape) => (tape, true),
+            None => (&mut self.fj, false),
+        };
+        let tape = tape.get(&self.x, m, self.p);
+        tape.eval(theta);
         let s = out.as_mut_slice();
         for (c, &j) in self.nonlin.iter().enumerate() {
-            fj.output_into(1 + j, &mut s[c * m..(c + 1) * m]);
+            let register = if nonlinear_only { c } else { j + 1 };
+            tape.output_into(register, &mut s[c * m..(c + 1) * m]);
         }
         if let Some(w) = &self.w {
             for c in 0..self.nonlin.len() {
