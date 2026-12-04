@@ -98,14 +98,11 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         Status::Failure(m) => m.clone(),
         _ => String::new(),
     };
+    let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
     Ok(FitResult {
         names: c.params.clone(),
-        params: tr.best_theta.clone().unwrap_or(theta0),
-        loss: if tr.best_theta.is_some() {
-            tr.best_loss
-        } else {
-            f64::NAN
-        },
+        params: tr.best_theta.unwrap_or(theta0),
+        loss,
         status: status.kind(),
         message,
         nfev: tr.nfev,
