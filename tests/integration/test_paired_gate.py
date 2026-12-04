@@ -75,3 +75,17 @@ def test_pull_request_and_integration_push_baseline_sources():
     assert select("pull_request", pr, "branch", "merge") == ("base", "head")
     assert select("push", {"before": "before"}, "dev-2-0", "head") == ("before", "head")
     assert options({"body": "Gate: speed batch_ms\n"}) == ("speed", "batch_ms", "")
+
+
+def test_identical_runtime_establishes_timing_equivalence_without_hiding_quality():
+    c = case("a")
+    a = {"wall_ms": 1.0, "cases": [observation("a", 0.0)]}
+    b = {"wall_ms": 1.1, "cases": [observation("a", 0.0)]}
+    summary = {"measurement_s": 1.0, "runtime_sha256": ["same", "same"]}
+    compare(summary, [c], [(a, b)] * 4, run_options())
+    assert summary["passed"] and summary["identical_runtime"]
+    assert summary["speed_failures"]
+    b["cases"] = [observation("a", 0.1)]
+    compare(summary, [c], [(a, b)] * 4, run_options())
+    assert not summary["passed"]
+    assert "CASE_REGRESSION a" in summary["failures"]
