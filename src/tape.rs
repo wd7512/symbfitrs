@@ -340,6 +340,11 @@ impl Bound {
             Unary(Un::Neg, a) => unary(buf, o, at(a).0, w, |x| -x),
             Unary(Un::Sqrt, a) => unary(buf, o, at(a).0, w, f64::sqrt),
             Unary(Un::Abs, a) => unary(buf, o, at(a).0, w, f64::abs),
+            Unary(Un::Exp, a) => unary(buf, o, at(a).0, w, f64::exp),
+            Unary(Un::Log, a) => unary(buf, o, at(a).0, w, f64::ln),
+            Unary(Un::Tanh, a) => unary(buf, o, at(a).0, w, f64::tanh),
+            Unary(Un::Sin, a) => unary(buf, o, at(a).0, w, f64::sin),
+            Unary(Un::Cos, a) => unary(buf, o, at(a).0, w, f64::cos),
             Unary(op, a) => unary(buf, o, at(a).0, w, op.kernel()),
         }
     }

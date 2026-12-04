@@ -36,7 +36,10 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>) -> Result<Status, Stop> {
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
-    let mut damping = Damping::default();
+    let mut damping = Damping {
+        lambda: -1.0,
+        growth: 2.0,
+    };
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
@@ -118,15 +121,6 @@ fn scale_and_max_cosine(
 struct Damping {
     lambda: f64,
     growth: f64,
-}
-
-impl Default for Damping {
-    fn default() -> Self {
-        Self {
-            lambda: -1.0,
-            growth: 2.0,
-        }
-    }
 }
 
 impl Damping {
