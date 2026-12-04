@@ -25,11 +25,15 @@ pub struct Data {
 #[derive(Clone, Debug)]
 pub struct FitOptions {
     pub budget_ms: f64,
+    pub record_history: bool,
 }
 
 impl Default for FitOptions {
     fn default() -> Self {
-        Self { budget_ms: 5.0 }
+        Self {
+            budget_ms: 5.0,
+            record_history: false,
+        }
     }
 }
 
@@ -46,6 +50,16 @@ pub struct FitResult {
     pub message: String,
     pub nfev: usize,
     pub time_ms: f64,
+    pub steps: usize,
+    pub n_nonfinite: usize,
+    pub history_ms: Vec<f64>,
+    pub history_loss: Vec<f64>,
+}
+
+impl FitResult {
+    pub fn converged(&self) -> bool {
+        self.status == "converged"
+    }
 }
 
 impl CompiledModel {
@@ -74,6 +88,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         &[],
         prob.inv_scale,
     );
+    tr.record_history = options.record_history;
     let status = match catch_unwind(AssertUnwindSafe(|| fit(&mut prob, &theta0, &mut tr).0)) {
         Ok(s) => s,
         Err(e) => {
@@ -88,18 +103,19 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         Status::Failure(m) => m.clone(),
         _ => String::new(),
     };
+    let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
     Ok(FitResult {
         names: c.params.clone(),
-        params: tr.best_theta.clone().unwrap_or(theta0),
-        loss: if tr.best_theta.is_some() {
-            tr.best_loss
-        } else {
-            f64::NAN
-        },
+        params: tr.best_theta.unwrap_or(theta0),
+        loss,
         status: status.kind(),
         message,
         nfev: tr.nfev,
         time_ms: t0.elapsed().as_secs_f64() * 1e3,
+        steps: tr.steps,
+        n_nonfinite: tr.n_nonfinite,
+        history_ms: tr.hist_t_ms,
+        history_loss: tr.hist_loss,
     })
 }
 
@@ -183,7 +199,13 @@ mod tests {
     fn fits_an_exponential() {
         let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
         let o = c
-            .fit(exp_data(2.0, 0.7, 0.3), &FitOptions { budget_ms: 100.0 })
+            .fit(
+                exp_data(2.0, 0.7, 0.3),
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert_eq!(o.status, "converged", "{o:?}");
         for (got, want) in o.params.iter().zip([2.0, 0.7, 0.3]) {
@@ -213,7 +235,16 @@ mod tests {
             ),
         ];
         let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
-        let r = fit_many(jobs, &FitOptions { budget_ms: 100.0 }, 3, &done, &cancel);
+        let r = fit_many(
+            jobs,
+            &FitOptions {
+                budget_ms: 100.0,
+                ..Default::default()
+            },
+            3,
+            &done,
+            &cancel,
+        );
         assert_eq!(done.load(Ordering::Relaxed), 4);
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());

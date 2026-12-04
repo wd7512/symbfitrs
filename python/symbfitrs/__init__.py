@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.metadata import version
 
 import numpy as np
@@ -26,7 +26,8 @@ class FitResult:
     """Best parameters found and how the fit ended.
 
     `status` is "converged", "stalled" (no further progress), "deadline" (budget spent; `params`
-    is the best so far), "failure" or "error" (the job could not run; see `message`).
+    is the best so far), "failure" or "error" (see `message`). A finite loss means params are usable.
+    History arrays are empty unless record_history=True.
     """
 
     names: tuple[str, ...]
@@ -36,6 +37,21 @@ class FitResult:
     message: str = ""
     nfev: int = 0
     time_ms: float = 0.0
+    steps: int = 0
+    n_nonfinite: int = 0
+    _history: _core._History | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def history_ms(self) -> np.ndarray:
+        return np.asarray(self._history[0] if self._history else [])
+
+    @property
+    def history_loss(self) -> np.ndarray:
+        return np.asarray(self._history[1] if self._history else [])
+
+    @property
+    def converged(self) -> bool:
+        return self.status == "converged"
 
     @property
     def success(self) -> bool:
@@ -80,8 +96,8 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, nfev, time_ms = raw
-    return FitResult(tuple(names), np.array(params), loss, status, message, nfev, time_ms)
+    (names, params, *details), counts, history = raw
+    return FitResult(tuple(names), np.asarray(params), *details, *counts, history)
 
 
 class Model:
@@ -104,10 +120,12 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
-    def fit(self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0) -> FitResult:
+    def fit(  # noqa: PLR0913 - public keyword-only fit options
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, record_history: bool = False
+    ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`."""
-        raw = self._core.fit(_args(self.variables, x, y, weights, p0), float(budget_ms))
-        return _result(raw)
+        raw = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(raw, (float(budget_ms), record_history)))
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
@@ -149,6 +167,7 @@ class Pool:
         variables: Sequence[str] = ("x",),
         budget_ms: float = 5.0,
         progress: bool = True,
+        record_history: bool = False,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
@@ -173,7 +192,8 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            out = _core.fit_many(raw, float(budget_ms), self.threads, bar.update if bar else None)
+            options = (float(budget_ms), record_history)
+            out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:
                 bar.close()

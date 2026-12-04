@@ -30,12 +30,23 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     })
 }
 
-type PyOutcome = (Vec<String>, Vec<f64>, f64, &'static str, String, usize, f64);
+type Summary = (Vec<String>, Vec<f64>, f64, &'static str, String, usize, f64);
+type History = (Vec<f64>, Vec<f64>);
+type PyOutcome = (Summary, (usize, usize), Option<History>);
 
 fn out(o: FitResult) -> PyOutcome {
-    (
+    let summary = (
         o.names, o.params, o.loss, o.status, o.message, o.nfev, o.time_ms,
-    )
+    );
+    let history = (!o.history_ms.is_empty()).then_some((o.history_ms, o.history_loss));
+    (summary, (o.steps, o.n_nonfinite), history)
+}
+
+fn fit_options((budget_ms, record_history): (f64, bool)) -> FitOptions {
+    FitOptions {
+        budget_ms,
+        record_history,
+    }
 }
 
 #[pyclass(frozen, module = "symbfitrs._core")]
@@ -86,9 +97,9 @@ impl Model {
     }
 
     /// (names, params, loss, status, message, nfev, time_ms)
-    fn fit(&self, py: Python<'_>, raw: RawData, budget_ms: f64) -> PyResult<PyOutcome> {
+    fn fit(&self, py: Python<'_>, raw: RawData, options: (f64, bool)) -> PyResult<PyOutcome> {
         let d = data(raw)?;
-        py.detach(|| self.0.fit(d, &FitOptions { budget_ms }))
+        py.detach(|| self.0.fit(d, &fit_options(options)))
             .map(out)
             .map_err(PyValueError::new_err)
     }
@@ -105,11 +116,11 @@ fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> P
 /// Jobs are (expression or compiled model, variables, data); results in job order, each (outcome tuple, "") or
 /// (None, error). `progress(n)` is called with the number of newly finished jobs.
 #[pyfunction]
-#[pyo3(signature = (jobs, budget_ms, threads, progress=None))]
+#[pyo3(signature = (jobs, options, threads, progress=None))]
 fn fit_many(
     py: Python<'_>,
     jobs: Vec<RawJob>,
-    budget_ms: f64,
+    options: (f64, bool),
     threads: usize,
     progress: Option<Py<PyAny>>,
 ) -> PyResult<Vec<(Option<PyOutcome>, String)>> {
@@ -132,7 +143,7 @@ fn fit_many(
         std::thread::scope(|s| {
             let worker = s.spawn(|| {
                 let results =
-                    driver::fit_many(jobs, &FitOptions { budget_ms }, threads, &done, &cancel);
+                    driver::fit_many(jobs, &fit_options(options), threads, &done, &cancel);
                 *completed.lock().unwrap() = true;
                 wake.notify_one();
                 results
