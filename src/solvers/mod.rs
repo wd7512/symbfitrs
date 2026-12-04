@@ -26,7 +26,7 @@ pub trait Lsq {
         self.accept();
         self.tracker().steps += 1;
     }
-    /// Jacobian at the current (last accepted) iterate; Ok(false) if non-finite.
+    /// Jacobian at the accepted iterate. The solver checks finiteness during scaling.
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool>;
 }
 

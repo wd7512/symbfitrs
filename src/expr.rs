@@ -11,6 +11,7 @@
 //! and a parameter otherwise, in order of first appearance unless the order is given.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::special::{expwerfc, sign, step, wrap, FUNCS};
 use crate::tape::{Op, Program};
@@ -412,7 +413,7 @@ impl Graph {
     }
 
     /// A tape computing `outputs` (one register each).
-    fn program(&self, outputs: &[Id]) -> Program {
+    pub(crate) fn program(&self, outputs: &[Id]) -> Program {
         let mut needed = vec![false; self.nodes.len()];
         let mut stack: Vec<Id> = outputs.to_vec();
         while let Some(i) = stack.pop() {
@@ -725,11 +726,12 @@ pub struct Compiled {
     /// Parameters the model is jointly linear in (eliminated by variable projection).
     pub linear: Vec<usize>,
     /// outputs: [f]
-    pub f: Program,
+    pub f: Arc<Program>,
     /// outputs: [f, ∂f/∂θ_0, …]
-    pub fj: Program,
+    pub fj: Arc<Program>,
+    pub(crate) fj_nonlin: Option<Arc<Program>>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
-    pub sep: Option<Program>,
+    pub sep: Option<Arc<Program>>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -792,9 +794,10 @@ pub fn compile(
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
     Ok(Compiled {
-        f: g.program(&[f]),
-        fj: g.program(&fj_out),
-        sep,
+        f: Arc::new(g.program(&[f])),
+        fj: Arc::new(g.program(&fj_out)),
+        fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
+        sep: sep.map(Arc::new),
         params,
         variables: variables.to_vec(),
         linear,
@@ -806,8 +809,8 @@ mod tests {
     use super::*;
     use crate::tape::Bound;
 
-    fn eval(p: &Program, x: &[f64], theta: &[f64]) -> Vec<Vec<f64>> {
-        let mut b = Bound::new(p, &[x.to_vec()], x.len(), theta.len()).unwrap();
+    fn eval(p: &Arc<Program>, x: &[f64], theta: &[f64]) -> Vec<Vec<f64>> {
+        let mut b = Bound::new(p.clone(), &[x.to_vec()], x.len(), theta.len()).unwrap();
         b.eval(theta);
         (0..b.n_outputs())
             .map(|k| {

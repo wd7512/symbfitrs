@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from bench.tiers.__main__ import retry_timing
 from bench.tiers.ci import options, select
 from bench.tiers.report import compare, paired_ratio, solved
 
@@ -68,6 +69,18 @@ def test_paired_confidence_values_use_block_ratios():
     stat = paired_ratio([2.0, 20.0, 200.0, 2000.0], [1.0, 10.0, 100.0, 1000.0])
     assert stat["ratio"] == stat["median"] == stat["lcb95"] == 2.0
     assert paired_ratio([2.0, 3.0, 4.0, 5.0], [2.0] * 4)["lcb95"] < stat["lcb95"]
+
+
+def test_tier1_retries_only_when_the_timing_interval_reaches_the_floor():
+    args = run_options()
+    wall = {"lcb95": 0.891, "ucb95": 1.058}
+    summary = {"failures": ["timing"], "speed_failures": ["timing"], "metrics": {"wall_ms": wall}}
+    assert retry_timing(summary, args)
+    wall["ucb95"] = 0.981
+    assert not retry_timing(summary, args)
+    wall["ucb95"] = 1.058
+    summary["failures"].append("CASE_REGRESSION a")
+    assert not retry_timing(summary, args)
 
 
 def test_pull_request_and_integration_push_baseline_sources():
