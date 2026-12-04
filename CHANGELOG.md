@@ -3,59 +3,46 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## Unreleased
+## 0.2.0 (2026-12-04)
 
-- `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
-  check for interrupts and report progress at the existing 20 ms interval.
+Release candidate: a Rust-first core, built and benchmarked against the published 0.1.3.
+The release is conditional on the pinned Tier 3 gate; no performance or quality claim is
+made until that report passes.
 
-- `Model.diagnose(x, y, result)` reports how well the data determine a fit's parameters: the
-  Jacobian's numerical rank, its condition number with columns scaled to unit norm (so units
-  alone do not count) and unscaled, the parameter combinations the data do not determine
-  (`unidentified`, e.g. only `b + c` in `a*exp(-(b + c)*x)`), the covariance, standard errors
-  and correlations (σ² = SSE / (m − rank) without weights, as `curve_fit`; weights are taken
-  as 1/σ), and plain-language `warnings`. It takes the fit's `weights`, `bounds` (fixed and
-  on-bound parameters are left out) and `prior` (its precision is added). It runs only when
-  called; `fit`, `Pool.fit_many` and `FitResult` are unchanged.
+- Root Cargo crate with empty default features; Python remains a maturin-built stable-ABI
+  extension. Native benchmarks and their dependencies live only in `bench/native/`.
+- Retains variable projection, Levenberg–Marquardt, weighted fits, compiled model batch
+  jobs, prediction, Jacobians and the special functions `atan2`, `wrap`, `step`,
+  `expwerfc`. Explicitly declared parameter `pi` takes precedence over the constant.
+- Reintroduces guarded normal equations, QR/Givens and verified SVD fallback, rank-deficient
+  variable-projection handover, tape reuse, in-place scaling and immediate batch wakeup.
+- `FitResult.converged` is derived from `status`; `steps` counts accepted optimizer
+  updates and `n_nonfinite` counts non-finite trial losses. Histories contain strictly
+  improving best loss and corresponding elapsed times. Enable them explicitly using
+  `record_history=True` in `Model.fit` or `Pool.fit_many` (or Rust
+  `FitOptions::record_history`); otherwise both history arrays are empty.
+- A finite `loss` identifies the best evaluated `params`, including on deadline.
+  `success` still requires finite loss and converged/stalled status.
 
-Two fits that reported "converged" with a wrong answer are fixed; no API changes.
+### Migration from 0.1.3
 
-- Rank-deficient least-squares solves are correct again. nalgebra's SVD, used on the
-  rank-revealing path, can return a factorisation that does not reconstruct an exactly
-  rank-deficient matrix (zeros on the diagonal of the QR factor, e.g. proportional columns),
-  so the linear solve was wrong: `i*(1*x1 + … + 10*x10)` reported SSE 7.26 instead of 4.63.
-  Each SVD is now checked (`A V = U Σ`, one n × n product) and replaced by a one-sided Jacobi
-  SVD when the check fails. The check also replaces nalgebra's closed-form 2 × 2 SVD where it
-  loses accuracy (NIST MGH17 from start 1: 59 evaluations instead of 56, same optimum).
-- Variable projection no longer stops at a rank-deficient basis. Where Φ(β) loses rank the
-  projected problem is not differentiable and its Jacobian can vanish (`a*(1 - b**i)` from
-  b = 1: Φ = 0, α = 0, "converged" at the start with loss 4.73 instead of 0). When variable
-  projection ends at a rank-deficient Φ, LM on all parameters continues from the same fitted
-  values, with the linear parameters that Φ does not determine taken from the start.
-  Full-rank fits are unchanged.
-- Against 0.1.3: NIST still 100% solved (54/54 fits; total fit time 4.6 → 4.4 ms, within
-  noise). MGH success at 25 ms 90% → 92% (Beale, the rank-1 linear problem and one Biggs EXP6
-  start now reach their minima); FitBenchmarking unchanged fit for fit.
-
-Faster small fits, mainly through less fixed cost per fit and per iteration; no API changes.
-
-- Levenberg–Marquardt no longer runs an SVD on every Jacobian the normal equations reject
-  (square, ill-conditioned or rank-deficient Jacobians, the usual case on the MGH problems).
-  It takes one Householder QR, J = Q R, and solves each damping value by a Givens sweep that
-  folds √λ I into R (MINPACK's `qrsolv`), instead of QR followed by an SVD of R. The damping is
-  still seeded from σmax(R), computed once per fit. The normal-equations path is unchanged, on
-  flat buffers for up to 16 parameters (the generic matrix code cost more than the arithmetic).
-- Tapes are bound to the data the first time they are evaluated: variable projection never
-  binds the plain model tape, full LM never binds the separable one.
-- Tape registers that depend on the parameters share buffer slots once their last reader has
-  run, so a tape's buffer holds its static registers plus the live set instead of one slot per
-  operation. A sum of m per-row terms (how the MGH problems are written) needed O(m²) memory
-  to bind and stream through on every evaluation; it now needs O(m) beyond the data columns.
-- Against the previous commit, median per-fit time to target (3–6 alternating runs per side):
-  MGH 43 → 28 µs (per-case speed-up 1.5×; median time ratio MINPACK/symbfitrs 0.59 → 1.17 at
-  the 1e-3 reduction target, 0.56 → 0.95 at 1e-7), NIST 31 → 30 µs, FitBenchmarking 58 → 54
-  µs, synthetic sweep 114 → 89 µs (total 1.12 → 0.97 s). Success unchanged on NIST (100%),
-  FitBenchmarking and the synthetic sweep; MGH 92.2% → 91.3% at 1e-3 (one Biggs EXP6 start,
-  sensitive to round-off, stalls again), 84.5% at 1e-7 on both.
+- Continue to use `compile(expr, variables, params)`, `Model.fit(x, y, p0=..., weights=...,
+  budget_ms=...)`, and `Pool.fit_many` with expression or compiled-model jobs. Use
+  one-dimensional starts; to migrate multi-start code, call fit for each start and select
+  by finite loss. `start_losses` and `start_params` are no longer returned (#11 deferred).
+- Bounds (#60), Gaussian priors (#19), full parameter trace and step limits (#14),
+  profile likelihoods and `ProfileResult` (#62), empirical Bayes and
+  `EmpiricalBayesResult` (#63) are deferred to v0.2.x. Diagnostics (#61) are also deferred.
+  Do not silently replace bounded/regularised fits with unconstrained fits.
+- Adam (`method="adam"`, `lr=`) is not included (#64); LM is the only optimizer, so
+  omit `method="lm"` as well. `max_steps` status and the `trace` result field are absent.
+- The history arrays are read-only properties (not dataclass constructor keywords).
+  Code manually constructing results should use the supported summary fields or
+  consume results returned by the fitter.
+- Rust: use `compile`, `Model::fit(Data, &FitOptions)` and `fit_many` with `FitJob` /
+  `FitModel`. Set additional options with struct update syntax
+  (`FitOptions { budget_ms: 50.0, ..Default::default() }`). Old benchmark/Ceres features
+  are no longer part of the packaged crate; use the dedicated native benchmark crate.
 
 ## 0.1.3 (2026-12-01)
 

@@ -356,6 +356,32 @@ mod tests {
     }
 
     #[test]
+    fn guarded_tall_lm_matches_damped_least_squares_and_falls_back() {
+        let mut a = DMatrix::from_fn(80, 32, |i, j| {
+            if i % 32 == j {
+                1.0
+            } else {
+                0.01 * ((i + j) as f64).sin()
+            }
+        });
+        let b = DVector::from_fn(80, |i, _| (i as f64).cos());
+        let (_, normal) = LmFactor::new(&a, &b, true).unwrap();
+        assert!(matches!(normal, LmFactor::Normal(..)));
+        let mut step = DVector::zeros(32);
+        for lambda in [1e-6, 0.2, 10.0] {
+            let pred = normal.step(lambda, &mut step);
+            let expected = factor(&a, &b, false).unwrap();
+            let mut reference = DVector::zeros(32);
+            expected.step(lambda, &mut reference);
+            assert!((&step - reference).norm() < 1e-10);
+            assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-10);
+        }
+        a.set_column(31, &a.column(0).into_owned());
+        let (_, rank_deficient) = LmFactor::new(&a, &b, true).unwrap();
+        assert!(matches!(rank_deficient, LmFactor::Svd(..)));
+    }
+
+    #[test]
     fn qr_damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
         let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
