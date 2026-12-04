@@ -19,6 +19,7 @@ pub struct Tracker {
     pub snapshots: Vec<Option<Vec<f64>>>,
     pub best_loss: f64,
     pub best_theta: Option<Vec<f64>>,
+    pub record_history: bool,
     pub hist_t_ms: Vec<f64>,
     pub hist_loss: Vec<f64>,
     pub n_trials: usize,
@@ -40,6 +41,7 @@ impl Tracker {
             snapshots: Vec::new(),
             best_loss: f64::INFINITY,
             best_theta: None,
+            record_history: true,
             hist_t_ms: Vec::new(),
             hist_loss: Vec::new(),
             n_trials: 0,
@@ -99,8 +101,10 @@ impl Tracker {
             self.snapshots.push(self.best_theta.clone());
         }
         if loss < self.best_loss {
-            self.hist_t_ms.push(t as f64 / 1e6);
-            self.hist_loss.push(loss);
+            if self.record_history {
+                self.hist_t_ms.push(t as f64 / 1e6);
+                self.hist_loss.push(loss);
+            }
             self.best_loss = loss;
             match &mut self.best_theta {
                 Some(b) if b.len() == theta.len() => b.copy_from_slice(theta),
@@ -118,9 +122,7 @@ impl Tracker {
         }
         out
     }
-}
 
-impl Tracker {
     /// 1 / (m · denom): converts a residual sum of squares to the normalised loss.
     pub fn inv_scale(&self) -> f64 {
         self.inv_scale

@@ -25,11 +25,15 @@ pub struct Data {
 #[derive(Clone, Debug)]
 pub struct FitOptions {
     pub budget_ms: f64,
+    pub record_history: bool,
 }
 
 impl Default for FitOptions {
     fn default() -> Self {
-        Self { budget_ms: 5.0 }
+        Self {
+            budget_ms: 5.0,
+            record_history: false,
+        }
     }
 }
 
@@ -84,6 +88,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         &[],
         prob.inv_scale,
     );
+    tr.record_history = options.record_history;
     let status = match catch_unwind(AssertUnwindSafe(|| fit(&mut prob, &theta0, &mut tr).0)) {
         Ok(s) => s,
         Err(e) => {
@@ -194,7 +199,13 @@ mod tests {
     fn fits_an_exponential() {
         let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
         let o = c
-            .fit(exp_data(2.0, 0.7, 0.3), &FitOptions { budget_ms: 100.0 })
+            .fit(
+                exp_data(2.0, 0.7, 0.3),
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert_eq!(o.status, "converged", "{o:?}");
         for (got, want) in o.params.iter().zip([2.0, 0.7, 0.3]) {
@@ -224,7 +235,16 @@ mod tests {
             ),
         ];
         let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
-        let r = fit_many(jobs, &FitOptions { budget_ms: 100.0 }, 3, &done, &cancel);
+        let r = fit_many(
+            jobs,
+            &FitOptions {
+                budget_ms: 100.0,
+                ..Default::default()
+            },
+            3,
+            &done,
+            &cancel,
+        );
         assert_eq!(done.load(Ordering::Relaxed), 4);
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());
