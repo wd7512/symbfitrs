@@ -37,7 +37,7 @@ impl Path {
 /// Fit `prob` from `theta0` under `tr`'s deadline. Returns the status and the route taken.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> (Status, Path) {
     let opts = Opts::default();
-    if !prob.lin.is_empty() && prob.sep.is_some() {
+    let start = if !prob.lin.is_empty() && prob.sep.is_some() {
         let mut vp = VarPro::new(prob, tr);
         let beta0 = vp.beta_of(theta0);
         if beta0.is_empty() {
@@ -52,10 +52,16 @@ pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> (Status, Pat
                 Err(Stop::Deadline) => (Status::Deadline, Path::Linear),
             };
         }
-        (solve(&mut vp, &beta0, &opts), Path::VarPro)
+        let status = solve(&mut vp, &beta0, &opts);
+        if !matches!(status, Status::Converged | Status::Stalled) {
+            return (status, Path::VarPro);
+        }
+        let Some(restart) = vp.restart_full(theta0) else {
+            return (status, Path::VarPro);
+        };
+        restart
     } else {
-        let mut full = FullLsq { prob, tr };
-        let x0 = DVector::from_column_slice(theta0);
-        (solve(&mut full, &x0, &opts), Path::Full)
-    }
+        DVector::from_column_slice(theta0)
+    };
+    (solve(&mut FullLsq { prob, tr }, &start, &opts), Path::Full)
 }
