@@ -19,12 +19,7 @@ fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
 
 /// x columns, y, weights (float64 bytes) and p0.
 type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Option<Vec<f64>>);
-#[derive(FromPyObject)]
-enum RawModel {
-    Compiled(Py<Model>),
-    Expression(String),
-}
-type RawJob = (RawModel, Vec<String>, RawData);
+type RawJob = (Option<Py<Model>>, String, Vec<String>, RawData);
 
 fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     Ok(Data {
@@ -121,10 +116,10 @@ fn fit_many(
     let n = jobs.len();
     let jobs = jobs
         .into_iter()
-        .map(|(model, variables, raw)| {
+        .map(|(model, expr, variables, raw)| {
             let model = match model {
-                RawModel::Compiled(m) => driver::FitModel::Compiled(m.bind(py).get().0.clone()),
-                RawModel::Expression(e) => driver::FitModel::Expression(e, variables),
+                Some(m) => driver::FitModel::Compiled(m.get().0.clone()),
+                None => driver::FitModel::Expression(expr, variables),
             };
             let data = data(raw)?;
             Ok(FitJob { model, data })

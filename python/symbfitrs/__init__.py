@@ -157,14 +157,16 @@ class Pool:
         raw, errors = [], {}
         for i, (expr, x, y, *rest) in enumerate(jobs):
             try:
-                model, names = (
-                    (expr._core, expr.variables) if isinstance(expr, Model) else (expr, variables)
-                )
-                start, weights = (rest + [None, None])[:2]
-                raw.append((model, names, _args(names, x, y, weights, start)))
+                if isinstance(expr, Model):
+                    model, expr, names = expr._core, "", expr.variables
+                else:
+                    model, names = None, variables
+                start = rest[0] if rest else None
+                weights = rest[1] if len(rest) > 1 else None
+                raw.append((model, expr, names, _args(names, x, y, weights, start)))
             except ValueError as e:
                 errors[i] = str(e)
-                raw.append((model, names, ([], b"", None, None)))
+                raw.append((None, "", [], ([], b"", None, None)))
         bar = None
         if progress:
             from tqdm.auto import tqdm
