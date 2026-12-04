@@ -46,12 +46,11 @@ fn out(o: FitResult) -> PyOutcome {
     let summary = (
         o.names, o.params, o.loss, o.status, o.message, o.nfev, o.time_ms,
     );
-    let history = o
-        .history_ms
-        .into_iter()
-        .zip(o.history_loss)
-        .flat_map(|(t, loss)| [t.to_ne_bytes(), loss.to_ne_bytes()].into_iter().flatten())
-        .collect();
+    let mut history = Vec::with_capacity(16 * o.history_ms.len());
+    for (t, loss) in o.history_ms.into_iter().zip(o.history_loss) {
+        history.extend_from_slice(&t.to_ne_bytes());
+        history.extend_from_slice(&loss.to_ne_bytes());
+    }
     (summary, (o.steps, o.n_nonfinite, history))
 }
 
@@ -78,8 +77,7 @@ impl Model {
     /// (names, params, loss, status, message, nfev, time_ms)
     fn fit(&self, py: Python<'_>, raw: RawData, budget_ms: f64) -> PyResult<PyOutcome> {
         let d = data(raw)?;
-        let c = self.0.clone();
-        py.detach(move || c.fit(d, &FitOptions { budget_ms }))
+        py.detach(|| self.0.fit(d, &FitOptions { budget_ms }))
             .map(out)
             .map_err(PyValueError::new_err)
     }
