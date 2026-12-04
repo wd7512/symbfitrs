@@ -12,6 +12,8 @@
 //! Outputs are lists of registers: a single register (broadcast to `m` if scalar), or `m`
 //! scalar registers, one per row (residual-vector problems such as MGH).
 
+use std::sync::Arc;
+
 use crate::special::{expwerfc, sign, step, wrap};
 
 #[derive(Clone, Copy, Debug)]
@@ -51,10 +53,10 @@ pub enum Op {
 }
 
 impl Op {
-    fn args(&self) -> (Option<u32>, Option<u32>) {
+    fn args(&self) -> [Option<u32>; 2] {
         use Op::*;
         match *self {
-            Const(_) | Var(_) | Param(_) => (None, None),
+            Const(_) | Var(_) | Param(_) => [None, None],
             Add(a, b)
             | Sub(a, b)
             | Mul(a, b)
@@ -63,7 +65,7 @@ impl Op {
             | Max(a, b)
             | Min(a, b)
             | ExpWErfc(a, b)
-            | Atan2(a, b) => (Some(a), Some(b)),
+            | Atan2(a, b) => [Some(a), (a != b).then_some(b)],
             PowI(a, _)
             | Neg(a)
             | Sqrt(a)
@@ -83,7 +85,7 @@ impl Op {
             | Erf(a)
             | Erfc(a)
             | Wrap(a)
-            | Step(a) => (Some(a), None),
+            | Step(a) => [Some(a), None],
         }
     }
 }
@@ -97,8 +99,7 @@ pub struct Program {
 /// A program bound to data: widths, offsets and pre-evaluated static registers.
 #[derive(Clone, Debug)]
 pub struct Bound {
-    ops: Vec<Op>,
-    outputs: Vec<Vec<u32>>,
+    program: Arc<Program>,
     off: Vec<usize>,
     width: Vec<usize>,
     dynamic: Vec<u32>, // parameter-dependent ops, in order
@@ -107,9 +108,25 @@ pub struct Bound {
 }
 
 #[inline(always)]
+fn input<'a>(
+    pre: &'a [f64],
+    post: &'a [f64],
+    output_width: usize,
+    (offset, width): (usize, usize),
+) -> &'a [f64] {
+    if offset < pre.len() {
+        &pre[offset..offset + width]
+    } else {
+        let start = offset - pre.len() - output_width;
+        &post[start..start + width]
+    }
+}
+
+#[inline(always)]
 fn unary(buf: &mut [f64], out: usize, a: usize, w: usize, f: impl Fn(f64) -> f64) {
-    let (src, dst) = buf.split_at_mut(out);
-    for (d, &s) in dst[..w].iter_mut().zip(&src[a..a + w]) {
+    let (pre, tail) = buf.split_at_mut(out);
+    let (dst, post) = tail.split_at_mut(w);
+    for (d, &s) in dst.iter_mut().zip(input(pre, post, w, (a, w))) {
         *d = f(s);
     }
 }
@@ -122,34 +139,64 @@ fn binary(
     w: usize,
     f: impl Fn(f64, f64) -> f64,
 ) {
-    let (src, dst) = buf.split_at_mut(out);
-    let dst = &mut dst[..w];
+    let (pre, tail) = buf.split_at_mut(out);
+    let (dst, post) = tail.split_at_mut(w);
+    let a = input(pre, post, w, (a, wa));
+    let b = input(pre, post, w, (b, wb));
     match (wa == 1, wb == 1) {
-        (true, true) => dst[0] = f(src[a], src[b]),
+        (true, true) => dst[0] = f(a[0], b[0]),
         (true, false) => {
-            let x = src[a];
-            for (d, &y) in dst.iter_mut().zip(&src[b..b + w]) {
+            let x = a[0];
+            for (d, &y) in dst.iter_mut().zip(b) {
                 *d = f(x, y);
             }
         }
         (false, true) => {
-            let y = src[b];
-            for (d, &x) in dst.iter_mut().zip(&src[a..a + w]) {
+            let y = b[0];
+            for (d, &x) in dst.iter_mut().zip(a) {
                 *d = f(x, y);
             }
         }
         (false, false) => {
-            for ((d, &x), &y) in dst.iter_mut().zip(&src[a..a + w]).zip(&src[b..b + w]) {
+            for ((d, &x), &y) in dst.iter_mut().zip(a).zip(b) {
                 *d = f(x, y);
             }
         }
     }
 }
 
+fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, usize) {
+    let args = |op: &Op| op.args().into_iter().flatten().map(|r| r as usize);
+    let mut last = vec![usize::MAX; width.len()];
+    for (i, op) in prog.ops.iter().enumerate() {
+        for r in args(op) {
+            last[r] = i;
+        }
+    }
+    for &r in prog.outputs.iter().flatten() {
+        last[r as usize] = usize::MAX;
+    }
+    let pool = |i| usize::from(width[i] != 1);
+    let mut free = [Vec::new(), Vec::new()];
+    let mut off = Vec::with_capacity(width.len());
+    let mut total = 0;
+    for (i, op) in prog.ops.iter().enumerate() {
+        let reused = dynamic[i].then(|| free[pool(i)].pop()).flatten();
+        off.push(reused.unwrap_or_else(|| {
+            total += width[i];
+            total - width[i]
+        }));
+        for r in args(op).filter(|&r| dynamic[r] && last[r] == i) {
+            free[pool(r)].push(off[r]);
+        }
+    }
+    (off, total)
+}
+
 impl Bound {
     /// Bind `prog` to data columns (each of length `m`); `n_params` checks parameter indices.
     pub fn new(
-        prog: &Program,
+        prog: Arc<Program>,
         vars: &[Vec<f64>],
         m: usize,
         n_params: usize,
@@ -172,23 +219,16 @@ impl Bound {
                     is_dyn[i] = true;
                 }
                 _ => {
-                    let (a, b) = op.args();
-                    for r in [a, b].into_iter().flatten() {
+                    for r in op.args().into_iter().flatten() {
                         width[i] = width[i].max(width[r as usize]);
                         is_dyn[i] |= is_dyn[r as usize];
                     }
                 }
             }
         }
-        let mut off = Vec::with_capacity(n);
-        let mut total = 0usize;
-        for &w in &width {
-            off.push(total);
-            total += w;
-        }
+        let (off, total) = offsets(&prog, &width, &is_dyn);
         let mut bound = Bound {
-            ops: prog.ops.clone(),
-            outputs: prog.outputs.clone(),
+            program: prog,
             off,
             width,
             dynamic: (0..n as u32).filter(|&i| is_dyn[i as usize]).collect(),
@@ -197,7 +237,7 @@ impl Bound {
         };
         for i in 0..n {
             if !is_dyn[i] {
-                match prog.ops[i] {
+                match bound.program.ops[i] {
                     Op::Var(j) => {
                         let o = bound.off[i];
                         bound.buf[o..o + m].copy_from_slice(&vars[j as usize][..m]);
@@ -211,13 +251,10 @@ impl Bound {
     }
 
     fn validate_outputs(&self) -> Result<(), String> {
-        let m = self.m;
-        for o in &self.outputs {
-            if o.len() != 1 && o.len() != m {
-                return Err(format!(
-                    "output has {} registers, expected 1 or {m}",
-                    o.len()
-                ));
+        for o in &self.program.outputs {
+            let (n, m) = (o.len(), self.m);
+            if n != 1 && n != m {
+                return Err(format!("output has {n} registers, expected 1 or {m}"));
             }
             if o.len() > 1 && o.iter().any(|&r| self.width[r as usize] != 1) {
                 return Err("row-wise outputs must be scalar registers".into());
@@ -237,7 +274,7 @@ impl Bound {
         let w = self.width[i];
         let at = |r: u32| (self.off[r as usize], self.width[r as usize]);
         let buf = &mut self.buf;
-        match self.ops[i] {
+        match self.program.ops[i] {
             Const(c) => buf[o] = c,
             Var(_) => {}
             Param(j) => buf[o] = theta[j as usize],
@@ -292,7 +329,7 @@ impl Bound {
 
     /// Copy output `k` (after [`eval`](Self::eval)) into `dst` (length `m`), broadcasting scalars.
     pub fn output_into(&self, k: usize, dst: &mut [f64]) {
-        let regs = &self.outputs[k];
+        let regs = &self.program.outputs[k];
         if regs.len() == 1 {
             let r = regs[0] as usize;
             let o = self.off[r];
@@ -309,7 +346,7 @@ impl Bound {
     }
 
     pub fn n_outputs(&self) -> usize {
-        self.outputs.len()
+        self.program.outputs.len()
     }
 }
 
@@ -336,7 +373,7 @@ mod tests {
             outputs: vec![vec![6], vec![9], vec![0]],
         };
         let x = vec![0.0, 1.0, 2.0];
-        let mut b = Bound::new(&p, std::slice::from_ref(&x), 3, 2).unwrap();
+        let mut b = Bound::new(Arc::new(p), std::slice::from_ref(&x), 3, 2).unwrap();
         b.eval(&[2.0, 0.5]);
         let mut out = vec![0.0; 3];
         b.output_into(0, &mut out);
@@ -348,5 +385,26 @@ mod tests {
         b.output_into(2, &mut out); // scalar broadcast
         assert_eq!(out, vec![2.0; 3]);
         assert_eq!(b.n_dynamic_ops(), 6);
+    }
+
+    #[test]
+    fn vector_chain_reuses_dead_registers() {
+        let m = 100;
+        let mut ops = vec![Op::Var(0), Op::Param(0), Op::Mul(0, 1)];
+        for i in 3..100 {
+            ops.push(Op::Add(i - 1, 0));
+        }
+        let program = Program {
+            ops,
+            outputs: vec![vec![99]],
+        };
+        let mut tape = Bound::new(Arc::new(program), &[vec![2.0; m]], m, 1).unwrap();
+        assert!(tape.buf.len() <= 3 * m + 1);
+        let mut result = vec![0.0; m];
+        for parameter in [2.0, 5.0] {
+            tape.eval(&[parameter]);
+            tape.output_into(0, &mut result);
+            assert_eq!(result, vec![2.0 * (parameter + 97.0); m]);
+        }
     }
 }

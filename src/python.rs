@@ -80,7 +80,7 @@ impl Model {
         py.detach(|| {
             let program = if jacobian { &self.0.fj } else { &self.0.f };
             let mut tape =
-                tape::Bound::new(program, &x, m, p.len()).map_err(PyValueError::new_err)?;
+                tape::Bound::new(program.clone(), &x, m, p.len()).map_err(PyValueError::new_err)?;
             tape.eval(&p);
             let mut columns = vec![vec![0.0; m]; tape.n_outputs() - usize::from(jacobian)];
             for (i, column) in columns.iter_mut().enumerate() {
@@ -126,10 +126,8 @@ fn fit_many(
                 RawModel::Compiled(m) => driver::FitModel::Compiled(m.bind(py).get().0.clone()),
                 RawModel::Expression(e) => driver::FitModel::Expression(e, variables),
             };
-            Ok(FitJob {
-                model,
-                data: data(raw)?,
-            })
+            let data = data(raw)?;
+            Ok(FitJob { model, data })
         })
         .collect::<PyResult<Vec<_>>>()?;
     let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
