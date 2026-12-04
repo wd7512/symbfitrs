@@ -77,6 +77,43 @@ def test_pull_request_and_integration_push_baseline_sources():
     assert options({"body": "Gate: speed batch_ms\n"}) == ("speed", "batch_ms", "")
 
 
+def test_tier3_requires_speed_quality_and_smaller_artifact():
+    c = {**case("a"), "batch": True}
+    base = dict(
+        wall_ms=3.0,
+        batch_ms=6.0,
+        cases=[
+            observation("a", 0.0, rust_ms=3.0),
+            observation("batch/a", 0.0),
+        ],
+    )
+    cand = dict(
+        wall_ms=2.0,
+        batch_ms=4.0,
+        cases=[
+            observation("a", 0.0, rust_ms=2.0),
+            observation("batch/a", 0.0),
+        ],
+    )
+    summary = {
+        "measurement_s": 1.0,
+        "base_loc": 100,
+        "cand_loc": 70,
+        "base_bytes": 100,
+        "cand_bytes": 85,
+    }
+    options = SimpleNamespace(
+        tier="tier3", mode="speed", metric="wall_ms", aa=False, advisory_speed=False, noise=0.015
+    )
+    compare(summary, [c], [(base, cand)] * 12, options)
+    assert summary["passed"]
+
+    summary.update(cand_bytes=99, failures=[])
+    compare(summary, [c], [(base, cand)] * 12, options)
+    assert not summary["passed"]
+    assert any("10% smaller" in reason for reason in summary["failures"])
+
+
 def test_identical_runtime_establishes_timing_equivalence_without_hiding_quality():
     c = case("a")
     a = {"wall_ms": 1.0, "cases": [observation("a", 0.0)]}

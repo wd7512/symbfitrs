@@ -1,6 +1,22 @@
 # How to Do a Release
 
-1. Bump the version in root `Cargo.toml`, update `Cargo.lock` and `CHANGELOG.md`, and merge into `dev`.
-2. Open a `Release vX.Y.Z` PR from `dev` into `main` and manually trigger the **Tier 3 (`G2`)** full release benchmark workflow.
-3. Once Tier 3 and CI pass on the exact release SHA, merge into `main` with a merge commit.
-4. Tag `vX.Y.Z` on `main` and push the tag to publish PyPI wheels and the GitHub release, then fast-forward `dev` to `main`.
+1. Land all Phase B work and the required Phase C surface in `dev-2-0`. Record any other
+   feature deferrals in `CHANGELOG.md`.
+2. Bump the version in root `Cargo.toml`, update `Cargo.lock` and `CHANGELOG.md`, and merge the
+   version PR into staging. Wait for **static** and **Paired tier2** on that integration push.
+3. Dispatch **Wheels and release** from `dev-2-0` with `operation=report` and the full
+   candidate SHA to obtain the Tier 3 comparison without promotion. The runner uses the
+   installed v0.1.3 PyPI wheel and the candidate's release wheel on the same machine.
+4. Dispatch the same workflow with `operation=promote` and the full candidate SHA. Tier 3
+   verifies the exact SHA, staging ref, and v0.1.3 baseline. It requires no quality
+   regressions, significant timing gains, at least 25% fewer production lines, and a wheel
+   at least 10% smaller. On success the workflow advances `main` and creates the tag in
+   one fast-forward push.
+5. The verified tag starts publication through the PyPI and crates.io trusted publishers.
+   The publishing workflow verifies the completed promotion run and its Tier 3 artifact
+   before uploading. After both registries succeed it creates the GitHub release,
+   fast-forwards `dev`, and removes `dev-2-0`.
+
+If registry publication is interrupted, rerun the tag's **Wheels and release** publish
+operation with the same candidate SHA and successful promotion run ID. Unfinished
+uploads resume using the original wheel and source artifacts.

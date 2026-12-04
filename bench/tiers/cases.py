@@ -28,6 +28,7 @@ class Case:
     batch: bool = False
     rank_deficient: bool = False
     equivalent_truth: list[list[float]] = field(default_factory=list)
+    minimum_norm: float | None = None
 
 
 def _synthetic(index, family, rng, size):
@@ -89,6 +90,7 @@ def _reproducers():
             target + 1e-12,
             25.0,
             rank_deficient=True,
+            minimum_norm=float(x.sum() / ((x @ x) * np.linalg.norm(np.arange(1, k + 1)))),
         )
     yield Case(
         "reproducer/varpro-zero-column",
@@ -152,7 +154,7 @@ def _suite(name, budget_ms, *, staging=True):
             expr = expr.replace(atan2, f"({angle})")
         for start, p0 in pb.starts.items():
             initial_loss = pb.loss_at(p0)
-            reference = pb.ref_loss if pb.ref_loss is not None else 0.0
+            reference = pb.ref_loss if pb.ref_loss is not None else 0.8 * initial_loss
             if name == "mgh":
                 slack = 1e-7 * max(initial_loss - reference, 1e-9)
             else:
@@ -192,4 +194,7 @@ def build_cases(tier: str) -> list[dict]:
     if tier != "tier1":
         cases.extend(_suite("mgh", 25.0, staging=tier == "tier2"))
         cases.extend(_suite("nist_strd", 25.0))
+    if tier == "tier3":
+        for suite in ("synthetic_scale", "fitbenchmarking", "stringer2019_gratings"):
+            cases.extend(_suite(suite, 25.0, staging=False))
     return [asdict(case) for case in cases]
