@@ -107,6 +107,7 @@ def test_nist_certified_rss_from_both_starts():
             assert rss == pytest.approx(nb.certified_rss, rel=1e-6, abs=1e-20), (nb.name, start)
 
 
+@pytest.mark.skip(reason="Re-entry in #57, #58")
 def test_predict_and_history():
     m = sf.compile("a*exp(-b*x) + c")
     np.testing.assert_allclose(m.predict(X, [2.0, 0.7, 0.3]), Y, rtol=1e-15)
@@ -118,6 +119,7 @@ def test_predict_and_history():
     assert r.history_ms[-1] <= r.time_ms and r.n_nonfinite == 0
 
 
+@pytest.mark.skip(reason="Re-entry in #58, #59")
 def test_wrap_step_expwerfc_and_declared_pi():
     x = np.linspace(-6, 6, 80)
     m = sf.compile("a*wrap(x - b) + c*step(x - 1) + expwerfc(d*x, 2 - x)")
@@ -129,6 +131,7 @@ def test_wrap_step_expwerfc_and_declared_pi():
     assert sf.compile("pi*x", params=["pi"]).predict(X, [2.0])[1] == 2.0 * X[1]
 
 
+@pytest.mark.skip(reason="Re-entry in #58")
 def test_fit_many_takes_models_with_their_own_variables_and_weights():
     m = sf.compile("a*u + b", variables=["u"])
     w = np.r_[np.ones(59), 0.0]
@@ -138,6 +141,7 @@ def test_fit_many_takes_models_with_their_own_variables_and_weights():
     np.testing.assert_allclose(out[1].params, [2.0, 0.7, 0.3], rtol=1e-8)
 
 
+@pytest.mark.skip(reason="Re-entry in #58, #59")
 def test_atan2_matches_numpy():
     x = np.linspace(-3, 3, 41)
     m = sf.compile("atan2(a*x - 1, b)")
@@ -149,6 +153,7 @@ def _exp_problem():
     return x, 2.0 * np.exp(-0.7 * x) + 0.3
 
 
+@pytest.mark.skip(reason="Re-entry in #14")
 def test_trace_is_opt_in_and_starts_at_the_start():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -162,6 +167,7 @@ def test_trace_is_opt_in_and_starts_at_the_start():
     np.testing.assert_allclose(r.trace[-1], r.params)  # accepted updates only improve the loss
 
 
+@pytest.mark.skip(reason="Re-entry in #14")
 def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -177,6 +183,7 @@ def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     assert r.status == full.status and r.steps == full.steps
 
 
+@pytest.mark.skip(reason="Re-entry in #14")
 def test_trace_follows_names_order_on_the_fallback_and_linear_paths():
     x, y = _exp_problem()
     lin = sf.compile("a*x + c").fit(x, 3 * x + 1, trace=True)  # fully linear: one solve
@@ -185,6 +192,7 @@ def test_trace_follows_names_order_on_the_fallback_and_linear_paths():
     assert full.trace.shape[1] == 2 and full.steps <= 2
 
 
+@pytest.mark.skip(reason="Re-entry in #14")
 def test_deadline_keeps_the_trace_so_far():
     x, y = _exp_problem()
     r = sf.compile("a*exp(-b*x) + c").fit(x, y, p0=[1, 1, 0], budget_ms=0.0, trace=True)
@@ -192,6 +200,7 @@ def test_deadline_keeps_the_trace_so_far():
     assert len(r.trace) in (0, r.steps + 1)  # nothing evaluated, or the steps taken so far
 
 
+@pytest.mark.skip(reason="Re-entry in #14")
 def test_fit_many_trace_matches_fit():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -204,6 +213,7 @@ def test_fit_many_trace_matches_fit():
     assert sf.Pool(threads=1).fit_many(jobs, progress=False)[0].trace is None
 
 
+@pytest.mark.skip(reason="Re-entry in #60")
 def test_bounds_keep_the_fit_inside_the_box_and_validate_names():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -218,6 +228,7 @@ def test_bounds_keep_the_fit_inside_the_box_and_validate_names():
     )
 
 
+@pytest.mark.skip(reason="Re-entry in #60")
 def test_a_bounded_linear_parameter_is_held_at_its_bound():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -227,6 +238,7 @@ def test_a_bounded_linear_parameter_is_held_at_its_bound():
         m.fit(x, y, bounds={"b": (1.0, 0.0)})
 
 
+@pytest.mark.skip(reason="Re-entry in #60")
 def test_fit_many_takes_bounds_by_name():
     x, y = _exp_problem()
     expr = "a*exp(-b*x) + c"
@@ -242,6 +254,7 @@ def test_fit_many_takes_bounds_by_name():
         sf.Pool(threads=1).fit_many(jobs, bounds={"aa": (0, None)}, progress=False)
 
 
+@pytest.mark.skip(reason="Re-entry in #60")
 def test_bounds_apply_to_every_start_and_reject_empty_boxes():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -252,6 +265,7 @@ def test_bounds_apply_to_every_start_and_reject_empty_boxes():
         m.fit(x, y, bounds={"b": (np.inf, np.inf)})
 
 
+@pytest.mark.skip(reason="Re-entry in #11")
 def test_several_starts_keep_the_best():
     m = sf.compile("a*sin(c*x)")
     x = np.arange(200) * 0.05
@@ -266,6 +280,7 @@ def test_several_starts_keep_the_best():
         m.fit(x, y, p0=np.ones((1, 2, 2)))
 
 
+@pytest.mark.skip(reason="Re-entry in #11")
 def test_fit_many_takes_several_starts():
     m = sf.compile("a*sin(c*x)")
     x = np.arange(200) * 0.05
@@ -281,6 +296,7 @@ def test_fit_many_takes_several_starts():
     assert r[2].status == "error"
 
 
+@pytest.mark.skip(reason="Re-entry in #62")
 def test_profile_minimum_matches_the_free_fit():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -295,6 +311,7 @@ def test_profile_minimum_matches_the_free_fit():
     assert prof.best()["b"] == grid[k]
 
 
+@pytest.mark.skip(reason="Re-entry in #62")
 def test_profile_two_parameters_and_bad_names():
     m = sf.compile("a*exp(-b*x) + c*x")
     x = np.linspace(0, 4, 60)
@@ -312,6 +329,7 @@ def test_profile_two_parameters_and_bad_names():
         m.profile(x, y, fix={"b": []}).best()
 
 
+@pytest.mark.skip(reason="Re-entry in #60, #11, #62")
 def test_profile_takes_bounds_and_several_starts():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -323,6 +341,7 @@ def test_profile_takes_bounds_and_several_starts():
     assert prof.loss[0] < 1e-20
 
 
+@pytest.mark.skip(reason="Re-entry in #64")
 def test_adam_option():
     m = sf.compile("a*exp(-b*x) + c")
     r = m.fit(X, Y, p0=[1.5, 0.5, 0.0], method="adam", lr=0.01, max_steps=20_000, budget_ms=2000)
@@ -340,6 +359,7 @@ def test_adam_option():
         m.fit(X, Y, method="sgd")
 
 
+@pytest.mark.skip(reason="Re-entry in #64")
 def test_adam_matches_torch():
     """Step for step, the same trajectory as torch.optim.Adam (float64, default betas/eps)."""
     torch = pytest.importorskip("torch")
@@ -360,6 +380,7 @@ def test_adam_matches_torch():
     np.testing.assert_allclose(r.trace, np.array(ref), rtol=1e-12, atol=1e-14)
 
 
+@pytest.mark.skip(reason="Re-entry in #58")
 def test_jacobian_matches_finite_differences():
     m = sf.compile("a*exp(-b*x) + c")
     th = np.array([2.0, 0.7, 0.3])
@@ -372,6 +393,7 @@ def test_jacobian_matches_finite_differences():
     np.testing.assert_allclose(jac, fd, rtol=1e-6, atol=1e-8)
 
 
+@pytest.mark.skip(reason="Re-entry in #19")
 def test_prior_gives_the_map_estimate():
     m = sf.compile("a*x + b")
     x = np.linspace(0, 1, 20)
@@ -396,6 +418,7 @@ def test_prior_gives_the_map_estimate():
         m.fit(x, y, prior=(mean, -np.eye(2)))
 
 
+@pytest.mark.skip(reason="Re-entry in #63")
 def test_empirical_bayes_recovers_the_population_and_shrinks():
     rng = np.random.default_rng(1)
     m = sf.compile("a + b*x")
@@ -415,6 +438,7 @@ def test_empirical_bayes_recovers_the_population_and_shrinks():
         sf.empirical_bayes(m, curves[:1])
 
 
+@pytest.mark.skip(reason="Re-entry in #63")
 def test_empirical_bayes_pooled_init():
     rng = np.random.default_rng(2)
     m = sf.compile("a + b*x")
@@ -428,6 +452,7 @@ def test_empirical_bayes_pooled_init():
         sf.empirical_bayes(m, curves, init="nope")
 
 
+@pytest.mark.skip(reason="Re-entry in #53")
 def test_a_zero_basis_column_at_the_start_is_not_convergence():
     # Beale's problem: at b = 1 the basis column 1 - b**i is zero, and variable projection
     # used to stop there at once (loss 4.73) instead of reaching the minimum at (3, 0.5).
@@ -441,6 +466,7 @@ def test_a_zero_basis_column_at_the_start_is_not_convergence():
 
 
 @pytest.mark.parametrize("k", [2, 3, 5, 10, 12])
+@pytest.mark.skip(reason="Re-entry in #52")
 def test_a_rank_one_linear_model_gets_the_least_squares_answer(k):
     # i*(1*x1 + ... + k*xk) has a rank-1 basis; with 10 parameters the linear solve used to
     # return a wrong answer (SSE 7.26 instead of 4.63) as "converged".

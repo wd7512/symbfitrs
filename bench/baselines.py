@@ -50,6 +50,12 @@ class Job:
 BASELINES: dict[str, Callable[[Job], Any]] = {}
 # optional libraries a baseline needs: Python modules, or "cmd:<program>" on PATH
 REQUIRES: dict[str, tuple[str, ...]] = {
+    "optx_gauss_newton": ("jax", "optimistix"),
+    "optx_lm": ("jax", "optimistix"),
+    "optx_indirect_lm": ("jax", "optimistix"),
+    "optx_dogleg": ("jax", "optimistix"),
+    "ceres_lm": ("pyceres",),
+    "varpropy": ("varpropy",),
     "iminuit_migrad": ("iminuit",),
     "iminuit_tight": ("iminuit",),
     "lmfit_leastsq": ("lmfit",),
