@@ -181,7 +181,7 @@ impl LmFactor {
         gradient: DVector<f64>,
         seed: bool,
     ) -> Option<(f64, Self)> {
-        if a.ncols() >= 4 && a.nrows() > a.ncols() {
+        if a.ncols() > 0 && a.nrows() > a.ncols() {
             let mut gram = DMatrix::zeros(a.ncols(), a.ncols());
             gram_into(a, gram.as_mut_slice());
             if let Some(chol) = gram.clone().cholesky() {
@@ -219,7 +219,7 @@ impl LmFactor {
         factor(a, b, false).map(|f| (f.smax, Self::Svd(f)))
     }
 
-    pub(crate) fn step(&self, lambda: f64, out: &mut DVector<f64>) -> f64 {
+    pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Normal(gram, gradient) => {
                 let mut damped = gram.clone();
@@ -233,6 +233,11 @@ impl LmFactor {
                 out.copy_from(gradient);
                 out.scale_mut(-1.0);
                 chol.solve_mut(out);
+                if a.ncols() < 4 {
+                    let mut correction = -gradient - a.tr_mul(&(a * &*out)) - &*out * lambda;
+                    chol.solve_mut(&mut correction);
+                    *out += correction;
+                }
                 -gradient.dot(out) + lambda * out.norm_squared()
             }
             Self::Svd(factor) => factor.step(lambda, out),
@@ -382,7 +387,7 @@ mod tests {
         assert!(matches!(normal, LmFactor::Normal(..)));
         let mut step = DVector::zeros(32);
         for lambda in [1e-6, 0.2, 10.0] {
-            let pred = normal.step(lambda, &mut step);
+            let pred = normal.step(&a, lambda, &mut step);
             let expected = factor(&a, &b, false).unwrap();
             let mut reference = DVector::zeros(32);
             expected.step(lambda, &mut reference);
@@ -402,7 +407,7 @@ mod tests {
         assert!(matches!(factor, LmFactor::Qr(..)));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {
-            let pred = factor.step(lambda, &mut step);
+            let pred = factor.step(&a, lambda, &mut step);
             let g = -a.tr_mul(&b);
             let gram = a.tr_mul(&a) + DMatrix::identity(2, 2) * lambda;
             let want = gram.cholesky().unwrap().solve(&g);

@@ -112,19 +112,13 @@ impl Lsq for VarPro<'_> {
         self.tr.check()?;
         let t = self.tr.record_history.then(std::time::Instant::now);
         self.trial = self.project(beta, r);
-        let sse = if self.trial.is_some() {
-            r.norm_squared()
-        } else {
-            f64::INFINITY
-        };
-        self.tr.nfev += 1;
-        self.tr.fev_ns += t.map_or(0, |t| t.elapsed().as_nanos() as u64);
-        if self.trial.is_some() {
-            self.tr.record(&self.theta, sse);
-        } else {
-            self.tr.n_nonfinite += 1;
+        if self.trial.is_none() {
             r.fill(f64::INFINITY);
         }
+        let sse = r.norm_squared();
+        self.tr.nfev += 1;
+        self.tr.fev_ns += t.map_or(0, |t| t.elapsed().as_nanos() as u64);
+        self.tr.record(&self.theta, sse);
         Ok(sse)
     }
     fn accept(&mut self) {

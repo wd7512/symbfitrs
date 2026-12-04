@@ -36,10 +36,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>) -> Result<Status, Stop> {
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
-    let mut damping = Damping {
-        lambda: -1.0,
-        growth: 2.0,
-    };
+    let (mut lambda, mut growth) = (-1.0_f64, 2.0);
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
@@ -51,15 +48,15 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>) -> Result<Status, Stop> {
         if cosine <= TOL {
             return Ok(Status::Converged);
         }
-        let Some((scale, fac)) = LmFactor::new(&js, &r, gradient, damping.lambda < 0.0) else {
+        let Some((scale, fac)) = LmFactor::new(&js, &r, gradient, lambda < 0.0) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
-        if damping.lambda < 0.0 {
-            damping.lambda = TAU * scale * scale;
+        if lambda < 0.0 {
+            lambda = TAU * scale * scale;
         }
         let (pred, sse_t) = loop {
-            let pred = fac.step(damping.lambda, &mut step);
+            let pred = fac.step(&js, lambda, &mut step);
             if step.norm() <= TOL * (TOL + xs_norm) {
                 return Ok(Status::Converged);
             }
@@ -68,10 +65,14 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>) -> Result<Status, Stop> {
             }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
-                damping.accept((sse - sse_t) / pred);
+                let rho = (sse - sse_t) / pred;
+                lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
+                growth = 2.0;
                 break (pred, sse_t);
             }
-            if damping.exhausted(scale) {
+            lambda *= growth;
+            growth *= 2.0;
+            if !lambda.is_finite() || lambda > 1e32 * scale * scale {
                 return Ok(Status::Stalled);
             }
         };
@@ -113,22 +114,4 @@ fn scale_and_max_cosine(
         }
     }
     Some((cosine, gradient))
-}
-
-struct Damping {
-    lambda: f64,
-    growth: f64,
-}
-
-impl Damping {
-    fn accept(&mut self, rho: f64) {
-        self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
-        self.growth = 2.0;
-    }
-
-    fn exhausted(&mut self, smax: f64) -> bool {
-        self.lambda *= self.growth;
-        self.growth *= 2.0;
-        !self.lambda.is_finite() || self.lambda > 1e32 * smax * smax
-    }
 }
