@@ -4,7 +4,7 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
-use nalgebra::{linalg::Cholesky, DMatrix, DVector, Dyn};
+use nalgebra::{DMatrix, DVector};
 
 pub struct Factor {
     /// singular values (any order)
@@ -99,30 +99,11 @@ impl Factor {
     }
 }
 
-pub(crate) enum Projection {
-    Normal(Cholesky<f64, Dyn>),
-    Orthogonal(DMatrix<f64>),
-}
-
-impl Projection {
-    pub(crate) fn remove(&self, a: &DMatrix<f64>, d: &DMatrix<f64>, out: &mut DMatrix<f64>) {
-        out.copy_from(d);
-        match self {
-            Self::Normal(chol) => {
-                let mut rhs = a.tr_mul(d);
-                chol.solve_mut(&mut rhs);
-                out.gemm(-1.0, a, &rhs, 1.0);
-            }
-            Self::Orthogonal(u) => out.gemm(-1.0, u, &u.tr_mul(d), 1.0),
-        }
-    }
-}
-
 pub(crate) fn projected_fit(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
-) -> Option<(DVector<f64>, Projection)> {
+) -> Option<(DVector<f64>, DMatrix<f64>)> {
     if let Some(fit) = normal_fit(a, b, residual) {
         return Some(fit);
     }
@@ -131,19 +112,21 @@ pub(crate) fn projected_fit(
     fac.solve_with_g(&mut x);
     let u = fac.u.take()?;
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-    let u = if keep.len() == u.ncols() {
-        u
-    } else {
-        u.select_columns(&keep)
-    };
-    Some((x, Projection::Orthogonal(u)))
+    Some((
+        x,
+        if keep.len() == u.ncols() {
+            u
+        } else {
+            u.select_columns(&keep)
+        },
+    ))
 }
 
 fn normal_fit(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
-) -> Option<(DVector<f64>, Projection)> {
+) -> Option<(DVector<f64>, DMatrix<f64>)> {
     let (m, n) = a.shape();
     if n == 0 || m < 2 * n || n > 16 {
         return None;
@@ -160,17 +143,23 @@ fn normal_fit(
     if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= 1e-5 * pivots.max() {
         return None;
     }
-    let mut x = a.tr_mul(b);
-    chol.solve_mut(&mut x);
+    let mut x = chol.solve(&a.tr_mul(b));
     residual.copy_from(b);
     residual.gemv(-1.0, a, &x, 1.0);
-    let mut correction = a.tr_mul(residual);
-    chol.solve_mut(&mut correction);
-    x += correction;
+    x += chol.solve(&a.tr_mul(residual));
     if !x.iter().all(|v| v.is_finite()) {
         return None;
     }
-    Some((x, Projection::Normal(chol)))
+    // U = A L⁻ᵀ, so the existing orthogonal projection can use either factorisation.
+    let mut u = a.clone();
+    for j in 0..n {
+        for k in 0..j {
+            let (mut dst, src) = u.columns_range_pair_mut(j, k);
+            dst.axpy(-l[(j, k)], &src, 1.0);
+        }
+        u.column_mut(j).scale_mut(l[(j, j)].recip());
+    }
+    Some((x, u))
 }
 
 #[cfg(test)]

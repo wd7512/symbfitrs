@@ -8,13 +8,13 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::{projected_fit, Projection};
+use crate::linalg::projected_fit;
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
 struct Proj {
     alpha: DVector<f64>,
-    projection: Projection,
+    u: DMatrix<f64>,
 }
 
 pub struct VarPro<'a> {
@@ -23,7 +23,6 @@ pub struct VarPro<'a> {
     theta: Vec<f64>,
     c: DVector<f64>,
     phi: DMatrix<f64>,
-    accepted_phi: DMatrix<f64>,
     target: DVector<f64>,
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
@@ -37,7 +36,6 @@ impl<'a> VarPro<'a> {
             theta: vec![0.0; p],
             c: DVector::zeros(m),
             phi: DMatrix::zeros(m, k),
-            accepted_phi: DMatrix::zeros(m, k),
             target: DVector::zeros(m),
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
@@ -72,7 +70,7 @@ impl<'a> VarPro<'a> {
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some((alpha, projection)) = projected_fit(&self.phi, &self.target, r) else {
+        let Some((alpha, u)) = projected_fit(&self.phi, &self.target, r) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
@@ -83,7 +81,7 @@ impl<'a> VarPro<'a> {
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
         }
-        self.trial = Some(Proj { alpha, projection });
+        self.trial = Some(Proj { alpha, u });
         r.norm_squared()
     }
 }
@@ -116,7 +114,6 @@ impl Lsq for VarPro<'_> {
     fn accept(&mut self) {
         if self.trial.is_some() {
             self.current = self.trial.take();
-            std::mem::swap(&mut self.phi, &mut self.accepted_phi);
         }
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
@@ -134,7 +131,10 @@ impl Lsq for VarPro<'_> {
             theta[i] = a;
         }
         prob.jacobian_nonlinear(&theta, &mut self.dnl);
-        cur.projection.remove(&self.accepted_phi, &self.dnl, j);
+        // J = D − U (Uᵀ D)
+        let utd = cur.u.tr_mul(&self.dnl);
+        j.copy_from(&self.dnl);
+        j.gemm(-1.0, &cur.u, &utd, 1.0);
         Ok(j.iter().all(|v| v.is_finite()))
     }
 }
