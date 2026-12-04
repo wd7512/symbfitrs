@@ -6,7 +6,17 @@ Deliver `symbfitrs` v0.2.0 end to end: a **Rust-first repository** that installs
 
 Non-negotiable outcome: the published v0.2.0 is **faster, at least as accurate, and materially smaller** than v0.1.3.
 
-## 2. Where everything lives
+## 2. If you get stuck — do not stop
+
+Stopping is the one failure mode we cannot recover from.
+
+1. Push the branch as-is and open a draft PR into `dev-2-0` with a comment: what you tried, the exact failing command and output, and the smallest question you need answered.
+2. Comment on the issue and tag `@wd7512`. Do not sit idle waiting for a reply.
+3. Switch to any unblocked Phase A/B/C issue and keep moving; leave the blocked one open with your notes.
+4. Never bypass a gate, merge red, force-push, or publish to get unstuck. A failing gate is information, not a stop sign.
+5. If the same root cause defeats two attempts, write a short note on the issue and hand it back for a pairing session — then continue elsewhere.
+
+## 3. Where everything lives
 
 | Item | Location |
 | :--- | :--- |
@@ -19,7 +29,7 @@ Non-negotiable outcome: the published v0.2.0 is **faster, at least as accurate, 
 
 Do not merge into `main` until the Tier 3 release gate passes on the exact candidate SHA.
 
-## 3. Key decisions (do not relitigate without the owner)
+## 4. Key decisions (do not relitigate without the owner)
 
 1. **Rust-first root crate.** `Cargo.toml` and `src/` at the repository root. `default = []`; dependencies only `nalgebra`, `libm`, optional `pyo3`. No build script, no C/C++, no benchmark dependencies in the root crate.
 2. **Python stays first-class.** `maturin` builds `symbfitrs._core` from `src/python.rs` behind `--features python`; the Python wrapper lives in `python/symbfitrs/`.
@@ -31,7 +41,7 @@ Do not merge into `main` until the Tier 3 release gate passes on the exact candi
 8. **`status` is authoritative.** `converged` derives from it. Benchmark "solved" is a case-specific loss/parameter target and is independent of `FitResult.success`.
 9. **`0.2.0` may intentionally drop experimental `0.1.x` API.** Removals are listed in `CHANGELOG.md`; the required release surface is inventoried in plan §3.2.
 
-## 4. Execution order
+## 5. Execution order
 
 | Phase | Issues | Notes |
 | :--- | :--- | :--- |
@@ -45,7 +55,7 @@ Do not merge into `main` until the Tier 3 release gate passes on the exact candi
 
 Start B only after Tier 2 exists: the re-entry PRs are the point of the exercise.
 
-## 5. Definition of done
+## 6. Definition of done
 
 - `cargo test --release --no-default-features` and `--features python` pass.
 - `uv run gate` and `uv run check` pass, including the architecture and packaging checks.
@@ -54,7 +64,7 @@ Start B only after Tier 2 exists: the re-entry PRs are the point of the exercise
 - All Phase B issues merged; chosen Phase C merged or explicitly deferred and documented.
 - `CHANGELOG.md` and version updated; `dev` synced to the release commit; `dev-2-0` deleted.
 
-## 6. Reference commits
+## 7. Reference commits
 
 Inspect with `git show <sha>`; rewrite, do not copy wholesale.
 
@@ -81,7 +91,7 @@ Inspect with `git show <sha>`; rewrite, do not copy wholesale.
 
 Full detail, including target LoC budgets and exact file lists, is in plan §8.4.
 
-## 7. Guardrails
+## 8. Guardrails
 
 - Never compare `HEAD` with itself: PRs use `pull_request.base.sha`; pushes to `dev-2-0`/`dev` use `github.event.before`; feature branches use the merge-base.
 - Never accept an aggregate score that hides a lost case: report per-case changes and fail on any solved-to-unsolved transition.
@@ -92,7 +102,7 @@ Full detail, including target LoC budgets and exact file lists, is in plan §8.4
 - Never publish from `dev-2-0`.
 - Unit tests inside `#[cfg(test)]` do not count against LoC budgets; do not delete tests to hit a budget.
 
-## 8. Ethos
+## 9. Ethos
 
 Stockfish development treats complexity as a liability: every line must earn its place in measurable strength, simplifications that lose nothing are celebrated, and the test harness — not opinion — decides what merges. We are adopting that ethos directly:
 
@@ -102,7 +112,7 @@ Stockfish development treats complexity as a liability: every line must earn its
 - **No free complexity.** A feature pays for itself with zero overhead when unused and a tight LoC budget.
 - **The release is cumulative proof.** Individually gated changes still face one final full sweep against v0.1.3.
 
-## 9. First week
+## 10. First week
 
 1. Read `docs/plans/PLAN_0_2_0.md` §8 and the Phase A issues.
 2. Do #48: one commit for the move, one for the strip-back; verify Rust and Python installs.
