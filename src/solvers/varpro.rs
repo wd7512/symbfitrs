@@ -135,7 +135,7 @@ impl Lsq for VarPro<'_> {
             self.current = self.trial.take();
         }
     }
-    fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+    fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<()> {
         self.tr.check()?;
         let cur = self
             .current
@@ -154,6 +154,6 @@ impl Lsq for VarPro<'_> {
         let utd = cur.u.tr_mul(&self.dnl);
         j.copy_from(&self.dnl);
         j.gemm(-1.0, &cur.u, &utd, 1.0);
-        Ok(true)
+        Ok(())
     }
 }
