@@ -8,7 +8,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::factor;
+use crate::linalg::projected_fit;
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
@@ -88,34 +88,18 @@ impl<'a> VarPro<'a> {
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some(fac) = factor(&self.phi, &self.target, true) else {
+        let Some((alpha, u, determined)) = projected_fit(&self.phi, &self.target, r) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
         };
-        let mut alpha = DVector::zeros(prob.lin.len());
-        fac.solve_with_g(&mut alpha);
         // r = Φ α − target
         r.copy_from(&self.target);
         r.gemv(1.0, &self.phi, &alpha, -1.0);
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
         }
-        let rank = fac.rank();
-        let u = fac
-            .u
-            .expect("u requested")
-            .columns(0, fac.s.len())
-            .into_owned();
-        // keep only the numerically independent directions of range(Φ)
-        let keep: Vec<usize> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-        let u = if rank == fac.s.len() {
-            u
-        } else {
-            u.select_columns(&keep)
-        };
-        let restart = (rank < prob.m.min(prob.lin.len()))
-            .then(|| (beta.clone(), fac.v.select_columns(&keep)));
+        let restart = determined.map(|basis| (beta.clone(), basis));
         self.trial = Some(Proj { alpha, u, restart });
         r.norm_squared()
     }
