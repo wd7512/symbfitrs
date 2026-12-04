@@ -112,3 +112,17 @@ def test_tier3_requires_speed_quality_and_smaller_artifact():
     compare(summary, [c], [(base, cand)] * 12, options)
     assert not summary["passed"]
     assert any("10% smaller" in reason for reason in summary["failures"])
+
+
+def test_identical_runtime_establishes_timing_equivalence_without_hiding_quality():
+    c = case("a")
+    a = {"wall_ms": 1.0, "cases": [observation("a", 0.0)]}
+    b = {"wall_ms": 1.1, "cases": [observation("a", 0.0)]}
+    summary = {"measurement_s": 1.0, "runtime_sha256": ["same", "same"]}
+    compare(summary, [c], [(a, b)] * 4, run_options())
+    assert summary["passed"] and summary["identical_runtime"]
+    assert summary["speed_failures"]
+    b["cases"] = [observation("a", 0.1)]
+    compare(summary, [c], [(a, b)] * 4, run_options())
+    assert not summary["passed"]
+    assert "CASE_REGRESSION a" in summary["failures"]
