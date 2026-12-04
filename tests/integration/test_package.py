@@ -119,7 +119,6 @@ def test_predict_and_history():
     assert r.history_ms[-1] <= r.time_ms and r.n_nonfinite == 0
 
 
-@pytest.mark.skip(reason="Re-entry in #58, #59")
 def test_wrap_step_expwerfc_and_declared_pi():
     x = np.linspace(-6, 6, 80)
     m = sf.compile("a*wrap(x - b) + c*step(x - 1) + expwerfc(d*x, 2 - x)")
@@ -131,7 +130,6 @@ def test_wrap_step_expwerfc_and_declared_pi():
     assert sf.compile("pi*x", params=["pi"]).predict(X, [2.0])[1] == 2.0 * X[1]
 
 
-@pytest.mark.skip(reason="Re-entry in #58")
 def test_fit_many_takes_models_with_their_own_variables_and_weights():
     m = sf.compile("a*u + b", variables=["u"])
     w = np.r_[np.ones(59), 0.0]
@@ -141,7 +139,6 @@ def test_fit_many_takes_models_with_their_own_variables_and_weights():
     np.testing.assert_allclose(out[1].params, [2.0, 0.7, 0.3], rtol=1e-8)
 
 
-@pytest.mark.skip(reason="Re-entry in #58, #59")
 def test_atan2_matches_numpy():
     x = np.linspace(-3, 3, 41)
     m = sf.compile("atan2(a*x - 1, b)")
@@ -390,7 +387,6 @@ def test_adam_matches_torch():
     np.testing.assert_allclose(r.trace, np.array(ref), rtol=1e-12, atol=1e-14)
 
 
-@pytest.mark.skip(reason="Re-entry in #58")
 def test_jacobian_matches_finite_differences():
     m = sf.compile("a*exp(-b*x) + c")
     th = np.array([2.0, 0.7, 0.3])
