@@ -157,6 +157,73 @@ impl Factor {
     }
 }
 
+type ProjectedFit = (DVector<f64>, DMatrix<f64>, Option<DMatrix<f64>>);
+
+pub(crate) fn projected_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    residual: &mut DVector<f64>,
+) -> Option<ProjectedFit> {
+    if let Some((x, u)) = normal_fit(a, b, residual) {
+        return Some((x, u, None));
+    }
+    let mut fac = factor(a, b, true)?;
+    let mut x = DVector::zeros(a.ncols());
+    fac.solve_with_g(&mut x);
+    let u = fac.u.take()?;
+    let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
+    let determined = (keep.len() < a.nrows().min(a.ncols())).then(|| fac.v.select_columns(&keep));
+    Some((
+        x,
+        if keep.len() == u.ncols() {
+            u
+        } else {
+            u.select_columns(&keep)
+        },
+        determined,
+    ))
+}
+
+fn normal_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    residual: &mut DVector<f64>,
+) -> Option<(DVector<f64>, DMatrix<f64>)> {
+    let (m, n) = a.shape();
+    if n == 0 || m < 2 * n || n > 16 {
+        return None;
+    }
+    let mut gram = [0.0; 16 * 16];
+    for j in 0..n {
+        for i in j..n {
+            gram[j * n + i] = a.column(i).dot(&a.column(j));
+        }
+    }
+    let chol = DMatrix::from_column_slice(n, n, &gram[..n * n]).cholesky()?;
+    let l = chol.l_dirty();
+    let pivots = l.diagonal();
+    if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= 1e-5 * pivots.max() {
+        return None;
+    }
+    let mut x = chol.solve(&a.tr_mul(b));
+    residual.copy_from(b);
+    residual.gemv(-1.0, a, &x, 1.0);
+    x += chol.solve(&a.tr_mul(residual));
+    if !x.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    // U = A L⁻ᵀ, so the existing orthogonal projection can use either factorisation.
+    let mut u = a.clone();
+    for j in 0..n {
+        for k in 0..j {
+            let (mut dst, src) = u.columns_range_pair_mut(j, k);
+            dst.axpy(-l[(j, k)], &src, 1.0);
+        }
+        u.column_mut(j).scale_mut(l[(j, j)].recip());
+    }
+    Some((x, u))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
