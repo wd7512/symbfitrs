@@ -207,12 +207,11 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
 impl Bound {
     /// Bind `prog` to data columns (each of length `m`); `n_params` checks parameter indices.
     pub fn new(
-        program: impl Into<Arc<Program>>,
+        prog: Arc<Program>,
         vars: &[Vec<f64>],
         m: usize,
         n_params: usize,
     ) -> Result<Bound, String> {
-        let prog = program.into();
         let n = prog.ops.len();
         let mut width = vec![1usize; n];
         let mut is_dyn = vec![false; n];
@@ -392,7 +391,7 @@ mod tests {
             outputs: vec![vec![6], vec![9], vec![0]],
         };
         let x = vec![0.0, 1.0, 2.0];
-        let mut b = Bound::new(p, std::slice::from_ref(&x), 3, 2).unwrap();
+        let mut b = Bound::new(Arc::new(p), std::slice::from_ref(&x), 3, 2).unwrap();
         b.eval(&[2.0, 0.5]);
         let mut out = vec![0.0; 3];
         b.output_into(0, &mut out);
@@ -417,7 +416,7 @@ mod tests {
             ops,
             outputs: vec![vec![99]],
         };
-        let mut tape = Bound::new(program, &[vec![2.0; m]], m, 1).unwrap();
+        let mut tape = Bound::new(Arc::new(program), &[vec![2.0; m]], m, 1).unwrap();
         assert!(tape.buf.len() <= 3 * m + 1);
         let mut result = vec![0.0; m];
         for parameter in [2.0, 5.0] {
