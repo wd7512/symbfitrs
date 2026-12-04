@@ -22,6 +22,10 @@ pub trait Lsq {
     fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64>;
     /// The last evaluated trial becomes the current iterate (VarPro keeps its projection).
     fn accept(&mut self) {}
+    fn accept_step(&mut self) {
+        self.accept();
+        self.tracker().steps += 1;
+    }
     /// Jacobian at the current (last accepted) iterate; Ok(false) if non-finite.
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool>;
 }

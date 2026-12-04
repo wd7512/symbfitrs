@@ -23,6 +23,7 @@ pub struct Tracker {
     pub hist_loss: Vec<f64>,
     pub n_trials: usize,
     pub nfev: usize,
+    pub steps: usize,
     pub fev_ns: u64,
     pub n_nonfinite: usize,
 }
@@ -43,6 +44,7 @@ impl Tracker {
             hist_loss: Vec::new(),
             n_trials: 0,
             nfev: 0,
+            steps: 0,
             fev_ns: 0,
             n_nonfinite: 0,
         }

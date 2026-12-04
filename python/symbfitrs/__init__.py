@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.metadata import version
 
 import numpy as np
@@ -36,6 +36,14 @@ class FitResult:
     message: str = ""
     nfev: int = 0
     time_ms: float = 0.0
+    steps: int = 0
+    n_nonfinite: int = 0
+    history_ms: np.ndarray = field(default_factory=lambda: np.empty(0), repr=False, compare=False)
+    history_loss: np.ndarray = field(default_factory=lambda: np.empty(0), repr=False, compare=False)
+
+    @property
+    def converged(self) -> bool:
+        return self.status == "converged"
 
     @property
     def success(self) -> bool:
@@ -80,8 +88,17 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, nfev, time_ms = raw
-    return FitResult(tuple(names), np.array(params), loss, status, message, nfev, time_ms)
+    summary, (steps, nonfinite, times, losses) = raw
+    names, params, *fit = summary
+    return FitResult(
+        tuple(names),
+        np.asarray(params),
+        *fit,
+        steps,
+        nonfinite,
+        np.asarray(times),
+        np.asarray(losses),
+    )
 
 
 class Model:
