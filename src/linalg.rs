@@ -4,7 +4,7 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::{linalg::Cholesky, DMatrix, DVector, Dyn};
 
 pub struct Factor {
     /// singular values (any order)
@@ -97,6 +97,80 @@ impl Factor {
     pub fn rank(&self) -> usize {
         self.s.iter().filter(|&&s| s > self.tol).count()
     }
+}
+
+pub(crate) enum Projection {
+    Normal(Cholesky<f64, Dyn>),
+    Orthogonal(DMatrix<f64>),
+}
+
+impl Projection {
+    pub(crate) fn remove(&self, a: &DMatrix<f64>, d: &DMatrix<f64>, out: &mut DMatrix<f64>) {
+        out.copy_from(d);
+        match self {
+            Self::Normal(chol) => {
+                let mut rhs = a.tr_mul(d);
+                chol.solve_mut(&mut rhs);
+                out.gemm(-1.0, a, &rhs, 1.0);
+            }
+            Self::Orthogonal(u) => out.gemm(-1.0, u, &u.tr_mul(d), 1.0),
+        }
+    }
+}
+
+pub(crate) fn projected_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    residual: &mut DVector<f64>,
+) -> Option<(DVector<f64>, Projection)> {
+    if let Some(fit) = normal_fit(a, b, residual) {
+        return Some(fit);
+    }
+    let mut fac = factor(a, b, true)?;
+    let mut x = DVector::zeros(a.ncols());
+    fac.solve_with_g(&mut x);
+    let u = fac.u.take()?;
+    let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
+    let u = if keep.len() == u.ncols() {
+        u
+    } else {
+        u.select_columns(&keep)
+    };
+    Some((x, Projection::Orthogonal(u)))
+}
+
+fn normal_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    residual: &mut DVector<f64>,
+) -> Option<(DVector<f64>, Projection)> {
+    let (m, n) = a.shape();
+    if n == 0 || m < 2 * n || n > 16 {
+        return None;
+    }
+    let mut gram = [0.0; 16 * 16];
+    for j in 0..n {
+        for i in j..n {
+            gram[j * n + i] = a.column(i).dot(&a.column(j));
+        }
+    }
+    let chol = DMatrix::from_column_slice(n, n, &gram[..n * n]).cholesky()?;
+    let l = chol.l_dirty();
+    let pivots = l.diagonal();
+    if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= 1e-5 * pivots.max() {
+        return None;
+    }
+    let mut x = a.tr_mul(b);
+    chol.solve_mut(&mut x);
+    residual.copy_from(b);
+    residual.gemv(-1.0, a, &x, 1.0);
+    let mut correction = a.tr_mul(residual);
+    chol.solve_mut(&mut correction);
+    x += correction;
+    if !x.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some((x, Projection::Normal(chol)))
 }
 
 #[cfg(test)]
