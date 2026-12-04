@@ -202,35 +202,43 @@ To ensure the published `v0.2.0` package on `main` (PyPI & Cargo) is **strictly 
 
 Every feature and post-0.1.0 performance optimization stripped in `dev-2-0` is tracked as an individual issue with an explicit **Target LoC Budget** and **Reproducer / Acceptance Criterion** so it re-enters `dev-2-0` cleanly before we cut `v0.2.0` to `main`.
 
+Milestones on GitHub:
+
+| Milestone | Issues |
+| :--- | :--- |
+| **v0.2.0 Core & Gate Overhaul** | #48, #49, #46, #47 |
+| **v0.2.x Core Math & Speed Re-entry** | #50–#56 |
+| **v0.2.x Feature Re-entry** | #57–#64, plus #11, #14, #19 |
+
 ### Phase A Issues (Foundation on `dev-2-0`)
-1. **Repo Restructure & v0.1.0 Core Strip-Back on `dev-2-0`**: Move `rust/` to root `Cargo.toml` + `src/`, isolate native SOTA baselines into `bench/native/`, introduce `FitOptions` struct, and strip `src/` and `python/` to the v0.1.0 baseline.
-2. **Adopt `wills-agentic-tools` & Hard File-Structure + Complexity Gate**: Configure `[tool.devtools]`, Clippy/Ruff complexity ceilings, packaging smoke checks, and `test_architecture.py` layout & per-file LoC enforcement.
-3. **CI Speed & Quality Testing (`G0` <10s Branch Check & `G1` ~2m PR Gate)** *(updates #46)*: Build the deterministic `(equation, data, true_p)` + numerical-reproducer generator, paired A/B runner (`wall_ms`, `rust_ms`, batch throughput, $\Delta\text{LoC}$ scorecard), and run the A/A noise calibration.
-4. **Release Automation (`G2` Manual Full Gate & Publish)** *(updates #47)*: Full single-runner comparison against `origin/main` (`v0.1.3`), plus dual PyPI + Cargo release workflow.
+- **#48 — Phase A1: Rust-first restructure and v0.1.0 core strip-back**: move `rust/` to root `Cargo.toml` + `src/`, isolate native SOTA baselines into `bench/native/`, add `FitOptions`, strip to the `v0.1.0` core.
+- **#49 — Phase A2: Adopt `wills-agentic-tools`, layout and complexity gates**: configure `[tool.devtools]`, Clippy/Ruff complexity ceilings, packaging smoke checks, and `test_architecture.py` whitelists and LoC budgets.
+- **#46 — Phase A3: Tier 1 + Tier 2 CI speed and quality gates (G0/G1)**: deterministic `(equation, data, true_p)` corpus, numerical reproducers, paired A/B runner, per-event baseline SHA resolution, A/A calibration.
+- **#47 — Phase A4: Tier 3 release gate (G2), promotion and publish**: single-runner full comparison against `origin/main` (`v0.1.3`), atomic promotion, PyPI + Cargo release.
 
 ### Phase B Issues (Core Math & Speed Re-entry into `dev-2-0` before `v0.2.0` Release)
 Each proven post-0.1.0 algorithmic win re-enters `dev-2-0` via its own gated PR with a strict conciseness budget:
-5. **Fast Tall Cholesky Normal Equations + Iterative Refinement** (Target budget: $\le 50$ net LoC; Acceptance: Tier 2 speedup on tall problems).
-6. **MINPACK `qrsolv` Givens Sweep for Damped LM Steps** (Target budget: $\le 60$ net LoC; Acceptance: replaces per-step SVD, Tier 2 speedup on MGH/square/ill-conditioned problems).
-7. **Verified SVD (`A V = U Σ`) + One-Sided Jacobi SVD Fallback** (Target budget: $\le 70$ net LoC; Acceptance: fixes rank-deficient proportional-column `i*(1*x1 + ... + 10*x10)` and 2x2 MGH17 SVD reproducers with 0 speed regression).
-8. **VarPro Rank-Deficient Basis Handover to Full LM** (Target budget: $\le 35$ net LoC; Acceptance: fixes `a*(1 - b**i)` from `b = 1` rank-loss stationary point reproducer with 0 speed regression).
-9. **Lazy Tape Binding & Live-Register Slot Sharing ($O(m^2) \to O(m)$ memory)** (Target budget: $\le 50$ net LoC; Acceptance: Tier 2 speedup & memory reduction on large-expression MGH/synthetic problems).
-10. **In-Place Jacobian Scaling & Nonlinear-Only VarPro Tape Binding** (Target budget: $\le 40$ net LoC; Acceptance: Tier 2 speedup on separable models with $\ge 4$ linear params).
-11. **Immediate Worker Completion Notification in `Pool.fit_many`** (Target budget: $\le 25$ net LoC; Acceptance: lowers batch latency on fast `Pool.fit_many` calls).
+- **#50 — Phase B5: Tall Cholesky normal equations + iterative refinement** (budget ≤ 50 LoC; Tier 2 speed).
+- **#51 — Phase B6: MINPACK `qrsolv` Givens sweep for damped LM steps** (budget ≤ 60 LoC; replaces per-step SVD).
+- **#52 — Phase B7: Verified SVD + one-sided Jacobi fallback** (budget ≤ 70 LoC; proportional-column and MGH17 reproducers).
+- **#53 — Phase B8: VarPro rank-deficient basis handover to full LM** (budget ≤ 35 LoC; `a*(1 - b**i)` reproducer).
+- **#54 — Phase B9: Lazy tape binding + live-register slot sharing** (budget ≤ 50 LoC; O(m) memory).
+- **#55 — Phase B10: In-place Jacobian scaling + nonlinear-only VarPro tape** (budget ≤ 40 LoC).
+- **#56 — Phase B11: Immediate worker wakeup in `Pool.fit_many`** (budget ≤ 25 LoC).
 
 ### Phase C Issues (Feature Re-entry into `dev-2-0` / `v0.2.x`)
 Each stripped user-facing feature gets its own issue and must pass the zero-overhead gate + LoC budget:
-12. **Convergence Output & Step History (`converged`, `steps`, `history_ms`, `history_loss`, `n_nonfinite`)** *(updates #14)*.
-13. **Model Evaluation Helpers (`Model.predict`, `Model.jacobian`) & Compiled `Model` Jobs in `Pool.fit_many`**.
-14. **Extended Special Functions (`atan2`, `wrap`, `step`, `expwerfc`) & Parameter-Wins-Over-`pi` Rule**.
-15. **Parameter Bounds (`bounds={name: (lo, hi)}`)** — active-set box-constrained LM via `FitOptions`.
-16. **Multi-Start Fitting (`2-D p0`, `start_losses`, `start_params`)** *(updates #11)*.
-17. **Accepted-Step Parameter Trace & Step Limit (`trace=True`, `max_steps=k`)** *(split from #14)*.
-18. **Gaussian Priors / MAP Regularisation (`prior=(mean, cov)`)** *(updates #19)*.
-19. **Fit Diagnostics (`Model.diagnose`, `Diagnostics`)** *(re-queued from #36)*.
-20. **Profile Likelihoods (`Model.profile`, `ProfileResult`)**.
-21. **Empirical Bayes (`symbfitrs.empirical_bayes`, `EmpiricalBayesResult`)**.
-22. **First-Order Optimizer (`method="adam"`, `lr=`)** (evaluate if wanted; otherwise omit from `v0.2.0`).
+- **#57 — Phase C12: Convergence output and step history** (`converged`, `steps`, `history_ms`, `history_loss`, `n_nonfinite`).
+- **#58 — Phase C13: `Model.predict`, `Model.jacobian` and compiled models in `Pool.fit_many`**.
+- **#59 — Phase C14: `atan2`, `wrap`, `step`, `expwerfc` and parameter-wins-over-`pi`**.
+- **#60 — Phase C15: Parameter bounds (`bounds={name: (lo, hi)}`)**.
+- **#11 — Phase C16: Multi-start fitting (2-D `p0`, `start_losses`, `start_params`)**.
+- **#14 — Phase C17: Accepted-step parameter trace and `max_steps`**.
+- **#19 — Phase C18: Gaussian priors / MAP regularisation (`prior=(mean, cov)`)**.
+- **#61 — Phase C19: Fit diagnostics (`Model.diagnose`)** (re-queued from #36).
+- **#62 — Phase C20: Profile likelihoods (`Model.profile`)**.
+- **#63 — Phase C21: Empirical Bayes (`symbfitrs.empirical_bayes`)**.
+- **#64 — Phase C22: First-order optimizer (`method="adam"`, `lr=`)** (evaluate; may be closed as not planned).
 
 ---
 
