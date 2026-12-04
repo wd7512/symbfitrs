@@ -71,10 +71,8 @@ impl Problem {
         if m == 0 {
             return Err("no data points".into());
         }
-        let y_eff = match &w {
-            Some(w) => y.iter().zip(w).map(|(a, b)| a * b).collect(),
-            None => y,
-        };
+        let mut y_eff = y;
+        weight_columns(&mut y_eff, w.as_deref());
         let lin = c.linear.clone();
         Ok(Problem {
             p,

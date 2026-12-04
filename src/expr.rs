@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::special::{expwerfc, sign, step, wrap, FUNCS};
+use crate::special::FUNCS;
 use crate::tape::{Bin, Op, Program, Un};
 
 type Id = u32;
@@ -26,44 +26,6 @@ enum Node {
     Un(Un, Id),
     Bin(Bin, Id, Id),
     PowI(Id, i32),
-}
-
-fn un_f(op: Un, x: f64) -> f64 {
-    match op {
-        Un::Neg => -x,
-        Un::Sqrt => x.sqrt(),
-        Un::Exp => x.exp(),
-        Un::Log => x.ln(),
-        Un::Sin => x.sin(),
-        Un::Cos => x.cos(),
-        Un::Tan => x.tan(),
-        Un::Tanh => x.tanh(),
-        Un::Sinh => x.sinh(),
-        Un::Cosh => x.cosh(),
-        Un::Atan => x.atan(),
-        Un::Asin => x.asin(),
-        Un::Acos => x.acos(),
-        Un::Abs => x.abs(),
-        Un::Sign => sign(x),
-        Un::Erf => libm::erf(x),
-        Un::Erfc => libm::erfc(x),
-        Un::Step => step(x),
-        Un::Wrap => wrap(x),
-    }
-}
-
-fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
-    match op {
-        Bin::Add => a + b,
-        Bin::Sub => a - b,
-        Bin::Mul => a * b,
-        Bin::Div => a / b,
-        Bin::Pow => a.powf(b),
-        Bin::Max => a.max(b),
-        Bin::Min => a.min(b),
-        Bin::Atan2 => a.atan2(b),
-        Bin::ExpWErfc => expwerfc(a, b),
-    }
 }
 
 /// A hash-consed expression DAG over `n_vars` data variables and `n_params` parameters.
@@ -95,17 +57,9 @@ impl Graph {
         self.add(Node::Const((v + 0.0).to_bits())) // + 0.0 merges -0.0 into 0.0
     }
 
-    fn var(&mut self, j: u32) -> Id {
-        self.add(Node::Var(j))
-    }
-
-    fn param(&mut self, j: u32) -> Id {
-        self.add(Node::Param(j))
-    }
-
     fn un(&mut self, op: Un, a: Id) -> Id {
         if let Some(x) = self.konst(a) {
-            return self.c(un_f(op, x));
+            return self.c((op.kernel())(x));
         }
         if op == Un::Neg {
             if let Node::Un(Un::Neg, inner) = self.nodes[a as usize] {
@@ -122,7 +76,7 @@ impl Graph {
     fn bin(&mut self, op: Bin, a: Id, b: Id) -> Id {
         let (ka, kb) = (self.konst(a), self.konst(b));
         if let (Some(x), Some(y)) = (ka, kb) {
-            return self.c(bin_f(op, x, y));
+            return self.c((op.kernel())(x, y));
         }
         match op {
             Bin::Add if ka == Some(0.0) => return b,
@@ -561,7 +515,7 @@ impl Parser<'_> {
                     return self.call(&name);
                 }
                 if let Some(j) = self.vars.iter().position(|v| *v == name) {
-                    return Ok(self.g.var(j as u32));
+                    return Ok(self.g.add(Node::Var(j as u32)));
                 }
                 if name == "pi" && !self.params.iter().any(|p| p == &name) {
                     return Ok(self.g.c(std::f64::consts::PI));
@@ -579,7 +533,7 @@ impl Parser<'_> {
                         self.params.len() - 1
                     }
                 };
-                Ok(self.g.param(j as u32))
+                Ok(self.g.add(Node::Param(j as u32)))
             }
             _ => Err(format!("expected a value, found {}", self.found())),
         }

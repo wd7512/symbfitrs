@@ -72,16 +72,13 @@ impl CompiledModel {
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let theta0 = match data.p0 {
-        Some(p0) if p0.len() != p => {
-            return Err(format!(
-                "p0 has {} values, the model has {p} parameters",
-                p0.len()
-            ))
-        }
-        Some(p0) => p0,
-        None => vec![1.0; p],
-    };
+    let theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
+    if theta0.len() != p {
+        return Err(format!(
+            "p0 has {} values, the model has {p} parameters",
+            theta0.len()
+        ));
+    }
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,

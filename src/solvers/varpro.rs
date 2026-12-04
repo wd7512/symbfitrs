@@ -70,8 +70,8 @@ impl<'a> VarPro<'a> {
         theta.iter().all(|v| v.is_finite()).then_some(theta)
     }
 
-    /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
-    fn project(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> f64 {
+    /// Solve for α at β and write r; None if Φ or c overflowed or the solve failed.
+    fn project(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> Option<Proj> {
         let prob = &mut *self.prob;
         for (&i, &b) in prob.nonlin.iter().zip(beta.iter()) {
             self.theta[i] = b;
@@ -81,18 +81,12 @@ impl<'a> VarPro<'a> {
         }
         prob.separable(&self.theta, self.c.as_mut_slice(), &mut self.phi);
         if !(self.c.iter().all(|v| v.is_finite()) && self.phi.iter().all(|v| v.is_finite())) {
-            self.trial = None;
-            r.fill(f64::INFINITY);
-            return f64::INFINITY;
+            return None;
         }
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some((alpha, u, determined)) = projected_fit(&self.phi, &self.target, r) else {
-            self.trial = None;
-            r.fill(f64::INFINITY);
-            return f64::INFINITY;
-        };
+        let (alpha, u, determined) = projected_fit(&self.phi, &self.target, r)?;
         // r = Φ α − target
         r.copy_from(&self.target);
         r.gemv(1.0, &self.phi, &alpha, -1.0);
@@ -100,8 +94,7 @@ impl<'a> VarPro<'a> {
             self.theta[i] = a;
         }
         let restart = determined.map(|basis| (beta.clone(), basis));
-        self.trial = Some(Proj { alpha, u, restart });
-        r.norm_squared()
+        Some(Proj { alpha, u, restart })
     }
 }
 
@@ -118,15 +111,19 @@ impl Lsq for VarPro<'_> {
     fn residual(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
         self.tr.check()?;
         let t = std::time::Instant::now();
-        let sse = self.project(beta, r);
+        self.trial = self.project(beta, r);
+        let sse = if self.trial.is_some() {
+            r.norm_squared()
+        } else {
+            f64::INFINITY
+        };
         self.tr.nfev += 1;
         self.tr.fev_ns += t.elapsed().as_nanos() as u64;
         if self.trial.is_some() {
-            let theta = std::mem::take(&mut self.theta);
-            self.tr.record(&theta, sse);
-            self.theta = theta;
+            self.tr.record(&self.theta, sse);
         } else {
             self.tr.n_nonfinite += 1;
+            r.fill(f64::INFINITY);
         }
         Ok(sse)
     }
@@ -142,14 +139,13 @@ impl Lsq for VarPro<'_> {
             .as_ref()
             .expect("jacobian before an accepted residual");
         let prob = &mut *self.prob;
-        let mut theta = vec![0.0; prob.p];
         for (&i, &b) in prob.nonlin.iter().zip(beta.iter()) {
-            theta[i] = b;
+            self.theta[i] = b;
         }
         for (&i, &a) in prob.lin.iter().zip(cur.alpha.iter()) {
-            theta[i] = a;
+            self.theta[i] = a;
         }
-        prob.jacobian_nonlinear(&theta, &mut self.dnl);
+        prob.jacobian_nonlinear(&self.theta, &mut self.dnl);
         // J = D − U (Uᵀ D)
         let utd = cur.u.tr_mul(&self.dnl);
         j.copy_from(&self.dnl);

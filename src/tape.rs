@@ -53,6 +53,48 @@ pub enum Bin {
     ExpWErfc,
 }
 
+impl Un {
+    pub(crate) fn kernel(self) -> fn(f64) -> f64 {
+        match self {
+            Self::Neg => |x| -x,
+            Self::Sqrt => f64::sqrt,
+            Self::Exp => f64::exp,
+            Self::Log => f64::ln,
+            Self::Sin => f64::sin,
+            Self::Cos => f64::cos,
+            Self::Tan => f64::tan,
+            Self::Tanh => f64::tanh,
+            Self::Sinh => f64::sinh,
+            Self::Cosh => f64::cosh,
+            Self::Atan => f64::atan,
+            Self::Asin => f64::asin,
+            Self::Acos => f64::acos,
+            Self::Abs => f64::abs,
+            Self::Sign => sign,
+            Self::Erf => libm::erf,
+            Self::Erfc => libm::erfc,
+            Self::Step => step,
+            Self::Wrap => wrap,
+        }
+    }
+}
+
+impl Bin {
+    pub(crate) fn kernel(self) -> fn(f64, f64) -> f64 {
+        match self {
+            Self::Add => |x, y| x + y,
+            Self::Sub => |x, y| x - y,
+            Self::Mul => |x, y| x * y,
+            Self::Div => |x, y| x / y,
+            Self::Pow => f64::powf,
+            Self::Max => f64::max,
+            Self::Min => f64::min,
+            Self::Atan2 => f64::atan2,
+            Self::ExpWErfc => expwerfc,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
     Const(f64),
@@ -284,11 +326,7 @@ impl Bound {
             Binary(Bin::Sub, a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x - y),
             Binary(Bin::Mul, a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x * y),
             Binary(Bin::Div, a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| x / y),
-            Binary(Bin::Pow, a, b) => binary(buf, o, [at(a), at(b)], w, f64::powf),
-            Binary(Bin::Max, a, b) => binary(buf, o, [at(a), at(b)], w, f64::max),
-            Binary(Bin::Min, a, b) => binary(buf, o, [at(a), at(b)], w, f64::min),
-            Binary(Bin::ExpWErfc, a, b) => binary(buf, o, [at(a), at(b)], w, expwerfc),
-            Binary(Bin::Atan2, a, b) => binary(buf, o, [at(a), at(b)], w, f64::atan2),
+            Binary(op, a, b) => binary(buf, o, [at(a), at(b)], w, op.kernel()),
             PowI(a, n) => {
                 let a = at(a).0;
                 match n {
@@ -301,23 +339,8 @@ impl Bound {
             }
             Unary(Un::Neg, a) => unary(buf, o, at(a).0, w, |x| -x),
             Unary(Un::Sqrt, a) => unary(buf, o, at(a).0, w, f64::sqrt),
-            Unary(Un::Exp, a) => unary(buf, o, at(a).0, w, f64::exp),
-            Unary(Un::Log, a) => unary(buf, o, at(a).0, w, f64::ln),
-            Unary(Un::Sin, a) => unary(buf, o, at(a).0, w, f64::sin),
-            Unary(Un::Cos, a) => unary(buf, o, at(a).0, w, f64::cos),
-            Unary(Un::Tan, a) => unary(buf, o, at(a).0, w, f64::tan),
-            Unary(Un::Tanh, a) => unary(buf, o, at(a).0, w, f64::tanh),
-            Unary(Un::Sinh, a) => unary(buf, o, at(a).0, w, f64::sinh),
-            Unary(Un::Cosh, a) => unary(buf, o, at(a).0, w, f64::cosh),
-            Unary(Un::Atan, a) => unary(buf, o, at(a).0, w, f64::atan),
-            Unary(Un::Asin, a) => unary(buf, o, at(a).0, w, f64::asin),
-            Unary(Un::Acos, a) => unary(buf, o, at(a).0, w, f64::acos),
             Unary(Un::Abs, a) => unary(buf, o, at(a).0, w, f64::abs),
-            Unary(Un::Sign, a) => unary(buf, o, at(a).0, w, sign),
-            Unary(Un::Erf, a) => unary(buf, o, at(a).0, w, libm::erf),
-            Unary(Un::Erfc, a) => unary(buf, o, at(a).0, w, libm::erfc),
-            Unary(Un::Wrap, a) => unary(buf, o, at(a).0, w, wrap),
-            Unary(Un::Step, a) => unary(buf, o, at(a).0, w, step),
+            Unary(op, a) => unary(buf, o, at(a).0, w, op.kernel()),
         }
     }
 

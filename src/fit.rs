@@ -6,7 +6,7 @@
 use nalgebra::DVector;
 
 use crate::problem::Problem;
-use crate::solvers::core::{solve, Opts};
+use crate::solvers::core::solve;
 use crate::solvers::full::FullLsq;
 use crate::solvers::varpro::VarPro;
 use crate::solvers::{Lsq, Status};
@@ -14,7 +14,6 @@ use crate::tracker::{Stop, Tracker};
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    let opts = Opts::default();
     let start = if !prob.lin.is_empty() && prob.sep.is_some() {
         let mut vp = VarPro::new(prob, tr);
         let beta0 = vp.beta_of(theta0);
@@ -27,7 +26,7 @@ pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
                 Err(Stop::Deadline) => Status::Deadline,
             };
         }
-        let status = solve(&mut vp, &beta0, &opts);
+        let status = solve(&mut vp, &beta0);
         if !matches!(status, Status::Converged | Status::Stalled) {
             return status;
         }
@@ -38,5 +37,5 @@ pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
     } else {
         DVector::from_column_slice(theta0)
     };
-    solve(&mut FullLsq { prob, tr }, &start, &opts)
+    solve(&mut FullLsq { prob, tr }, &start)
 }

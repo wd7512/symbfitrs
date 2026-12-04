@@ -117,9 +117,7 @@ impl Tracker {
     /// Best θ available at each checkpoint (no later record crossed ⇒ final best).
     pub fn snapshot_thetas(&self) -> Vec<Option<Vec<f64>>> {
         let mut out = self.snapshots.clone();
-        while out.len() < self.snap_ns.len() {
-            out.push(self.best_theta.clone());
-        }
+        out.resize(self.snap_ns.len(), self.best_theta.clone());
         out
     }
 
