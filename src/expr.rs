@@ -413,7 +413,7 @@ impl Graph {
     }
 
     /// A tape computing `outputs` (one register each).
-    fn program(&self, outputs: &[Id]) -> Program {
+    pub(crate) fn program(&self, outputs: &[Id]) -> Program {
         let mut needed = vec![false; self.nodes.len()];
         let mut stack: Vec<Id> = outputs.to_vec();
         while let Some(i) = stack.pop() {
@@ -729,6 +729,7 @@ pub struct Compiled {
     pub f: Arc<Program>,
     /// outputs: [f, ∂f/∂θ_0, …]
     pub fj: Arc<Program>,
+    pub(crate) fj_nonlin: Option<Arc<Program>>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Arc<Program>>,
 }
@@ -795,6 +796,7 @@ pub fn compile(
     Ok(Compiled {
         f: Arc::new(g.program(&[f])),
         fj: Arc::new(g.program(&fj_out)),
+        fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
         sep: sep.map(Arc::new),
         params,
         variables: variables.to_vec(),
