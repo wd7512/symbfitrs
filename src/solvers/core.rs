@@ -32,10 +32,8 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>) -> Result<Status, Stop> {
     f.accept();
     let floor = LOSS_FLOOR / f.tracker().inv_scale();
     let mut js = DMatrix::zeros(m, n);
-    let mut d: DVector<f64> = DVector::from_element(n, 0.0);
-    let mut step = DVector::zeros(n);
-    let mut xt = DVector::zeros(n);
-    let mut rt = DVector::zeros(m);
+    let (mut d, mut step) = (DVector::zeros(n), DVector::zeros(n));
+    let (mut xt, mut rt) = (DVector::zeros(n), DVector::zeros(m));
     let (mut lambda, mut growth) = (-1.0_f64, 2.0);
     loop {
         if sse <= floor {
@@ -70,9 +68,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>) -> Result<Status, Stop> {
                 growth = 2.0;
                 break (pred, sse_t);
             }
-            lambda *= growth;
-            growth *= 2.0;
-            if !lambda.is_finite() || lambda > 1e32 * scale * scale {
+            if reject_damping(&mut lambda, &mut growth, scale) {
                 return Ok(Status::Stalled);
             }
         };
@@ -114,4 +110,10 @@ fn scale_and_max_cosine(
         }
     }
     Some((cosine, gradient))
+}
+
+fn reject_damping(lambda: &mut f64, growth: &mut f64, scale: f64) -> bool {
+    *lambda *= *growth;
+    *growth *= 2.0;
+    !lambda.is_finite() || *lambda > 1e32 * scale * scale
 }
