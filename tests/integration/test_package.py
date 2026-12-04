@@ -471,7 +471,6 @@ def test_a_zero_basis_column_at_the_start_is_not_convergence():
 
 
 @pytest.mark.parametrize("k", [2, 3, 5, 10, 12])
-@pytest.mark.skip(reason="Re-entry in #52")
 def test_a_rank_one_linear_model_gets_the_least_squares_answer(k):
     # i*(1*x1 + ... + k*xk) has a rank-1 basis; with 10 parameters the linear solve used to
     # return a wrong answer (SSE 7.26 instead of 4.63) as "converged".
