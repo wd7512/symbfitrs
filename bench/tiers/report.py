@@ -1,0 +1,267 @@
+"""Score paired blocks and render per-case evidence."""
+
+import json
+import math
+import re
+import statistics
+import subprocess
+
+from scipy.stats import t
+
+STATUSES = {"converged", "stalled", "deadline", "failure"}
+
+
+def paired_ratio(baseline, candidate):
+    ratios = [a / b for a, b in zip(baseline, candidate, strict=True)]
+    logs = [math.log(value) for value in ratios]
+    mean = statistics.mean(logs)
+    margin = float(t.ppf(0.95, len(logs) - 1)) * statistics.stdev(logs) / math.sqrt(len(logs))
+    return {
+        "ratio": math.exp(mean),
+        "median": statistics.median(ratios),
+        "lcb95": math.exp(mean - margin),
+        "ucb95": math.exp(mean + margin),
+        "pairs": ratios,
+    }
+
+
+def solved(case, record):
+    if not valid(record) or record["status"] == "failure" or record["loss"] > case["target_loss"]:
+        return False
+    if case["truth"] is None:
+        return True
+    error = record["parameter_error"]
+    return error is not None and error <= case["param_tol"]
+
+
+def valid(record):
+    return (
+        record["status"] in STATUSES
+        and record["finite_params"]
+        and record["loss"] is not None
+        and record["rust_ms"] is not None
+    )
+
+
+def _snapshot(case, results):
+    losses = [r["loss"] for r in results if r["loss"] is not None]
+    errors = [r["parameter_error"] for r in results if r["parameter_error"] is not None]
+    return {
+        "solved": all(solved(case, r) for r in results),
+        "loss": statistics.median(losses) if losses else None,
+        "parameter_error": statistics.median(errors) if errors else None,
+        "statuses": sorted({r["status"] for r in results}),
+        "invalid_rounds": [i + 1 for i, result in enumerate(results) if not valid(result)],
+        "wall_ms": statistics.median(r["wall_ms"] for r in results),
+        "rust_ms": statistics.median(r["rust_ms"] for r in results if r["rust_ms"] is not None)
+        if any(r["rust_ms"] is not None for r in results)
+        else None,
+        "nonfinite_evaluations": max(
+            (r["nonfinite"] for r in results if r["nonfinite"] is not None), default=None
+        ),
+    }
+
+
+def _metrics(pairs, batch_count):
+    columns = {
+        "wall_ms": [[block["wall_ms"] for block in side] for side in zip(*pairs, strict=True)],
+        "rust_ms": [
+            [
+                sum(r["rust_ms"] or 0.0 for r in block["cases"][: -batch_count or None])
+                for block in side
+            ]
+            for side in zip(*pairs, strict=True)
+        ],
+    }
+    if batch_count:
+        columns["batch_ms"] = [
+            [block["batch_ms"] for block in side] for side in zip(*pairs, strict=True)
+        ]
+    if any(
+        value is None or not math.isfinite(value) or value <= 0
+        for values in columns.values()
+        for side in values
+        for value in side
+    ):
+        raise ValueError("non-finite or missing block timing")
+    return {name: paired_ratio(*values) for name, values in columns.items()}
+
+
+def _speed_failures(summary, args):
+    metrics = summary["metrics"]
+    if args.aa:
+        summary["observed_noise"] = max(
+            max(1.0 - stat["lcb95"], 1.0 - 1.0 / stat["ucb95"]) for stat in metrics.values()
+        )
+        return []
+    failures = []
+    for name, stat in metrics.items():
+        if args.mode == "speed" and name == args.metric:
+            if stat["median"] <= 1.01 or stat["lcb95"] < 1.0:
+                failures.append(f"{name} needs median speedup > 1.01 and LCB >= 1.00")
+        elif stat["lcb95"] < 1.0 - args.noise:
+            failures.append(
+                f"{name} lower bound falls below the calibrated floor {1.0 - args.noise:.4f}"
+            )
+    if args.mode == "speed" and args.metric not in metrics:
+        failures.append(f"missing primary timing metric {args.metric}")
+    return failures
+
+
+def _case_table(cases, pairs, failures):
+    expected = [case["id"] for case in cases]
+    if len(expected) != len(set(expected)):
+        raise ValueError("duplicate case identifiers in the frozen workload")
+    for round_n, pair in enumerate(pairs, 1):
+        for label, block in zip(("base", "candidate"), pair, strict=True):
+            ids = [r["id"] for r in block["cases"]]
+            if ids != expected:
+                missing = sorted(set(expected) - set(ids))
+                extra = sorted(set(ids) - set(expected))
+                raise ValueError(
+                    f"{label} round {round_n}: wrong case manifest; missing {missing}; extra {extra}"
+                )
+    table = {}
+    for index, case in enumerate(cases):
+        base, cand = [
+            _snapshot(case, [block["cases"][index] for block in side])
+            for side in zip(*pairs, strict=True)
+        ]
+        table[case["id"]] = {
+            "base": base,
+            "candidate": cand,
+            "target_loss": case["target_loss"],
+            "param_tol": case["param_tol"] if case["truth"] is not None else None,
+            "rank_deficient": case["rank_deficient"],
+            "budget_ms": case["budget_ms"],
+            "regressed": base["solved"] and not cand["solved"],
+        }
+        if base["invalid_rounds"] or cand["invalid_rounds"]:
+            failures.append(
+                f"{case['id']}: invalid status, parameters or loss "
+                f"in base rounds {base['invalid_rounds']} and candidate rounds {cand['invalid_rounds']}"
+            )
+        if base["solved"] and not cand["solved"]:
+            failures.append(f"CASE_REGRESSION {case['id']}")
+    return table
+
+
+def compare(summary, cases, pairs, args):
+    batch = [
+        {**case, "id": "batch/" + case["id"]}
+        for case in cases
+        if case["batch"] and args.tier != "tier1"
+    ]
+    failures = summary.setdefault("failures", [])
+    table = _case_table(cases + batch, pairs, failures)
+    base_solved = sum(row["base"]["solved"] for row in table.values())
+    cand_solved = sum(row["candidate"]["solved"] for row in table.values())
+    summary.update(
+        cases=table,
+        base_solved=base_solved,
+        cand_solved=cand_solved,
+        delta_solved=cand_solved - base_solved,
+        batch_cases=len(batch),
+        metrics=_metrics(pairs, len(batch)),
+    )
+    if cand_solved < base_solved:
+        failures.append("total solved cases decreased")
+    if not args.aa and args.mode == "simplify" and summary["delta_loc"] >= 0:
+        failures.append("simplification must reduce production LoC")
+    if not args.aa and args.mode == "accuracy":
+        if not args.reproducer and cand_solved <= base_solved:
+            failures.append("accuracy mode requires more solved cases or a named reproducer")
+        for key in args.reproducer:
+            if key not in table or not table[key]["candidate"]["solved"]:
+                failures.append(f"candidate did not solve required reproducer {key}")
+    speed_failures = _speed_failures(summary, args)
+    summary["speed_failures"] = speed_failures
+    if not args.advisory_speed:
+        failures.extend(speed_failures)
+    if args.tier == "tier1" and summary["measurement_s"] >= 10:
+        failures.append("Tier 1 measurement exceeded the 10 s limit")
+    summary["passed"] = not failures
+
+
+def _git(*args):
+    return subprocess.check_output(["git", *args], text=True)
+
+
+def loc_at(sha):
+    rust_roots = ("src/", "rust/src/")
+    old_native = {
+        "main.rs",
+        "ceres_native.rs",
+        "gsl_native.rs",
+        "minpack_crate.rs",
+        "varpro_crate.rs",
+    }
+    loc = 0
+    for path in _git("ls-tree", "-r", "--name-only", sha).splitlines():
+        rust = path.startswith(rust_roots) and path.endswith(".rs")
+        python = path.startswith("python/symbfitrs/") and path.endswith(".py")
+        if not (rust or python) or path.rsplit("/", 1)[-1] in old_native:
+            continue
+        code = _git("show", f"{sha}:{path}")
+        if rust:
+            code = re.split(r"(?m)^#\[cfg\(test\)\]\s*$", code, maxsplit=1)[0]
+        comment = "//" if rust else "#"
+        loc += sum(
+            bool(line.strip()) and not line.lstrip().startswith(comment)
+            for line in code.splitlines()
+        )
+    return loc
+
+
+def write_report(summary, markdown, machine):
+    for path in (markdown, machine):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    machine.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+    verdict = "PASS" if summary["passed"] else "FAIL"
+    lines = [
+        f"# {summary['tier'].title()} · {verdict}",
+        "",
+        f"Base `{summary['base_sha']}` · candidate `{summary['cand_sha']}`.",
+        f"Mode **{summary['mode']}**. {summary['rounds']} paired blocks.",
+    ]
+    if summary.get("measurement_s") is not None:
+        lines.append(
+            f"Measured {summary['measurement_s']:.2f} s. "
+            f"Workload SHA-256 `{summary['case_sha256']}`."
+        )
+    if "cases" in summary:
+        lines += [
+            f"Solved {summary['base_solved']} → {summary['cand_solved']} across {len(summary['cases'])} cases. "
+            f"Production LoC {summary['base_loc']} → {summary['cand_loc']} ({summary['delta_loc']:+}).",
+            "",
+            "| Metric | Median speedup | 95% lower bound |",
+            "| --- | ---: | ---: |",
+        ]
+        lines.extend(
+            f"| {name} | {stat['median']:.4f}× | {stat['lcb95']:.4f}× |"
+            for name, stat in summary["metrics"].items()
+        )
+    if "observed_noise" in summary:
+        lines += ["", f"A/A observed noise floor {summary['observed_noise']:.2%}."]
+    notes = summary.get("failures", []) or summary.get("speed_failures", [])
+    if notes:
+        lines += ["", "## Findings", ""]
+        lines.extend(f"- {note}" for note in notes)
+    if cases := summary.get("cases"):
+        lines += [
+            "",
+            "<details>",
+            "<summary>Per-case results</summary>",
+            "",
+            "| Case | Solved base → candidate | Median loss base → candidate | Status base → candidate |",
+            "| --- | --- | --- | --- |",
+        ]
+        for key, row in cases.items():
+            a, b = row["base"], row["candidate"]
+            lines.append(
+                f"| {key} | {a['solved']} → {b['solved']} | {a['loss']} → {b['loss']} | "
+                f"{', '.join(a['statuses'])} → {', '.join(b['statuses'])} |"
+            )
+        lines += ["", "</details>"]
+    markdown.write_text("\n".join(lines) + "\n")
+    print(f"{summary['tier']} {verdict} ({summary['base_sha'][:8]} → {summary['cand_sha'][:8]})")

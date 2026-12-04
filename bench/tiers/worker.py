@@ -1,0 +1,88 @@
+"""Measure a block in a venv containing one installed symbfitrs build."""
+
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+import symbfitrs
+
+
+def finite(value):
+    return value if math.isfinite(value) else None
+
+
+def pack(case, result, elapsed):
+    params = np.asarray(result.params)
+    param_error = None
+    if case["truth"] is not None:
+        truth = np.array(case["truth"])
+        param_error = finite(float(np.max(np.abs(params - truth) / np.maximum(np.abs(truth), 1))))
+    return {
+        "id": case["id"],
+        "status": result.status,
+        "loss": finite(float(result.loss)),
+        "parameter_error": param_error,
+        "finite_params": bool(len(params) == len(case["p0"]) and np.all(np.isfinite(params))),
+        "nonfinite": getattr(result, "n_nonfinite", None),
+        "rust_ms": finite(float(result.time_ms)),
+        "wall_ms": elapsed,
+    }
+
+
+def measure(cases, use_batch):
+    prepared = [(case, np.array(case["x"]), np.array(case["y"])) for case in cases]
+    records = []
+    wall_ns = 0
+    for case, x, y in prepared:
+        start = time.perf_counter_ns()
+        try:
+            model = symbfitrs.compile(case["expr"], case["variables"], case["names"])
+        except ValueError as exc:
+            raise ValueError(f"{case['id']}: {exc}") from exc
+        result = model.fit(
+            x, y, p0=case["p0"], weights=case["weights"], budget_ms=case["budget_ms"]
+        )
+        elapsed = time.perf_counter_ns() - start
+        wall_ns += elapsed
+        records.append(pack(case, result, elapsed / 1e6))
+    batch = [(case, x, y) for case, x, y in prepared if case["batch"]] if use_batch else []
+    batch_ms = None
+    if batch:
+        affinity(CPUS)
+        jobs = [(case["expr"], x, y, case["p0"]) for case, x, y in batch]
+        pool = symbfitrs.Pool(threads=4)
+        start = time.perf_counter_ns()
+        results = pool.fit_many(jobs, budget_ms=10.0, progress=False)
+        batch_ms = (time.perf_counter_ns() - start) / 1e6
+        affinity(CPUS[:1])
+        records.extend(
+            pack({**case, "id": "batch/" + case["id"]}, result, 0.0)
+            for (case, _, _), result in zip(batch, results, strict=True)
+        )
+    return {"wall_ms": wall_ns / 1e6, "batch_ms": batch_ms, "cases": records}
+
+
+CPUS = sorted(os.sched_getaffinity(0))[:4] if hasattr(os, "sched_getaffinity") else []
+
+
+def affinity(cpus):
+    if cpus:
+        os.sched_setaffinity(0, cpus)
+
+
+if __name__ == "__main__":
+    affinity(CPUS[:1])
+    cases = json.loads(Path(sys.argv[1]).read_text())
+    for command in sys.stdin:
+        if command.strip() == "warm":
+            measure(cases[:32], False)
+            print("{}", flush=True)
+        else:
+            print(
+                json.dumps(measure(cases, command.strip() == "batch"), allow_nan=False), flush=True
+            )

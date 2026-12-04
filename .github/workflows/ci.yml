@@ -2,8 +2,19 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: ["**"]
   pull_request:
+    branches: [dev-2-0, dev, main]
+  workflow_dispatch:
+    inputs:
+      calibration_tier:
+        description: A/A benchmark tier
+        type: choice
+        options: [tier1, tier2]
+        default: tier1
+
+permissions:
+  contents: read
 
 jobs:
   static:
@@ -12,6 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -22,6 +34,76 @@ jobs:
       - run: uv run gate
       - run: uv run python -m bench run quick --no-plot
       - run: uv run python -m bench run quick --fitter --no-plot
+
+  paired:
+    if: github.event_name != 'pull_request' || github.base_ref != 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    name: Paired ${{ matrix.tier }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: ${{ fromJSON(
+          github.event_name == 'push' &&
+          (contains(fromJSON('["dev-2-0","dev"]'), github.ref_name) && '["tier1","tier2"]' || '["tier1"]')
+          || (inputs.calibration_tier == 'tier1' && '["tier1"]' || '["tier2"]')) }}
+    env:
+      BENCH_TIER: ${{ matrix.tier }}
+      BENCH_ROOT: ${{ runner.temp }}/symbfitrs-paired
+      CARGO_TARGET_DIR: ${{ runner.temp }}/symbfitrs-cargo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --no-install-project
+      - name: Pin benchmark commits
+        id: revisions
+        run: uv run --no-sync python -m bench.tiers.ci
+      - name: Install paired builds
+        env:
+          BASE_SHA: ${{ steps.revisions.outputs.base }}
+          CAND_SHA: ${{ steps.revisions.outputs.candidate }}
+        run: bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
+      - if: env.BENCH_TIER == 'tier2'
+        run: uv run --no-sync python -m bench.fetch nist-pinned
+      - name: Measure paired blocks
+        env:
+          BASE_SHA: ${{ steps.revisions.outputs.base }}
+          CAND_SHA: ${{ steps.revisions.outputs.candidate }}
+          GATE_MODE: ${{ steps.revisions.outputs.mode }}
+          GATE_METRIC: ${{ steps.revisions.outputs.metric }}
+          REPRODUCERS: ${{ steps.revisions.outputs.reproducers }}
+        run: |
+          extra=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            extra+=(--aa)
+          elif [[ "$BENCH_TIER" == tier1 ]]; then
+            extra+=(--advisory-speed)
+          fi
+          if [[ -n "$REPRODUCERS" ]]; then
+            IFS=, read -ra cases <<< "$REPRODUCERS"
+            for case_id in "${cases[@]}"; do extra+=(--reproducer "$case_id"); done
+          fi
+          uv run --no-sync python -m bench.tiers run \
+            --tier "$BENCH_TIER" --base-sha "$BASE_SHA" --cand-sha "$CAND_SHA" \
+            --base-python "$BENCH_ROOT/base-env/bin/python" \
+            --cand-python "$BENCH_ROOT/candidate-env/bin/python" \
+            --mode "$GATE_MODE" --metric "$GATE_METRIC" "${extra[@]}" \
+            --summary-md gate/summary.md --summary-json gate/summary.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BENCH_TIER }}-summary
+          path: gate/
+          if-no-files-found: error
+      - if: always()
+        run: |
+          if [[ -f gate/summary.md ]]; then
+            sed '/^<details>/,$d' gate/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:

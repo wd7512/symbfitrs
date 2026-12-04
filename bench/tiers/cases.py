@@ -1,0 +1,168 @@
+"""Deterministic workloads shared by both sides of a run."""
+
+from dataclasses import asdict, dataclass
+from itertools import cycle
+
+import numpy as np
+
+from bench.config import CONFIG_DIR
+from bench.experiment import load_config
+from bench.fitter.export import symbolic_form
+from bench.suites import build_problems, mgh, nist
+
+
+@dataclass
+class Case:
+    id: str
+    expr: str
+    x: list
+    y: list
+    p0: list
+    target_loss: float
+    budget_ms: float
+    variables: tuple = ("x",)
+    names: list | None = None
+    weights: list | None = None
+    truth: list | None = None
+    param_tol: float = 1e-5
+    batch: bool = False
+    rank_deficient: bool = False
+
+
+def _synthetic(index, family, rng, size):
+    x = np.linspace(0.05, 2.0, size)
+    truth = rng.uniform(0.3, 1.7, 4)
+    a, b, c, d = truth
+    p0 = truth * rng.uniform(0.87, 1.13, 4)
+    expressions = {
+        "linear": ("a*x + b*x^2 + c", a * x + b * x**2 + c, 3),
+        "exp": ("a*exp(-b*x) + c", a * np.exp(-b * x) + c, 3),
+        "gaussian": ("a*exp(-b*(x-c)^2) + d", a * np.exp(-b * (x - c) ** 2) + d, 4),
+        "rational": ("a/(1+b*x) + c", a / (1 + b * x) + c, 3),
+        "damped": ("a*exp(-b*x)*sin(c*x) + d", a * np.exp(-b * x) * np.sin(c * x) + d, 4),
+        "sigmoid": ("a/(1+exp(-b*(x-c))) + d", a / (1 + np.exp(-b * (x - c))) + d, 4),
+        "power": ("a*x^b + c", a * x**b + c, 3),
+    }
+    expr, y, count = expressions[family]
+    return Case(
+        f"synthetic/{family}/{index:04}",
+        expr,
+        x.tolist(),
+        y.tolist(),
+        p0[:count].tolist(),
+        1e-16,
+        25.0,
+        truth=truth[:count].tolist(),
+        batch=family in ("linear", "exp"),
+    )
+
+
+def _multivariate(index, rng, size):
+    x = rng.uniform(-1, 1, (3, size))
+    a, b, c, k = rng.uniform(0.3, 1.7, 4)
+    y = a * x[0] + b * x[1] + c * np.tanh(k * x[2])
+    return Case(
+        f"synthetic/multivariate/{index:04}",
+        "a*x + b*y + c*tanh(k*z)",
+        x.tolist(),
+        y.tolist(),
+        [a * 1.1, b * 0.9, c * 1.1, k * 0.9],
+        1e-16,
+        25.0,
+        variables=("x", "y", "z"),
+        truth=[a, b, c, k],
+    )
+
+
+def _reproducers():
+    x = np.arange(1.0, 21.0)
+    target = float(1.0 - x.sum() ** 2 / (x.size * (x @ x)))
+    for k in (2, 3, 5, 10, 12):
+        expr = "x*(" + "+".join(f"{j}*p{j}" for j in range(1, k + 1)) + ")"
+        yield Case(
+            f"reproducer/rank-{k:02}",
+            expr,
+            x.tolist(),
+            [1.0] * x.size,
+            [1.0] * k,
+            target + 1e-12,
+            25.0,
+            rank_deficient=True,
+        )
+    yield Case(
+        "reproducer/varpro-zero-column",
+        "a*(1-b^x)",
+        [1.0, 2.0, 3.0],
+        [1.5, 2.25, 2.625],
+        [1.0, 1.0],
+        1e-16,
+        25.0,
+        truth=[3.0, 0.5],
+    )
+
+
+def _suite(name, budget_ms, *, staging=True):
+    cfg = load_config(CONFIG_DIR / f"{name}.toml")
+    problems = build_problems(cfg, np.random.default_rng(cfg.seed))
+    expected = {"mgh": len(mgh.load()), "nist_strd": len(nist.NAMES)}
+    if not problems or (name in expected and len(problems) != expected[name]):
+        raise ValueError(
+            f"{name} has {len(problems)} problems, expected {expected.get(name, 'data')}"
+        )
+    for pb in problems:
+        if not pb.starts:
+            raise ValueError(f"{pb.pid} has no starts")
+        expr, variables, params, cols = symbolic_form(pb.model)
+        if staging and pb.model_name == "07_helical_valley":
+            # Principal angle in the stripped grammar, including the two coordinate axes.
+            atan2 = "atan2(x2, x1)"
+            if atan2 not in expr:
+                raise ValueError("the helical valley expression changed")
+            angle = (
+                "sign(abs(x1))*atan(x2/(x1+(1-sign(abs(x1)))))"
+                "+ pi*max(-sign(x1),0)*(1-2*max(-sign(x2),0))"
+                "+ (pi/2)*(1-sign(abs(x1)))*sign(x2)"
+            )
+            expr = expr.replace(atan2, f"({angle})")
+        for start, p0 in pb.starts.items():
+            initial_loss = pb.loss_at(p0)
+            reference = pb.ref_loss if pb.ref_loss is not None else 0.0
+            if name == "mgh":
+                slack = 1e-7 * max(initial_loss - reference, 1e-9)
+            else:
+                slack = 1e-8 * max(abs(reference), 1e-8)
+            yield Case(
+                f"{pb.pid}/{start}",
+                expr,
+                [c.tolist() for c in cols],
+                pb.y.tolist(),
+                p0.tolist(),
+                (reference + slack) * pb.denom,
+                budget_ms,
+                variables=tuple(variables),
+                names=params,
+                weights=pb.weights.tolist() if pb.weights is not None else None,
+                truth=pb.ref_params.tolist() if pb.ref_params is not None else None,
+                param_tol=1e-4,
+            )
+
+
+def build_cases(tier: str) -> list[dict]:
+    rng = np.random.default_rng(57_013)
+    choices = cycle(
+        ("linear", "exp", "gaussian", "rational", "damped", "sigmoid", "power", "multi")
+    )
+    sizes = (20, 42, 96, 128, 210, 512, 1024, 2000)
+    cases = []
+    for i in range(512 if tier == "tier1" else 1536):
+        family = next(choices)
+        size = sizes[(i // 8 + i) % len(sizes)]
+        if family == "multi":
+            cases.append(_multivariate(i, rng, size))
+        else:
+            cases.append(_synthetic(i, family, rng, size))
+    cases.extend(_reproducers())
+    if tier != "tier1":
+        cases.extend(_suite("mgh", 25.0, staging=tier == "tier2"))
+        cases.extend(_suite("nist_strd", 25.0))
+    return [asdict(case) for case in cases]
