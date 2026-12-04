@@ -105,11 +105,7 @@ pub(crate) enum LmFactor {
 }
 
 impl LmFactor {
-    pub(crate) fn new(
-        a: &DMatrix<f64>,
-        b: &DVector<f64>,
-        seed_damping: bool,
-    ) -> Option<(f64, Self)> {
+    pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>, seed: bool) -> Option<(f64, Self)> {
         if a.nrows() >= a.ncols() && a.ncols() > 0 {
             let qr = a.clone().qr();
             let r = qr.r();
@@ -119,11 +115,11 @@ impl LmFactor {
                 let mut qtb = b.clone();
                 qr.q_tr_mul(&mut qtb);
                 // Preserve the SVD solver's spectral scale when starting the damping sequence.
-                let scale = if seed_damping {
-                    r.clone()
-                        .try_svd_unordered(false, false, f64::EPSILON, 10_000)?
-                        .singular_values
-                        .max()
+                let scale = if seed {
+                    let svd = r
+                        .clone()
+                        .try_svd_unordered(false, false, f64::EPSILON, 10_000)?;
+                    svd.singular_values.max()
                 } else {
                     largest
                 };
