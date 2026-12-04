@@ -53,8 +53,15 @@ def measure(args, cases, directory):
     with ExitStack() as stack:
         a = stack.enter_context(worker(args.base_python, casefile))
         b = stack.enter_context(worker(args.cand_python, casefile))
-        block(a, "warm")
-        block(b, "warm")
+        fingerprints = [block(proc, "warm")["runtime_sha256"] for proc in (a, b)]
+        if (
+            not args.aa
+            and args.mode in {"accuracy", "speed"}
+            and fingerprints[0] == fingerprints[1]
+        ):
+            raise ValueError(
+                "base and candidate installed package code have identical fingerprints"
+            )
         start = time.perf_counter()
         command = "batch" if args.tier != "tier1" else "single"
         pairs = []
@@ -65,7 +72,7 @@ def measure(args, cases, directory):
                 right, left = block(b, command), block(a, command)
             pairs.append((left, right))
         elapsed = time.perf_counter() - start
-    return pairs, elapsed, hashlib.sha256(encoded).hexdigest()
+    return pairs, elapsed, hashlib.sha256(encoded).hexdigest(), fingerprints
 
 
 def run(args):
@@ -94,12 +101,14 @@ def run(args):
         cases = build_cases(args.tier)
         summary["expected_cases"] = len(cases)
         with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
-            pairs, elapsed, digest = measure(args, cases, Path(tmp))
-            summary.update(measurement_s=elapsed, case_sha256=digest)
+            pairs, elapsed, digest, fingerprints = measure(args, cases, Path(tmp))
+            summary.update(measurement_s=elapsed, case_sha256=digest, runtime_sha256=fingerprints)
             compare(summary, cases, pairs, args)
             if retry_timing(summary, args):
-                repeat, extra_time, repeat_digest = measure(args, cases, Path(tmp))
-                if repeat_digest != digest:
+                repeat, extra_time, repeat_digest, repeat_fingerprints = measure(
+                    args, cases, Path(tmp)
+                )
+                if repeat_digest != digest or repeat_fingerprints != fingerprints:
                     raise ValueError("workload changed between paired measurements")
                 summary.update(
                     rounds=len(pairs) + len(repeat),
