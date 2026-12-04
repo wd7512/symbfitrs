@@ -30,25 +30,14 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         let r = qr.r();
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
-        let svd = r.try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
-        let ur = svd.u?;
-        let vt = svd.v_t?;
+        let (ur, s, v) = verified_svd(&r)?;
         let g = ur.tr_mul(&qtb.rows(0, n));
         let u = if want_u { Some(qr.q() * &ur) } else { None };
-        (svd.singular_values, vt.transpose(), g, u)
+        (s, v, g, u)
     } else {
-        let svd = a
-            .clone()
-            .try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
-        let u = svd.u?;
-        let vt = svd.v_t?;
+        let (u, s, v) = verified_svd(a)?;
         let g = u.tr_mul(b);
-        (
-            svd.singular_values,
-            vt.transpose(),
-            g,
-            if want_u { Some(u) } else { None },
-        )
+        (s, v, g, want_u.then_some(u))
     };
     if !s.iter().all(|x| x.is_finite()) {
         return None;
@@ -63,6 +52,75 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         smax,
         tol,
     })
+}
+
+type ThinSvd = (DMatrix<f64>, DVector<f64>, DMatrix<f64>);
+
+fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
+    if let Some(svd) = a
+        .clone()
+        .try_svd_unordered(true, true, f64::EPSILON, 10_000)
+    {
+        let (u, s, v) = (svd.u?, svd.singular_values, svd.v_t?.transpose());
+        let mut error = a * &v;
+        for j in 0..s.len() {
+            error.column_mut(j).axpy(-s[j], &u.column(j), 1.0);
+        }
+        let bound = 32.0 * f64::EPSILON * a.nrows().max(a.ncols()) as f64 * a.amax();
+        if error.iter().all(|e| e.abs() <= bound) {
+            return Some((u, s, v));
+        }
+    }
+    jacobi_svd(a)
+}
+
+fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
+    let (m, n) = a.shape();
+    if m < n {
+        let (u, s, v) = jacobi_svd(&a.transpose())?;
+        return Some((v, s, u));
+    }
+    let scale = a.amax().max(f64::MIN_POSITIVE);
+    let mut w = a / scale;
+    let mut v = DMatrix::identity(n, n);
+    let negligible = m as f64 * f64::EPSILON.powi(2);
+    for _ in 0..60 {
+        let mut rotated = false;
+        for p in 0..n {
+            for q in p + 1..n {
+                let (x, y) = (w.column(p), w.column(q));
+                let (norm_x, norm_y, dot) = (x.norm_squared(), y.norm_squared(), x.dot(&y));
+                if norm_x.min(norm_y) <= negligible
+                    || dot.abs() <= 8.0 * f64::EPSILON * norm_x.sqrt() * norm_y.sqrt()
+                {
+                    continue;
+                }
+                let angle = (norm_y - norm_x) / (2.0 * dot);
+                let tangent = angle.signum() / (angle.abs() + angle.hypot(1.0));
+                let cosine = tangent.hypot(1.0).recip();
+                rotate(&mut w, [p, q], cosine, tangent * cosine);
+                rotate(&mut v, [p, q], cosine, tangent * cosine);
+                rotated |= tangent != 0.0;
+            }
+        }
+        if !rotated {
+            let s = DVector::from_iterator(n, w.column_iter().map(|column| column.norm()));
+            for (mut column, &value) in w.column_iter_mut().zip(&s) {
+                if value > 0.0 {
+                    column.unscale_mut(value);
+                }
+            }
+            return Some((w, s * scale, v));
+        }
+    }
+    None
+}
+
+fn rotate(a: &mut DMatrix<f64>, [p, q]: [usize; 2], c: f64, s: f64) {
+    let (mut x, mut y) = a.columns_range_pair_mut(p, q);
+    for (a, b) in x.iter_mut().zip(y.iter_mut()) {
+        (*a, *b) = (c * *a - s * *b, s * *a + c * *b);
+    }
 }
 
 impl Factor {
@@ -112,5 +170,17 @@ mod tests {
         let pred = f.step(0.0, &mut d);
         assert!((&d - &x_true).norm() < 1e-12);
         assert!((pred - r.norm_squared()).abs() < 1e-10);
+    }
+
+    #[test]
+    fn proportional_columns_recover_the_minimum_norm_solution() {
+        let a = DMatrix::from_fn(20, 10, |i, j| ((i + 1) * (j + 1)) as f64);
+        let b = DVector::from_element(20, 1.0);
+        let fac = factor(&a, &b, true).unwrap();
+        let mut x = DVector::zeros(10);
+        fac.solve_with_g(&mut x);
+        assert_eq!(fac.rank(), 1);
+        assert!(((&a * &x - &b).norm_squared() - 4.634146341463414).abs() < 1e-12);
+        assert!((x[9] - 2100.0 / (2870.0 * 385.0)).abs() < 1e-13);
     }
 }
