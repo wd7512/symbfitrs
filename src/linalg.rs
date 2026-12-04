@@ -99,19 +99,22 @@ impl Factor {
     }
 }
 
+type ProjectedFit = (DVector<f64>, DMatrix<f64>, Option<DMatrix<f64>>);
+
 pub(crate) fn projected_fit(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
-) -> Option<(DVector<f64>, DMatrix<f64>)> {
-    if let Some(fit) = normal_fit(a, b, residual) {
-        return Some(fit);
+) -> Option<ProjectedFit> {
+    if let Some((x, u)) = normal_fit(a, b, residual) {
+        return Some((x, u, None));
     }
     let mut fac = factor(a, b, true)?;
     let mut x = DVector::zeros(a.ncols());
     fac.solve_with_g(&mut x);
     let u = fac.u.take()?;
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
+    let determined = (keep.len() < a.nrows().min(a.ncols())).then(|| fac.v.select_columns(&keep));
     Some((
         x,
         if keep.len() == u.ncols() {
@@ -119,6 +122,7 @@ pub(crate) fn projected_fit(
         } else {
             u.select_columns(&keep)
         },
+        determined,
     ))
 }
 

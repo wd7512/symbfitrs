@@ -87,7 +87,7 @@ known-first-party = ["bench", "symbfitrs"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-ra"
+addopts = "-ra --dist=loadgroup"
 
 [tool.uv]
 default-groups = ["dev", "bench"]

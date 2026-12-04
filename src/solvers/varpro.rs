@@ -15,6 +15,7 @@ use crate::tracker::{Res, Tracker};
 struct Proj {
     alpha: DVector<f64>,
     u: DMatrix<f64>,
+    restart: Option<(DVector<f64>, DMatrix<f64>)>,
 }
 
 pub struct VarPro<'a> {
@@ -52,6 +53,23 @@ impl<'a> VarPro<'a> {
         )
     }
 
+    pub(crate) fn restart_full(&self, initial: &[f64]) -> Option<DVector<f64>> {
+        let current = self.current.as_ref()?;
+        let (beta, determined) = current.restart.as_ref()?;
+        let linear = &self.prob.lin;
+        let alpha0 = DVector::from_iterator(linear.len(), linear.iter().map(|&i| initial[i]));
+        // Retain the component of the initial α in the numerical null space of Φ.
+        let alpha = &current.alpha + &alpha0 - determined * determined.tr_mul(&alpha0);
+        let mut theta = DVector::from_column_slice(initial);
+        for (&i, &value) in linear.iter().zip(alpha.iter()) {
+            theta[i] = value;
+        }
+        for (&i, &value) in self.prob.nonlin.iter().zip(beta.iter()) {
+            theta[i] = value;
+        }
+        theta.iter().all(|v| v.is_finite()).then_some(theta)
+    }
+
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
     fn project(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> f64 {
         let prob = &mut *self.prob;
@@ -70,7 +88,7 @@ impl<'a> VarPro<'a> {
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some((alpha, u)) = projected_fit(&self.phi, &self.target, r) else {
+        let Some((alpha, u, determined)) = projected_fit(&self.phi, &self.target, r) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
@@ -81,7 +99,8 @@ impl<'a> VarPro<'a> {
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
         }
-        self.trial = Some(Proj { alpha, u });
+        let restart = determined.map(|basis| (beta.clone(), basis));
+        self.trial = Some(Proj { alpha, u, restart });
         r.norm_squared()
     }
 }
