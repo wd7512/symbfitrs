@@ -3,6 +3,7 @@ import pytest
 from bench import cli
 
 
+@pytest.mark.xdist_group("cargo-and-benchmark")
 @pytest.mark.parametrize("config", ["quick"])
 def test_run_writes_a_report_and_plot(root, tmp_path, monkeypatch, config):
     monkeypatch.chdir(root)  # the worker subprocess imports bench from here
