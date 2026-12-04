@@ -196,12 +196,12 @@ fn main() {
             if args.binding {
                 let (x, y) = data();
                 let mut p = Problem::new(&c, x.as_slice(), y, None).unwrap();
-                let (s, _) = fit(&mut p, &case.start, &mut tr);
+                let s = fit(&mut p, &case.start, &mut tr);
                 status = format!("{:?}", s);
                 nfev = tr.nfev;
                 loss = tr.best_loss;
             } else {
-                let (s, _) = fit(&mut prob, &case.start, &mut tr);
+                let s = fit(&mut prob, &case.start, &mut tr);
                 status = format!("{:?}", s);
                 nfev = tr.nfev;
                 loss = tr.best_loss;

@@ -23,7 +23,7 @@ pub trait Lsq {
     /// The last evaluated trial becomes the current iterate (VarPro keeps its projection).
     fn accept(&mut self) {}
     /// Jacobian at the accepted iterate. The solver checks finiteness during scaling.
-    fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool>;
+    fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<()>;
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -74,7 +74,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         &[],
         prob.inv_scale,
     );
-    let status = match catch_unwind(AssertUnwindSafe(|| fit(&mut prob, &theta0, &mut tr).0)) {
+    let status = match catch_unwind(AssertUnwindSafe(|| fit(&mut prob, &theta0, &mut tr))) {
         Ok(s) => s,
         Err(e) => {
             let msg = e
