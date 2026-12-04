@@ -8,7 +8,7 @@ use std::time::Duration;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::{driver, Data, FitJob, FitOptions, FitResult, Model as RustModel};
+use crate::{driver, tape, Data, FitJob, FitOptions, FitResult, Model as RustModel};
 
 fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
     match b.as_chunks::<8>() {
@@ -19,15 +19,7 @@ fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
 
 /// x columns, y, weights (float64 bytes) and p0.
 type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Option<Vec<f64>>);
-/// (expr, variables, x columns, y, weights, p0)
-type RawJob = (
-    String,
-    Vec<String>,
-    Vec<Vec<u8>>,
-    Vec<u8>,
-    Option<Vec<u8>>,
-    Option<Vec<f64>>,
-);
+type RawJob = (Option<Py<Model>>, String, Vec<String>, RawData);
 
 fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     Ok(Data {
@@ -80,6 +72,33 @@ impl Model {
         self.0.linear.clone()
     }
 
+    fn evaluate(
+        &self,
+        py: Python<'_>,
+        x: Vec<Vec<u8>>,
+        p: Vec<f64>,
+        jacobian: bool,
+    ) -> PyResult<Vec<Vec<f64>>> {
+        let x = x.iter().map(|c| f64s(c)).collect::<PyResult<Vec<_>>>()?;
+        let m = x.first().map_or(1, Vec::len);
+        if p.len() != self.0.params.len() || x.iter().any(|c| c.len() != m) {
+            return Err(PyValueError::new_err(
+                "inconsistent parameter count or column lengths",
+            ));
+        }
+        py.detach(|| {
+            let program = if jacobian { &self.0.fj } else { &self.0.f };
+            let mut tape =
+                tape::Bound::new(program.clone(), &x, m, p.len()).map_err(PyValueError::new_err)?;
+            tape.eval(&p);
+            let mut columns = vec![vec![0.0; m]; tape.n_outputs() - usize::from(jacobian)];
+            for (i, column) in columns.iter_mut().enumerate() {
+                tape.output_into(i + usize::from(jacobian), column);
+            }
+            Ok(columns)
+        })
+    }
+
     /// (names, params, loss, status, message, nfev, time_ms)
     fn fit(&self, py: Python<'_>, raw: RawData, budget_ms: f64) -> PyResult<PyOutcome> {
         let d = data(raw)?;
@@ -97,7 +116,7 @@ fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> P
         .map_err(PyValueError::new_err)
 }
 
-/// Jobs are (expr, variables, x, y, w, p0); results in job order, each (outcome tuple, "") or
+/// Jobs are (expression or compiled model, variables, data); results in job order, each (outcome tuple, "") or
 /// (None, error). `progress(n)` is called with the number of newly finished jobs.
 #[pyfunction]
 #[pyo3(signature = (jobs, budget_ms, threads, progress=None))]
@@ -111,12 +130,13 @@ fn fit_many(
     let n = jobs.len();
     let jobs = jobs
         .into_iter()
-        .map(|(expr, variables, x, y, w, p0)| {
-            Ok(FitJob {
-                expr,
-                variables,
-                data: data((x, y, w, p0))?,
-            })
+        .map(|(model, expr, variables, raw)| {
+            let model = match model {
+                Some(m) => driver::FitModel::Compiled(m.get().0.clone()),
+                None => driver::FitModel::Expression(expr, variables),
+            };
+            let data = data(raw)?;
+            Ok(FitJob { model, data })
         })
         .collect::<PyResult<Vec<_>>>()?;
     let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
