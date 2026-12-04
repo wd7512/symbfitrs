@@ -12,6 +12,8 @@
 //! Outputs are lists of registers: a single register (broadcast to `m` if scalar), or `m`
 //! scalar registers, one per row (residual-vector problems such as MGH).
 
+use std::sync::Arc;
+
 use crate::special::expwerfc;
 
 #[derive(Clone, Copy, Debug)]
@@ -95,8 +97,7 @@ pub struct Program {
 /// A program bound to data: widths, offsets and pre-evaluated static registers.
 #[derive(Clone, Debug)]
 pub struct Bound {
-    ops: Vec<Op>,
-    outputs: Vec<Vec<u32>>,
+    program: Arc<Program>,
     off: Vec<usize>,
     width: Vec<usize>,
     dynamic: Vec<u32>, // parameter-dependent ops, in order
@@ -206,11 +207,12 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
 impl Bound {
     /// Bind `prog` to data columns (each of length `m`); `n_params` checks parameter indices.
     pub fn new(
-        prog: &Program,
+        program: impl Into<Arc<Program>>,
         vars: &[Vec<f64>],
         m: usize,
         n_params: usize,
     ) -> Result<Bound, String> {
+        let prog = program.into();
         let n = prog.ops.len();
         let mut width = vec![1usize; n];
         let mut is_dyn = vec![false; n];
@@ -236,10 +238,9 @@ impl Bound {
                 }
             }
         }
-        let (off, total) = offsets(prog, &width, &is_dyn);
+        let (off, total) = offsets(&prog, &width, &is_dyn);
         let mut bound = Bound {
-            ops: prog.ops.clone(),
-            outputs: prog.outputs.clone(),
+            program: prog,
             off,
             width,
             dynamic: (0..n as u32).filter(|&i| is_dyn[i as usize]).collect(),
@@ -248,7 +249,7 @@ impl Bound {
         };
         for i in 0..n {
             if !is_dyn[i] {
-                match prog.ops[i] {
+                match bound.program.ops[i] {
                     Op::Var(j) => {
                         let o = bound.off[i];
                         bound.buf[o..o + m].copy_from_slice(&vars[j as usize][..m]);
@@ -262,7 +263,7 @@ impl Bound {
     }
 
     fn validate_outputs(&self) -> Result<(), String> {
-        for o in &self.outputs {
+        for o in &self.program.outputs {
             let (n, m) = (o.len(), self.m);
             if n != 1 && n != m {
                 return Err(format!("output has {n} registers, expected 1 or {m}"));
@@ -285,7 +286,7 @@ impl Bound {
         let w = self.width[i];
         let at = |r: u32| (self.off[r as usize], self.width[r as usize]);
         let buf = &mut self.buf;
-        match self.ops[i] {
+        match self.program.ops[i] {
             Const(c) => buf[o] = c,
             Var(_) => {}
             Param(j) => buf[o] = theta[j as usize],
@@ -347,7 +348,7 @@ impl Bound {
 
     /// Copy output `k` (after [`eval`](Self::eval)) into `dst` (length `m`), broadcasting scalars.
     pub fn output_into(&self, k: usize, dst: &mut [f64]) {
-        let regs = &self.outputs[k];
+        let regs = &self.program.outputs[k];
         if regs.len() == 1 {
             let r = regs[0] as usize;
             let o = self.off[r];
@@ -364,7 +365,7 @@ impl Bound {
     }
 
     pub fn n_outputs(&self) -> usize {
-        self.outputs.len()
+        self.program.outputs.len()
     }
 }
 
@@ -391,7 +392,7 @@ mod tests {
             outputs: vec![vec![6], vec![9], vec![0]],
         };
         let x = vec![0.0, 1.0, 2.0];
-        let mut b = Bound::new(&p, std::slice::from_ref(&x), 3, 2).unwrap();
+        let mut b = Bound::new(p, std::slice::from_ref(&x), 3, 2).unwrap();
         b.eval(&[2.0, 0.5]);
         let mut out = vec![0.0; 3];
         b.output_into(0, &mut out);
@@ -416,7 +417,7 @@ mod tests {
             ops,
             outputs: vec![vec![99]],
         };
-        let mut tape = Bound::new(&program, &[vec![2.0; m]], m, 1).unwrap();
+        let mut tape = Bound::new(program, &[vec![2.0; m]], m, 1).unwrap();
         assert!(tape.buf.len() <= 3 * m + 1);
         let mut result = vec![0.0; m];
         for parameter in [2.0, 5.0] {

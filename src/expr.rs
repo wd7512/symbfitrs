@@ -817,8 +817,8 @@ mod tests {
     use super::*;
     use crate::tape::Bound;
 
-    fn eval(p: &Program, x: &[f64], theta: &[f64]) -> Vec<Vec<f64>> {
-        let mut b = Bound::new(p, &[x.to_vec()], x.len(), theta.len()).unwrap();
+    fn eval(p: &Arc<Program>, x: &[f64], theta: &[f64]) -> Vec<Vec<f64>> {
+        let mut b = Bound::new(p.clone(), &[x.to_vec()], x.len(), theta.len()).unwrap();
         b.eval(theta);
         (0..b.n_outputs())
             .map(|k| {
