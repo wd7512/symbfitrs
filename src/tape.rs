@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use crate::expr::Graph;
-use crate::special::expwerfc;
+use crate::special::{expwerfc, sign, step, wrap};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
@@ -30,6 +30,7 @@ pub enum Op {
     Max(u32, u32),
     Min(u32, u32),
     ExpWErfc(u32, u32),
+    Atan2(u32, u32),
     PowI(u32, i32),
     Neg(u32),
     Sqrt(u32),
@@ -64,7 +65,8 @@ impl Op {
             | PowF(a, b)
             | Max(a, b)
             | Min(a, b)
-            | ExpWErfc(a, b) => [Some(a), (a != b).then_some(b)],
+            | ExpWErfc(a, b)
+            | Atan2(a, b) => [Some(a), (a != b).then_some(b)],
             PowI(a, _)
             | Neg(a)
             | Sqrt(a)
@@ -117,8 +119,7 @@ impl Program {
 /// A program bound to data: widths, offsets and pre-evaluated static registers.
 #[derive(Clone, Debug)]
 pub struct Bound {
-    ops: Vec<Op>,
-    outputs: Vec<Vec<u32>>,
+    program: Arc<Program>,
     off: Vec<usize>,
     width: Vec<usize>,
     dynamic: Vec<u32>, // parameter-dependent ops, in order
@@ -184,19 +185,6 @@ fn binary(
     }
 }
 
-#[inline(always)]
-fn sign(x: f64) -> f64 {
-    if x > 0.0 {
-        1.0
-    } else if x < 0.0 {
-        -1.0
-    } else if x == 0.0 {
-        0.0
-    } else {
-        f64::NAN
-    }
-}
-
 fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, usize) {
     let args = |op: &Op| op.args().into_iter().flatten().map(|r| r as usize);
     let mut last = vec![usize::MAX; width.len()];
@@ -228,7 +216,7 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
 impl Bound {
     /// Bind `prog` to data columns (each of length `m`); `n_params` checks parameter indices.
     pub fn new(
-        prog: &Program,
+        prog: Arc<Program>,
         vars: &[Vec<f64>],
         m: usize,
         n_params: usize,
@@ -258,10 +246,9 @@ impl Bound {
                 }
             }
         }
-        let (off, total) = offsets(prog, &width, &is_dyn);
+        let (off, total) = offsets(&prog, &width, &is_dyn);
         let mut bound = Bound {
-            ops: prog.ops.clone(),
-            outputs: prog.outputs.clone(),
+            program: prog,
             off,
             width,
             dynamic: (0..n as u32).filter(|&i| is_dyn[i as usize]).collect(),
@@ -270,7 +257,7 @@ impl Bound {
         };
         for i in 0..n {
             if !is_dyn[i] {
-                match prog.ops[i] {
+                match bound.program.ops[i] {
                     Op::Var(j) => {
                         let o = bound.off[i];
                         bound.buf[o..o + m].copy_from_slice(&vars[j as usize][..m]);
@@ -284,7 +271,7 @@ impl Bound {
     }
 
     fn validate_outputs(&self) -> Result<(), String> {
-        for o in &self.outputs {
+        for o in &self.program.outputs {
             let (n, m) = (o.len(), self.m);
             if n != 1 && n != m {
                 return Err(format!("output has {n} registers, expected 1 or {m}"));
@@ -307,7 +294,7 @@ impl Bound {
         let w = self.width[i];
         let at = |r: u32| (self.off[r as usize], self.width[r as usize]);
         let buf = &mut self.buf;
-        match self.ops[i] {
+        match self.program.ops[i] {
             Const(c) => buf[o] = c,
             Var(_) => {}
             Param(j) => buf[o] = theta[j as usize],
@@ -319,6 +306,7 @@ impl Bound {
             Max(a, b) => binary(buf, o, [at(a), at(b)], w, f64::max),
             Min(a, b) => binary(buf, o, [at(a), at(b)], w, f64::min),
             ExpWErfc(a, b) => binary(buf, o, [at(a), at(b)], w, expwerfc),
+            Atan2(a, b) => binary(buf, o, [at(a), at(b)], w, f64::atan2),
             PowI(a, n) => {
                 let a = at(a).0;
                 match n {
@@ -346,16 +334,8 @@ impl Bound {
             Sign(a) => unary(buf, o, at(a).0, w, sign),
             Erf(a) => unary(buf, o, at(a).0, w, libm::erf),
             Erfc(a) => unary(buf, o, at(a).0, w, libm::erfc),
-            Wrap(a) => unary(buf, o, at(a).0, w, |x| x.sin().atan2(x.cos())),
-            Step(a) => unary(buf, o, at(a).0, w, |x| {
-                if x >= 0.0 {
-                    1.0
-                } else if x < 0.0 {
-                    0.0
-                } else {
-                    f64::NAN
-                }
-            }),
+            Wrap(a) => unary(buf, o, at(a).0, w, wrap),
+            Step(a) => unary(buf, o, at(a).0, w, step),
         }
     }
 
@@ -369,7 +349,7 @@ impl Bound {
 
     /// Copy output `k` (after [`eval`](Self::eval)) into `dst` (length `m`), broadcasting scalars.
     pub fn output_into(&self, k: usize, dst: &mut [f64]) {
-        let regs = &self.outputs[k];
+        let regs = &self.program.outputs[k];
         if regs.len() == 1 {
             let r = regs[0] as usize;
             let o = self.off[r];
@@ -386,7 +366,7 @@ impl Bound {
     }
 
     pub fn n_outputs(&self) -> usize {
-        self.outputs.len()
+        self.program.outputs.len()
     }
 }
 
@@ -413,7 +393,7 @@ mod tests {
             outputs: vec![vec![6], vec![9], vec![0]],
         };
         let x = vec![0.0, 1.0, 2.0];
-        let mut b = Bound::new(&p, std::slice::from_ref(&x), 3, 2).unwrap();
+        let mut b = Bound::new(Arc::new(p), std::slice::from_ref(&x), 3, 2).unwrap();
         b.eval(&[2.0, 0.5]);
         let mut out = vec![0.0; 3];
         b.output_into(0, &mut out);
@@ -438,7 +418,7 @@ mod tests {
             ops,
             outputs: vec![vec![99]],
         };
-        let mut tape = Bound::new(&program, &[vec![2.0; m]], m, 1).unwrap();
+        let mut tape = Bound::new(Arc::new(program), &[vec![2.0; m]], m, 1).unwrap();
         assert!(tape.buf.len() <= 3 * m + 1);
         let mut result = vec![0.0; m];
         for parameter in [2.0, 5.0] {

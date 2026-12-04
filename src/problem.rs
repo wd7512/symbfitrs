@@ -15,8 +15,9 @@ pub struct Tape(Arc<Program>, Option<Bound>);
 
 impl Tape {
     fn get(&mut self, x: &[Vec<f64>], m: usize, p: usize) -> &mut Bound {
-        self.1
-            .get_or_insert_with(|| Bound::new(&self.0, x, m, p).expect("validated compiled model"))
+        self.1.get_or_insert_with(|| {
+            Bound::new(self.0.clone(), x, m, p).expect("validated compiled model")
+        })
     }
 }
 

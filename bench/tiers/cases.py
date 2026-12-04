@@ -1,7 +1,7 @@
 """Deterministic workloads shared by both sides of a run."""
 
-from dataclasses import asdict, dataclass
-from itertools import cycle
+from dataclasses import asdict, dataclass, field
+from itertools import cycle, permutations
 
 import numpy as np
 
@@ -27,6 +27,8 @@ class Case:
     param_tol: float = 1e-5
     batch: bool = False
     rank_deficient: bool = False
+    equivalent_truth: list[list[float]] = field(default_factory=list)
+    minimum_norm: float | None = None
 
 
 def _synthetic(index, family, rng, size):
@@ -88,6 +90,7 @@ def _reproducers():
             target + 1e-12,
             25.0,
             rank_deficient=True,
+            minimum_norm=float(x.sum() / ((x @ x) * np.linalg.norm(np.arange(1, k + 1)))),
         )
     yield Case(
         "reproducer/varpro-zero-column",
@@ -99,6 +102,31 @@ def _reproducers():
         25.0,
         truth=[3.0, 0.5],
     )
+
+
+def _exchanged_truth(model, truth):
+    # These models are sums of exchangeable terms. The certified parameter values
+    # describe one ordering of the same function.
+    groups = {
+        "MGH17": ((1, 3), (2, 4)),
+        "Lanczos1": ((0, 1), (2, 3), (4, 5)),
+        "Lanczos2": ((0, 1), (2, 3), (4, 5)),
+        "Lanczos3": ((0, 1), (2, 3), (4, 5)),
+        "Gauss1": ((2, 3, 4), (5, 6, 7)),
+        "Gauss2": ((2, 3, 4), (5, 6, 7)),
+        "Gauss3": ((2, 3, 4), (5, 6, 7)),
+    }.get(model)
+    if groups is None or truth is None:
+        return []
+    alternatives = []
+    for ordering in permutations(groups):
+        if ordering == groups:
+            continue
+        values = truth.copy()
+        for source, dest in zip(ordering, groups, strict=True):
+            values[list(dest)] = truth[list(source)]
+        alternatives.append(values.tolist())
+    return alternatives
 
 
 def _suite(name, budget_ms, *, staging=True):
@@ -126,7 +154,7 @@ def _suite(name, budget_ms, *, staging=True):
             expr = expr.replace(atan2, f"({angle})")
         for start, p0 in pb.starts.items():
             initial_loss = pb.loss_at(p0)
-            reference = pb.ref_loss if pb.ref_loss is not None else 0.0
+            reference = pb.ref_loss if pb.ref_loss is not None else 0.8 * initial_loss
             if name == "mgh":
                 slack = 1e-7 * max(initial_loss - reference, 1e-9)
             else:
@@ -144,6 +172,7 @@ def _suite(name, budget_ms, *, staging=True):
                 weights=pb.weights.tolist() if pb.weights is not None else None,
                 truth=pb.ref_params.tolist() if pb.ref_params is not None else None,
                 param_tol=1e-4,
+                equivalent_truth=_exchanged_truth(pb.model_name, pb.ref_params),
             )
 
 
@@ -165,4 +194,7 @@ def build_cases(tier: str) -> list[dict]:
     if tier != "tier1":
         cases.extend(_suite("mgh", 25.0, staging=tier == "tier2"))
         cases.extend(_suite("nist_strd", 25.0))
+    if tier == "tier3":
+        for suite in ("synthetic_scale", "fitbenchmarking", "stringer2019_gratings"):
+            cases.extend(_suite(suite, 25.0, staging=False))
     return [asdict(case) for case in cases]

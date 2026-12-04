@@ -99,7 +99,7 @@ fn tanh_case(p: usize) -> Case {
 /// Evaluate a case's expression directly with the library (the case is its own ground truth).
 fn eval(expr: &str, x: &[f64], theta: &[f64]) -> Vec<f64> {
     let c = compile(expr, &["x".to_string()], None).unwrap();
-    let mut tape = symbfitrs::tape::Bound::new(&c.f, &[x.to_vec()], x.len(), theta.len()).unwrap();
+    let mut tape = symbfitrs::tape::Bound::new(c.f.clone(), &[x.to_vec()], x.len(), theta.len()).unwrap();
     tape.eval(theta);
     let mut y = vec![0.0; x.len()];
     tape.output_into(0, &mut y);

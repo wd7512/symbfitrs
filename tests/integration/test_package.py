@@ -148,6 +148,16 @@ def test_atan2_matches_numpy():
     np.testing.assert_allclose(m.predict(x, [1.2, -0.5]), np.arctan2(1.2 * x - 1, -0.5), rtol=1e-15)
 
 
+def test_extended_functions_support_fitting_and_declared_pi():
+    x = np.linspace(-4.0, 4.0, 97)
+    m = sf.compile("a*wrap(x) + b*step(x) + c*atan2(x,1) + d*expwerfc(x,0)")
+    y = 2.0 * np.angle(np.exp(1j * x)) + 3.0 * (x >= 0) - 0.5 * np.arctan2(x, 1) + 0.1 * np.exp(x)
+    r = m.fit(x, y, budget_ms=100)
+    np.testing.assert_allclose(r.params, [2, 3, -0.5, 0.1], atol=1e-9)
+    pi = sf.compile("pi*x", params=["pi"]).fit(x, 3.0 * x, budget_ms=100)
+    assert pi["pi"] == pytest.approx(3.0)
+
+
 def _exp_problem():
     x = np.linspace(0, 5, 60)
     return x, 2.0 * np.exp(-0.7 * x) + 0.3
@@ -452,7 +462,6 @@ def test_empirical_bayes_pooled_init():
         sf.empirical_bayes(m, curves, init="nope")
 
 
-@pytest.mark.skip(reason="Re-entry in #53")
 def test_a_zero_basis_column_at_the_start_is_not_convergence():
     # Beale's problem: at b = 1 the basis column 1 - b**i is zero, and variable projection
     # used to stop there at once (loss 4.73) instead of reaching the minimum at (3, 0.5).
