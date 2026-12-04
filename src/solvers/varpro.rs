@@ -128,9 +128,7 @@ impl Lsq for VarPro<'_> {
         Ok(sse)
     }
     fn accept(&mut self) {
-        if self.trial.is_some() {
-            self.current = self.trial.take();
-        }
+        self.current = self.trial.take().or_else(|| self.current.take());
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<()> {
         self.tr.check()?;
