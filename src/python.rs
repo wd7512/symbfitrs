@@ -93,8 +93,7 @@ impl Model {
     /// (names, params, loss, status, message, nfev, time_ms)
     fn fit(&self, py: Python<'_>, raw: RawData, budget_ms: f64) -> PyResult<PyOutcome> {
         let d = data(raw)?;
-        let c = self.0.clone();
-        py.detach(move || c.fit(d, &FitOptions { budget_ms }))
+        py.detach(|| self.0.fit(d, &FitOptions { budget_ms }))
             .map(out)
             .map_err(PyValueError::new_err)
     }
