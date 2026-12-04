@@ -2,7 +2,7 @@
 ``symbfitrs`` package and with the native ``varpro`` crate baseline (``varpro_rs``), report.
 
 symbfitrs runs through its public API (``compile`` + ``Pool.fit_many``) from the local build in
-``python/`` (``uv run`` rebuilds it when ``rust/src`` changes), never an installed release.
+``python/`` (``uv run`` rebuilds it when ``src/`` changes), never an installed release.
 Problems are built exactly as the Python worker builds them (same config, same seed), so these
 records are merged with a Python run of the same config when one exists and scored against
 shared best-found references.
@@ -24,7 +24,7 @@ from ..config import MAX_THETA_P
 from ..watchdog import merge_shards
 
 ROOT = Path(__file__).resolve().parents[2]
-RUST_DIR = ROOT / "rust"
+RUST_DIR = ROOT / "bench" / "native"
 BINARY = RUST_DIR / "target" / "release" / "symbfitrs-bench"
 FITTER = "symbfitrs"
 # further package runs: solver label -> fit options (Adam at its defaults, lr 1e-3)
@@ -80,7 +80,7 @@ def local_package():
     info = {
         "version": symbfitrs.__version__,
         "git_sha": git("rev-parse", "HEAD").strip(),
-        "git_dirty": bool(git("status", "--porcelain", "--", "rust", "python").strip()),
+        "git_dirty": bool(git("status", "--porcelain", "--", "src", "Cargo.toml", "python").strip()),
     }
     return symbfitrs, info
 

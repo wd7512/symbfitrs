@@ -1,0 +1,40 @@
+[package]
+name = "symbfitrs-native"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "symbfitrs-bench"
+path = "src/main.rs"
+
+[features]
+default = []
+gsl = ["dep:cc"]
+ceres = ["dep:cc"]
+
+[dependencies]
+symbfitrs = { path = "../.." }
+nalgebra = "0.35"
+nalgebra034 = { package = "nalgebra", version = "0.34" }
+varpro = "0.14"
+serde_json = "1"
+levenberg-marquardt = "0.15"
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false
+panic = "unwind"
+
+# Fast rebuilds for A/B experiments. Never use for published numbers: validate winners
+# with the release profile.
+[profile.quick]
+inherits = "release"
+lto = "thin"
+codegen-units = 4
+incremental = true

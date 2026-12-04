@@ -1,4 +1,4 @@
-//! Baseline: GSL `multifit_nlinear` (C, `rust/gsl/gsl_native.c`) with the exact Jacobian from
+//! Baseline: GSL `multifit_nlinear` (C, `bench/native/gsl/gsl_native.c`) with the exact Jacobian from
 //! the derivative tape: `gslrs_lm`, `gslrs_lmaccel` (geodesic acceleration), `gslrs_dogleg`,
 //! `gslrs_subspace2d`. Tolerances 1e-15, up to 1000 iterations. Every evaluation is timed and
 //! recorded through the tracker; at the deadline the callback fails and GSL stops.

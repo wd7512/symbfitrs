@@ -1,7 +1,7 @@
 // Baseline: native Ceres Solver with automatic differentiation (ceres::Jet) on the
 // benchmark's compiled expression tapes. Built only with the `ceres` cargo feature.
 //
-// The tape (straight-line SSA ops from rust/src/expr.rs) is evaluated per observation by a
+// The tape (straight-line SSA ops from src/expr.rs) is evaluated per observation by a
 // functor templated on the scalar type, as a hand-written Ceres functor would be, inside a
 // DynamicAutoDiffCostFunction (one residual block, m residuals). Data-only registers are
 // evaluated once per row up front, like constants a C++ compiler would fold.
@@ -21,7 +21,7 @@
 
 namespace {
 
-// opcodes; keep in step with rust/src/ceres_native.rs
+// opcodes; keep in step with bench/native/src/ceres_native.rs
 enum Code : int32_t {
   kConst, kVar, kParam, kAdd, kSub, kMul, kDiv, kPowF, kMax, kMin, kExpWErfc, kAtan2, kPowI,
   kNeg, kSqrt, kExp, kLog, kSin, kCos, kTan, kTanh, kSinh, kCosh, kAtan, kAsin, kAcos, kAbs,
@@ -55,7 +55,7 @@ inline ceres::Jet<T, N> Chain(const ceres::Jet<T, N>& x, double f, double df) {
 
 const double kSqrtPi = 1.772453850905516;
 
-double Erfcx(double x) {  // exp(x^2) erfc(x), as rust/src/special.rs
+double Erfcx(double x) {  // exp(x^2) erfc(x), as src/special.rs
   if (x < 2.0) return std::exp(x * x) * std::erfc(x);
   double k = x;
   for (int n = 80; n >= 1; --n) k = x + (n * 0.5) / k;

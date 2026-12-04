@@ -33,7 +33,7 @@ class NotExportable(Exception):
 
 
 class _Printer(StrPrinter):
-    """SymPy → the grammar of ``symbfitrs.compile`` (``rust/src/expr.rs``)."""
+    """SymPy → the grammar of ``symbfitrs.compile`` (``src/expr.rs``)."""
 
     def _print_Float(self, e):
         return repr(float(e))

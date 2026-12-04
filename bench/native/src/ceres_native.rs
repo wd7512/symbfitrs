@@ -1,4 +1,4 @@
-//! Baseline: native Ceres Solver (C++, `rust/ceres/ceres_fit.cc`) with automatic
+//! Baseline: native Ceres Solver (C++, `bench/native/ceres/ceres_fit.cc`) with automatic
 //! differentiation through `ceres::Jet`, on the same compiled model tapes as symbfitrs.
 //!
 //! `ceres_rs` runs Ceres's default `Solver::Options` (Levenberg–Marquardt, DENSE_QR,

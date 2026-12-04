@@ -216,4 +216,5 @@ results/
 # Downloaded benchmark data and gate tiers
 data/
 .DS_Store
-rust/target/
+/target/
+/bench/native/target/

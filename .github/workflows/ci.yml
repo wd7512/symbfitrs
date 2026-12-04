@@ -25,7 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --release --manifest-path rust/Cargo.toml
+      - run: cargo test --release --no-default-features
+      - run: cargo test --release --features python
 
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:

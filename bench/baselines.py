@@ -9,7 +9,7 @@ every ``job.residual`` evaluation, stops the solver at the deadline and scores t
 
 Every baseline runs at its library's defaults and gets only the timed residual, with a
 forward-difference Jacobian where the library needs one supplied (SciPy's own 2-point step).
-The exception is ``varpropy`` (like the Rust ``varpro`` crate, run from rust/): variable
+The exception is ``varpropy`` (like the Rust ``varpro`` crate, run from bench/native/): variable
 projection needs the model's separable form, so it also uses ``job.separable``. It fails on
 problems without both linear and nonlinear parameters or whose offset depends on the nonlinear
 ones, and is credited only with the parameters it returns.
