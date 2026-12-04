@@ -13,8 +13,8 @@ from pathlib import Path
 from .cases import build_cases
 from .report import compare, loc_at, write_report
 
-ROUNDS = {"tier1": 4, "tier2": 8}
-NOISE = {"tier1": 0.005, "tier2": 0.021}
+ROUNDS = {"tier1": 4, "tier2": 8, "tier3": 12}
+NOISE = {"tier1": 0.005, "tier2": 0.021, "tier3": 0.0}
 WORKER = Path(__file__).with_name("worker.py")
 
 
@@ -43,7 +43,10 @@ def block(proc, command):
     line = proc.stdout.readline()
     if not line:
         raise RuntimeError("benchmark worker exited before completing the block")
-    return json.loads(line)
+    payload = json.loads(line)
+    if "error" in payload:
+        raise RuntimeError(payload["error"])
+    return payload
 
 
 def measure(args, cases, directory):
@@ -53,8 +56,15 @@ def measure(args, cases, directory):
     with ExitStack() as stack:
         a = stack.enter_context(worker(args.base_python, casefile))
         b = stack.enter_context(worker(args.cand_python, casefile))
-        block(a, "warm")
-        block(b, "warm")
+        fingerprints = [block(proc, "warm")["runtime_sha256"] for proc in (a, b)]
+        if (
+            not args.aa
+            and args.mode in {"accuracy", "speed"}
+            and fingerprints[0] == fingerprints[1]
+        ):
+            raise ValueError(
+                "base and candidate installed package code have identical fingerprints"
+            )
         start = time.perf_counter()
         command = "batch" if args.tier != "tier1" else "single"
         pairs = []
@@ -65,7 +75,7 @@ def measure(args, cases, directory):
                 right, left = block(b, command), block(a, command)
             pairs.append((left, right))
         elapsed = time.perf_counter() - start
-    return pairs, elapsed, hashlib.sha256(encoded).hexdigest()
+    return pairs, elapsed, hashlib.sha256(encoded).hexdigest(), fingerprints
 
 
 def run(args):
@@ -78,6 +88,8 @@ def run(args):
         "advisory_speed": args.advisory_speed,
         "rounds": ROUNDS[args.tier],
         "passed": False,
+        "base_bytes": args.base_bytes,
+        "cand_bytes": args.cand_bytes,
     }
     try:
         summary["base_sha"] = resolve(args.base_sha)
@@ -92,12 +104,14 @@ def run(args):
         cases = build_cases(args.tier)
         summary["expected_cases"] = len(cases)
         with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
-            pairs, elapsed, digest = measure(args, cases, Path(tmp))
-            summary.update(measurement_s=elapsed, case_sha256=digest)
+            pairs, elapsed, digest, fingerprints = measure(args, cases, Path(tmp))
+            summary.update(measurement_s=elapsed, case_sha256=digest, runtime_sha256=fingerprints)
             compare(summary, cases, pairs, args)
             if retry_timing(summary, args):
-                repeat, extra_time, repeat_digest = measure(args, cases, Path(tmp))
-                if repeat_digest != digest:
+                repeat, extra_time, repeat_digest, repeat_fingerprints = measure(
+                    args, cases, Path(tmp)
+                )
+                if repeat_digest != digest or repeat_fingerprints != fingerprints:
                     raise ValueError("workload changed between paired measurements")
                 summary.update(
                     rounds=len(pairs) + len(repeat),
@@ -114,7 +128,7 @@ def run(args):
 
 def retry_timing(summary, args):
     failures = summary.get("failures", [])
-    if args.aa or not failures or failures != summary.get("speed_failures"):
+    if args.aa or args.tier == "tier3" or not failures or failures != summary.get("speed_failures"):
         return False
     for name, timing in summary["metrics"].items():
         if args.mode == "speed" and name == args.metric:
@@ -148,6 +162,8 @@ def main():
     )
     run_parser.add_argument("--reproducer", action="append", default=[])
     run_parser.add_argument("--noise", type=float)
+    run_parser.add_argument("--base-bytes", type=int)
+    run_parser.add_argument("--cand-bytes", type=int)
     run_parser.add_argument("--aa", action="store_true")
     run_parser.add_argument("--advisory-speed", action="store_true")
     run_parser.add_argument("--summary-md", type=Path, required=True)
@@ -157,6 +173,8 @@ def main():
         args.noise = NOISE[args.tier]
     if not 0 <= args.noise < 1:
         parser.error("--noise must be in [0, 1)")
+    if args.tier == "tier3" and (args.aa or args.advisory_speed):
+        parser.error("Tier 3 requires a strict comparison of two different builds")
     return run(args)
 
 

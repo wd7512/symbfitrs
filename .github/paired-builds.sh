@@ -17,5 +17,7 @@ for side in base candidate; do
     uv venv --python "$python" "$root/$side-env"
     venv_python="$root/$side-env/bin/python"
     uv pip install --python "$venv_python" "numpy==$numpy_version" "tqdm==$tqdm_version"
-    uv pip install --python "$venv_python" --no-deps "$root/$side"
+    # Cargo fingerprints can reuse the same crate across checkouts with older source mtimes.
+    CARGO_TARGET_DIR="$root/$side-target" uv pip install --no-cache --python "$venv_python" \
+        --no-deps "$root/$side"
 done

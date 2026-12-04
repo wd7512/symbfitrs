@@ -43,11 +43,19 @@ def valid(record):
     )
 
 
+def _median_metric(results, name):
+    values = [r[name] for r in results if r.get(name) is not None]
+    return statistics.median(values) if values else None
+
+
 def _snapshot(case, results):
     losses = [r["loss"] for r in results if r["loss"] is not None]
     errors = [r["parameter_error"] for r in results if r["parameter_error"] is not None]
     return {
         "solved": all(solved(case, r) for r in results),
+        "deadline_loss": _median_metric([r for r in results if r["status"] == "deadline"], "loss"),
+        "target_ms": _median_metric(results, "target_ms"),
+        "rank_error": _median_metric(results, "rank_error"),
         "loss": statistics.median(losses) if losses else None,
         "parameter_error": statistics.median(errors) if errors else None,
         "statuses": sorted({r["status"] for r in results}),
@@ -146,6 +154,50 @@ def _case_table(cases, pairs, failures):
     return table
 
 
+def _release_quality(table, failures):
+    for case_id, row in table.items():
+        base, cand = row["base"], row["candidate"]
+        if base["loss"] is None or cand["loss"] is None:
+            continue  # The invalid measurement is already a failure.
+        slack = max(1e-14, 0.001 * abs(base["loss"]))
+        if cand["loss"] > base["loss"] + slack:
+            failures.append(f"{case_id}: median loss increased beyond tolerance")
+        if base["deadline_loss"] is not None and cand["deadline_loss"] is not None:
+            bound = base["deadline_loss"] + max(1e-14, 0.001 * abs(base["deadline_loss"]))
+            if cand["deadline_loss"] > bound:
+                failures.append(f"{case_id}: loss at the deadline increased")
+        if base["parameter_error"] is not None and cand["parameter_error"] is not None:
+            bound = base["parameter_error"] + max(1e-7, 0.001 * base["parameter_error"])
+            if cand["parameter_error"] > bound:
+                failures.append(f"{case_id}: parameter recovery worsened")
+        if base["rank_error"] is not None and (
+            cand["rank_error"] is None or cand["rank_error"] > base["rank_error"] + 1e-8
+        ):
+            failures.append(f"{case_id}: minimum-norm rank-deficient solution worsened")
+        if "failure" in cand["statuses"] and "failure" not in base["statuses"]:
+            failures.append(f"{case_id}: candidate introduced solver failure")
+        if base["target_ms"] is not None and cand["target_ms"] is None:
+            failures.append(f"{case_id}: candidate did not reach baseline loss target")
+        initial = base["nonfinite_evaluations"]
+        final = cand["nonfinite_evaluations"]
+        if initial is not None and (final is None or final > initial):
+            failures.append(f"{case_id}: non-finite evaluation count regressed")
+
+
+def _release_scores(summary, table, failures):
+    _release_quality(table, failures)
+    if "batch_ms" not in summary["metrics"]:
+        failures.append("Tier 3 requires a batch throughput result")
+    for name, stats in summary["metrics"].items():
+        if stats["median"] <= 1.01 or stats["lcb95"] < 1.0:
+            failures.append(f"{name}: Tier 3 requires median speedup > 1.01 and LCB >= 1.00")
+    if summary["cand_loc"] > 0.75 * summary["base_loc"]:
+        failures.append("Tier 3 requires at least 25% fewer production lines")
+    base_bytes, cand_bytes = summary["base_bytes"], summary["cand_bytes"]
+    if not base_bytes or not cand_bytes or cand_bytes > 0.90 * base_bytes:
+        failures.append("Tier 3 requires a wheel at least 10% smaller than the published wheel")
+
+
 def compare(summary, cases, pairs, args):
     batch = [
         {**case, "id": "batch/" + case["id"]}
@@ -174,9 +226,14 @@ def compare(summary, cases, pairs, args):
         for key in args.reproducer:
             if key not in table or not table[key]["candidate"]["solved"]:
                 failures.append(f"candidate did not solve required reproducer {key}")
+    if args.tier == "tier3":
+        _release_scores(summary, table, failures)
     speed_failures = _speed_failures(summary, args)
     summary["speed_failures"] = speed_failures
-    if not args.advisory_speed:
+    fingerprints = summary.get("runtime_sha256")
+    summary["identical_runtime"] = bool(fingerprints and fingerprints[0] == fingerprints[1])
+    identity_evidence = summary["identical_runtime"] and args.mode in ("feature", "simplify")
+    if not (args.advisory_speed or identity_evidence):
         failures.extend(speed_failures)
     if args.tier == "tier1" and summary["measurement_s"] >= 10:
         failures.append("Tier 1 measurement exceeded the 10 s limit")
@@ -241,6 +298,10 @@ def write_report(summary, markdown, machine):
             f"| {name} | {stat['median']:.4f}× | {stat['lcb95']:.4f}× |"
             for name, stat in summary["metrics"].items()
         )
+    if summary.get("base_bytes") is not None and summary.get("cand_bytes") is not None:
+        lines.append(f"Wheel bytes {summary['base_bytes']} → {summary['cand_bytes']}.")
+    if summary.get("identical_runtime") and not summary.get("calibration"):
+        lines += ["", "The separate builds installed byte-identical package code."]
     if "observed_noise" in summary:
         lines += ["", f"A/A observed noise floor {summary['observed_noise']:.2%}."]
     notes = summary.get("failures", []) or summary.get("speed_failures", [])

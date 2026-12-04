@@ -1,5 +1,6 @@
 """Measure a block in a venv containing one installed symbfitrs build."""
 
+import hashlib
 import json
 import math
 import os
@@ -22,7 +23,21 @@ def pack(case, result, elapsed):
     if case["truth"] is not None:
         truth = np.array(case["truth"])
         param_error = finite(float(np.max(np.abs(params - truth) / np.maximum(np.abs(truth), 1))))
+    loss = float(result.loss)
+    history = zip(
+        getattr(result, "history_ms", [result.time_ms]),
+        getattr(result, "history_loss", [loss]),
+        strict=True,
+    )
+    target_ms = next(
+        (finite(float(t)) for t, value in history if value <= case["target_loss"]), None
+    )
+    minimum_norm = case.get("minimum_norm")
     return {
+        "target_ms": target_ms,
+        "rank_error": finite(abs(float(np.linalg.norm(params)) - minimum_norm))
+        if minimum_norm is not None
+        else None,
         "id": case["id"],
         "status": result.status,
         "loss": finite(float(result.loss)),
@@ -75,14 +90,26 @@ def affinity(cpus):
         os.sched_setaffinity(0, cpus)
 
 
+def respond(cases, command):
+    if command == "warm":
+        measure(cases[:32], False)
+        package = Path(symbfitrs.__file__).parent
+        digest = hashlib.sha256()
+        for path in sorted(package.iterdir()):
+            if path.suffix in (".py", ".so", ".pyd"):
+                digest.update(path.name.encode())
+                digest.update(path.read_bytes())
+        return {"runtime_sha256": digest.hexdigest()}
+    return measure(cases, command == "batch")
+
+
 if __name__ == "__main__":
     affinity(CPUS[:1])
     cases = json.loads(Path(sys.argv[1]).read_text())
     for command in sys.stdin:
-        if command.strip() == "warm":
-            measure(cases[:32], False)
-            print("{}", flush=True)
-        else:
-            print(
-                json.dumps(measure(cases, command.strip() == "batch"), allow_nan=False), flush=True
-            )
+        try:
+            result = respond(cases, command.strip())
+        except (RuntimeError, TypeError, ValueError, OverflowError) as exc:
+            print(json.dumps({"error": str(exc)}), flush=True)
+            break
+        print(json.dumps(result, allow_nan=False), flush=True)
