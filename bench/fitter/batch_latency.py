@@ -6,6 +6,7 @@ once and prints one JSON sample. Compilation and warm-up are outside the timer.
 """
 
 import argparse
+import inspect
 import json
 import time
 from pathlib import Path
@@ -16,9 +17,14 @@ import symbfitrs as sf
 
 
 def measure(pool, jobs):
+    options = (
+        {"record_history": True}
+        if "record_history" in inspect.signature(pool.fit_many).parameters
+        else {}
+    )
     cpu = time.process_time_ns()
     start = time.perf_counter_ns()
-    results = pool.fit_many(jobs, budget_ms=25, progress=False)
+    results = pool.fit_many(jobs, budget_ms=25, progress=False, **options)
     wall_ms = (time.perf_counter_ns() - start) / 1e6
     cpu_ms = (time.process_time_ns() - cpu) / 1e6
     if len(results) != len(jobs) or any(r.status in {"failure", "error"} for r in results):
