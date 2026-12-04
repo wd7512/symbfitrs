@@ -130,6 +130,8 @@ def retry_timing(summary, args):
     failures = summary.get("failures", [])
     if args.aa or args.tier == "tier3" or not failures or failures != summary.get("speed_failures"):
         return False
+    if args.tier == "tier1" and args.mode != "speed":
+        return all(timing["ucb95"] >= 1.0 - args.noise for timing in summary["metrics"].values())
     for name, timing in summary["metrics"].items():
         if args.mode == "speed" and name == args.metric:
             if timing["lcb95"] < 1.0 - args.noise or timing["median"] < 1.01 - args.noise:

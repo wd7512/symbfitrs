@@ -101,7 +101,7 @@ fn main() {
     if std::env::var("EVALBENCH").is_ok() {
         for cs in &cases {
             let c = &models[cs.model];
-            let mut pb = Problem::new(c, &cs.x, cs.y.clone(), cs.w.clone()).unwrap();
+            let mut pb = Problem::new(c, cs.x.as_slice(), cs.y.clone(), cs.w.clone()).unwrap();
             let mut r = vec![0.0; pb.m];
             let mut j = nalgebra::DMatrix::zeros(pb.m, pb.p);
             let n = 200;
@@ -124,7 +124,7 @@ fn main() {
         for cs in cases.iter_mut() {
             let c = &models[cs.model];
             let t = Instant::now();
-            let mut pb = Problem::new(c, &cs.x, cs.y.clone(), cs.w.clone()).unwrap();
+            let mut pb = Problem::new(c, cs.x.as_slice(), cs.y.clone(), cs.w.clone()).unwrap();
             pb.inv_scale = 1.0 / (pb.m as f64 * cs.denom);
             let mut tr = Tracker::new(25.0, &[], pb.inv_scale);
             let bind_ms = t.elapsed().as_secs_f64() * 1e3;
@@ -133,7 +133,7 @@ fn main() {
             let l0 = tr.hist_loss.first().copied().unwrap_or(f64::NAN);
             let mut tr2 = Tracker::new(25.0, &[], pb.inv_scale);
             if !sf_only {
-                let mut pb2 = Problem::new(c, &cs.x, cs.y.clone(), cs.w.clone()).unwrap();
+                let mut pb2 = Problem::new(c, cs.x.as_slice(), cs.y.clone(), cs.w.clone()).unwrap();
                 pb2.inv_scale = pb.inv_scale;
                 tr2.restart();
                 let _ = minpack_crate::fit(&mut pb2, &cs.theta0, false, &mut tr2);

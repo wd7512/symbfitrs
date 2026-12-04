@@ -193,6 +193,9 @@ def test_compare_flags_slowdown(tmp_path):
 
 
 def test_force_cancel_stops_the_job_not_the_worker(tmp_path):
+    import os
+    import threading
+
     repo = make_repo(tmp_path)
     db = tmp_path / "q.db"
     conn = jq.connect(db)
@@ -200,8 +203,6 @@ def test_force_cancel_stops_the_job_not_the_worker(tmp_path):
         jid = submit_cmd(conn, repo, "long", [sys.executable, "-c", "import time; time.sleep(30)"])
     finally:
         conn.close()
-    import threading
-
     worker = threading.Thread(target=jq.run_worker, args=(db,), kwargs={"once": True})
     t0 = time.time()
     worker.start()
@@ -212,14 +213,12 @@ def test_force_cancel_stops_the_job_not_the_worker(tmp_path):
             if (
                 job["state"] == "running"
                 and job["pid"]
+                and job["pid"] != os.getpid()
                 and (jq.job_dir(db, jid) / "stdout.log").exists()
             ):
                 break
             assert time.time() - t0 < 10
             time.sleep(0.05)
-        import os
-
-        assert job["pid"] != os.getpid()  # the worker runs in this process
         jq.main(["cancel", str(jid), "--force", "--db", str(db)])
         worker.join(timeout=10)
         assert not worker.is_alive()

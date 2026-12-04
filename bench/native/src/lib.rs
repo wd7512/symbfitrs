@@ -10,21 +10,19 @@ pub fn residual_jacobian(
     residual: &mut [f64],
     jacobian: &mut DMatrix<f64>,
 ) -> f64 {
-    problem.fj.eval(theta);
-    problem.fj.output_into(0, residual);
-    for (j, column) in jacobian
-        .as_mut_slice()
-        .chunks_exact_mut(problem.m)
-        .enumerate()
-    {
-        problem.fj.output_into(j + 1, column);
-        if let Some(weights) = &problem.w {
+    let m = problem.m;
+    let tape = problem.derivative_tape();
+    tape.eval(theta);
+    tape.output_into(0, residual);
+    for (j, column) in jacobian.as_mut_slice().chunks_exact_mut(m).enumerate() {
+        tape.output_into(j + 1, column);
+    }
+    if let Some(weights) = &problem.w {
+        for column in jacobian.as_mut_slice().chunks_exact_mut(m) {
             for (v, w) in column.iter_mut().zip(weights) {
                 *v *= w;
             }
         }
-    }
-    if let Some(weights) = &problem.w {
         for (r, w) in residual.iter_mut().zip(weights) {
             *r *= w;
         }
