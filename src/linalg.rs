@@ -176,7 +176,7 @@ pub(crate) enum LmFactor {
 
 impl LmFactor {
     pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>, seed: bool) -> Option<(f64, Self)> {
-        if a.ncols() >= 32 && a.nrows() > a.ncols() {
+        if a.ncols() > 0 && a.nrows() > a.ncols() {
             let gram = a.tr_mul(a);
             if let Some(chol) = gram.clone().cholesky() {
                 let pivots = chol.l_dirty().diagonal();
@@ -383,8 +383,8 @@ mod tests {
 
     #[test]
     fn qr_damping_matches_the_regularized_solution() {
-        let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
-        let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
+        let a = DMatrix::from_row_slice(2, 2, &[1.0, 0.2, 1.0, 2.0]);
+        let b = DVector::from_vec(vec![1.0, 3.0]);
         let (_, factor) = LmFactor::new(&a, &b, true).unwrap();
         assert!(matches!(factor, LmFactor::Qr(..)));
         let mut step = DVector::zeros(2);
