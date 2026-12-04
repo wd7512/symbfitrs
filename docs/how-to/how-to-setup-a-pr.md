@@ -4,3 +4,21 @@
 2. Run `uv run gate` and `uv run check` locally; every static, layout, and test check must exit 0.
 3. Push your branch to trigger the **Tier 1 (<10s)** quick check against the merge-base.
 4. Open a PR into `dev-2-0` (or `dev`); the **Tier 2 (~2m)** paired A/B gate must show no quality regressions and meet the speed/accuracy bar.
+
+Set a line in the PR description to `Gate: speed`, `Gate: accuracy`, `Gate: simplify`, or
+`Gate: feature`. For a change aimed at Rust compute or batch overhead, use
+`Gate: speed rust_ms` or `Gate: speed batch_ms`. Add `Reproducer: reproducer/<name>` for every
+targeted accuracy case. The gate defaults to feature mode.
+
+The artifact records the input commit SHAs, a hash of the workload, all per-case results,
+and the paired timing bounds. The hosted A/A runs compared two installs of commit
+`77de4bdd` and finished measurement in 1.05 seconds (Tier 1) and 5.99 seconds (Tier 2).
+The greatest one-sided deviations from equal speed were 0.385% and 2.025%, respectively.
+The non-regression floors therefore use noise margins of 0.5% and 2.1%. A timing-only miss
+within one additional noise margin adds one balanced set of rounds, then recomputes the
+bounds across both sets.
+[Tier 1 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47241941366)
+[Tier 2 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47241951065).
+Tier 2 runs on staging integration pushes as well so a release candidate has evidence on
+its exact SHA. Its helical valley case uses the principal-angle expression in the stripped
+grammar. Tier 3 uses the suite's original `atan2` expression.

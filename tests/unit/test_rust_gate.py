@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pytest
 
+# A benchmark smoke test shares this worker so it cannot time out during package builds.
+pytestmark = pytest.mark.xdist_group("cargo-and-benchmark")
+
 ROOT = Path(__file__).resolve().parents[2]
 CARGO_ENV = {"CLIPPY_CONF_DIR": str(ROOT / ".github")}
 PYTHON_FIT = """
@@ -93,7 +96,16 @@ def test_python_clean_installs(tmp_path):
     (archive,) = sdist.glob("*.tar.gz")
     from_sdist = tmp_path / "from-sdist"
     # Rebuild using the sdist as the sole project input, with build isolation.
-    run("uv", "build", "--wheel", "--out-dir", str(from_sdist), str(archive), cwd=tmp_path)
+    run(
+        "uv",
+        "build",
+        "--wheel",
+        "--out-dir",
+        str(from_sdist),
+        str(archive),
+        cwd=tmp_path,
+        env={"CARGO_TARGET_DIR": str(tmp_path / "sdist-target")},
+    )
     install_wheel(from_sdist, tmp_path / "sdist-venv")
 
 

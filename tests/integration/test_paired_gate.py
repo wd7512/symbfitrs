@@ -1,0 +1,77 @@
+from types import SimpleNamespace
+
+import pytest
+
+from bench.tiers.ci import options, select
+from bench.tiers.report import compare, paired_ratio, solved
+
+
+def case(case_id):
+    return dict(
+        id=case_id,
+        budget_ms=25.0,
+        target_loss=1e-7,
+        truth=[1.0],
+        param_tol=1e-4,
+        batch=False,
+        rank_deficient=False,
+    )
+
+
+def observation(case_id, loss, **fields):
+    return {
+        "id": case_id,
+        "loss": loss,
+        "parameter_error": 0.0,
+        "status": "stalled",
+        "finite_params": True,
+        "nonfinite": 0,
+        "wall_ms": 2.0,
+        "rust_ms": 1.0,
+        **fields,
+    }
+
+
+def run_options():
+    return SimpleNamespace(
+        tier="tier1", mode="feature", aa=False, advisory_speed=False, noise=0.015
+    )
+
+
+def test_paired_gain_does_not_hide_a_lost_case():
+    cases = [case("a"), case("b")]
+    a = {"wall_ms": 3.0, "cases": [observation("a", 0.0), observation("b", 1e-3)]}
+    b = {"wall_ms": 2.0, "cases": [observation("a", 1e-3), observation("b", 0.0)]}
+    summary = {"measurement_s": 1.0}
+    compare(summary, cases, [(a, b)] * 4, run_options())
+    assert summary["delta_solved"] == 0
+    assert not summary["passed"]
+    assert summary["failures"] == ["CASE_REGRESSION a"]
+
+
+def test_missing_case_is_rejected():
+    a = {"wall_ms": 3.0, "cases": [observation("a", 0.0)]}
+    b = {"wall_ms": 2.0, "cases": []}
+    with pytest.raises(ValueError, match=r"candidate round 1:.*missing \['a'\]"):
+        compare({}, [case("a")], [(a, b)] * 4, run_options())
+
+
+def test_solved_requires_loss_and_parameter_recovery():
+    c = case("a")
+    assert solved(c, observation("a", 0.0, status="deadline"))
+    assert not solved(c, observation("a", 1.0, status="converged"))
+    assert not solved(c, observation("a", 0.0, parameter_error=0.1))
+    assert not solved(c, observation("a", None))
+
+
+def test_paired_confidence_values_use_block_ratios():
+    stat = paired_ratio([2.0, 20.0, 200.0, 2000.0], [1.0, 10.0, 100.0, 1000.0])
+    assert stat["ratio"] == stat["median"] == stat["lcb95"] == 2.0
+    assert paired_ratio([2.0, 3.0, 4.0, 5.0], [2.0] * 4)["lcb95"] < stat["lcb95"]
+
+
+def test_pull_request_and_integration_push_baseline_sources():
+    pr = {"pull_request": {"base": {"sha": "base"}, "head": {"sha": "head"}}}
+    assert select("pull_request", pr, "branch", "merge") == ("base", "head")
+    assert select("push", {"before": "before"}, "dev-2-0", "head") == ("before", "head")
+    assert options({"body": "Gate: speed batch_ms\n"}) == ("speed", "batch_ms", "")
