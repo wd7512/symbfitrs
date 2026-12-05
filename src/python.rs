@@ -37,12 +37,8 @@ type PyOutcome = (Vec<String>, Vec<f64>, Summary, Telemetry);
 fn out(r: FitResult) -> PyOutcome {
     let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
     let summary = (r.loss, r.status, r.message, r.nfev, r.time_ms);
-    (
-        r.names,
-        r.params,
-        summary,
-        (r.steps, r.n_nonfinite, history),
-    )
+    let telemetry = (r.steps, r.n_nonfinite, history);
+    (r.names, r.params, summary, telemetry)
 }
 
 #[pyclass(frozen, module = "symbfitrs._core")]

@@ -124,7 +124,7 @@ def test_convergence_history_uses_the_status_and_tracks_the_best_loss(batch):
         r = pool.fit_many([(m, X, Y)], budget_ms=50, progress=False, record_history=True)[0]
     else:
         default = m.fit(X, Y, budget_ms=50)
-        r = m.fit(X, Y, budget_ms=50, record_history=True)
+        r = m.fit_with_history(X, Y, budget_ms=50)
     assert default.history_ms.size == default.history_loss.size == 0
     assert default.steps == r.steps and default.n_nonfinite == r.n_nonfinite
     np.testing.assert_array_equal(default.params, r.params)

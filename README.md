@@ -40,9 +40,9 @@ let result = model.fit(data, &FitOptions::default())?;
 when the fit reaches its deadline. A NaN loss means the solver found no finite
 solution. In that case the returned parameters may be the starting values.
 
-Set `record_history=True` in Python's `Model.fit` or `Pool.fit_many`, or set
-`FitOptions::record_history` in Rust, to record elapsed times and strictly
-improving losses. History is empty by default. Accepted steps and nonfinite
+Use `Model.fit_with_history` or pass `record_history=True` to `Pool.fit_many`
+in Python. In Rust, set `FitOptions::record_history`. History records elapsed
+times and strictly improving losses. History is empty by default. Accepted steps and nonfinite
 evaluation counts are available in either mode.
 
 ## Benchmarks

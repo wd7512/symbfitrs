@@ -59,7 +59,6 @@ def history_options(fit, record_history):
 
 
 def measure(cases, use_batch, record_history=False):
-    single_options = history_options(symbfitrs.Model.fit, record_history)
     prepared = [(case, np.array(case["x"]), np.array(case["y"])) for case in cases]
     records = []
     wall_ns = 0
@@ -69,13 +68,13 @@ def measure(cases, use_batch, record_history=False):
             model = symbfitrs.compile(case["expr"], case["variables"], case["names"])
         except ValueError as exc:
             raise ValueError(f"{case['id']}: {exc}") from exc
-        result = model.fit(
+        fit = getattr(model, "fit_with_history", model.fit) if record_history else model.fit
+        result = fit(
             x,
             y,
             p0=case["p0"],
             weights=case["weights"],
             budget_ms=case["budget_ms"],
-            **single_options,
         )
         elapsed = time.perf_counter_ns() - start
         wall_ns += elapsed

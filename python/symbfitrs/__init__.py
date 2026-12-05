@@ -119,13 +119,15 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
-    def fit(
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, record_history: bool = False
-    ) -> FitResult:
+    def fit(self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`."""
-        options = float(budget_ms), record_history
-        raw = self._core.fit(_args(self.variables, x, y, weights, p0), options)
-        return _result(raw)
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, (float(budget_ms), False)))
+
+    def fit_with_history(self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0) -> FitResult:
+        """Fit and record elapsed times and strictly improving losses."""
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, (float(budget_ms), True)))
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
