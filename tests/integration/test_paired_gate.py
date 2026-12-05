@@ -29,6 +29,7 @@ def observation(case_id, loss, **fields):
         "nonfinite": 0,
         "wall_ms": 2.0,
         "rust_ms": 1.0,
+        "target_ms": 1.0 if loss is not None and loss <= 1e-7 else None,
         **fields,
     }
 
@@ -47,7 +48,11 @@ def test_paired_gain_does_not_hide_a_lost_case():
     compare(summary, cases, [(a, b)] * 4, run_options())
     assert summary["delta_solved"] == 0
     assert not summary["passed"]
-    assert summary["failures"] == ["CASE_REGRESSION a"]
+    assert summary["quality_failures"] == [
+        "CASE_REGRESSION a",
+        "a: median loss increased beyond tolerance",
+        "a: candidate did not reach baseline loss target",
+    ]
 
 
 def test_missing_case_is_rejected():
@@ -87,6 +92,10 @@ def test_pull_request_and_integration_push_baseline_sources():
     pr = {"pull_request": {"base": {"sha": "base"}, "head": {"sha": "head"}}}
     assert select("pull_request", pr, "branch", "merge") == ("base", "head")
     assert select("push", {"before": "before"}, "dev-2-0", "head") == ("before", "head")
+    assert select("workflow_dispatch", {}, "branch", "head") == ("head", "head")
+    assert select(
+        "workflow_dispatch", {"inputs": {"comparison_base": "base"}}, "branch", "head"
+    ) == ("base", "head")
     assert options({"body": "Gate: speed batch_ms\n"}) == ("speed", "batch_ms", "")
 
 
