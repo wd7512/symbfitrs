@@ -120,4 +120,5 @@ def test_worker_batch_repeat_command():
     assert parse_command("batch 5") == ("batch", 5)
     assert parse_command("batch") == ("batch", 1)
     assert parse_command("single") == ("single", 1)
+    assert parse_command("single 2") == ("single", 2)
     assert parse_command("warm") == ("warm", 1)
