@@ -1,6 +1,7 @@
 # Seconds-long check that the harness runs end to end (used by CI).
 name = "quick"
 worker_deadline_s = 120
+watchdog_s = 120
 budgets_ms = [1, 5, 10, 25]
 targets = [1e-6, 1e-10]
 
