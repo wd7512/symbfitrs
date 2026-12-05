@@ -39,3 +39,6 @@ at or below the loss target, or the final result if the build has no usable hist
 Every tier collects telemetry exposed by the same installed fit entry points.
 If the baseline exposes a non-finite evaluation count, missing candidate counts
 block the comparison. Fit history and telemetry are tracked separately in issue #57.
+
+In A/A calibration, quality differences are reported as observations. Invalid or
+missing required fit evidence still blocks the run.

@@ -48,6 +48,15 @@ def _median_metric(results, name):
     return statistics.median(values) if values else None
 
 
+def _target_evidence(case, record):
+    if "target_ms" not in record:
+        return False
+    target_ms = record["target_ms"]
+    if target_ms is None:
+        return record.get("loss") is not None and record["loss"] > case["target_loss"]
+    return math.isfinite(target_ms) and target_ms >= 0
+
+
 def _snapshot(case, results):
     return {
         "solved": all(solved(case, r) for r in results),
@@ -55,6 +64,7 @@ def _snapshot(case, results):
             [r for r in results if r.get("status") == "deadline"], "loss"
         ),
         "target_ms": _median_metric(results, "target_ms"),
+        "target_evidence_complete": all(_target_evidence(case, r) for r in results),
         "rank_error": _median_metric(results, "rank_error"),
         "loss": _median_metric(results, "loss"),
         "parameter_error": _median_metric(results, "parameter_error"),
@@ -147,7 +157,7 @@ def _case_table(cases, pairs, failures):
         }
         row = table[case["id"]]
         row["quality_not_applicable"] = {}
-        required = {"target_ms": lambda record: "target_ms" in record}
+        required = {"target_ms": lambda record, case=case: _target_evidence(case, record)}
         if case["truth"] is None:
             row["quality_not_applicable"]["parameter_error"] = "no reference parameters"
         else:
@@ -174,12 +184,13 @@ def _case_table(cases, pairs, failures):
                 f"{case['id']}: invalid status, parameters or loss "
                 f"in base rounds {base['invalid_rounds']} and candidate rounds {cand['invalid_rounds']}"
             )
-        if base["solved"] and not cand["solved"]:
-            failures.append(f"CASE_REGRESSION {case['id']}")
     return table
 
 
 def _case_quality(table, failures):
+    failures.extend(
+        f"CASE_REGRESSION {case_id}" for case_id, row in table.items() if row["regressed"]
+    )
     for case_id, row in table.items():
         base, cand = row["base"], row["candidate"]
         if base["loss"] is None or cand["loss"] is None:
@@ -201,11 +212,15 @@ def _case_quality(table, failures):
             failures.append(f"{case_id}: minimum-norm rank-deficient solution worsened")
         if "failure" in cand["statuses"] and "failure" not in base["statuses"]:
             failures.append(f"{case_id}: candidate introduced solver failure")
-        if base["target_ms"] is not None and cand["target_ms"] is None:
+        if (
+            base["target_ms"] is not None
+            and cand["target_ms"] is None
+            and cand["target_evidence_complete"]
+        ):
             failures.append(f"{case_id}: candidate did not reach baseline loss target")
         initial = base["nonfinite_evaluations"]
         final = cand["nonfinite_evaluations"]
-        if initial is not None and (final is None or final > initial):
+        if initial is not None and final is not None and final > initial:
             failures.append(f"{case_id}: non-finite evaluation count regressed")
 
 
@@ -229,9 +244,10 @@ def compare(summary, cases, pairs, args):
         if case["batch"] and args.tier != "tier1"
     ]
     failures = summary.setdefault("failures", [])
-    table = _case_table(cases + batch, pairs, failures)
-    _case_quality(table, failures)
-    summary["quality_failures"] = failures.copy()
+    evidence_failures = []
+    table = _case_table(cases + batch, pairs, evidence_failures)
+    regressions = []
+    _case_quality(table, regressions)
     base_solved = sum(row["base"]["solved"] for row in table.values())
     cand_solved = sum(row["candidate"]["solved"] for row in table.values())
     summary.update(
@@ -243,7 +259,11 @@ def compare(summary, cases, pairs, args):
         metrics=_metrics(pairs, len(batch)),
     )
     if cand_solved < base_solved:
-        failures.append("total solved cases decreased")
+        regressions.append("total solved cases decreased")
+    summary["quality_failures"] = evidence_failures + regressions
+    failures.extend(evidence_failures)
+    if not args.aa:
+        failures.extend(regressions)
     if not args.aa and args.mode == "simplify" and summary["delta_loc"] >= 0:
         failures.append("simplification must reduce production LoC")
     if not args.aa and args.mode == "accuracy":
@@ -339,6 +359,11 @@ def write_report(summary, markdown, machine):
         lines += ["", "The separate builds installed byte-identical package code."]
     if "observed_noise" in summary:
         lines += ["", f"A/A observed noise floor {summary['observed_noise']:.2%}."]
+        blocking = set(summary.get("failures", []))
+        diagnostics = [note for note in summary.get("quality_failures", []) if note not in blocking]
+        if diagnostics:
+            lines += ["", "## A/A quality observations", ""]
+            lines.extend(f"- {note}" for note in diagnostics)
     notes = summary.get("failures", []) or summary.get("speed_failures", [])
     if notes:
         lines += ["", "## Findings", ""]

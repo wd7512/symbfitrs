@@ -5,6 +5,7 @@ import sys
 from dataclasses import asdict
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from bench.tiers import __main__ as gate
@@ -21,6 +22,9 @@ from bench.tiers.worker import pack
         ("parameters", "parameter recovery worsened"),
         ("missing", "missing candidate parameter_error"),
         ("missing_nonfinite", "missing candidate nonfinite"),
+        ("nonfinite_increase", "non-finite evaluation count regressed"),
+        ("deadline", "loss at the deadline increased"),
+        ("rank", "minimum-norm rank-deficient solution worsened"),
         ("no_reference", None),
     ],
 )
@@ -38,6 +42,7 @@ def test_quality_through_tier_entry_points(monkeypatch, tmp_path, scenario, find
             truth=reference,
             equivalent_truth=[[2.0, 1.0]],
             param_tol=0.01,
+            minimum_norm=5**0.5 if scenario == "rank" else None,
         )
     )
 
@@ -45,14 +50,14 @@ def test_quality_through_tier_entry_points(monkeypatch, tmp_path, scenario, find
         params = [1.0, 2.0]
         if candidate and scenario == "equivalent":
             params = [2.0, 1.0]
-        if candidate and scenario == "parameters":
+        if candidate and scenario in {"parameters", "rank"}:
             params = [1.001, 2.0]
         fit = SimpleNamespace(
             params=params,
-            loss=0.5 if candidate and scenario == "residual" else 0.1,
-            status="converged",
+            loss=0.5 if candidate and scenario in {"residual", "deadline"} else 0.1,
+            status="deadline" if scenario == "deadline" else "converged",
             time_ms=0.5 if candidate else 1.0,
-            n_nonfinite=0,
+            n_nonfinite=int(candidate and scenario == "nonfinite_increase"),
         )
         record = pack(case, fit, fit.time_ms)
         if candidate and scenario == "missing":
@@ -124,8 +129,34 @@ def test_quality_through_tier_entry_points(monkeypatch, tmp_path, scenario, find
             assert any(item.startswith(f"controlled: {finding}") for item in findings)
         else:
             assert findings == []
+        if scenario == "missing_nonfinite":
+            assert len(findings) == 1
         if scenario in {"residual", "parameters"}:
             assert controlled["base"]["solved"] and controlled["candidate"]["solved"]
         assert ("parameter_error" in controlled["quality_not_applicable"]) == (
             scenario == "no_reference"
         )
+
+
+@pytest.mark.parametrize(
+    "times, losses, final_loss, expected",
+    [
+        (None, None, 0.1, 1.0),
+        (None, None, 2.0, None),
+        (np.array([0.2, 0.4, 0.6]), np.array([2.0, 1.0, 0.1]), 0.1, 0.4),
+    ],
+)
+def test_target_evidence_from_fit(times, losses, final_loss, expected):
+    case = {"id": "a", "truth": None, "p0": [1.0], "target_loss": 1.0}
+    fit = SimpleNamespace(
+        params=[1.0],
+        status="stalled",
+        loss=final_loss,
+        time_ms=1.0,
+        history_ms=times,
+        history_loss=losses,
+    )
+    assert pack(case, fit, 2.0)["target_ms"] == expected
+    fit.history_ms, fit.history_loss = [0.5], None
+    with pytest.raises(ValueError, match="a: fit history times and losses have different lengths"):
+        pack(case, fit, 2.0)

@@ -62,6 +62,27 @@ def test_missing_case_is_rejected():
         compare({}, [case("a")], [(a, b)] * 4, run_options())
 
 
+@pytest.mark.parametrize("aa", [False, True])
+@pytest.mark.parametrize("evidence", ["miss", "omitted", "contradictory"])
+def test_calibration_distinguishes_target_misses_from_missing_evidence(aa, evidence):
+    args = run_options()
+    args.aa = aa
+    base = {"wall_ms": 3.0, "cases": [observation("a", 0.0)]}
+    record = observation("a", 1e-3)
+    if evidence == "omitted":
+        del record["target_ms"]
+    elif evidence == "contradictory":
+        record.update(loss=0.0, target_ms=None)
+    candidate = {"wall_ms": 2.0, "cases": [record]}
+    summary = {"measurement_s": 1.0}
+    compare(summary, [case("a")], [(base, candidate)] * 4, args)
+    assert summary["passed"] == (aa and evidence == "miss")
+    findings = summary["quality_failures"]
+    assert ("a: candidate did not reach baseline loss target" in findings) == (evidence == "miss")
+    assert any("missing candidate target_ms" in note for note in findings) == (evidence != "miss")
+    assert ("total solved cases decreased" in findings) == (evidence != "contradictory")
+
+
 def test_solved_requires_loss_and_parameter_recovery():
     c = case("a")
     assert solved(c, observation("a", 0.0, status="deadline"))
