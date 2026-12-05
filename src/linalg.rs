@@ -4,7 +4,7 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::{linalg::QR, DMatrix, DVector, Dyn};
 
 pub struct Factor {
     /// singular values (any order)
@@ -25,25 +25,42 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let (s, v, g, u) = if m > n {
+    if m > n {
         let qr = a.clone().qr();
-        let r = qr.r();
-        let mut qtb = b.clone();
-        qr.q_tr_mul(&mut qtb);
-        let (ur, s, v) = verified_svd(&r)?;
-        let g = ur.tr_mul(&qtb.rows(0, n));
-        let u = if want_u { Some(qr.q() * &ur) } else { None };
-        (s, v, g, u)
+        factor_qr(&qr, &qr.r(), b, want_u)
     } else {
         let (u, s, v) = verified_svd(a)?;
         let g = u.tr_mul(b);
-        (s, v, g, want_u.then_some(u))
-    };
+        finish_factor(s, v, g, want_u.then_some(u), m.max(n))
+    }
+}
+
+fn factor_qr(
+    qr: &QR<f64, Dyn, Dyn>,
+    r: &DMatrix<f64>,
+    b: &DVector<f64>,
+    want_u: bool,
+) -> Option<Factor> {
+    let mut qtb = b.clone();
+    qr.q_tr_mul(&mut qtb);
+    let (ur, s, v) = verified_svd(r)?;
+    let g = ur.tr_mul(&qtb.rows(0, r.ncols()));
+    let u = want_u.then(|| qr.q() * &ur);
+    finish_factor(s, v, g, u, qr.qr_internal().nrows())
+}
+
+fn finish_factor(
+    s: DVector<f64>,
+    v: DMatrix<f64>,
+    g: DVector<f64>,
+    u: Option<DMatrix<f64>>,
+    dimension: usize,
+) -> Option<Factor> {
     if !s.iter().all(|x| x.is_finite()) {
         return None;
     }
     let smax = s.iter().cloned().fold(0.0, f64::max);
-    let tol = smax * (m.max(n) as f64) * f64::EPSILON;
+    let tol = smax * dimension as f64 * f64::EPSILON;
     Some(Factor {
         s,
         v,
@@ -193,6 +210,12 @@ impl LmFactor {
                     largest
                 };
                 return Some((scale, Self::Qr(r, qtb.rows(0, a.ncols()).into_owned())));
+            }
+            if a.nrows() > a.ncols() {
+                if !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
+                    return None;
+                }
+                return factor_qr(&qr, &r, b, false).map(|f| (f.smax, Self::Svd(f)));
             }
         }
         factor(a, b, false).map(|f| (f.smax, Self::Svd(f)))
