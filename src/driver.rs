@@ -92,7 +92,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         prob.inv_scale,
     );
     tr.record_history = options.record_history;
-    let status = catch_unwind(AssertUnwindSafe(|| fit(&mut prob, &theta0, &mut tr).0))
+    let status = catch_unwind(AssertUnwindSafe(|| fit(&mut prob, &theta0, &mut tr)))
         .unwrap_or_else(|e| {
             let msg = e
                 .downcast_ref::<String>()
