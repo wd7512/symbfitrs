@@ -10,6 +10,7 @@ shared best-found references.
 
 from __future__ import annotations
 
+import inspect
 import json
 import platform
 import shutil
@@ -110,9 +111,11 @@ def _fit_record(pb: dict, model, start: str, loss0: float, r, theta_at, solver: 
     failed = r.status in ("failure", "error")
     finite = np.isfinite(r.loss)
     best = r.loss / denom if finite else sys.float_info.max
-    if hasattr(r, "history_loss"):
-        history_ms = r.history_ms.tolist()
-        history_loss = (r.history_loss / denom).tolist()
+    times = getattr(r, "history_ms", None)
+    losses = getattr(r, "history_loss", None)
+    if times is not None and losses is not None and times.size:
+        history_ms = times.tolist()
+        history_loss = (losses / denom).tolist()
     else:
         history_ms = [r.time_ms] if finite else []
         history_loss = [best] if finite else []
@@ -227,6 +230,11 @@ def bench_package(
     t_loop = time.perf_counter()
     done = 0
     compiled_batch = hasattr(sf.Model, "predict")
+    history = (
+        {"record_history": True}
+        if "record_history" in inspect.signature(sf.Pool.fit_many).parameters
+        else {}
+    )
     for solver, n in runs.items():
         pool = sf.Pool(threads=n)
 
@@ -235,7 +243,7 @@ def bench_package(
                     for i, s in batch]  # fmt: skip
             kwargs = options.get(solver, {})
             if compiled_batch:
-                return pool.fit_many(spec, budget_ms=budget, progress=False, **kwargs)
+                return pool.fit_many(spec, budget_ms=budget, progress=False, **(history | kwargs))
 
             def fit_one(job):
                 model, x, y, p0, weights = job

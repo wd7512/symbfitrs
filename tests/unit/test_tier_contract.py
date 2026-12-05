@@ -117,8 +117,10 @@ def test_tier2_is_a_verbatim_stratified_subset_of_tier3(workloads):
 def test_worker_batch_repeat_command():
     from bench.tiers.worker import parse_command
 
-    assert parse_command("batch 5") == ("batch", 5)
-    assert parse_command("batch") == ("batch", 1)
-    assert parse_command("single") == ("single", 1)
-    assert parse_command("single 2") == ("single", 2)
-    assert parse_command("warm") == ("warm", 1)
+    assert parse_command("batch 5") == ("batch", 5, False)
+    assert parse_command("batch") == ("batch", 1, False)
+    assert parse_command("single") == ("single", 1, False)
+    assert parse_command("single 2") == ("single", 2, False)
+    assert parse_command("warm") == ("warm", 1, False)
+    assert parse_command("warm history") == ("warm", 1, True)
+    assert parse_command("single 2 history") == ("single", 2, True)

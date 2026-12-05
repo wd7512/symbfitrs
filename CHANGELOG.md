@@ -8,7 +8,12 @@ not listed here.
 - Pure-linear models take one exact least-squares solve and skip the variable-projection left
   basis; the separable and full routes are unchanged.
 
-- The v0.2.0 package removes `symbfitrs.empirical_bayes` and the built-in `method="adam"` and `lr=` options. Multistart fitting, parameter traces and `max_steps`, Gaussian priors, fit diagnostics, and profile likelihoods are outside the v0.2.0 scope.
+- Fit results expose `converged`, `steps`, and `n_nonfinite`. History is now opt-in:
+  `Model.fit` and `Pool.fit_many` record none by default; use `Model.fit_with_history` or
+  `Pool.fit_many(record_history=True)`. A deadline fit still returns its best-so-far
+  parameters and loss. This is a change from 0.1.3, which always recorded history.
+
+- The v0.2.0 package removes `symbfitrs.empirical_bayes` and the built-in `method="adam"` and `lr=` options. Multistart fitting, parameter traces and `max_steps`, and Gaussian priors are outside the v0.2.0 scope.
 
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
