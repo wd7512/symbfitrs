@@ -96,7 +96,9 @@ impl Tracker {
             return loss;
         }
         self.n_trials += 1;
-        let t = self.elapsed_ns();
+        let t = (self.record_history || !self.snap_ns.is_empty())
+            .then(|| self.elapsed_ns())
+            .unwrap_or_default();
         while self.snapshots.len() < self.snap_ns.len() && t > self.snap_ns[self.snapshots.len()] {
             self.snapshots.push(self.best_theta.clone());
         }
