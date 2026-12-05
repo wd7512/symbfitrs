@@ -89,6 +89,7 @@ def run(args):
         "base_sha": args.base_sha,
         "cand_sha": args.cand_sha,
         "calibration": args.aa,
+        "aa_gate": args.aa_gate,
         "advisory_speed": args.advisory_speed,
         "rounds": ROUNDS[args.tier],
         "batch_repeats": args.batch_repeats or BATCH_REPEATS[args.tier],
@@ -141,7 +142,9 @@ def run(args):
 
 def retry_timing(summary, args):
     failures = summary.get("failures", [])
-    if args.aa or args.tier == "tier3" or not failures or failures != summary.get("speed_failures"):
+    if (args.aa and not getattr(args, "aa_gate", False)) or args.tier == "tier3":
+        return False
+    if not failures or failures != summary.get("speed_failures"):
         return False
     if args.tier == "tier1" and args.mode != "speed":
         return all(timing["ucb95"] >= 1.0 - args.noise for timing in summary["metrics"].values())
@@ -181,6 +184,7 @@ def main():
     run_parser.add_argument("--base-bytes", type=int)
     run_parser.add_argument("--cand-bytes", type=int)
     run_parser.add_argument("--aa", action="store_true")
+    run_parser.add_argument("--aa-gate", action="store_true")
     run_parser.add_argument("--advisory-speed", action="store_true")
     run_parser.add_argument("--summary-md", type=Path, required=True)
     run_parser.add_argument("--summary-json", type=Path, required=True)
@@ -191,6 +195,8 @@ def main():
         parser.error("--noise must be in [0, 1)")
     if args.batch_repeats is not None and args.batch_repeats < 1:
         parser.error("--batch-repeats must be at least 1")
+    if args.aa_gate and not args.aa:
+        parser.error("--aa-gate requires --aa")
     if args.tier == "tier3" and (args.aa or args.advisory_speed):
         parser.error("Tier 3 requires a strict comparison of two different builds")
     return run(args)

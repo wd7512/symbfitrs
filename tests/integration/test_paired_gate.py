@@ -193,14 +193,15 @@ def test_tier2_batch_floor_is_wider_than_the_other_metrics():
         )
 
     summary = {"measurement_s": 1.0}
-    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, tier2_options())
-    assert summary["batch_floor"] == 0.95
+    # 4.5% slower (ratio 0.9569) passes; a 5% increase (ratio 0.9524) must fail.
+    compare(summary, [c], [(blocks(6.0), blocks(6.27))] * 8, tier2_options())
+    assert summary["batch_floor"] == 0.955
     assert summary["passed"], summary["failures"]
 
     summary.update(failures=[])
-    compare(summary, [c], [(blocks(6.0), blocks(6.6))] * 8, tier2_options())
+    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, tier2_options())
     assert not summary["passed"]
-    assert any("batch_ms lower bound" in note and "0.9500" in note for note in summary["failures"])
+    assert any("batch_ms lower bound" in note and "0.9550" in note for note in summary["failures"])
 
 
 def test_tier2_retry_uses_the_batch_floor():
@@ -215,4 +216,31 @@ def test_tier2_retry_uses_the_batch_floor():
     }
     assert retry_timing(summary, args)
     summary["metrics"]["batch_ms"]["lcb95"] = 0.89
+    assert not retry_timing(summary, args)
+
+
+def test_aa_gate_applies_the_real_floors_but_plain_aa_is_diagnostic():
+    c = {**case("a"), "batch": True}
+
+    def blocks(batch_ms):
+        return dict(
+            wall_ms=3.0,
+            batch_ms=batch_ms,
+            cases=[observation("a", 0.0, rust_ms=3.0), observation("batch/a", 0.0)],
+        )
+
+    args = tier2_options()
+    args.aa, args.aa_gate = True, False
+    summary = {"measurement_s": 1.0, "runtime_sha256": ["same", "same"]}
+    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, args)
+    assert summary["speed_failures"] == []
+    assert summary["passed"]  # diagnostic A/A does not apply the floors
+
+    args.aa_gate = True
+    summary = {"measurement_s": 1.0, "runtime_sha256": ["same", "same"]}
+    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, args)
+    assert not summary["passed"]
+    assert retry_timing(summary, args)
+
+    args.aa_gate = False
     assert not retry_timing(summary, args)

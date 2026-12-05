@@ -12,8 +12,8 @@ STATUSES = {"converged", "stalled", "deadline", "failure"}
 
 # Tier 2 batch non-regression floor. Five hosted A/A runs on 74621ca with the repeated
 # measurement gave batch LCBs 0.9583, 0.9777, 0.9833, 0.9874 and 0.9734, so the old 0.979
-# floor rejected three identical-build runs. A build deliberately slowed by 5% must still fail.
-TIER2_BATCH_FLOOR = 0.95
+# floor rejected three identical-build runs. A 5% runtime increase (ratio 1/1.05 = 0.9524) must fail.
+TIER2_BATCH_FLOOR = 0.955
 
 
 def floor_for(args, name):
@@ -123,7 +123,8 @@ def _speed_failures(summary, args):
         summary["observed_noise"] = max(
             max(1.0 - stat["lcb95"], 1.0 - 1.0 / stat["ucb95"]) for stat in metrics.values()
         )
-        return []
+        if not getattr(args, "aa_gate", False):
+            return []
     failures = []
     for name, stat in metrics.items():
         if args.mode == "speed" and name == args.metric:
@@ -292,7 +293,7 @@ def compare(summary, cases, pairs, args):
     fingerprints = summary.get("runtime_sha256")
     summary["identical_runtime"] = bool(fingerprints and fingerprints[0] == fingerprints[1])
     identity_evidence = summary["identical_runtime"] and args.mode in ("feature", "simplify")
-    if not (args.advisory_speed or identity_evidence):
+    if getattr(args, "aa_gate", False) or not (args.advisory_speed or identity_evidence):
         failures.extend(speed_failures)
     if args.tier == "tier1" and summary["measurement_s"] >= 10:
         failures.append("Tier 1 measurement exceeded the 10 s limit")
