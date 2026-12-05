@@ -218,3 +218,6 @@ data/
 .DS_Store
 /target/
 /bench/native/target/
+
+# Agent tooling lives outside the tracked tree (layout gate allows no .opencode)
+.opencode/
