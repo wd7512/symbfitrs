@@ -1,0 +1,151 @@
+# v0.2.0 Decisions
+
+**Status:** Final
+**Date:** 2026-12-05
+**Owner:** @wd7512
+
+Accepted in the v0.2.0 planning session. The owner's final instruction was:
+"Go execute start with pushing updates to the plans, then sequentially run things."
+
+This record fixes the scope and sequencing for the remainder of the v0.2.0 cycle. It
+supersedes the narrower Phase C scope recorded in `HANDOVER_0_2_0.md` section 5 and
+`PLAN_0_2_0.md` section 3.2 before this date.
+
+## 1. Goal
+
+Ship `symbfitrs` v0.2.0 from `dev-2-0` to `main`: a Rust-first repository that installs
+from both Cargo and pip, is faster and at least as accurate as v0.1.3, and is about 15%
+smaller in production lines.
+
+## 2. Feature baseline
+
+Required for v0.2.0:
+
+- **#57** convergence and fit telemetry: `converged`, `steps`, `n_nonfinite`, and
+  **opt-in** `history_ms` / `history_loss`.
+- **#60** parameter bounds: `bounds={name: (lo, hi)}` on `Model.fit` and
+  `Pool.fit_many`.
+- **#61** `Model.diagnose`: rank, conditioning, unidentified directions, covariance,
+  standard errors, correlations, and warnings; `weights` and `bounds`; no `prior`.
+- **#62** `Model.profile`: fixed-parameter grid, single `p0`, optional `bounds`; no
+  multi-start.
+
+Already merged and part of the baseline:
+
+- **#58** `Model.predict`, `Model.jacobian`, and compiled models in `Pool.fit_many`.
+- **#59** `atan2`, `wrap`, `step`, `expwerfc`, and parameter-wins-over-`pi`.
+
+Deferred beyond v0.2.0:
+
+- #11 multi-start fitting.
+- #14 accepted-step trace and `max_steps`.
+- #19 Gaussian priors / MAP regularisation.
+
+Discontinued:
+
+- #63 `symbfitrs.empirical_bayes`.
+- #64 built-in Adam (`method="adam"`, `lr=`).
+
+## 3. #57 behaviour change
+
+History becomes **opt-in**. v0.1.3 always recorded history; v0.2.0 records it only when
+requested. This is a deliberate behaviour change and is listed in `CHANGELOG.md`.
+
+- `FitResult.status` remains authoritative; `converged` derives from it.
+- The default `fit` / `fit_many` path records no history and stays zero-overhead.
+- A deadline fit with history off must still return usable best-so-far parameters and
+  loss.
+- Tests cover both the default path and the opt-in history path.
+- The exact API shape (`fit_with_history` vs a `history` option) is an implementation
+  detail for the #57 PR.
+
+## 4. Size and packaging
+
+- Production lines for the release candidate must be **at most 2,710**, about **15%
+  fewer** than v0.1.3's 3,188.
+- The release wheel must be **at least 10% smaller** than the published v0.1.3 wheel.
+- The 2,710 ceiling is a release gate, not a per-PR budget. Per-file budgets in
+  `tests/unit/test_architecture.py` remain in force.
+
+## 5. Routing-first architecture
+
+The solver dispatch is explicit, not scattered across branches.
+
+- One `ProblemClass` / `Route` enum with three bins: `Linear`, `Separable`, `Full`.
+- One classification point before any solver runs.
+- `Linear` gets a dedicated `solve_linear` path that does not compute `U` and does not
+  construct VarPro scaffolding.
+- Rank-deficient linear problems stay in `Linear` and use the SVD/minimum-norm path.
+- A bound on a linear parameter disables VarPro. A prior, if ever added, disables
+  VarPro.
+- Scaffolding comments state the routing-first rule: classify first; a bin exists only
+  if it selects a materially different algorithm; add future bins at the classifier,
+  never as one-off branches.
+- The comments mark the extension points for `bounds`, `prior`, `profile`, and
+  `diagnose`.
+
+## 6. Router and bounds are separate changes
+
+- The router and pure-linear path land as one standalone PR, gated as a speed change
+  with a targeted linear-family benchmark.
+- If that speed change fails its own gate, **park it**. Do not fold it into #60.
+- #60 bounds lands as its own PR. If the router is parked, #60 uses the smallest local
+  conditional needed to disable VarPro for bounded linear parameters. The router can
+  replace that conditional later.
+
+## 7. Build order
+
+1. #57 telemetry.
+2. Router and pure-linear path (standalone; park on a failed speed gate).
+3. #60 bounds.
+4. #61 `diagnose`.
+5. #62 `profile`.
+6. Staging sign-off.
+7. Tier 3 against v0.1.3 on the exact frozen release candidate.
+
+The router and #57 may proceed in parallel in separate worktrees. #61 and #62 follow
+#60 because they use bounds.
+
+## 8. Staging sign-off
+
+`dev-2-0` is not ready for Tier 3 until all of the following are true:
+
+- All in-scope features are merged, except a router that failed its own gate and was
+  parked.
+- `static`, Tier 1, and Tier 2 pass on the exact staging HEAD.
+- Production lines are at most 2,710; the wheel size gate passes.
+- The known-regression reproducers **pass**, not merely exist. This includes the five
+  Stringer solved-to-unsolved cases and the worst loss, parameter-recovery, and
+  deadline-loss regressions from the last Tier 3 report.
+- No release-blocking issue or PR remains.
+- Version, changelog, and documentation are frozen.
+
+## 9. Tier 3
+
+- Run the full Tier 3 sweep against published v0.1.3 on the exact frozen release
+  candidate SHA.
+- Do not run Tier 3 on unfinished staging or a moving branch.
+- No changes during the run. If it fails, fix, re-freeze, and rerun on the new exact
+  SHA.
+- Tier 3 remains a hard gate: no waived per-case regressions, no threshold changes to
+  make a candidate pass.
+
+## 10. Validation
+
+- `uv run gate` and `uv run check`.
+- `cargo test --release --no-default-features` and `--features python`.
+- Tier 1 and Tier 2 paired gates on the exact staging HEAD.
+- Targeted known-regression reproducers.
+- Full Tier 3 report on the exact release candidate.
+- Wheel and production-line size gates.
+
+## 11. Risks
+
+- #57's timing floors are noisy and have repeatedly missed by small margins.
+- The router may fail its standalone speed gate.
+- #61 and #62's historical implementations exceed their target budgets; both need
+  tighter rewrites.
+- The projected feature total is around 2,640 production lines, leaving about 70 lines
+  under the 2,710 ceiling.
+- Tier 3 will still surface unknown issues. The targeted reproducers reduce, but do not
+  eliminate, that risk.

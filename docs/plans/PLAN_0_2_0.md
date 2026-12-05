@@ -101,13 +101,14 @@ symbfitrs/
 Before merging `dev-2-0 -> main` for `v0.2.0`, every `v0.1.3` capability is classified explicitly:
 - **Required for `v0.2.0` Release (Must earn re-entry into `dev-2-0` before `main` merge)**:
   - All 7 Phase B core math & speed improvements (`qrsolv`, flat-buffer normal equations, Jacobi SVD verification, VarPro rank-deficiency handover, live-register tape reuse, in-place Jacobian scaling, immediate worker wakeup).
-  - Core Phase C ergonomics: convergence output and fit telemetry (`converged`, `steps`, `n_nonfinite`, and opt-in `history_ms` / `history_loss`), `Model.predict`, compiled `Model` jobs in `Pool.fit_many`, and extended special functions (`atan2`, `wrap`, `step`, `expwerfc`). `FitResult.status` remains the source for the stopping reason. The history records elapsed time and loss at each new best fit.
-- **Sole optional `v0.2.0` feature**
-  - Parameter bounds (`bounds={name: (lo, hi)}`, #60) may re-enter if the implementation passes the zero-overhead and line-budget gates. Record a deferral in `CHANGELOG.md` if the release ships before bounds qualify.
+  - Core Phase C ergonomics: convergence output and fit telemetry (`converged`, `steps`, `n_nonfinite`, and **opt-in** `history_ms` / `history_loss`), `Model.predict`, compiled `Model` jobs in `Pool.fit_many`, and extended special functions (`atan2`, `wrap`, `step`, `expwerfc`). `FitResult.status` remains the source for the stopping reason. The history records elapsed time and loss at each new best fit only when requested; the default path records none.
+  - Parameter bounds (`bounds={name: (lo, hi)}`, #60).
+  - Fit diagnostics (`Model.diagnose`, #61): rank, conditioning, unidentified directions, covariance, standard errors, correlations, and warnings; supports `weights` and `bounds`, not `prior`.
+  - Profile likelihoods (`Model.profile`, #62): fixed-parameter grid, single `p0`, optional `bounds`, not multi-start.
 - **Deferred beyond `v0.2.0`**
-  - 2-D multi-start `p0`, `trace` / `max_steps`, `prior`, fit diagnostics, and `Model.profile`.
+  - 2-D multi-start `p0` (#11), `trace` / `max_steps` (#14), and Gaussian priors (`prior=`) (#19).
 - **Discontinued**
-  - `symbfitrs.empirical_bayes` and the built-in Adam optimizer (`method="adam"` / `lr=`).
+  - `symbfitrs.empirical_bayes` (#63) and the built-in Adam optimizer (`method="adam"` / `lr=`, #64).
 
 ---
 
@@ -140,6 +141,27 @@ In Stockfish development, **complexity is a liability**: every line of code must
    - **Per-File LoC Budgets**: `test_architecture.py` enforces clear line-count ceilings on core production files (`src/*.rs` and `python/symbfitrs/__init__.py`, excluding `#[cfg(test)]` unit test blocks). To add a new feature when near a module's ceiling, the author must simplify existing code first.
 3. **Replace, Don't Stack**:
    - When a superior numerical routine enters (e.g., `qrsolv` Givens sweep), it must **replace** the inferior path rather than stacking redundant fallback layers.
+
+### 4.4 Routing-First Solver Dispatch
+
+The solver is selected in one place, before any algorithm runs:
+
+- `ProblemClass` / `Route` has three bins: `Linear`, `Separable`, `Full`.
+- `Linear`: all parameters are jointly linear and no option disables projection. One
+  dedicated OLS solve; no VarPro scaffolding and no left-basis `U`.
+- `Separable`: at least one linear and one nonlinear parameter, with VarPro enabled.
+  LM runs on the nonlinear parameters and hands rank-deficient cases to full LM.
+- `Full`: no linear parameters, or an option (`bounds` on a linear parameter, later
+  `prior`) disables VarPro.
+- Rank-deficient linear problems stay in `Linear` and use the SVD/minimum-norm path.
+- A new bin exists only when it selects a materially different algorithm. Add it at the
+  classifier, never as a one-off branch inside a solver.
+- The routing comments mark the extension points for `bounds`, `prior`, `profile`, and
+  `diagnose`.
+
+The router and pure-linear path are one standalone speed change. If they fail their own
+gate, park them; #60 proceeds separately with the smallest local conditional needed to
+disable VarPro for bounded linear parameters.
 
 ---
 
@@ -194,8 +216,9 @@ To ensure the published `v0.2.0` package on `main` (PyPI & Cargo) is **strictly 
    └── PRs: Milestone Features (FitOptions-based)   ──> pass Tier 2 zero-overhead + LoC budget ──> merge into dev-2-0
 
 3. Release Promotion (`dev-2-0` ──> `main` & `dev`):
-   - Run Tier 3 Full Release Gate (`G2`, manual workflow_dispatch) comparing `dev-2-0` against `origin/main` (v0.1.3).
-   - Verify `dev-2-0` beats `v0.1.3` on speed and quality while having a fraction of the code complexity.
+   - Complete staging sign-off first: all in-scope features merged, `static`/Tier 1/Tier 2 green, known-regression reproducers passing, and version/changelog/docs frozen.
+   - Run Tier 3 Full Release Gate (`G2`, manual workflow_dispatch) on the exact frozen candidate SHA, comparing it against published `v0.1.3` (`origin/main`). Do not run Tier 3 on unfinished staging.
+   - Verify the candidate beats `v0.1.3` on speed and quality with no per-case regressions, has at least about 15% fewer production lines (<= 2,710), and produces a wheel at least 10% smaller.
    - Remove temporary `dev-2-0` trigger from `ci.yml`, sync `dev` to `dev-2-0`, merge `dev -> main` via Release PR, tag `v0.2.0`, publish wheels + crate, and delete temporary `dev-2-0`.
 ```
 
@@ -211,7 +234,7 @@ Milestones on GitHub:
 | :--- | :--- |
 | **v0.2.0 Core & Gate Overhaul** | #48, #49, #46, #47 |
 | **v0.2.x Core Math & Speed Re-entry** | #50–#56 |
-| **v0.2.x Feature Re-entry** | #57–#64, plus #11, #14, #19 |
+| **v0.2.x Feature Re-entry** | Required: #57, #60, #61, #62 (plus merged #58, #59). Deferred: #11, #14, #19. Discontinued: #63, #64. |
 
 ### Phase A Issues (Foundation on `dev-2-0`)
 - **#48 — Phase A1: Rust-first restructure and v0.1.0 core strip-back**: move `rust/` to root `Cargo.toml` + `src/`, isolate native SOTA baselines into `bench/native/`, add `FitOptions`, strip to the `v0.1.0` core.
@@ -232,18 +255,20 @@ Each proven post-0.1.0 algorithmic win re-enters `dev-2-0` via its own gated PR 
 ### Phase C Issues (Feature Re-entry into `dev-2-0` / `v0.2.x`)
 Each feature returning to the package must pass the zero-overhead and LoC gates.
 
-- **#57 — Phase C12: Convergence output and step history** (`converged`, `steps`, `history_ms`, `history_loss`, `n_nonfinite`).
-- **#58 — Phase C13: `Model.predict`, `Model.jacobian` and compiled models in `Pool.fit_many`**.
-- **#59 — Phase C14: `atan2`, `wrap`, `step`, `expwerfc` and parameter-wins-over-`pi`**.
-- **#60 — Phase C15: Parameter bounds (`bounds={name: (lo, hi)}`)**, the only optional v0.2.0 addition.
+Required for v0.2.0:
+
+- **#57 — Phase C12: Convergence output and opt-in step history** (`converged`, `steps`, `n_nonfinite`, opt-in `history_ms` / `history_loss`). History is a deliberate behaviour change from v0.1.3; the default path records none.
+- **#58 — Phase C13: `Model.predict`, `Model.jacobian` and compiled models in `Pool.fit_many`** (merged).
+- **#59 — Phase C14: `atan2`, `wrap`, `step`, `expwerfc` and parameter-wins-over-`pi`** (merged).
+- **#60 — Phase C15: Parameter bounds (`bounds={name: (lo, hi)}`)**.
+- **#61 — Phase C19: Fit diagnostics (`Model.diagnose`)** (re-queued from #36); `weights` and `bounds`, no `prior`.
+- **#62 — Phase C20: Profile likelihoods (`Model.profile`)**; single `p0` and optional `bounds`, no multi-start.
 
 Deferred beyond v0.2.0:
 
 - **#11 — Phase C16: Multi-start fitting (2-D `p0`, `start_losses`, `start_params`)**.
 - **#14 — Phase C17: Accepted-step parameter trace and `max_steps`**.
 - **#19 — Phase C18: Gaussian priors / MAP regularisation (`prior=(mean, cov)`)**.
-- **#61 — Phase C19: Fit diagnostics (`Model.diagnose`)** (re-queued from #36).
-- **#62 — Phase C20: Profile likelihoods (`Model.profile`)**.
 
 Discontinued: empirical Bayes (#63) and first-order Adam (#64).
 
@@ -458,7 +483,7 @@ Every milestone issue has an exact reference SHA in git history so the implement
 | **Phase B9: Lazy Tape Binding & Live-Register Slot Sharing** | `04c5a07` | `tape.rs`, `problem.rs` (recycle dynamic register slots after last reader) | $\le 50$ LoC |
 | **Phase B10: In-Place Jacobian Scaling & VarPro Tape** | `48c9cda`, `710b225`, `81254c6` | `solvers/core.rs`, `solvers/varpro.rs` | $\le 40$ LoC |
 | **Phase B11: Immediate Worker Wakeup in `Pool.fit_many`** | `c88a8d0` | `driver.rs`, `python.rs` (`Condvar` notification on batch completion) | $\le 25$ LoC |
-| **Phase C12: Convergence & Step History** | `0f3b0b4`, `d0203b5` | `tracker.rs`, `FitResult` (`converged`, `steps`, `history_ms`, `history_loss`, `n_nonfinite`) | $\le 45$ LoC |
+| **Phase C12: Convergence & Opt-In History** | `0f3b0b4`, `d0203b5` | `tracker.rs`, `FitResult` (`converged`, `steps`, `n_nonfinite`, opt-in `history_ms`, `history_loss`) | $\le 45$ LoC |
 | **Phase C13: `Model.predict`, `Model.jacobian` & `Model` in `Pool`** | `0f3b0b4`, `42ecd87` | `driver.rs`, `python.rs`, `python/symbfitrs/__init__.py` | $\le 45$ LoC |
 | **Phase C14: Special Functions (`atan2`, `wrap`, `step`, `expwerfc`)** | `cfeee78`, `0f3b0b4` | `expr.rs`, `special.rs`, `tape.rs` | $\le 55$ LoC |
 | **Phase C15: Parameter Bounds (`bounds=`)** | `3d34c92` | `solvers/core.rs`, `FitOptions` (active-set box constraints) | $\le 75$ LoC |
@@ -467,6 +492,9 @@ Every milestone issue has an exact reference SHA in git history so the implement
 | **Phase C18: Gaussian Priors (`prior=`)** | `42ecd87` | `problem.rs`, `FitOptions` | $\le 50$ LoC |
 | **Phase C19: Fit Diagnostics (`Model.diagnose`)** | `9785460`, `0f4b5d9` | `python/symbfitrs/__init__.py` (or dedicated `python/symbfitrs/diagnose.py`) | $\le 95$ LoC |
 | **Phase C20: Profile Likelihoods (`Model.profile`)** | `b40f92d` | `python/symbfitrs/__init__.py` | $\le 55$ LoC |
+
+Empirical Bayes (#63) and Adam (#64) are discontinued; their reference commits remain in
+git history but are not v0.2.0 deliverables.
 
 ---
 
