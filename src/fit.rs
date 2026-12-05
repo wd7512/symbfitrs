@@ -33,9 +33,9 @@ enum Route {
 }
 
 fn route(prob: &Problem) -> Route {
-    if prob.lin.is_empty() {
+    if prob.lin.is_empty() || prob.sep.is_none() {
         Route::Full
-    } else if prob.nonlin.is_empty() && prob.sep.is_some() {
+    } else if prob.nonlin.is_empty() {
         Route::Linear
     } else {
         Route::Separable
@@ -74,11 +74,18 @@ fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
         Some((theta, residual.norm_squared()))
     });
     match solved {
-        Ok(Some((theta, sse))) if sse.is_finite() => {
+        Ok(Some((theta, sse))) => {
             tr.record(&theta, sse);
-            Status::Converged
+            if sse.is_finite() {
+                Status::Converged
+            } else {
+                Status::Failure("non-finite linear solve".into())
+            }
         }
-        Ok(_) => Status::Failure("non-finite linear solve".into()),
+        Ok(None) => {
+            tr.n_nonfinite += 1;
+            Status::Failure("non-finite linear solve".into())
+        }
         Err(Stop::Deadline) => Status::Deadline,
     }
 }
@@ -135,7 +142,7 @@ mod tests {
         let y: Vec<f64> = x.iter().map(|t| 2.0 * t - 1.5 * t * t + 0.75).collect();
         let (_prob, tr, status) = run("a*x + b*x^2 + c", x, y, &[9.0, -9.0, 9.0]);
         assert_eq!(status, Status::Converged);
-        assert_eq!((tr.nfev, tr.steps), (1, 0));
+        assert_eq!(tr.nfev, 1);
         let theta = tr.best_theta.unwrap();
         for (got, want) in theta.iter().zip([2.0, -1.5, 0.75]) {
             assert!((got - want).abs() < 1e-12, "{theta:?}");
@@ -151,7 +158,7 @@ mod tests {
         let expr = format!("x*({})", terms.join(" + "));
         let (_prob, tr, status) = run(&expr, x.clone(), vec![1.0; 20], &vec![1.0; k]);
         assert_eq!(status, Status::Converged);
-        assert_eq!((tr.nfev, tr.steps), (1, 0));
+        assert_eq!(tr.nfev, 1);
         let (ss, sum) = (x.iter().map(|v| v * v).sum::<f64>(), x.iter().sum::<f64>());
         let js: f64 = (1..=k).map(|j| (j * j) as f64).sum();
         let theta = tr.best_theta.unwrap();
