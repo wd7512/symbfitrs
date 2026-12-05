@@ -29,6 +29,12 @@ MGH helical-valley case uses the same original `atan2` expression as Tier 3 (the
 principal-angle rewrite has been removed).
 
 For feature and simplification checks, byte-identical installed package code
-establishes timing equivalence. The report still shows the paired timings and
-enforces per-case quality. Speed and accuracy claims require distinct installed
-code.
+establishes timing equivalence. Speed and accuracy claims require distinct installed code.
+
+All three tiers block on the same per-case quality rules and score the paired fit
+records after measurement. A Tier 2 pass covers its sample. Tier 3 covers the full
+workload. The JSON report records why a check did not apply and identifies rounds
+with missing required evidence. Target reach uses the first recorded improvement
+at or below the loss target, or the final result if the build has no usable history.
+The non-finite evaluation comparison requires a baseline count. Older builds can
+omit that diagnostic.

@@ -25,14 +25,15 @@ def pack(case, result, elapsed):
         relative = np.abs(params - targets) / np.maximum(np.abs(targets), 1)
         param_error = finite(float(np.min(np.max(relative, axis=1))))
     loss = float(result.loss)
-    history = zip(
-        getattr(result, "history_ms", [result.time_ms]),
-        getattr(result, "history_loss", [loss]),
-        strict=True,
-    )
+    times = getattr(result, "history_ms", ())
+    losses = getattr(result, "history_loss", ())
+    history = zip(times, losses, strict=True)
     target_ms = next(
         (finite(float(t)) for t, value in history if value <= case["target_loss"]), None
     )
+    # Older installs may expose only the terminal result or an empty optional history.
+    if target_ms is None and loss <= case["target_loss"]:
+        target_ms = finite(float(result.time_ms))
     minimum_norm = case.get("minimum_norm")
     return {
         "target_ms": target_ms,

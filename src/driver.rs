@@ -46,6 +46,9 @@ pub struct FitResult {
     pub message: String,
     pub nfev: usize,
     pub time_ms: f64,
+    pub n_nonfinite: usize,
+    pub history_ms: Vec<f64>,
+    pub history_loss: Vec<f64>,
 }
 
 impl CompiledModel {
@@ -100,6 +103,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         message,
         nfev: tr.nfev,
         time_ms: t0.elapsed().as_secs_f64() * 1e3,
+        n_nonfinite: tr.n_nonfinite,
+        history_ms: tr.hist_t_ms,
+        history_loss: tr.hist_loss,
     })
 }
 

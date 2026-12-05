@@ -30,16 +30,16 @@ def solved(case, record):
         return False
     if case["truth"] is None:
         return True
-    error = record["parameter_error"]
+    error = record.get("parameter_error")
     return error is not None and error <= case["param_tol"]
 
 
 def valid(record):
     return (
-        record["status"] in STATUSES
-        and record["finite_params"]
-        and record["loss"] is not None
-        and record["rust_ms"] is not None
+        record.get("status") in STATUSES
+        and record.get("finite_params") is True
+        and record.get("loss") is not None
+        and math.isfinite(record["loss"])
     )
 
 
@@ -49,23 +49,21 @@ def _median_metric(results, name):
 
 
 def _snapshot(case, results):
-    losses = [r["loss"] for r in results if r["loss"] is not None]
-    errors = [r["parameter_error"] for r in results if r["parameter_error"] is not None]
     return {
         "solved": all(solved(case, r) for r in results),
-        "deadline_loss": _median_metric([r for r in results if r["status"] == "deadline"], "loss"),
+        "deadline_loss": _median_metric(
+            [r for r in results if r.get("status") == "deadline"], "loss"
+        ),
         "target_ms": _median_metric(results, "target_ms"),
         "rank_error": _median_metric(results, "rank_error"),
-        "loss": statistics.median(losses) if losses else None,
-        "parameter_error": statistics.median(errors) if errors else None,
-        "statuses": sorted({r["status"] for r in results}),
+        "loss": _median_metric(results, "loss"),
+        "parameter_error": _median_metric(results, "parameter_error"),
+        "statuses": sorted({r.get("status") for r in results} & STATUSES),
         "invalid_rounds": [i + 1 for i, result in enumerate(results) if not valid(result)],
         "wall_ms": statistics.median(r["wall_ms"] for r in results),
-        "rust_ms": statistics.median(r["rust_ms"] for r in results if r["rust_ms"] is not None)
-        if any(r["rust_ms"] is not None for r in results)
-        else None,
+        "rust_ms": _median_metric(results, "rust_ms"),
         "nonfinite_evaluations": max(
-            (r["nonfinite"] for r in results if r["nonfinite"] is not None), default=None
+            (r["nonfinite"] for r in results if r.get("nonfinite") is not None), default=None
         ),
     }
 
@@ -75,7 +73,7 @@ def _metrics(pairs, batch_count):
         "wall_ms": [[block["wall_ms"] for block in side] for side in zip(*pairs, strict=True)],
         "rust_ms": [
             [
-                sum(r["rust_ms"] or 0.0 for r in block["cases"][: -batch_count or None])
+                sum(r.get("rust_ms") or 0.0 for r in block["cases"][: -batch_count or None])
                 for block in side
             ]
             for side in zip(*pairs, strict=True)
@@ -144,6 +142,30 @@ def _case_table(cases, pairs, failures):
             "budget_ms": case["budget_ms"],
             "regressed": base["solved"] and not cand["solved"],
         }
+        row = table[case["id"]]
+        row["quality_not_applicable"] = {}
+        required = {"target_ms": lambda record: "target_ms" in record}
+        if case["truth"] is None:
+            row["quality_not_applicable"]["parameter_error"] = "no reference parameters"
+        else:
+            required["parameter_error"] = lambda record: record.get("parameter_error") is not None
+        if case.get("minimum_norm") is None:
+            row["quality_not_applicable"]["rank_error"] = "no minimum-norm reference"
+        else:
+            required["rank_error"] = lambda record: record.get("rank_error") is not None
+        if base["deadline_loss"] is None or cand["deadline_loss"] is None:
+            row["quality_not_applicable"]["deadline_loss"] = "requires deadline fits on both sides"
+        if base["nonfinite_evaluations"] is None:
+            row["quality_not_applicable"]["nonfinite"] = "baseline does not expose evaluation count"
+        else:
+            required["nonfinite"] = lambda record: record.get("nonfinite") is not None
+        for label, blocks in zip(("base", "candidate"), zip(*pairs, strict=True), strict=True):
+            for name, present in required.items():
+                missing = [
+                    n for n, block in enumerate(blocks, 1) if not present(block["cases"][index])
+                ]
+                if missing:
+                    failures.append(f"{case['id']}: missing {label} {name} in rounds {missing}")
         if base["invalid_rounds"] or cand["invalid_rounds"]:
             failures.append(
                 f"{case['id']}: invalid status, parameters or loss "
@@ -154,7 +176,7 @@ def _case_table(cases, pairs, failures):
     return table
 
 
-def _release_quality(table, failures):
+def _case_quality(table, failures):
     for case_id, row in table.items():
         base, cand = row["base"], row["candidate"]
         if base["loss"] is None or cand["loss"] is None:
@@ -184,8 +206,7 @@ def _release_quality(table, failures):
             failures.append(f"{case_id}: non-finite evaluation count regressed")
 
 
-def _release_scores(summary, table, failures):
-    _release_quality(table, failures)
+def _release_scores(summary, failures):
     if "batch_ms" not in summary["metrics"]:
         failures.append("Tier 3 requires a batch throughput result")
     for name, stats in summary["metrics"].items():
@@ -206,6 +227,8 @@ def compare(summary, cases, pairs, args):
     ]
     failures = summary.setdefault("failures", [])
     table = _case_table(cases + batch, pairs, failures)
+    _case_quality(table, failures)
+    summary["quality_failures"] = failures.copy()
     base_solved = sum(row["base"]["solved"] for row in table.values())
     cand_solved = sum(row["candidate"]["solved"] for row in table.values())
     summary.update(
@@ -227,7 +250,7 @@ def compare(summary, cases, pairs, args):
             if key not in table or not table[key]["candidate"]["solved"]:
                 failures.append(f"candidate did not solve required reproducer {key}")
     if args.tier == "tier3":
-        _release_scores(summary, table, failures)
+        _release_scores(summary, failures)
     speed_failures = _speed_failures(summary, args)
     summary["speed_failures"] = speed_failures
     fingerprints = summary.get("runtime_sha256")
@@ -285,6 +308,15 @@ def write_report(summary, markdown, machine):
         lines.append(
             f"Measured {summary['measurement_s']:.2f} s. "
             f"Workload SHA-256 `{summary['case_sha256']}`."
+        )
+    if "retry_measurement_s" in summary:
+        lines.append(
+            f"First measurement {summary['first_measurement_s']:.2f} s. "
+            f"Retry {summary['retry_measurement_s']:.2f} s."
+        )
+    if "scoring_s" in summary:
+        lines.append(
+            f"Fixtures {summary['fixture_s']:.2f} s. Scoring {summary['scoring_s']:.2f} s."
         )
     if "cases" in summary:
         lines += [

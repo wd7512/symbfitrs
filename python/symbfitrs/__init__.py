@@ -36,6 +36,9 @@ class FitResult:
     message: str = ""
     nfev: int = 0
     time_ms: float = 0.0
+    n_nonfinite: int | None = None
+    history_ms: tuple[float, ...] = ()
+    history_loss: tuple[float, ...] = ()
 
     @property
     def success(self) -> bool:
@@ -80,8 +83,19 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, nfev, time_ms = raw
-    return FitResult(tuple(names), np.array(params), loss, status, message, nfev, time_ms)
+    names, params, loss, status, message, nfev, time_ms, nonfinite, times, losses = raw
+    return FitResult(
+        tuple(names),
+        np.array(params),
+        loss,
+        status,
+        message,
+        nfev,
+        time_ms,
+        nonfinite,
+        tuple(times),
+        tuple(losses),
+    )
 
 
 class Model:
