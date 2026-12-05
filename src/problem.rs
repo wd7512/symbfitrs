@@ -119,13 +119,7 @@ impl Problem {
             let col = &mut s[j * m..(j + 1) * m];
             fj.output_into(1 + j, col);
         }
-        if let Some(w) = &self.w {
-            for j in 0..self.p {
-                for (v, wi) in s[j * m..(j + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
-        }
+        self.weight_columns(s, self.p);
     }
 
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
@@ -142,13 +136,7 @@ impl Problem {
             let register = if nonlinear_only { c } else { j + 1 };
             tape.output_into(register, &mut s[c * m..(c + 1) * m]);
         }
-        if let Some(w) = &self.w {
-            for c in 0..self.nonlin.len() {
-                for (v, wi) in s[c * m..(c + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
-        }
+        self.weight_columns(s, self.nonlin.len());
     }
 
     /// Weighted separable parts at θ (α ignored): c → `c`, Φ → `phi` (m × k).
@@ -165,13 +153,16 @@ impl Problem {
         for k in 0..self.lin.len() {
             sep.output_into(1 + k, &mut s[k * m..(k + 1) * m]);
         }
+        self.weight(c);
+        self.weight_columns(s, self.lin.len());
+    }
+
+    #[inline]
+    fn weight_columns(&self, out: &mut [f64], columns: usize) {
         if let Some(w) = &self.w {
-            for (v, wi) in c.iter_mut().zip(w) {
-                *v *= wi;
-            }
-            for k in 0..self.lin.len() {
-                for (v, wi) in s[k * m..(k + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
+            for col in out[..self.m * columns].chunks_exact_mut(self.m) {
+                for (value, weight) in col.iter_mut().zip(w) {
+                    *value *= weight;
                 }
             }
         }
