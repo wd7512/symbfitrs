@@ -59,10 +59,8 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         if sse <= floor {
             return Ok(Status::Converged);
         }
-        let cosine = f
-            .jacobian(&x, &mut js)?
-            .then(|| scale_and_max_cosine(&mut js, &mut d, &r));
-        let Some(cosine) = cosine.flatten() else {
+        f.jacobian(&x, &mut js)?;
+        let Some(cosine) = scale_and_max_cosine(&mut js, &mut d, &r) else {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         };
         if cosine <= o.gtol {
