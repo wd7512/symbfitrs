@@ -12,11 +12,8 @@ pub struct FullLsq<'a> {
 }
 
 impl Lsq for FullLsq<'_> {
-    fn n(&self) -> usize {
-        self.prob.p
-    }
-    fn m(&self) -> usize {
-        self.prob.m
+    fn dims(&self) -> (usize, usize) {
+        (self.prob.p, self.prob.m)
     }
     fn tracker(&mut self) -> &mut Tracker {
         self.tr

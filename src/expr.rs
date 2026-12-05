@@ -87,14 +87,6 @@ impl Graph {
         self.add(Node::Const((v + 0.0).to_bits())) // + 0.0 merges -0.0 into 0.0
     }
 
-    fn var(&mut self, j: u32) -> Id {
-        self.add(Node::Var(j))
-    }
-
-    fn param(&mut self, j: u32) -> Id {
-        self.add(Node::Param(j))
-    }
-
     fn un(&mut self, op: Un, a: Id) -> Id {
         if let Some(x) = self.konst(a) {
             return self.c(un_f(op, x));
@@ -553,7 +545,7 @@ impl Parser<'_> {
                     return self.call(&name);
                 }
                 if let Some(j) = self.vars.iter().position(|v| *v == name) {
-                    return Ok(self.g.var(j as u32));
+                    return Ok(self.g.add(Node::Var(j as u32)));
                 }
                 if name == "pi" && !self.params.iter().any(|p| p == &name) {
                     return Ok(self.g.c(std::f64::consts::PI));
@@ -571,7 +563,7 @@ impl Parser<'_> {
                         self.params.len() - 1
                     }
                 };
-                Ok(self.g.param(j as u32))
+                Ok(self.g.add(Node::Param(j as u32)))
             }
             _ => Err(format!("expected a value, found {}", self.found())),
         }
