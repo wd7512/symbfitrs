@@ -139,7 +139,7 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
-    def fit(
+    def fit(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
@@ -151,7 +151,7 @@ class Model:
         data = _args(self.variables, x, y, weights, p0)
         return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
 
-    def fit_with_history(
+    def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
     ) -> FitResult:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
@@ -192,7 +192,7 @@ class Pool:
     def __init__(self, threads: int | None = None) -> None:
         self.threads = threads or os.cpu_count() or 1
 
-    def fit_many(
+    def fit_many(  # noqa: PLR0913
         self,
         jobs: Iterable[tuple],
         *,

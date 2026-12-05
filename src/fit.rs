@@ -157,7 +157,6 @@ mod tests {
     #[test]
     fn classification_separates_the_three_bins() {
         let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
-        let opts = Opts::default();
         for (expr, want) in [
             ("a*x + b", Route::Linear),
             ("a*exp(-b*x) + c", Route::Separable),
