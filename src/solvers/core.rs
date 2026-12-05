@@ -39,7 +39,7 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
 }
 
 fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
-    let (m, n) = (f.m(), f.n());
+    let (n, m) = f.dims();
     let mut x = x0.clone();
     let mut r = DVector::zeros(m);
     let mut sse = f.residual(&x, &mut r)?;
@@ -47,7 +47,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
-    let floor = o.loss_floor / f.tracker().inv_scale();
+    let floor = o.loss_floor / f.tracker().inv_scale;
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut delta = DVector::zeros(n);

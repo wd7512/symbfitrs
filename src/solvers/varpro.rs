@@ -106,11 +106,8 @@ impl<'a> VarPro<'a> {
 }
 
 impl Lsq for VarPro<'_> {
-    fn n(&self) -> usize {
-        self.prob.nonlin.len()
-    }
-    fn m(&self) -> usize {
-        self.prob.m
+    fn dims(&self) -> (usize, usize) {
+        (self.prob.nonlin.len(), self.prob.m)
     }
     fn tracker(&mut self) -> &mut Tracker {
         self.tr

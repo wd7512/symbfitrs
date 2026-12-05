@@ -14,7 +14,7 @@ pub type Res<T> = Result<T, Stop>;
 pub struct Tracker {
     t0: Instant,
     deadline_ns: u64,
-    inv_scale: f64,
+    pub(crate) inv_scale: f64,
     snap_ns: Vec<u64>,
     pub snapshots: Vec<Option<Vec<f64>>>,
     pub best_loss: f64,
@@ -99,8 +99,6 @@ impl Tracker {
         if self.hist_loss.is_empty() || loss < self.best_loss {
             self.hist_t_ms.push(t as f64 / 1e6);
             self.hist_loss.push(loss);
-        }
-        if loss < self.best_loss {
             self.best_loss = loss;
             match &mut self.best_theta {
                 Some(b) if b.len() == theta.len() => b.copy_from_slice(theta),
@@ -117,12 +115,5 @@ impl Tracker {
             out.push(self.best_theta.clone());
         }
         out
-    }
-}
-
-impl Tracker {
-    /// 1 / (m · denom): converts a residual sum of squares to the normalised loss.
-    pub fn inv_scale(&self) -> f64 {
-        self.inv_scale
     }
 }

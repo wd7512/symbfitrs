@@ -20,7 +20,7 @@ pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
         let beta0 = vp.beta_of(theta0);
         if beta0.is_empty() {
             // fully linear: the single projected solve is the exact answer
-            let mut r = DVector::zeros(vp.m());
+            let mut r = DVector::zeros(vp.dims().1);
             return match vp.residual(&beta0, &mut r) {
                 Ok(sse) if sse.is_finite() => Status::Converged,
                 Ok(_) => Status::Failure("non-finite linear solve".into()),

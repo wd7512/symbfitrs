@@ -15,8 +15,7 @@ use crate::tracker::{Res, Tracker};
 
 /// A residual vector r(x) ∈ ℝᵐ over n free variables, with its Jacobian.
 pub trait Lsq {
-    fn n(&self) -> usize;
-    fn m(&self) -> usize;
+    fn dims(&self) -> (usize, usize);
     fn tracker(&mut self) -> &mut Tracker;
     /// Evaluate r(x) into `r` and record the trial; returns Σ r² (non-finite on overflow).
     fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64>;
