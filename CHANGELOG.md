@@ -5,6 +5,9 @@ not listed here.
 
 ## Unreleased
 
+- Pure-linear models take one exact least-squares solve and skip the variable-projection left
+  basis; the separable and full routes are unchanged.
+
 - The v0.2.0 package removes `symbfitrs.empirical_bayes` and the built-in `method="adam"` and `lr=` options. Multistart fitting, parameter traces and `max_steps`, Gaussian priors, fit diagnostics, and profile likelihoods are outside the v0.2.0 scope.
 
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to

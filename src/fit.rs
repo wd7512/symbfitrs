@@ -1,42 +1,172 @@
-//! The fit: variable projection + Levenberg–Marquardt.
+//! Routing-first solver dispatch: classify the problem once, then run the one algorithm its
+//! bin selects.
 //!
-//! Structural degenerate cases: no eligible linear parameters → ordinary LM; all parameters
-//! linear → one linear solve.
+//! Bins: [`Route::Linear`] (one exact linear solve, no left basis or VarPro scaffolding),
+//! [`Route::Separable`] (VarPro eliminates the linear block and LM fits the rest), and
+//! [`Route::Full`] (LM over every parameter). A bin exists only when it selects a materially
+//! different algorithm; add future bins at [`route`], never as one-off branches in a solver.
+//!
+//! Extension points:
+//! * a bound on a linear parameter, and a future prior, classify as `Full`;
+//! * `profile` fixes parameters before classification;
+//! * `diagnose` reuses the selected route's factorisation instead of adding a route.
 
-use nalgebra::DVector;
+use nalgebra::{DMatrix, DVector};
 
+use crate::linalg::linear_fit;
 use crate::problem::Problem;
 use crate::solvers::core::{solve, Opts};
 use crate::solvers::full::FullLsq;
 use crate::solvers::varpro::VarPro;
-use crate::solvers::{Lsq, Status};
+use crate::solvers::Status;
 use crate::tracker::{Stop, Tracker};
+
+/// The algorithm a problem needs, decided once before any solver runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    /// Every parameter is jointly linear: one exact solve, no LM iterations.
+    Linear,
+    /// Linear and nonlinear parameters: VarPro eliminates the linear block.
+    Separable,
+    /// No projection: no linear parameters, or an option disables projection.
+    Full,
+}
+
+fn route(prob: &Problem) -> Route {
+    if prob.lin.is_empty() || prob.sep.is_none() {
+        Route::Full
+    } else if prob.nonlin.is_empty() {
+        Route::Linear
+    } else {
+        Route::Separable
+    }
+}
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
+    match route(prob) {
+        Route::Linear => solve_linear(prob, tr),
+        Route::Separable => solve_separable(prob, theta0, tr),
+        Route::Full => solve(
+            &mut FullLsq { prob, tr },
+            &DVector::from_column_slice(theta0),
+            &Opts::default(),
+        ),
+    }
+}
+
+/// One projected solve with α = Φ⁺(y − c); the left basis is not needed.
+fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
+    let solved = tr.timed(|| {
+        let (m, k) = (prob.m, prob.lin.len());
+        let theta0 = vec![0.0; prob.p];
+        let mut c = DVector::zeros(m);
+        let mut phi = DMatrix::zeros(m, k);
+        prob.separable(&theta0, c.as_mut_slice(), &mut phi);
+        let mut target = DVector::from_column_slice(&prob.y_eff);
+        target -= &c;
+        let mut residual = DVector::zeros(m);
+        let alpha = linear_fit(&phi, &target, &mut residual)?;
+        let mut theta = theta0;
+        for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
+            theta[i] = a;
+        }
+        Some((theta, residual.norm_squared()))
+    });
+    match solved {
+        Ok(Some((theta, sse))) => {
+            tr.record(&theta, sse);
+            if sse.is_finite() {
+                Status::Converged
+            } else {
+                Status::Failure("non-finite linear solve".into())
+            }
+        }
+        Ok(None) => {
+            tr.n_nonfinite += 1;
+            Status::Failure("non-finite linear solve".into())
+        }
+        Err(Stop::Deadline) => Status::Deadline,
+    }
+}
+
+/// VarPro on the nonlinear block, handing rank-deficient cases to full LM.
+fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
     let opts = Opts::default();
-    let start = if !prob.lin.is_empty() && prob.sep.is_some() {
-        let mut vp = VarPro::new(prob, tr);
-        let beta0 = vp.beta_of(theta0);
-        if beta0.is_empty() {
-            // fully linear: the single projected solve is the exact answer
-            let mut r = DVector::zeros(vp.dims().1);
-            return match vp.residual(&beta0, &mut r) {
-                Ok(sse) if sse.is_finite() => Status::Converged,
-                Ok(_) => Status::Failure("non-finite linear solve".into()),
-                Err(Stop::Deadline) => Status::Deadline,
-            };
-        }
-        let status = solve(&mut vp, &beta0, &opts);
-        if !matches!(status, Status::Converged | Status::Stalled) {
-            return status;
-        }
-        let Some(restart) = vp.restart_full(theta0) else {
-            return status;
-        };
-        restart
-    } else {
-        DVector::from_column_slice(theta0)
+    let mut vp = VarPro::new(prob, tr);
+    let beta0 = vp.beta_of(theta0);
+    let status = solve(&mut vp, &beta0, &opts);
+    if !matches!(status, Status::Converged | Status::Stalled) {
+        return status;
+    }
+    let Some(start) = vp.restart_full(theta0) else {
+        return status;
     };
+    let (prob, tr) = (vp.prob, vp.tr);
     solve(&mut FullLsq { prob, tr }, &start, &opts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expr::compile;
+
+    fn problem(expr: &str, x: Vec<f64>, y: Vec<f64>) -> Problem {
+        let c = compile(expr, &["x".into()], None).unwrap();
+        Problem::new(&c, vec![x], y, None).unwrap()
+    }
+
+    fn run(expr: &str, x: Vec<f64>, y: Vec<f64>, p0: &[f64]) -> (Problem, Tracker, Status) {
+        let mut prob = problem(expr, x, y);
+        let mut tr = Tracker::new(1000.0, &[], prob.inv_scale);
+        let status = fit(&mut prob, p0, &mut tr);
+        (prob, tr, status)
+    }
+
+    #[test]
+    fn classification_separates_the_three_bins() {
+        let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
+        for (expr, want) in [
+            ("a*x + b", Route::Linear),
+            ("a*exp(-b*x) + c", Route::Separable),
+            ("exp(-b*x)*sin(c*x)", Route::Full),
+        ] {
+            let (x, y) = data();
+            assert_eq!(route(&problem(expr, x, y)), want, "{expr}");
+        }
+    }
+
+    #[test]
+    fn pure_linear_takes_one_exact_solve() {
+        let x: Vec<f64> = (0..40).map(|i| i as f64 / 39.0).collect();
+        let y: Vec<f64> = x.iter().map(|t| 2.0 * t - 1.5 * t * t + 0.75).collect();
+        let (_prob, tr, status) = run("a*x + b*x^2 + c", x, y, &[9.0, -9.0, 9.0]);
+        assert_eq!(status, Status::Converged);
+        assert_eq!(tr.nfev, 1);
+        let theta = tr.best_theta.unwrap();
+        for (got, want) in theta.iter().zip([2.0, -1.5, 0.75]) {
+            assert!((got - want).abs() < 1e-12, "{theta:?}");
+        }
+        assert!(tr.best_loss < 1e-28, "{}", tr.best_loss);
+    }
+
+    #[test]
+    fn rank_deficient_linear_keeps_the_minimum_norm_solution() {
+        let k = 10;
+        let x: Vec<f64> = (1..=20).map(f64::from).collect();
+        let terms: Vec<String> = (1..=k).map(|j| format!("{j}*p{j}")).collect();
+        let expr = format!("x*({})", terms.join(" + "));
+        let (_prob, tr, status) = run(&expr, x.clone(), vec![1.0; 20], &vec![1.0; k]);
+        assert_eq!(status, Status::Converged);
+        assert_eq!(tr.nfev, 1);
+        let (ss, sum) = (x.iter().map(|v| v * v).sum::<f64>(), x.iter().sum::<f64>());
+        let js: f64 = (1..=k).map(|j| (j * j) as f64).sum();
+        let theta = tr.best_theta.unwrap();
+        for (j, got) in theta.iter().enumerate() {
+            let want = (j as f64 + 1.0) * sum / ss / js;
+            assert!((got - want).abs() < 1e-12, "{theta:?}");
+        }
+        let want = (20.0 - sum * sum / ss) / 20.0;
+        assert!((tr.best_loss - want).abs() < 1e-12);
+    }
 }

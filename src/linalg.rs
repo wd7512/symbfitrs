@@ -234,13 +234,15 @@ fn qrsolv(mut r: DMatrix<f64>, qtb: &DVector<f64>, damping: f64, out: &mut DVect
 
 type ProjectedFit = (DVector<f64>, DMatrix<f64>, Option<DMatrix<f64>>);
 
+type NormalFit = (DVector<f64>, Option<DMatrix<f64>>);
+
 pub(crate) fn projected_fit(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
 ) -> Option<ProjectedFit> {
-    if let Some((x, u)) = normal_fit(a, b, residual) {
-        return Some((x, u, None));
+    if let Some((x, u)) = normal_fit(a, b, residual, true) {
+        return Some((x, u?, None));
     }
     let mut fac = factor(a, b, true)?;
     let mut x = DVector::zeros(a.ncols());
@@ -259,11 +261,33 @@ pub(crate) fn projected_fit(
     ))
 }
 
+/// Least-squares solution of `a x = b` without the left basis: the same numerical path as
+/// [`projected_fit`] for a pure-linear problem. Writes `b − a x` to `residual`.
+pub(crate) fn linear_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    residual: &mut DVector<f64>,
+) -> Option<DVector<f64>> {
+    let x = match normal_fit(a, b, residual, false) {
+        Some((x, _)) => x,
+        None => {
+            let fac = factor(a, b, false)?;
+            let mut x = DVector::zeros(a.ncols());
+            fac.solve_with_g(&mut x);
+            x
+        }
+    };
+    residual.copy_from(b);
+    residual.gemv(-1.0, a, &x, 1.0);
+    x.iter().all(|v| v.is_finite()).then_some(x)
+}
+
 fn normal_fit(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
-) -> Option<(DVector<f64>, DMatrix<f64>)> {
+    want_u: bool,
+) -> Option<NormalFit> {
     let (m, n) = a.shape();
     if n == 0 || m < 2 * n || n > 16 {
         return None;
@@ -287,6 +311,9 @@ fn normal_fit(
     if !x.iter().all(|v| v.is_finite()) {
         return None;
     }
+    if !want_u {
+        return Some((x, None));
+    }
     // U = A L⁻ᵀ, so the existing orthogonal projection can use either factorisation.
     let mut u = a.clone();
     for j in 0..n {
@@ -296,7 +323,7 @@ fn normal_fit(
         }
         u.column_mut(j).scale_mut(l[(j, j)].recip());
     }
-    Some((x, u))
+    Some((x, Some(u)))
 }
 
 #[cfg(test)]
