@@ -20,7 +20,8 @@ type Id = u32;
 
 type Node = Op<u64>;
 
-fn un_f(op: Un, x: f64) -> f64 {
+#[inline]
+pub(crate) fn un_f(op: Un, x: f64) -> f64 {
     match op {
         Un::Neg => -x,
         Un::Sqrt => x.sqrt(),
@@ -44,7 +45,8 @@ fn un_f(op: Un, x: f64) -> f64 {
     }
 }
 
-fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
+#[inline]
+pub(crate) fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
     match op {
         Bin::Add => a + b,
         Bin::Sub => a - b,

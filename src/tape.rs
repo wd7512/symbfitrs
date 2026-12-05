@@ -14,8 +14,7 @@
 
 use std::sync::Arc;
 
-use crate::expr::Graph;
-use crate::special::{expwerfc, sign, step, wrap};
+use crate::expr::{bin_f, un_f, Graph};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Un {
@@ -279,20 +278,7 @@ impl Bound {
             Op::Const(c) => buf[o] = c,
             Op::Var(_) => {}
             Op::Param(j) => buf[o] = theta[j as usize],
-            Op::Bin(op, a, b) => {
-                let args = [at(a), at(b)];
-                match op {
-                    Bin::Add => binary(buf, o, args, w, |x, y| x + y),
-                    Bin::Sub => binary(buf, o, args, w, |x, y| x - y),
-                    Bin::Mul => binary(buf, o, args, w, |x, y| x * y),
-                    Bin::Div => binary(buf, o, args, w, |x, y| x / y),
-                    Bin::Pow => binary(buf, o, args, w, f64::powf),
-                    Bin::Max => binary(buf, o, args, w, f64::max),
-                    Bin::Min => binary(buf, o, args, w, f64::min),
-                    Bin::ExpWErfc => binary(buf, o, args, w, expwerfc),
-                    Bin::Atan2 => binary(buf, o, args, w, f64::atan2),
-                }
-            }
+            Op::Bin(op, a, b) => binary(buf, o, [at(a), at(b)], w, |x, y| bin_f(op, x, y)),
             Op::PowI(a, n) => {
                 let a = at(a).0;
                 match n {
@@ -303,30 +289,7 @@ impl Bound {
                     _ => unary(buf, o, a, w, |x| x.powi(n)),
                 }
             }
-            Op::Un(op, a) => {
-                let a = at(a).0;
-                match op {
-                    Un::Neg => unary(buf, o, a, w, |x| -x),
-                    Un::Sqrt => unary(buf, o, a, w, f64::sqrt),
-                    Un::Exp => unary(buf, o, a, w, f64::exp),
-                    Un::Log => unary(buf, o, a, w, f64::ln),
-                    Un::Sin => unary(buf, o, a, w, f64::sin),
-                    Un::Cos => unary(buf, o, a, w, f64::cos),
-                    Un::Tan => unary(buf, o, a, w, f64::tan),
-                    Un::Tanh => unary(buf, o, a, w, f64::tanh),
-                    Un::Sinh => unary(buf, o, a, w, f64::sinh),
-                    Un::Cosh => unary(buf, o, a, w, f64::cosh),
-                    Un::Atan => unary(buf, o, a, w, f64::atan),
-                    Un::Asin => unary(buf, o, a, w, f64::asin),
-                    Un::Acos => unary(buf, o, a, w, f64::acos),
-                    Un::Abs => unary(buf, o, a, w, f64::abs),
-                    Un::Sign => unary(buf, o, a, w, sign),
-                    Un::Erf => unary(buf, o, a, w, libm::erf),
-                    Un::Erfc => unary(buf, o, a, w, libm::erfc),
-                    Un::Wrap => unary(buf, o, a, w, wrap),
-                    Un::Step => unary(buf, o, a, w, step),
-                }
-            }
+            Op::Un(op, a) => unary(buf, o, at(a).0, w, |x| un_f(op, x)),
         }
     }
 
