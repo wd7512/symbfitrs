@@ -88,9 +88,9 @@ impl Model {
         })
     }
 
-    fn fit(&self, py: Python<'_>, raw: RawData, options: (f64, bool)) -> PyResult<PyOutcome> {
+    fn fit(&self, py: Python<'_>, raw: RawData, ms: f64, history: bool) -> PyResult<PyOutcome> {
         let d = data(raw)?;
-        py.detach(|| self.0.fit(d, &FitOptions::new(options.0, options.1)))
+        py.detach(|| self.0.fit(d, &FitOptions::new(ms, history)))
             .map(out)
             .map_err(PyValueError::new_err)
     }
