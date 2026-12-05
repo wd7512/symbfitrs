@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.metadata import version
 
 import numpy as np
@@ -36,6 +36,21 @@ class FitResult:
     message: str = ""
     nfev: int = 0
     time_ms: float = 0.0
+    steps: int = 0
+    n_nonfinite: int = 0
+    _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
+
+    @property
+    def history_ms(self) -> np.ndarray:
+        return np.asarray(self._history[0] if self._history else [])
+
+    @property
+    def history_loss(self) -> np.ndarray:
+        return np.asarray(self._history[1] if self._history else [])
+
+    @property
+    def converged(self) -> bool:
+        return self.status == "converged"
 
     @property
     def success(self) -> bool:
@@ -80,8 +95,9 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, nfev, time_ms = raw
-    return FitResult(tuple(names), np.array(params), loss, status, message, nfev, time_ms)
+    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
+    names, params = tuple(names), np.asarray(params)
+    return FitResult(names, params, loss, status, message, nfev, ms, steps, nonfinite, history)
 
 
 class Model:
@@ -106,8 +122,13 @@ class Model:
 
     def fit(self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`."""
-        raw = self._core.fit(_args(self.variables, x, y, weights, p0), float(budget_ms))
-        return _result(raw)
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, float(budget_ms), False))
+
+    def fit_with_history(self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0) -> FitResult:
+        """Fit and record elapsed times and strictly improving losses."""
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, float(budget_ms), True))
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
@@ -149,6 +170,7 @@ class Pool:
         variables: Sequence[str] = ("x",),
         budget_ms: float = 5.0,
         progress: bool = True,
+        record_history: bool = False,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
@@ -173,7 +195,8 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            out = _core.fit_many(raw, float(budget_ms), self.threads, bar.update if bar else None)
+            options = float(budget_ms), record_history
+            out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:
                 bar.close()

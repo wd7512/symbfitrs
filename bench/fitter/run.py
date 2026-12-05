@@ -10,6 +10,7 @@ shared best-found references.
 
 from __future__ import annotations
 
+import inspect
 import json
 import platform
 import shutil
@@ -227,6 +228,11 @@ def bench_package(
     t_loop = time.perf_counter()
     done = 0
     compiled_batch = hasattr(sf.Model, "predict")
+    history = (
+        {"record_history": True}
+        if "record_history" in inspect.signature(sf.Pool.fit_many).parameters
+        else {}
+    )
     for solver, n in runs.items():
         pool = sf.Pool(threads=n)
 
@@ -235,7 +241,7 @@ def bench_package(
                     for i, s in batch]  # fmt: skip
             kwargs = options.get(solver, {})
             if compiled_batch:
-                return pool.fit_many(spec, budget_ms=budget, progress=False, **kwargs)
+                return pool.fit_many(spec, budget_ms=budget, progress=False, **(history | kwargs))
 
             def fit_one(job):
                 model, x, y, p0, weights = job

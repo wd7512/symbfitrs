@@ -58,7 +58,8 @@ def measure(args, cases, directory):
     with ExitStack() as stack:
         a = stack.enter_context(worker(args.base_python, casefile))
         b = stack.enter_context(worker(args.cand_python, casefile))
-        fingerprints = [block(proc, "warm")["runtime_sha256"] for proc in (a, b)]
+        history = " history" if args.tier == "tier3" else ""
+        fingerprints = [block(proc, "warm" + history)["runtime_sha256"] for proc in (a, b)]
         if (
             not args.aa
             and args.mode in {"accuracy", "speed"}
@@ -71,7 +72,7 @@ def measure(args, cases, directory):
         batch_repeats = args.batch_repeats or BATCH_REPEATS[args.tier]
         fit_repeats = args.fit_repeats or FIT_REPEATS[args.tier]
         command = "batch" if args.tier != "tier1" else "single"
-        command = f"{command} {fit_repeats if args.tier == 'tier1' else batch_repeats}"
+        command += f" {fit_repeats if args.tier == 'tier1' else batch_repeats}" + history
         pairs = []
         for r in range(ROUNDS[args.tier]):
             if r % 2 == 0:
