@@ -112,3 +112,12 @@ def test_tier2_is_a_verbatim_stratified_subset_of_tier3(workloads):
     assert helical2, "Tier 2 lost the MGH helical-valley cases"
     assert {case["id"] for case in helical2} == helical3
     assert all("atan2" in case["expr"] for case in helical2), "helical valley lost atan2"
+
+
+def test_worker_batch_repeat_command():
+    from bench.tiers.worker import parse_command
+
+    assert parse_command("batch 5") == ("batch", 5)
+    assert parse_command("batch") == ("batch", 1)
+    assert parse_command("single") == ("single", 1)
+    assert parse_command("warm") == ("warm", 1)

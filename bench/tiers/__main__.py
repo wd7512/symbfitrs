@@ -15,6 +15,7 @@ from .report import compare, loc_at, write_report
 
 ROUNDS = {"tier1": 4, "tier2": 8, "tier3": 12}
 NOISE = {"tier1": 0.005, "tier2": 0.021, "tier3": 0.0}
+BATCH_REPEATS = {"tier1": 1, "tier2": 5, "tier3": 1}
 WORKER = Path(__file__).with_name("worker.py")
 
 
@@ -66,7 +67,10 @@ def measure(args, cases, directory):
                 "base and candidate installed package code have identical fingerprints"
             )
         start = time.perf_counter()
+        repeats = args.batch_repeats or BATCH_REPEATS[args.tier]
         command = "batch" if args.tier != "tier1" else "single"
+        if args.tier != "tier1":
+            command = f"{command} {repeats}"
         pairs = []
         for r in range(ROUNDS[args.tier]):
             if r % 2 == 0:
@@ -87,6 +91,7 @@ def run(args):
         "calibration": args.aa,
         "advisory_speed": args.advisory_speed,
         "rounds": ROUNDS[args.tier],
+        "batch_repeats": args.batch_repeats or BATCH_REPEATS[args.tier],
         "passed": False,
         "base_bytes": args.base_bytes,
         "cand_bytes": args.cand_bytes,
@@ -171,6 +176,7 @@ def main():
         "--metric", default="wall_ms", choices=("wall_ms", "rust_ms", "batch_ms")
     )
     run_parser.add_argument("--reproducer", action="append", default=[])
+    run_parser.add_argument("--batch-repeats", type=int)
     run_parser.add_argument("--noise", type=float)
     run_parser.add_argument("--base-bytes", type=int)
     run_parser.add_argument("--cand-bytes", type=int)
@@ -183,6 +189,8 @@ def main():
         args.noise = NOISE[args.tier]
     if not 0 <= args.noise < 1:
         parser.error("--noise must be in [0, 1)")
+    if args.batch_repeats is not None and args.batch_repeats < 1:
+        parser.error("--batch-repeats must be at least 1")
     if args.tier == "tier3" and (args.aa or args.advisory_speed):
         parser.error("Tier 3 requires a strict comparison of two different builds")
     return run(args)
