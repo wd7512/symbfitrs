@@ -193,15 +193,15 @@ def test_tier2_batch_floor_is_wider_than_the_other_metrics():
         )
 
     summary = {"measurement_s": 1.0}
-    # 4.5% slower (ratio 0.9569) passes; a 5% increase (ratio 0.9524) must fail.
-    compare(summary, [c], [(blocks(6.0), blocks(6.27))] * 8, tier2_options())
-    assert summary["batch_floor"] == 0.955
+    # Operator ruling: 0.95 accepts a 5% increase (0.9524) at the boundary; 5.3% (0.9497) fails.
+    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, tier2_options())
+    assert summary["batch_floor"] == 0.95
     assert summary["passed"], summary["failures"]
 
     summary.update(failures=[])
-    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, tier2_options())
+    compare(summary, [c], [(blocks(6.0), blocks(6.318))] * 8, tier2_options())
     assert not summary["passed"]
-    assert any("batch_ms lower bound" in note and "0.9550" in note for note in summary["failures"])
+    assert any("batch_ms lower bound" in note and "0.9500" in note for note in summary["failures"])
 
 
 def test_tier2_retry_uses_the_batch_floor():
@@ -232,13 +232,13 @@ def test_aa_gate_applies_the_real_floors_but_plain_aa_is_diagnostic():
     args = tier2_options()
     args.aa, args.aa_gate = True, False
     summary = {"measurement_s": 1.0, "runtime_sha256": ["same", "same"]}
-    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, args)
+    compare(summary, [c], [(blocks(6.0), blocks(6.318))] * 8, args)
     assert summary["speed_failures"] == []
     assert summary["passed"]  # diagnostic A/A does not apply the floors
 
     args.aa_gate = True
     summary = {"measurement_s": 1.0, "runtime_sha256": ["same", "same"]}
-    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, args)
+    compare(summary, [c], [(blocks(6.0), blocks(6.318))] * 8, args)
     assert not summary["passed"]
     assert retry_timing(summary, args)
 

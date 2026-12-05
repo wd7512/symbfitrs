@@ -12,8 +12,9 @@ STATUSES = {"converged", "stalled", "deadline", "failure"}
 
 # Tier 2 batch non-regression floor. Five hosted A/A runs on 74621ca with the repeated
 # measurement gave batch LCBs 0.9583, 0.9777, 0.9833, 0.9874 and 0.9734, so the old 0.979
-# floor rejected three identical-build runs. A 5% runtime increase (ratio 1/1.05 = 0.9524) must fail.
-TIER2_BATCH_FLOOR = 0.955
+# floor rejected three identical-build runs. Operator ruling: 0.95 keeps identical builds green;
+# a 5% increase (0.9524) sits just above the floor and a larger increase fails.
+TIER2_BATCH_FLOOR = 0.95
 
 
 def floor_for(args, name):
