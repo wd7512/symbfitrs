@@ -50,7 +50,6 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
     let floor = o.loss_floor / f.tracker().inv_scale();
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
-    let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
@@ -78,8 +77,9 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
-            delta.copy_from(&step.component_div(&d));
-            xt.copy_from(&(&x + &delta));
+            for (((trial, current), step), scale) in xt.iter_mut().zip(&x).zip(&step).zip(&d) {
+                *trial = current + step / scale;
+            }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
                 damping.accept((sse - sse_t) / pred);
