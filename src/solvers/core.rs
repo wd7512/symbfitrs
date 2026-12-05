@@ -38,21 +38,37 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    match run(f, x0, o) {
+    let solved = if o.lower.is_none() && o.upper.is_none() {
+        run::<F, false>(f, x0, o)
+    } else {
+        run::<F, true>(f, x0, o)
+    };
+    match solved {
         Ok(s) => s,
         Err(Stop::Deadline) => Status::Deadline,
     }
 }
 
-/// The bounded LM loop is the one place that owns the active set and trial bookkeeping.
+/// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
+/// original closed-form loop; only the bounded instantiation carries the active-set work.
 #[allow(clippy::too_many_lines)]
-fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
+fn run<F: Lsq, const BOUNDED: bool>(
+    f: &mut F,
+    x0: &DVector<f64>,
+    o: &Opts,
+) -> Result<Status, Stop> {
     let (n, m) = f.dims();
-    let bounds = Bounds::new(n, &o.lower, &o.upper);
+    let bounds = if BOUNDED {
+        Bounds::new(n, &o.lower, &o.upper)
+    } else {
+        None
+    };
     let mut x = x0.clone();
-    if let Some(b) = &bounds {
-        for j in 0..n {
-            x[j] = x[j].clamp(b.lo[j], b.hi[j]);
+    if BOUNDED {
+        if let Some(b) = &bounds {
+            for j in 0..n {
+                x[j] = x[j].clamp(b.lo[j], b.hi[j]);
+            }
         }
     }
     let mut r = DVector::zeros(m);
@@ -79,40 +95,55 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r) else {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         };
-        let (free, cosine) = match &bounds {
-            Some(b) => {
-                let (free, cosine) = b.free_and_cosine(&x, &js, &r);
-                (Some(free), cosine)
-            }
-            None => (None, base),
+        let (free, cosine) = if BOUNDED {
+            let b = bounds.as_ref().expect("bounded run has bounds");
+            let (free, cosine) = b.free_and_cosine(&x, &js, &r);
+            (Some(free), cosine)
+        } else {
+            (None, base)
         };
         if cosine <= o.gtol {
             return Ok(Status::Converged);
         }
-        let all_free = free.as_ref().is_none_or(|free| free.len() == n);
-        let selected = (!all_free).then(|| js.select_columns(free.as_ref().unwrap().iter()));
-        let Some((scale, fac)) =
-            LmFactor::new(selected.as_ref().unwrap_or(&js), &r, damping.lambda < 0.0)
-        else {
+        let Some((scale, fac)) = (if BOUNDED {
+            let free = free.as_ref().expect("bounded run has a free set");
+            if free.len() == n {
+                LmFactor::new(&js, &r, damping.lambda < 0.0)
+            } else {
+                let selected = js.select_columns(free.iter());
+                LmFactor::new(&selected, &r, damping.lambda < 0.0)
+            }
+        } else {
+            LmFactor::new(&js, &r, damping.lambda < 0.0)
+        }) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
         damping.initialize(o.tau, scale);
         let (pred, sse_t) = loop {
-            let mut pred = fac.step_free(damping.lambda, free.as_deref(), n, &mut step);
+            let mut pred = if BOUNDED {
+                fac.step_free(damping.lambda, free.as_deref(), n, &mut step)
+            } else {
+                fac.step(damping.lambda, &mut step)
+            };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
             delta.copy_from(&step.component_div(&d));
             xt.copy_from(&(&x + &delta));
-            let clipped = match (&bounds, &free) {
-                (Some(b), Some(free)) => free.iter().fold(false, |moved, &j| {
+            let clipped = if BOUNDED {
+                let (b, free) = (
+                    bounds.as_ref().expect("bounded run has bounds"),
+                    free.as_ref().expect("bounded run has a free set"),
+                );
+                free.iter().fold(false, |moved, &j| {
                     let value = xt[j].clamp(b.lo[j], b.hi[j]);
                     let changed = value != xt[j];
                     xt[j] = value;
                     moved | changed
-                }),
-                _ => false,
+                })
+            } else {
+                false
             };
             if clipped {
                 // the step was clipped into the box: predict from the step actually taken
