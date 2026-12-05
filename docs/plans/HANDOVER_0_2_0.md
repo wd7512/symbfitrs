@@ -20,9 +20,10 @@ Stopping is the one failure mode we cannot recover from.
 
 | Item | Location |
 | :--- | :--- |
-| Integration branch | `dev-2-0` (pushed, `19ed3ee`) |
+| Integration branch | `dev-2-0` (pushed; HEAD `e8b549d` at the time of this update) |
 | Last release | `main` = `v0.1.3` = `c0edad2` |
 | Old development line | `dev` = `1d45439` (synced at release, not before) |
+| Settled scope | `docs/plans/DECISIONS_0_2_0.md` |
 | Plan (read §8 first) | `docs/plans/PLAN_0_2_0.md` |
 | PR and release guides | `docs/how-to/how-to-setup-a-pr.md`, `docs/how-to/how-to-do-a-release.md` |
 | Milestones and issues | GitHub milestones `v0.2.0 Core & Gate Overhaul`, `v0.2.x Core Math & Speed Re-entry`, `v0.2.x Feature Re-entry` |
@@ -40,6 +41,10 @@ Do not merge into `main` until the Tier 3 release gate passes on the exact candi
 7. **Tier 3 runs unsharded on one runner.** Cross-VM CPU differences are larger than the effects being measured.
 8. **`status` is authoritative.** `converged` derives from it. Benchmark "solved" is a case-specific loss/parameter target and is independent of `FitResult.success`.
 9. **`0.2.0` may intentionally drop experimental `0.1.x` API.** Removals are listed in `CHANGELOG.md`; the required release surface is inventoried in plan §3.2.
+10. **History is opt-in.** v0.1.3 always recorded history; v0.2.0 records it only when requested. This is a deliberate behaviour change. `status` stays authoritative, and deadline fits must still return usable best-so-far parameters and loss when history is off.
+11. **Route first.** Solver dispatch is one explicit `Linear` / `Separable` / `Full` classifier. A new bin exists only if it selects a materially different algorithm. The router and `#60` bounds are separate PRs; if the router's speed gate fails, park it rather than folding it into `#60`.
+12. **The release is about 15% smaller in production lines.** The ceiling is 2,710 lines (about 15% fewer than v0.1.3's 3,188). The wheel must be at least 10% smaller. The old 25% line gate is retired.
+13. **Diagnostics are in scope, deferred features are not.** `#61` supports `weights` and `bounds`, not `prior`. `#62` supports one `p0` and optional `bounds`, not multi-start.
 
 ## 5. Execution order
 
@@ -50,18 +55,23 @@ Do not merge into `main` until the Tier 3 release gate passes on the exact candi
 | A3 | #46 | Tier 1 (<10 s) and Tier 2 (~2 min), per-event baseline SHA, A/A calibration. |
 | A4 | #47 | Tier 3 manual release gate and atomic publish. |
 | B | #50–#56 | Core math and speed re-entry. All required before release. |
-| C | #57, #58, #59, #60 | Required telemetry and core API, with bounds as the only optional addition. Multistart, tracing, priors, diagnostics, and profiles are deferred. Empirical Bayes and Adam are discontinued. |
-| Release | — | Tier 3 `dev-2-0` vs `origin/main` (v0.1.3), tag `v0.2.0`, sync `dev`, delete `dev-2-0`. |
+| C | #57, #58, #59, #60, #61, #62 | Required telemetry, bounds, diagnostics and profile. #58/#59 are merged. #11, #14 and #19 are deferred; #63 and #64 are discontinued. |
+| Router | — | `Linear` / `Separable` / `Full` dispatcher and pure-linear path, separate from #60. Park it if its own speed gate fails. |
+| Sign-off | — | All required work merged, static/Tier 1/Tier 2 green, known-regression reproducers passing, version/changelog/docs frozen. |
+| Release | — | Tier 3 on the exact frozen candidate SHA vs published v0.1.3, tag `v0.2.0`, sync `dev`, delete `dev-2-0`. |
 
 Start B only after Tier 2 exists: the re-entry PRs are the point of the exercise.
+Do not start Tier 3 until the sign-off row is complete.
 
 ## 6. Definition of done
 
 - `cargo test --release --no-default-features` and `--features python` pass.
 - `uv run gate` and `uv run check` pass, including the architecture and packaging checks.
 - A wheel built from the sdist installs in a clean venv and fits; a minimal external Rust consumer builds against the packaged crate with default features.
-- Tier 3 passes on the exact release SHA against `v0.1.3`: no case regressions, quality at least equal, speed clearly better, complexity lower.
-- All Phase B issues merged; chosen Phase C merged or explicitly deferred and documented.
+- Staging sign-off is complete: all in-scope features merged, `static`/Tier 1/Tier 2 green on the exact HEAD, and the known-regression reproducers **pass** rather than merely exist.
+- Production lines are at most 2,710 (about 15% fewer than v0.1.3); the wheel is at least 10% smaller.
+- Tier 3 passes on the exact frozen release candidate SHA against `v0.1.3`: no case regressions, quality at least equal, speed clearly better, size limits met.
+- All Phase B issues merged; #57/#60/#61/#62 merged; #11/#14/#19 deferred and documented; #63/#64 discontinued.
 - `CHANGELOG.md` and version updated; `dev` synced to the release commit; `dev-2-0` deleted.
 
 ## 7. Reference commits
@@ -98,6 +108,9 @@ Full detail, including target LoC budgets and exact file lists, is in plan §8.4
 - Never stack a new solver path on an old one without deleting the loser.
 - Never mix a directory move with numerical changes in the same commit.
 - Never publish from `dev-2-0`.
+- Never fold a failed router speed change into #60; park it and let #60 use the smallest local conditional.
+- Never make history mandatory again: it is opt-in, and `status` stays authoritative.
+- Never run Tier 3 on unfinished staging; freeze the exact candidate SHA first.
 - Unit tests inside `#[cfg(test)]` do not count against LoC budgets; do not delete tests to hit a budget.
 
 ## 9. Ethos
@@ -110,11 +123,13 @@ Stockfish development treats complexity as a liability: every line must earn its
 - **No free complexity.** A feature pays for itself with zero overhead when unused and a tight LoC budget.
 - **The release is cumulative proof.** Individually gated changes still face one final full sweep against v0.1.3.
 
-## 10. First week
+## 10. Current execution order
 
-1. Read `docs/plans/PLAN_0_2_0.md` §8 and the Phase A issues.
-2. Do #48: one commit for the move, one for the strip-back; verify Rust and Python installs.
-3. Do #49: make the layout, complexity, and packaging rules executable.
-4. Do #46: build Tier 1 and Tier 2, then run the A/A calibration.
-5. Do #47: build Tier 3.
-6. Start Phase B with #50 and let the gate judge it.
+1. Read `docs/plans/DECISIONS_0_2_0.md` and this handover.
+2. Land #57 telemetry with opt-in history and a zero-overhead default path.
+3. Land the router and pure-linear path as a standalone speed change; park it if the
+   gate fails.
+4. Land #60 bounds separately.
+5. Land #61 `diagnose` and #62 `profile` with the agreed reduced scope.
+6. Complete staging sign-off, including the targeted quality reproducers.
+7. Run Tier 3 on the exact frozen release candidate against v0.1.3.
