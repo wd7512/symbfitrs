@@ -8,13 +8,13 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::projected_fit;
+use crate::linalg::{left_u, projected_fit, Left};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
 struct Proj {
     alpha: DVector<f64>,
-    u: DMatrix<f64>,
+    u: Left,
     restart: Option<(DVector<f64>, DMatrix<f64>)>,
 }
 
@@ -151,9 +151,10 @@ impl Lsq for VarPro<'_> {
         }
         prob.jacobian_nonlinear(&theta, &mut self.dnl);
         // J = D − U (Uᵀ D)
-        let utd = cur.u.tr_mul(&self.dnl);
+        let u = left_u(&cur.u);
+        let utd = u.tr_mul(&self.dnl);
         j.copy_from(&self.dnl);
-        j.gemm(-1.0, &cur.u, &utd, 1.0);
+        j.gemm(-1.0, &*u, &utd, 1.0);
         Ok(true)
     }
 }

@@ -4,7 +4,9 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
-use nalgebra::{DMatrix, DVector};
+use std::borrow::Cow;
+
+use nalgebra::{DMatrix, DVector, Dyn, QR};
 
 pub struct Factor {
     /// singular values (any order)
@@ -13,31 +15,38 @@ pub struct Factor {
     pub v: DMatrix<f64>,
     /// Uᵀ b
     pub g: DVector<f64>,
-    /// left singular vectors, m × r (only if requested)
-    pub u: Option<DMatrix<f64>>,
+    /// left singular vectors, m × r (materialised on demand)
+    pub left: Left,
     pub smax: f64,
     /// singular values ≤ tol are treated as zero (rank truncation)
     pub tol: f64,
 }
 
-pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor> {
+/// Left singular vectors: eager in `Ok`, or deferred QR (Q, Uᵣ) in `Err`.
+pub type Left = Result<DMatrix<f64>, (QR<f64, Dyn, Dyn>, DMatrix<f64>)>;
+
+pub(crate) fn left_u(left: &Left) -> Cow<'_, DMatrix<f64>> {
+    left.as_ref()
+        .map_or_else(|(qr, ur)| Cow::Owned(qr.q() * ur), Cow::Borrowed)
+}
+
+pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Factor> {
     let (m, n) = a.shape();
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let (s, v, g, u) = if m > n {
+    let (s, v, g, left) = if m > n {
         let qr = a.clone().qr();
         let r = qr.r();
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
         let (ur, s, v) = verified_svd(&r)?;
         let g = ur.tr_mul(&qtb.rows(0, n));
-        let u = if want_u { Some(qr.q() * &ur) } else { None };
-        (s, v, g, u)
+        (s, v, g, Err((qr, ur)))
     } else {
         let (u, s, v) = verified_svd(a)?;
         let g = u.tr_mul(b);
-        (s, v, g, want_u.then_some(u))
+        (s, v, g, Ok(u))
     };
     if !s.iter().all(|x| x.is_finite()) {
         return None;
@@ -48,15 +57,13 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         s,
         v,
         g,
-        u,
+        left,
         smax,
         tol,
     })
 }
 
-type ThinSvd = (DMatrix<f64>, DVector<f64>, DMatrix<f64>);
-
-fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
+fn verified_svd(a: &DMatrix<f64>) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)> {
     if a.shape() == (1, 1) {
         let entry = a[(0, 0)];
         let u = DMatrix::from_element(1, 1, entry.signum());
@@ -85,7 +92,7 @@ fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
     jacobi_svd(a)
 }
 
-fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
+fn jacobi_svd(a: &DMatrix<f64>) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)> {
     let (m, n) = a.shape();
     if m < n {
         let (u, s, v) = jacobi_svd(&a.transpose())?;
@@ -195,7 +202,7 @@ impl LmFactor {
                 return Some((scale, Self::Qr(r, qtb.rows(0, a.ncols()).into_owned())));
             }
         }
-        factor(a, b, false).map(|f| (f.smax, Self::Svd(f)))
+        factor(a, b).map(|f| (f.smax, Self::Svd(f)))
     }
 
     pub(crate) fn step(&self, lambda: f64, out: &mut DVector<f64>) -> f64 {
@@ -232,31 +239,25 @@ fn qrsolv(mut r: DMatrix<f64>, qtb: &DVector<f64>, damping: f64, out: &mut DVect
     r.solve_upper_triangular_mut(out);
 }
 
-type ProjectedFit = (DVector<f64>, DMatrix<f64>, Option<DMatrix<f64>>);
-
 pub(crate) fn projected_fit(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
-) -> Option<ProjectedFit> {
+) -> Option<(DVector<f64>, Left, Option<DMatrix<f64>>)> {
     if let Some((x, u)) = normal_fit(a, b, residual) {
-        return Some((x, u, None));
+        return Some((x, Ok(u), None));
     }
-    let mut fac = factor(a, b, true)?;
+    let fac = factor(a, b)?;
     let mut x = DVector::zeros(a.ncols());
     fac.solve_with_g(&mut x);
-    let u = fac.u.take()?;
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
     let determined = (keep.len() < a.nrows().min(a.ncols())).then(|| fac.v.select_columns(&keep));
-    Some((
-        x,
-        if keep.len() == u.ncols() {
-            u
-        } else {
-            u.select_columns(&keep)
-        },
-        determined,
-    ))
+    let left = match fac.left {
+        Ok(u) if keep.len() < u.ncols() => Ok(u.select_columns(&keep)),
+        Err((qr, ur)) if keep.len() < ur.ncols() => Err((qr, ur.select_columns(&keep))),
+        other => other,
+    };
+    Some((x, left, determined))
 }
 
 fn normal_fit(
@@ -307,7 +308,7 @@ mod tests {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.0, 1.0, 1.0, 1.0, 2.0, 1.0, 3.0]);
         let x_true = DVector::from_vec(vec![0.5, -2.0]);
         let r = &a * &x_true; // residual at 0 for target r: min ‖A δ − r‖ ⇒ δ = x_true
-        let f = factor(&a, &(-&r), false).unwrap();
+        let f = factor(&a, &(-&r)).unwrap();
         let mut d = DVector::zeros(2);
         let pred = f.step(0.0, &mut d);
         assert!((&d - &x_true).norm() < 1e-12);
@@ -318,7 +319,7 @@ mod tests {
     fn proportional_columns_recover_the_minimum_norm_solution() {
         let a = DMatrix::from_fn(20, 10, |i, j| ((i + 1) * (j + 1)) as f64);
         let b = DVector::from_element(20, 1.0);
-        let fac = factor(&a, &b, true).unwrap();
+        let fac = factor(&a, &b).unwrap();
         let mut x = DVector::zeros(10);
         fac.solve_with_g(&mut x);
         assert_eq!(fac.rank(), 1);
