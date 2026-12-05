@@ -78,9 +78,6 @@ jobs:
       - if: env.BENCH_TIER == 'tier2'
         name: Fetch the Tier 2 datasets
         run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
-      - if: env.BENCH_TIER == 'tier2'
-        name: Verify the Tier 2 workload is a subset of Tier 3
-        run: uv run --no-sync python -m pytest tests/unit/test_tier_contract.py
       - name: Measure paired blocks
         env:
           BASE_SHA: ${{ steps.revisions.outputs.base }}

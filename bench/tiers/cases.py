@@ -5,6 +5,8 @@ subset of the actual Tier 3 workload (issue #106). Tier 3 is the release sweep
 and its case list is pinned by ``tests/unit/test_tier_contract.py``.
 """
 
+import hashlib
+import json
 from dataclasses import asdict, dataclass, field
 from itertools import cycle, permutations
 
@@ -304,6 +306,34 @@ def _tier3_cases():
     return cases
 
 
+SCALE_CURVE_QUANTILES = (0.1, 0.3, 0.5, 0.7, 0.9)
+
+
+def _scale_slots(cases):
+    """Frozen, outcome-blind scale sample: one slot per (family, p).
+
+    Curve = the 10th/30th/50th/70th/90th percentile of that family's curve-index
+    range, by p rank; start alternates near/far by p rank. Derived from the Tier 3
+    id structure alone and frozen before any candidate was measured, so it cannot
+    be tuned to a candidate's result.
+    """
+    cells = {}
+    for case in cases:
+        if not case.id.startswith("scale/"):
+            continue
+        key, curve, _ = case.id.split("/")[1:4]
+        family, p = key.rsplit("_p", 1)
+        lo, hi = cells.setdefault(family, {}).setdefault(int(p), (int(curve), int(curve)))
+        cells[family][int(p)] = (min(lo, int(curve)), max(hi, int(curve)))
+    slots = {}
+    for family, by_p in cells.items():
+        for rank, p in enumerate(sorted(by_p)):
+            lo, hi = by_p[p]
+            curve = int(lo + (hi - lo) * SCALE_CURVE_QUANTILES[rank] + 0.5)
+            slots[f"{family}_p{p}"] = (str(curve), ("near", "far")[rank % 2])
+    return slots
+
+
 def _select_tier2(cases):
     """Pick the fixed Tier 2 sample out of the actual Tier 3 list.
 
@@ -318,25 +348,27 @@ def _select_tier2(cases):
       ``batch_ms`` measures exactly the same 384-job pool workload as Tier 3.
       Each of the other six families keeps four equally spaced cases (positions
       0, 48, 96 and 144 of 192).
-    * ``scale``: curve 0, one start per family x p in {2, 8, 32, 64, 99} (15
-      cases), alternating near/far by group position.
+    * ``scale``: one slot per family x p in {2, 8, 32, 64, 99} (15 cases). Each
+      family's five slots are stratified at the 10th/30th/50th/70th/90th
+      percentile of that family's curve-index range, and the start alternates
+      near/far by p rank so every family exercises both. The rule is fixed from
+      the Tier 3 structure alone and was frozen before any candidate was measured.
     * ``stringer2019``: the first sampled cell for all ten equations (10 cases),
       so ``paper``, ``double_gaussian`` and every ``idea_*`` group appears.
 
     The measured Tier 3 mix is stringer2019 58.7%, scale 22.0%, mgh 11.1%,
     fitbenchmarking 5.1%, synthetic 2.3%, nist 0.7%, reproducer 0.0%; the old
     Tier 2 cost 0.248 s rust per block-side and this sample targets <= 0.32 s.
-    The selected cases preserve Tier 3 order. ``tests/unit/test_tier_contract.py``
-    pins this list, the Tier 3 list and the covering guarantees.
+    The selected cases preserve Tier 3 order. The fixture contract is checked in
+    ``_check_tier2_contract`` by the builder itself, so the integrity check runs
+    on the exact workload being measured and needs no separate CI pass.
     """
     problems = {group: {} for group in TIER2_WHOLE_GROUPS if group != "reproducer"}
-    scale_starts = {}
     for case in cases:
         parts = case.id.split("/")
         if parts[0] in problems:
             problems[parts[0]].setdefault(case.id.rsplit("/", 1)[0], None)
-        elif parts[0] == "scale" and parts[2] == "0":
-            scale_starts.setdefault(parts[1], ("near", "far")[len(scale_starts) % 2])
+    scale_cells = _scale_slots(cases)
     kept_problems = set().union(*(list(keys)[::3] for keys in problems.values()))
     kept_problems.add(TIER2_HELICAL_KEY)
     stringer_cell = next(
@@ -353,7 +385,7 @@ def _select_tier2(cases):
         elif group == "synthetic":
             keep = case.batch or (int(parts[2]) // 8) % 48 == 0
         elif group == "scale":
-            keep = parts[2] == "0" and parts[3] == scale_starts[parts[1]]
+            keep = (parts[2], parts[3]) == scale_cells.get(parts[1], ("", ""))
         elif group == "stringer2019":
             keep = parts[2] == stringer_cell
         else:
@@ -363,8 +395,76 @@ def _select_tier2(cases):
     return selected
 
 
+def round_floats(value):
+    # Six significant digits: full-precision values differ in their last bits between the
+    # macOS/arm64 dev machine and the Linux/x86 CI runner, so a tighter digest is not
+    # portable (a twelve-digit version failed on Linux for every tier). This still catches
+    # any meaningful change to a case, data point, start, target or budget; verbatim
+    # Tier 2 membership is checked field by field below.
+    if isinstance(value, float):
+        return float(f"{value:.6g}")
+    if isinstance(value, dict):
+        return {key: round_floats(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [round_floats(item) for item in value]
+    return value
+
+
+def canonical(cases):
+    encoded = json.dumps(
+        round_floats(cases), sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+# The unrounded (full-repr) Tier 3 digest at base 7f6b54e8b46884e0cb672674013b15936a44f1fd
+# is 35757b02634bc33663087ea7aba286f8752b4dcd660dc9fd1479b90766bc98ff, and the same
+# computation at the current head returns exactly that value on one machine.
+TIER3_SHA256 = "369fd83417f23f1fa45bd652b12bfb2d7657a4dcef521c365fb7ee81cdfa76a8"
+TIER2_SHA256 = "47917c16f5df0848028f6530a5f78c4d868d5f1aee1b0877148a0171a1726df8"
+
+
+def _check_tier2_contract(tier3, tier2):
+    """Integrity check for the Tier 2 fixture, run on the workload being measured.
+
+    Raises if Tier 3 or the Tier 2 sample drifts from its pin, if any Tier 2 case is
+    not a verbatim Tier 3 case, if any Tier 3 group or synthetic sub-family is
+    unsampled, if the batch pool would not be measured, or if the original atan2
+    helical-valley case is missing. Running it here means the check costs nothing
+    beyond the build that the measurement already performs, so CI needs no separate
+    pass over the 6,778-case Tier 3 list.
+    """
+    rows3 = [asdict(case) for case in tier3]
+    if canonical(rows3) != TIER3_SHA256:
+        raise ValueError("Tier 3 workload changed: rebuild the Tier 2 sample and its pins")
+    rows2 = [asdict(case) for case in tier2]
+    if canonical(rows2) != TIER2_SHA256:
+        raise ValueError("Tier 2 sample changed: rebuild TIER2_SHA256")
+    by_id = {row["id"]: row for row in rows3}
+    if len(by_id) != len(rows3):
+        raise ValueError("duplicate Tier 3 case ids")
+    for row in rows2:
+        if by_id.get(row["id"]) != row:
+            raise ValueError(f"{row['id']} is not a verbatim Tier 3 case")
+    groups2 = {row["id"].split("/")[0] for row in rows2}
+    groups3 = {row["id"].split("/")[0] for row in rows3}
+    if not groups3 <= groups2:
+        raise ValueError(f"Tier 2 misses Tier 3 groups: {sorted(groups3 - groups2)}")
+    families2 = {row["id"].split("/")[1] for row in rows2 if row["id"].startswith("synthetic/")}
+    families3 = {row["id"].split("/")[1] for row in rows3 if row["id"].startswith("synthetic/")}
+    if not families3 <= families2:
+        raise ValueError(f"Tier 2 misses synthetic families: {sorted(families3 - families2)}")
+    if not any(row["batch"] for row in rows2):
+        raise ValueError("Tier 2 would not measure batch_ms")
+    if not any(row["id"].startswith(TIER2_HELICAL_KEY) and "atan2" in row["expr"] for row in rows2):
+        raise ValueError("Tier 2 must execute the original atan2 helical-valley case")
+
+
 def _tier2_cases():
-    return _select_tier2(_tier3_cases())
+    tier3 = _tier3_cases()
+    tier2 = _select_tier2(tier3)
+    _check_tier2_contract(tier3, tier2)
+    return tier2
 
 
 def build_cases(tier: str) -> list[dict]:
