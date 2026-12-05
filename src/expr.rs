@@ -14,55 +14,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::special::{expwerfc, sign, step, wrap, FUNCS};
-use crate::tape::{Op, Program};
+use crate::tape::{Bin, Op, Program, Un};
 
 type Id = u32;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Un {
-    Neg,
-    Sqrt,
-    Exp,
-    Log,
-    Sin,
-    Cos,
-    Tan,
-    Tanh,
-    Sinh,
-    Cosh,
-    Atan,
-    Asin,
-    Acos,
-    Abs,
-    Sign,
-    Erf,
-    Erfc,
-    Step,
-    Wrap,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Bin {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Pow,
-    Max,
-    Min,
-    Atan2,
-    ExpWErfc,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Node {
-    Const(u64), // f64 bits
-    Var(u32),
-    Param(u32),
-    Un(Un, Id),
-    Bin(Bin, Id, Id),
-    PowI(Id, i32),
-}
+type Node = Op<u64>;
 
 fn un_f(op: Un, x: f64) -> f64 {
     match op {
@@ -438,21 +394,8 @@ impl Graph {
                 Node::Var(j) => Op::Var(j),
                 Node::Param(j) => Op::Param(j),
                 Node::PowI(a, k) => Op::PowI(r(a), k),
-                Node::Un(u, a) => u.tape_op(r(a)),
-                Node::Bin(o, a, b) => {
-                    let (a, b) = (r(a), r(b));
-                    match o {
-                        Bin::Add => Op::Add(a, b),
-                        Bin::Sub => Op::Sub(a, b),
-                        Bin::Mul => Op::Mul(a, b),
-                        Bin::Div => Op::Div(a, b),
-                        Bin::Pow => Op::PowF(a, b),
-                        Bin::Max => Op::Max(a, b),
-                        Bin::Min => Op::Min(a, b),
-                        Bin::Atan2 => Op::Atan2(a, b),
-                        Bin::ExpWErfc => Op::ExpWErfc(a, b),
-                    }
-                }
+                Node::Un(u, a) => Op::Un(u, r(a)),
+                Node::Bin(o, a, b) => Op::Bin(o, r(a), r(b)),
             };
             reg[i] = ops.len() as u32;
             ops.push(op);
@@ -460,32 +403,6 @@ impl Graph {
         Program {
             ops,
             outputs: outputs.iter().map(|&o| vec![reg[o as usize]]).collect(),
-        }
-    }
-}
-
-impl Un {
-    fn tape_op(self, a: u32) -> Op {
-        match self {
-            Un::Neg => Op::Neg(a),
-            Un::Sqrt => Op::Sqrt(a),
-            Un::Exp => Op::Exp(a),
-            Un::Log => Op::Log(a),
-            Un::Sin => Op::Sin(a),
-            Un::Cos => Op::Cos(a),
-            Un::Tan => Op::Tan(a),
-            Un::Tanh => Op::Tanh(a),
-            Un::Sinh => Op::Sinh(a),
-            Un::Cosh => Op::Cosh(a),
-            Un::Atan => Op::Atan(a),
-            Un::Asin => Op::Asin(a),
-            Un::Acos => Op::Acos(a),
-            Un::Abs => Op::Abs(a),
-            Un::Sign => Op::Sign(a),
-            Un::Erf => Op::Erf(a),
-            Un::Erfc => Op::Erfc(a),
-            Un::Step => Op::Step(a),
-            Un::Wrap => Op::Wrap(a),
         }
     }
 }
