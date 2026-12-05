@@ -16,8 +16,9 @@ from importlib.metadata import version
 import numpy as np
 
 from . import _core
+from .diagnose import Diagnostics, diagnose
 
-__all__ = ["FitResult", "Model", "Pool", "compile"]
+__all__ = ["Diagnostics", "FitResult", "Model", "Pool", "compile"]
 __version__ = version("symbfitrs")
 
 
@@ -171,6 +172,30 @@ class Model:
     def jacobian(self, x, params) -> np.ndarray:
         """Return one observation per row and one parameter per column."""
         return self._evaluate(x, params, True).T
+
+    def diagnose(  # noqa: PLR0913
+        self,
+        x,
+        y,
+        result,
+        *,
+        weights=None,
+        bounds=None,
+        cond_warn: float = 1e8,
+        corr_warn: float = 0.999,
+    ) -> Diagnostics:
+        """How well the data determine the parameters of a fit: rank, conditioning,
+        non-identifiable combinations, covariance and standard errors (see `Diagnostics`)."""
+        return diagnose(
+            self,
+            x,
+            y,
+            result,
+            weights=weights,
+            bounds=bounds,
+            cond_warn=cond_warn,
+            corr_warn=corr_warn,
+        )
 
     def __repr__(self) -> str:
         return f"Model(params={self.params}, variables={self.variables}, linear={self.linear})"

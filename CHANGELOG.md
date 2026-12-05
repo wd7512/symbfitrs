@@ -25,6 +25,15 @@ not listed here.
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 
+- `Model.diagnose(x, y, result)` reports how well the data determine a fit's parameters: the
+  Jacobian's numerical rank, its condition number with columns scaled to unit norm (so units
+  alone do not count) and unscaled, the parameter combinations the data do not determine
+  (`unidentified`, e.g. only `b + c` in `a*exp(-(b + c)*x)`), the covariance, standard errors
+  and correlations (σ² = SSE / (m − rank) without weights, as `curve_fit`; weights are taken
+  as 1/σ), and plain-language `warnings`. It takes the fit's `weights` and `bounds` (fixed
+  and on-bound parameters are left out). It runs only when called; `fit`, `Pool.fit_many`
+  and `FitResult` are unchanged.
+
 Two fits that reported "converged" with a wrong answer are fixed; no API changes.
 
 - Rank-deficient least-squares solves are correct again. nalgebra's SVD, used on the

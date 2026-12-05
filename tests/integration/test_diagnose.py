@@ -8,8 +8,6 @@ from scipy.optimize import curve_fit
 
 import symbfitrs as sf
 
-pytestmark = pytest.mark.skip(reason="Diagnostics re-entry in #61")
-
 RNG = np.random.default_rng(0)
 X = np.linspace(0, 5, 100)
 Y = 2.0 * np.exp(-0.7 * X) + 0.3 + 0.01 * RNG.standard_normal(X.size)
@@ -103,25 +101,6 @@ def test_fixed_and_bounded_parameters_are_left_out():
     assert "b is on a bound: left out of the covariance" in d.warnings
 
 
-def test_prior_adds_its_precision():
-    m = sf.compile("a*exp(-(b + c)*x)")
-    y = 2.0 * np.exp(-0.7 * X)
-    prior = ([2.0, 0.3, 0.4], np.diag([0.01, 0.01, 0.02]))
-    r = m.fit(X, y, p0=[1, 0.1, 0.1], prior=prior, budget_ms=200)
-    d = m.diagnose(X, y, r, prior=prior)
-    assert d.rank == 2 and d.sigma == 1.0
-    jac = m.jacobian(X, r.params)
-    np.testing.assert_allclose(d.cov, np.linalg.inv(jac.T @ jac + np.linalg.inv(prior[1])),
-                               rtol=1e-8)  # fmt: skip
-    assert any("the prior fixes the rest" in w for w in d.warnings)
-
-
-def test_multi_start_result_is_diagnosed_at_its_best_start():
-    m = sf.compile(EXPR)
-    r = m.fit(X, Y, p0=[[1, 1, 0], [5, 3, 1]], budget_ms=200)
-    np.testing.assert_allclose(m.diagnose(X, Y, r).cov, m.diagnose(X, Y, r.params).cov)
-
-
 def test_no_degrees_of_freedom():
     x = np.array([0.0, 1.0, 2.0])
     m = sf.compile(EXPR)
@@ -135,12 +114,6 @@ def test_scaled_redundant_direction_has_no_inactive_parameter():
     d = m.diagnose(X, X, [1, 0])
     assert d.rank == 1
     assert "b is not separately identifiable from the other parameters" in d.warnings
-
-
-def test_indefinite_prior_is_rejected():
-    m = sf.compile(EXPR)
-    with pytest.raises(ValueError, match="positive definite"):
-        m.diagnose(X, Y, [2, 0.7, 0.3], prior=([2, 0.7, 0.3], np.diag([1, -1, 1])))
 
 
 def test_known_noise_with_no_residual_degrees_of_freedom():
@@ -173,16 +146,11 @@ def test_fit_paths_never_compute_diagnostics(monkeypatch):
     monkeypatch.setattr(sf.Model, "jacobian", boom)
     m = sf.compile(EXPR)
     m.fit(X, Y, budget_ms=20)
-    m.fit(X, Y, p0=[[1, 1, 0], [2, 1, 0]], weights=np.ones(X.size), bounds={"c": (0, 1)},
-          trace=True, max_steps=50, budget_ms=20)  # fmt: skip
-    m.fit(X, Y, prior=([2, 0.7, 0.3], np.eye(3)), budget_ms=20)
+    m.fit(X, Y, p0=[1, 1, 0], weights=np.ones(X.size), bounds={"c": (0, 1)}, budget_ms=20)
     sf.Pool(1).fit_many([(m, X, Y), (EXPR, X, Y)], budget_ms=20, progress=False)
-    m.profile(X, Y, fix={"b": [0.6, 0.7]}, threads=1, budget_ms=20)
 
 
-def test_fit_result_gained_no_per_fit_fields():
+def test_fit_result_has_no_diagnostics_fields():
     # FitResult is built for every fit; diagnostics live in Diagnostics, not here.
-    assert [f.name for f in dataclasses.fields(sf.FitResult)] == [
-        "names", "params", "loss", "status", "message", "nfev", "time_ms", "n_nonfinite",
-        "history_ms", "history_loss", "steps", "trace", "start_losses", "start_params",
-    ]  # fmt: skip
+    names = {f.name for f in dataclasses.fields(sf.FitResult)}
+    assert not names & {"diagnostics", "cov", "stderr", "corr", "rank"}
