@@ -244,3 +244,11 @@ def test_aa_gate_applies_the_real_floors_but_plain_aa_is_diagnostic():
 
     args.aa_gate = False
     assert not retry_timing(summary, args)
+
+
+def test_forced_retry_is_calibration_only():
+    args = tier2_options()
+    args.aa = args.aa_gate = args.force_retry = True
+    assert retry_timing({"failures": [], "speed_failures": []}, args)
+    args.aa_gate = False
+    assert not retry_timing({"failures": [], "speed_failures": []}, args)

@@ -141,6 +141,8 @@ def run(args):
 
 
 def retry_timing(summary, args):
+    if getattr(args, "force_retry", False) and args.aa_gate:
+        return True
     failures = summary.get("failures", [])
     if (args.aa and not getattr(args, "aa_gate", False)) or args.tier == "tier3":
         return False
@@ -185,6 +187,7 @@ def main():
     run_parser.add_argument("--cand-bytes", type=int)
     run_parser.add_argument("--aa", action="store_true")
     run_parser.add_argument("--aa-gate", action="store_true")
+    run_parser.add_argument("--force-retry", action="store_true")
     run_parser.add_argument("--advisory-speed", action="store_true")
     run_parser.add_argument("--summary-md", type=Path, required=True)
     run_parser.add_argument("--summary-json", type=Path, required=True)
@@ -197,6 +200,8 @@ def main():
         parser.error("--batch-repeats must be at least 1")
     if args.aa_gate and not args.aa:
         parser.error("--aa-gate requires --aa")
+    if args.force_retry and not args.aa_gate:
+        parser.error("--force-retry requires --aa-gate")
     if args.tier == "tier3" and (args.aa or args.advisory_speed):
         parser.error("Tier 3 requires a strict comparison of two different builds")
     return run(args)
