@@ -8,10 +8,17 @@ on:
   workflow_dispatch:
     inputs:
       calibration_tier:
-        description: A/A benchmark tier
+        description: Benchmark tier
         type: choice
         options: [tier1, tier2]
         default: tier1
+      comparison_base:
+        description: Full baseline commit SHA (empty runs A/A)
+        type: string
+      cold_datasets:
+        description: Fetch datasets without restoring the cache
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,8 +76,15 @@ jobs:
           BASE_SHA: ${{ steps.revisions.outputs.base }}
           CAND_SHA: ${{ steps.revisions.outputs.candidate }}
         run: bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
+      - if: env.BENCH_TIER == 'tier2' && !inputs.cold_datasets
+        name: Cache the fixed benchmark datasets
+        uses: actions/cache@v4
+        with:
+          path: data/external
+          key: tier-data-${{ hashFiles('bench/fetch.py') }}
       - if: env.BENCH_TIER == 'tier2'
-        run: uv run --no-sync python -m bench.fetch nist-pinned
+        name: Fetch the Tier 2 datasets
+        run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
       - name: Measure paired blocks
         env:
           BASE_SHA: ${{ steps.revisions.outputs.base }}
@@ -80,7 +94,7 @@ jobs:
           REPRODUCERS: ${{ steps.revisions.outputs.reproducers }}
         run: |
           extra=()
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$BASE_SHA" == "$CAND_SHA" ]]; then
             extra+=(--aa)
           fi
           if [[ -n "$REPRODUCERS" ]]; then

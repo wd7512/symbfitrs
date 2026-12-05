@@ -26,7 +26,7 @@ def select(event_name, event, branch, head):
     if event_name == "pull_request":
         return event["pull_request"]["base"]["sha"], event["pull_request"]["head"]["sha"]
     if event_name == "workflow_dispatch":
-        return head, head
+        return event.get("inputs", {}).get("comparison_base") or head, head
     if event_name != "push":
         raise ValueError(f"unsupported event {event_name}")
     if branch in INTEGRATION:
@@ -54,7 +54,7 @@ def main():
         raise ValueError("event did not supply a valid Git revision")
     if candidate != head:
         raise ValueError(f"checkout {head} differs from expected candidate {candidate}")
-    if (base == candidate) != (event_name == "workflow_dispatch"):
+    if base == candidate and event_name != "workflow_dispatch":
         raise ValueError("comparing a commit with itself requires explicit A/A calibration")
     mode, metric, reproducers = options(event.get("pull_request", {}))
     values = dict(base=base, candidate=candidate, mode=mode, metric=metric, reproducers=reproducers)

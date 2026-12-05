@@ -107,7 +107,13 @@ tests = ["tests/unit", "tests/integration"]
 source_package = "python/symbfitrs"
 unit_tests = "tests/unit"
 tests_dir = "tests"
-mirror_exceptions = ["tests/unit/test_architecture.py", "tests/unit/test_rust_gate.py"]
+# Tier gate tests cover bench/tiers, which has no python/symbfitrs counterpart.
+mirror_exceptions = [
+    "tests/unit/test_architecture.py",
+    "tests/unit/test_rust_gate.py",
+    "tests/unit/test_tier_contract.py",
+    "tests/unit/test_tier_quality.py",
+]
 changelog_dir = ".github/changes"
 changelog_exempt = ["docs/", "bench/", "tests/"]
 base = "origin/dev-2-0"

@@ -24,10 +24,21 @@ noise margin.
 [Repeated Tier 1 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47303922280)
 [Tier 2 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47241951065).
 Tier 2 runs on staging integration pushes as well so a release candidate has evidence on
-its exact SHA. Its helical valley case uses the principal-angle expression in the stripped
-grammar. Tier 3 uses the suite's original `atan2` expression.
+its exact SHA. Tier 2 is a fixed, stratified subset of the actual Tier 3 workload, so its
+MGH helical-valley case uses the same original `atan2` expression as Tier 3 (the earlier
+principal-angle rewrite has been removed).
 
 For feature and simplification checks, byte-identical installed package code
-establishes timing equivalence. The report still shows the paired timings and
-enforces per-case quality. Speed and accuracy claims require distinct installed
-code.
+establishes timing equivalence. Speed and accuracy claims require distinct installed code.
+
+All three tiers block on the same per-case quality rules and score the paired fit
+records after measurement. A Tier 2 pass covers its sample. Tier 3 covers the full
+workload. The JSON report records why a check did not apply and identifies rounds
+with missing required evidence. Target reach uses the first recorded improvement
+at or below the loss target, or the final result if the build has no usable history.
+Every tier collects telemetry exposed by the same installed fit entry points.
+If the baseline exposes a non-finite evaluation count, missing candidate counts
+block the comparison. Fit history and telemetry are tracked separately in issue #57.
+
+In A/A calibration, quality differences are reported as observations. Invalid or
+missing required fit evidence still blocks the run.

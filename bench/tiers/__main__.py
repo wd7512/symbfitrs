@@ -101,12 +101,16 @@ def run(args):
         base_loc = loc_at(summary["base_sha"])
         cand_loc = loc_at(summary["cand_sha"])
         summary.update(base_loc=base_loc, cand_loc=cand_loc, delta_loc=cand_loc - base_loc)
+        start = time.perf_counter()
         cases = build_cases(args.tier)
+        summary["fixture_s"] = time.perf_counter() - start
         summary["expected_cases"] = len(cases)
         with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
             pairs, elapsed, digest, fingerprints = measure(args, cases, Path(tmp))
             summary.update(measurement_s=elapsed, case_sha256=digest, runtime_sha256=fingerprints)
+            start = time.perf_counter()
             compare(summary, cases, pairs, args)
+            summary["scoring_s"] = time.perf_counter() - start
             if retry_timing(summary, args):
                 repeat, extra_time, repeat_digest, repeat_fingerprints = measure(
                     args, cases, Path(tmp)
@@ -116,10 +120,14 @@ def run(args):
                 summary.update(
                     rounds=len(pairs) + len(repeat),
                     measurement_s=elapsed + extra_time,
+                    first_measurement_s=elapsed,
+                    retry_measurement_s=extra_time,
                     first_timing=summary["metrics"],
                     failures=[],
                 )
+                start = time.perf_counter()
                 compare(summary, cases, pairs + repeat, args)
+                summary["scoring_s"] += time.perf_counter() - start
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         summary.setdefault("failures", []).append(str(exc))
     write_report(summary, args.summary_md, args.summary_json)
