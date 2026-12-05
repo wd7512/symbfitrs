@@ -6,17 +6,21 @@
 
 use nalgebra::{DMatrix, DVector};
 
-use super::{Lsq, Status};
+use super::{Bounds, Lsq, Status};
 use crate::linalg::LmFactor;
 use crate::tracker::Stop;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Opts {
     pub ftol: f64,
     pub xtol: f64,
     pub gtol: f64,
     pub tau: f64,
     pub loss_floor: f64,
+    /// Box constraints on the variables, one entry each (±∞ = free). `None` on both sides is
+    /// unbounded and takes the original path.
+    pub lower: Option<Vec<f64>>,
+    pub upper: Option<Vec<f64>>,
 }
 
 impl Default for Opts {
@@ -27,20 +31,46 @@ impl Default for Opts {
             gtol: 1e-15,
             tau: 1e-3,
             loss_floor: 1e-32,
+            lower: None,
+            upper: None,
         }
     }
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    match run(f, x0, o) {
+    let solved = if o.lower.is_none() && o.upper.is_none() {
+        run::<F, false>(f, x0, o)
+    } else {
+        run::<F, true>(f, x0, o)
+    };
+    match solved {
         Ok(s) => s,
         Err(Stop::Deadline) => Status::Deadline,
     }
 }
 
-fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
+/// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
+/// original closed-form loop; only the bounded instantiation carries the active-set work.
+#[allow(clippy::too_many_lines)]
+fn run<F: Lsq, const BOUNDED: bool>(
+    f: &mut F,
+    x0: &DVector<f64>,
+    o: &Opts,
+) -> Result<Status, Stop> {
     let (n, m) = f.dims();
+    let bounds = if BOUNDED {
+        Bounds::new(n, &o.lower, &o.upper)
+    } else {
+        None
+    };
     let mut x = x0.clone();
+    if BOUNDED {
+        if let Some(b) = &bounds {
+            for j in 0..n {
+                x[j] = x[j].clamp(b.lo[j], b.hi[j]);
+            }
+        }
+    }
     let mut r = DVector::zeros(m);
     let mut sse = f.residual(&x, &mut r)?;
     if !sse.is_finite() {
@@ -59,30 +89,77 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         if sse <= floor {
             return Ok(Status::Converged);
         }
-        let cosine = f
-            .jacobian(&x, &mut js)?
-            .then(|| scale_and_max_cosine(&mut js, &mut d, &r));
-        let Some(cosine) = cosine.flatten() else {
+        if !f.jacobian(&x, &mut js)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
+        }
+        let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r) else {
+            return Ok(Status::Failure("non-finite Jacobian".into()));
+        };
+        let (free, cosine) = if BOUNDED {
+            let b = bounds.as_ref().expect("bounded run has bounds");
+            let (free, cosine) = b.free_and_cosine(&x, &js, &r);
+            (Some(free), cosine)
+        } else {
+            (None, base)
         };
         if cosine <= o.gtol {
             return Ok(Status::Converged);
         }
-        let Some((scale, fac)) = LmFactor::new(&js, &r, damping.lambda < 0.0) else {
+        let Some((scale, fac)) = (if BOUNDED {
+            let free = free.as_ref().expect("bounded run has a free set");
+            if free.len() == n {
+                LmFactor::new(&js, &r, damping.lambda < 0.0)
+            } else {
+                let selected = js.select_columns(free.iter());
+                LmFactor::new(&selected, &r, damping.lambda < 0.0)
+            }
+        } else {
+            LmFactor::new(&js, &r, damping.lambda < 0.0)
+        }) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
         damping.initialize(o.tau, scale);
         let (pred, sse_t) = loop {
-            let pred = fac.step(damping.lambda, &mut step);
+            let mut pred = if BOUNDED {
+                fac.step_free(damping.lambda, free.as_deref(), n, &mut step)
+            } else {
+                fac.step(damping.lambda, &mut step)
+            };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
             delta.copy_from(&step.component_div(&d));
             xt.copy_from(&(&x + &delta));
+            let clipped = if BOUNDED {
+                let (b, free) = (
+                    bounds.as_ref().expect("bounded run has bounds"),
+                    free.as_ref().expect("bounded run has a free set"),
+                );
+                free.iter().fold(false, |moved, &j| {
+                    let value = xt[j].clamp(b.lo[j], b.hi[j]);
+                    let changed = value != xt[j];
+                    xt[j] = value;
+                    moved | changed
+                })
+            } else {
+                false
+            };
+            if clipped {
+                // the step was clipped into the box: predict from the step actually taken
+                delta.copy_from(&(&xt - &x));
+                step.copy_from(&delta.component_mul(&d));
+                let jd = &js * &step;
+                pred = -2.0 * r.dot(&jd) - jd.norm_squared();
+            }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
-                damping.accept((sse - sse_t) / pred);
+                let rho = if clipped && pred <= 0.0 {
+                    0.0
+                } else {
+                    (sse - sse_t) / pred
+                };
+                damping.accept(rho);
                 break (pred, sse_t);
             }
             if damping.exhausted(scale) {

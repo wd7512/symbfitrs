@@ -13,19 +13,17 @@ not listed here.
   `Pool.fit_many(record_history=True)`. A deadline fit still returns its best-so-far
   parameters and loss. This is a change from 0.1.3, which always recorded history.
 
+- `Model.fit` and `Pool.fit_many` accept `bounds={name: (lo, hi)}`. An active-set
+  Levenberg–Marquardt keeps every iterate inside the box: a parameter on a bound is held while
+  its gradient points out and released when it turns inward, and each trial is clipped into
+  the box. `None` leaves a side unbounded and `lo == hi` fixes a parameter. Bounds on nonlinear
+  parameters pass through variable projection; bounding a linear parameter disables projection.
+  Unknown names, NaN and `lo > hi` raise `ValueError`.
+
 - The v0.2.0 package removes `symbfitrs.empirical_bayes` and the built-in `method="adam"` and `lr=` options. Multistart fitting, parameter traces and `max_steps`, and Gaussian priors are outside the v0.2.0 scope.
 
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
-
-- `Model.diagnose(x, y, result)` reports how well the data determine a fit's parameters: the
-  Jacobian's numerical rank, its condition number with columns scaled to unit norm (so units
-  alone do not count) and unscaled, the parameter combinations the data do not determine
-  (`unidentified`, e.g. only `b + c` in `a*exp(-(b + c)*x)`), the covariance, standard errors
-  and correlations (σ² = SSE / (m − rank) without weights, as `curve_fit`; weights are taken
-  as 1/σ), and plain-language `warnings`. It takes the fit's `weights`, `bounds` (fixed and
-  on-bound parameters are left out) and `prior` (its precision is added). It runs only when
-  called; `fit`, `Pool.fit_many` and `FitResult` are unchanged.
 
 Two fits that reported "converged" with a wrong answer are fixed; no API changes.
 

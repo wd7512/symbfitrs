@@ -32,8 +32,8 @@ enum Route {
     Full,
 }
 
-fn route(prob: &Problem) -> Route {
-    if prob.lin.is_empty() || prob.sep.is_none() {
+fn route(prob: &Problem, linear_bounded: bool) -> Route {
+    if prob.lin.is_empty() || prob.sep.is_none() || linear_bounded {
         Route::Full
     } else if prob.nonlin.is_empty() {
         Route::Linear
@@ -44,13 +44,38 @@ fn route(prob: &Problem) -> Route {
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    match route(prob) {
+    match route(prob, false) {
         Route::Linear => solve_linear(prob, tr),
-        Route::Separable => solve_separable(prob, theta0, tr),
+        Route::Separable => solve_separable(prob, theta0, tr, &Opts::default()),
         Route::Full => solve(
             &mut FullLsq { prob, tr },
             &DVector::from_column_slice(theta0),
             &Opts::default(),
+        ),
+    }
+}
+
+/// `fit` with solver options. A bound on a linear parameter turns variable projection off;
+/// otherwise the nonlinear parameters' bounds pass through to the projected problem.
+pub(crate) fn fit_with(
+    prob: &mut Problem,
+    theta0: &[f64],
+    tr: &mut Tracker,
+    opts: &Opts,
+) -> Status {
+    let linear_bounded = prob.lin.iter().any(|&i| {
+        opts.lower
+            .as_ref()
+            .is_some_and(|b| b[i] != f64::NEG_INFINITY)
+            || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
+    });
+    match route(prob, linear_bounded) {
+        Route::Linear => solve_linear(prob, tr),
+        Route::Separable => solve_separable(prob, theta0, tr, opts),
+        Route::Full => solve(
+            &mut FullLsq { prob, tr },
+            &DVector::from_column_slice(theta0),
+            opts,
         ),
     }
 }
@@ -91,11 +116,17 @@ fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
 }
 
 /// VarPro on the nonlinear block, handing rank-deficient cases to full LM.
-fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    let opts = Opts::default();
+fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &Opts) -> Status {
+    let pick = |b: &Option<Vec<f64>>| {
+        b.as_ref()
+            .map(|b| prob.nonlin.iter().map(|&i| b[i]).collect::<Vec<_>>())
+    };
+    let mut vp_opts = opts.clone();
+    vp_opts.lower = pick(&opts.lower);
+    vp_opts.upper = pick(&opts.upper);
     let mut vp = VarPro::new(prob, tr);
     let beta0 = vp.beta_of(theta0);
-    let status = solve(&mut vp, &beta0, &opts);
+    let status = solve(&mut vp, &beta0, &vp_opts);
     if !matches!(status, Status::Converged | Status::Stalled) {
         return status;
     }
@@ -103,7 +134,7 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Stat
         return status;
     };
     let (prob, tr) = (vp.prob, vp.tr);
-    solve(&mut FullLsq { prob, tr }, &start, &opts)
+    solve(&mut FullLsq { prob, tr }, &start, opts)
 }
 
 #[cfg(test)]
@@ -132,8 +163,25 @@ mod tests {
             ("exp(-b*x)*sin(c*x)", Route::Full),
         ] {
             let (x, y) = data();
-            assert_eq!(route(&problem(expr, x, y)), want, "{expr}");
+            assert_eq!(route(&problem(expr, x, y), false), want, "{expr}");
         }
+    }
+
+    #[test]
+    fn bounds_on_linear_parameters_disable_projection() {
+        let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
+        let (x, y) = data();
+        assert_eq!(route(&problem("a*x + b", x, y), true), Route::Full);
+    }
+
+    #[test]
+    fn bounds_on_nonlinear_parameters_keep_projection() {
+        let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
+        let (x, y) = data();
+        assert_eq!(
+            route(&problem("a*exp(-b*x) + c", x, y), false),
+            Route::Separable
+        );
     }
 
     #[test]

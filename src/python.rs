@@ -19,7 +19,14 @@ fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
 
 /// x columns, y, weights (float64 bytes) and p0.
 type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Option<Vec<f64>>);
-type RawJob = (Option<Py<Model>>, String, Vec<String>, RawData);
+type RawBounds = (Vec<f64>, Vec<f64>);
+type RawJob = (
+    Option<Py<Model>>,
+    String,
+    Vec<String>,
+    RawData,
+    Option<RawBounds>,
+);
 
 fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     Ok(Data {
@@ -86,11 +93,31 @@ impl Model {
         })
     }
 
-    fn fit(&self, py: Python<'_>, raw: RawData, ms: f64, history: bool) -> PyResult<PyOutcome> {
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None))]
+    #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
+    fn fit(
+        &self,
+        py: Python<'_>,
+        raw: RawData,
+        budget_ms: f64,
+        history: bool,
+        lower: Option<Vec<f64>>,
+        upper: Option<Vec<f64>>,
+    ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
-        py.detach(|| self.0.fit(d, &FitOptions::new(ms, history)))
-            .map(out)
-            .map_err(PyValueError::new_err)
+        py.detach(|| {
+            self.0.fit(
+                d,
+                &FitOptions {
+                    budget_ms,
+                    record_history: history,
+                    lower,
+                    upper,
+                },
+            )
+        })
+        .map(out)
+        .map_err(PyValueError::new_err)
     }
 }
 
@@ -102,8 +129,30 @@ fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> P
         .map_err(PyValueError::new_err)
 }
 
-/// Jobs are (expression or compiled model, variables, data); results in job order, each (outcome tuple, "") or
-/// (None, error). `progress(n)` is called with the number of newly finished jobs.
+fn raw_jobs(jobs: Vec<RawJob>, (budget_ms, record_history): (f64, bool)) -> PyResult<Vec<FitJob>> {
+    jobs.into_iter()
+        .map(|(model, expr, variables, raw, bounds)| {
+            let model = match model {
+                Some(m) => driver::FitModel::Compiled(m.get().0.clone()),
+                None => driver::FitModel::Expression(expr, variables),
+            };
+            let data = data(raw)?;
+            let (lower, upper) =
+                bounds.map_or((None, None), |(lower, upper)| (Some(lower), Some(upper)));
+            let mut options = FitOptions::new(budget_ms, record_history);
+            (options.lower, options.upper) = (lower, upper);
+            Ok(FitJob {
+                model,
+                data,
+                options,
+            })
+        })
+        .collect()
+}
+
+/// Jobs are (expression or compiled model, variables, data, bounds); results in job order, each
+/// (outcome tuple, "") or (None, error). `progress(n)` is called with the number of newly
+/// finished jobs.
 #[pyfunction]
 #[pyo3(signature = (jobs, options, threads, progress=None))]
 fn fit_many(
@@ -113,26 +162,15 @@ fn fit_many(
     threads: usize,
     progress: Option<Py<PyAny>>,
 ) -> PyResult<Vec<(Option<PyOutcome>, String)>> {
-    let options = FitOptions::new(options.0, options.1);
     let n = jobs.len();
-    let jobs = jobs
-        .into_iter()
-        .map(|(model, expr, variables, raw)| {
-            let model = match model {
-                Some(m) => driver::FitModel::Compiled(m.get().0.clone()),
-                None => driver::FitModel::Expression(expr, variables),
-            };
-            let data = data(raw)?;
-            Ok(FitJob { model, data })
-        })
-        .collect::<PyResult<Vec<_>>>()?;
+    let jobs = raw_jobs(jobs, options)?;
     let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
     let (completed, wake) = (Mutex::new(false), Condvar::new());
     let mut interrupt: Option<PyErr> = None;
     let results = py.detach(|| {
         std::thread::scope(|s| {
             let worker = s.spawn(|| {
-                let results = driver::fit_many(jobs, &options, threads, &done, &cancel);
+                let results = driver::fit_many(jobs, threads, &done, &cancel);
                 *completed.lock().unwrap() = true;
                 wake.notify_one();
                 results

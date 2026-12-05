@@ -208,6 +208,26 @@ impl LmFactor {
             }
         }
     }
+
+    /// A damped step over `free`, scattered back into the full `out`.
+    pub(crate) fn step_free(
+        &self,
+        lambda: f64,
+        free: Option<&[usize]>,
+        n: usize,
+        out: &mut DVector<f64>,
+    ) -> f64 {
+        let Some(free) = free.filter(|free| free.len() < n) else {
+            return self.step(lambda, out);
+        };
+        let mut sub = DVector::zeros(free.len());
+        let pred = self.step(lambda, &mut sub);
+        out.fill(0.0);
+        for (k, &j) in free.iter().enumerate() {
+            out[j] = sub[k];
+        }
+        pred
+    }
 }
 
 fn qrsolv(mut r: DMatrix<f64>, qtb: &DVector<f64>, damping: f64, out: &mut DVector<f64>) {

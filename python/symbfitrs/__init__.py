@@ -94,6 +94,25 @@ def _args(variables, x, y, weights, p0):
     return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
+def _bounds(params: Sequence[str], bounds) -> tuple[list[float], list[float]]:
+    """(lower, upper) in parameter order; None is unbounded on that side."""
+    lower, upper = [-np.inf] * len(params), [np.inf] * len(params)
+    for name, (lo, hi) in bounds.items():
+        if name not in params:
+            raise ValueError(f"unknown parameter {name!r}; expected one of {list(params)}")
+        lo = -np.inf if lo is None else float(lo)
+        hi = np.inf if hi is None else float(hi)
+        if np.isnan(lo) or np.isnan(hi):
+            raise ValueError(f"bounds for {name!r} are NaN")
+        if lo > hi:
+            raise ValueError(f"bounds for {name!r}: lower {lo} exceeds upper {hi}")
+        if lo == hi and not np.isfinite(lo):
+            raise ValueError(f"bounds for {name!r} fix a parameter at infinity")
+        i = params.index(name)
+        lower[i], upper[i] = lo, hi
+    return lower, upper
+
+
 def _result(raw) -> FitResult:
     names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
     names, params = tuple(names), np.asarray(params)
@@ -120,15 +139,25 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
-    def fit(self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0) -> FitResult:
-        """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`."""
-        data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), False))
+    def fit(  # noqa: PLR0913
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+    ) -> FitResult:
+        """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
-    def fit_with_history(self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0) -> FitResult:
-        """Fit and record elapsed times and strictly improving losses."""
+        `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
+        unbounded, and lo == hi fixes a parameter.
+        """
+        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), True))
+        return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
+
+    def fit_with_history(  # noqa: PLR0913
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+    ) -> FitResult:
+        """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
+        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, float(budget_ms), True, lower, upper))
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
@@ -163,7 +192,7 @@ class Pool:
     def __init__(self, threads: int | None = None) -> None:
         self.threads = threads or os.cpu_count() or 1
 
-    def fit_many(
+    def fit_many(  # noqa: PLR0913
         self,
         jobs: Iterable[tuple],
         *,
@@ -171,24 +200,48 @@ class Pool:
         budget_ms: float = 5.0,
         progress: bool = True,
         record_history: bool = False,
+        bounds=None,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
-        starts when a thread picks it up. Repeated expressions are compiled once."""
+        starts when a thread picks it up. Repeated expressions are compiled once.
+
+        `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
+        that matches no job raises ValueError.
+        """
         variables = list(variables)
-        raw, errors = [], {}
+        bounds = None if bounds is None else dict(bounds)
+        seen, raw, errors, params_cache = set(), [], {}, {}
         for i, (expr, x, y, *rest) in enumerate(jobs):
             try:
                 if isinstance(expr, Model):
-                    model, expr, names = expr._core, "", expr.variables
+                    model, names, params = expr._core, expr.variables, expr.params
+                    expr = ""
                 else:
                     model, names = None, variables
+                    if bounds is None:
+                        params = []
+                    else:
+                        key = (expr, tuple(names))
+                        if key not in params_cache:
+                            params_cache[key] = _core.compile(expr, names, None).params
+                        params = params_cache[key]
+                job_bounds = None
+                if bounds is not None:
+                    seen.update(params)
+                    relevant = {k: v for k, v in bounds.items() if k in params}
+                    if relevant:
+                        job_bounds = _bounds(params, relevant)
                 start = rest[0] if rest else None
                 weights = rest[1] if len(rest) > 1 else None
-                raw.append((model, expr, names, _args(names, x, y, weights, start)))
+                raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
             except ValueError as e:
                 errors[i] = str(e)
-                raw.append((None, "", [], ([], b"", None, None)))
+                raw.append((None, "", [], ([], b"", None, None), None))
+        if bounds is not None:
+            missing = sorted(set(bounds) - seen)
+            if missing:
+                raise ValueError(f"no job has parameter {missing[0]!r}")
         bar = None
         if progress:
             from tqdm.auto import tqdm
