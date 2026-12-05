@@ -95,6 +95,7 @@ fn run<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
         f.accept();
+        f.tracker().steps += 1;
         if small_f {
             return Ok(Status::Converged);
         }

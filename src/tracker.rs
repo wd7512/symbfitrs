@@ -23,6 +23,8 @@ pub struct Tracker {
     pub hist_loss: Vec<f64>,
     pub n_trials: usize,
     pub nfev: usize,
+    pub steps: usize,
+    pub record_history: bool,
     pub fev_ns: u64,
     pub n_nonfinite: usize,
 }
@@ -43,6 +45,8 @@ impl Tracker {
             hist_loss: Vec::new(),
             n_trials: 0,
             nfev: 0,
+            steps: 0,
+            record_history: true,
             fev_ns: 0,
             n_nonfinite: 0,
         }
@@ -92,15 +96,18 @@ impl Tracker {
             return loss;
         }
         self.n_trials += 1;
-        let t = self.elapsed_ns();
+        let t = match self.snap_ns.as_slice() {
+            [] if !self.record_history => 0,
+            _ => self.elapsed_ns(),
+        };
         while self.snapshots.len() < self.snap_ns.len() && t > self.snap_ns[self.snapshots.len()] {
             self.snapshots.push(self.best_theta.clone());
         }
-        if self.hist_loss.is_empty() || loss < self.best_loss {
-            self.hist_t_ms.push(t as f64 / 1e6);
-            self.hist_loss.push(loss);
-        }
         if loss < self.best_loss {
+            if self.record_history {
+                self.hist_t_ms.push(t as f64 / 1e6);
+                self.hist_loss.push(loss);
+            }
             self.best_loss = loss;
             match &mut self.best_theta {
                 Some(b) if b.len() == theta.len() => b.copy_from_slice(theta),

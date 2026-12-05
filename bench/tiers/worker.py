@@ -1,6 +1,7 @@
 """Measure a block in a venv containing one installed symbfitrs build."""
 
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -50,7 +51,14 @@ def pack(case, result, elapsed):
     }
 
 
-def measure(cases, use_batch):
+def history_options(fit, record_history):
+    # Published v0.1.3 always records history. Newer builds can opt in.
+    if record_history and "record_history" in inspect.signature(fit).parameters:
+        return {"record_history": True}
+    return {}
+
+
+def measure(cases, use_batch, record_history=False):
     prepared = [(case, np.array(case["x"]), np.array(case["y"])) for case in cases]
     records = []
     wall_ns = 0
@@ -60,8 +68,13 @@ def measure(cases, use_batch):
             model = symbfitrs.compile(case["expr"], case["variables"], case["names"])
         except ValueError as exc:
             raise ValueError(f"{case['id']}: {exc}") from exc
-        result = model.fit(
-            x, y, p0=case["p0"], weights=case["weights"], budget_ms=case["budget_ms"]
+        fit = getattr(model, "fit_with_history", model.fit) if record_history else model.fit
+        result = fit(
+            x,
+            y,
+            p0=case["p0"],
+            weights=case["weights"],
+            budget_ms=case["budget_ms"],
         )
         elapsed = time.perf_counter_ns() - start
         wall_ns += elapsed
@@ -72,8 +85,9 @@ def measure(cases, use_batch):
         affinity(CPUS)
         jobs = [(case["expr"], x, y, case["p0"]) for case, x, y in batch]
         pool = symbfitrs.Pool(threads=4)
+        batch_options = history_options(pool.fit_many, record_history)
         start = time.perf_counter_ns()
-        results = pool.fit_many(jobs, budget_ms=10.0, progress=False)
+        results = pool.fit_many(jobs, budget_ms=10.0, progress=False, **batch_options)
         batch_ms = (time.perf_counter_ns() - start) / 1e6
         affinity(CPUS[:1])
         records.extend(
@@ -92,8 +106,9 @@ def affinity(cpus):
 
 
 def respond(cases, command):
-    if command == "warm":
-        measure(cases[:32], False)
+    workload, _, history = command.partition(" ")
+    if workload == "warm":
+        measure(cases[:32], False, bool(history))
         package = Path(symbfitrs.__file__).parent
         digest = hashlib.sha256()
         for path in sorted(package.iterdir()):
@@ -101,7 +116,7 @@ def respond(cases, command):
                 digest.update(path.name.encode())
                 digest.update(path.read_bytes())
         return {"runtime_sha256": digest.hexdigest()}
-    return measure(cases, command == "batch")
+    return measure(cases, workload == "batch", bool(history))
 
 
 if __name__ == "__main__":

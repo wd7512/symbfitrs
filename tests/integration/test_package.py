@@ -107,13 +107,29 @@ def test_nist_certified_rss_from_both_starts():
             assert rss == pytest.approx(nb.certified_rss, rel=1e-6, abs=1e-20), (nb.name, start)
 
 
-@pytest.mark.skip(reason="Re-entry in #57, #58")
-def test_predict_and_history():
+@pytest.mark.skip(reason="Re-entry in #58")
+def test_predict():
     m = sf.compile("a*exp(-b*x) + c")
     np.testing.assert_allclose(m.predict(X, [2.0, 0.7, 0.3]), Y, rtol=1e-15)
     with pytest.raises(ValueError):
         m.predict(X, [1.0, 2.0])
-    r = m.fit(X, Y, budget_ms=50)
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_convergence_history_uses_the_status_and_tracks_the_best_loss(batch):
+    m = sf.compile("a*exp(-b*x) + c")
+    if batch:
+        pool = sf.Pool(threads=1)
+        default = pool.fit_many([(m, X, Y)], budget_ms=50, progress=False)[0]
+        r = pool.fit_many([(m, X, Y)], budget_ms=50, progress=False, record_history=True)[0]
+    else:
+        default = m.fit(X, Y, budget_ms=50)
+        r = m.fit_with_history(X, Y, budget_ms=50)
+    assert default.history_ms.size == default.history_loss.size == 0
+    assert default.steps == r.steps and default.n_nonfinite == r.n_nonfinite
+    np.testing.assert_array_equal(default.params, r.params)
+    assert r.converged == (r.status == "converged")
+    assert r.steps > 0
     assert r.history_loss.size > 0 and r.history_loss[-1] == r.loss
     assert np.all(np.diff(r.history_loss) < 0) and np.all(np.diff(r.history_ms) >= 0)
     assert r.history_ms[-1] <= r.time_ms and r.n_nonfinite == 0
