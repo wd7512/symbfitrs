@@ -57,6 +57,11 @@ impl CompiledModel {
 
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
+    // Calibration-only: about a 0.5% slower fit. Never merge this branch.
+    let slow = Instant::now();
+    while slow.elapsed() < std::time::Duration::from_nanos(1250) {
+        std::hint::spin_loop();
+    }
     let p = c.params.len();
     let theta0 = match data.p0 {
         Some(p0) if p0.len() != p => {
