@@ -70,7 +70,17 @@ jobs:
           CAND_SHA: ${{ steps.revisions.outputs.candidate }}
         run: bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
       - if: env.BENCH_TIER == 'tier2'
-        run: uv run --no-sync python -m bench.fetch nist-pinned
+        name: Cache the fixed benchmark datasets
+        uses: actions/cache@v4
+        with:
+          path: data/external
+          key: tier-data-${{ hashFiles('bench/fetch.py') }}
+      - if: env.BENCH_TIER == 'tier2'
+        name: Fetch the Tier 2 datasets
+        run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - if: env.BENCH_TIER == 'tier2'
+        name: Verify the Tier 2 workload is a subset of Tier 3
+        run: uv run --no-sync python -m pytest tests/unit/test_tier_contract.py
       - name: Measure paired blocks
         env:
           BASE_SHA: ${{ steps.revisions.outputs.base }}
