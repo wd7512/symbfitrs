@@ -30,11 +30,12 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     })
 }
 
-type PyOutcome = (Vec<String>, Vec<f64>, f64, &'static str, String, usize, f64);
+type PyOutcome = (Vec<String>, Vec<u8>, f64, &'static str, String, usize, f64);
 
 fn out(o: FitResult) -> PyOutcome {
+    let params = o.params.into_iter().flat_map(f64::to_ne_bytes).collect();
     (
-        o.names, o.params, o.loss, o.status, o.message, o.nfev, o.time_ms,
+        o.names, params, o.loss, o.status, o.message, o.nfev, o.time_ms,
     )
 }
 

@@ -1,7 +1,7 @@
 from collections.abc import Callable
 
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
-RawResult = tuple[list[str], list[float], float, str, str, int, float]
+RawResult = tuple[list[str], bytes, float, str, str, int, float]
 
 class Model:
     @property
