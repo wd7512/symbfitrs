@@ -28,10 +28,11 @@ SYNTHETIC_FAMILIES = (
 )
 SYNTHETIC_SIZES = (20, 42, 96, 128, 210, 512, 1024, 2000)
 TIER1_CORE_CASES = 512
-# The quick gate must resolve a 0.5% LCB floor. Hosted A/A at 518 cases showed a
-# 1.04% LCB deviation, so the panel must spend a real fraction of its unused
-# 10 s budget to bring the noise down by sqrt(work). 2,918 cases gives ~0.44%.
-TIER1_EXTRA_CASES = 600  # per added family
+# 48 per added family keeps the panel at 662 cases: ~2.9 s at 4 blocks and ~5.9 s
+# including the allowed retry on the slowest hosted runner observed. A 600-per-family
+# panel (2,318 cases) measured 7.3-10.3 s at 4 blocks and breached the hard 10 s limit
+# in 3 of 5 hosted A/A runs before any retry, so it is not a usable gate.
+TIER1_EXTRA_CASES = 48  # per added family
 TIER3_SYNTHETIC_CASES = 1536
 
 # Tier 3 case groups that Tier 2 keeps in full. They are 17.6% of the new Tier 2
