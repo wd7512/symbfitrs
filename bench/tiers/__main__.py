@@ -11,7 +11,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from .cases import build_cases
-from .report import compare, loc_at, write_report
+from .report import compare, floor_for, loc_at, write_report
 
 ROUNDS = {"tier1": 4, "tier2": 8, "tier3": 12}
 NOISE = {"tier1": 0.005, "tier2": 0.021, "tier3": 0.0}
@@ -89,6 +89,7 @@ def run(args):
         "base_sha": args.base_sha,
         "cand_sha": args.cand_sha,
         "calibration": args.aa,
+        "aa_gate": args.aa_gate,
         "advisory_speed": args.advisory_speed,
         "rounds": ROUNDS[args.tier],
         "batch_repeats": args.batch_repeats or BATCH_REPEATS[args.tier],
@@ -140,8 +141,12 @@ def run(args):
 
 
 def retry_timing(summary, args):
+    if getattr(args, "force_retry", False) and args.aa_gate:
+        return True
     failures = summary.get("failures", [])
-    if args.aa or args.tier == "tier3" or not failures or failures != summary.get("speed_failures"):
+    if (args.aa and not getattr(args, "aa_gate", False)) or args.tier == "tier3":
+        return False
+    if not failures or failures != summary.get("speed_failures"):
         return False
     if args.tier == "tier1" and args.mode != "speed":
         return all(timing["ucb95"] >= 1.0 - args.noise for timing in summary["metrics"].values())
@@ -149,7 +154,7 @@ def retry_timing(summary, args):
         if args.mode == "speed" and name == args.metric:
             if timing["lcb95"] < 1.0 - args.noise or timing["median"] < 1.01 - args.noise:
                 return False
-        elif timing["lcb95"] < 1.0 - 2 * args.noise:
+        elif timing["lcb95"] < 1.0 - 2 * (1.0 - floor_for(args, name)):
             return False
     return True
 
@@ -181,6 +186,8 @@ def main():
     run_parser.add_argument("--base-bytes", type=int)
     run_parser.add_argument("--cand-bytes", type=int)
     run_parser.add_argument("--aa", action="store_true")
+    run_parser.add_argument("--aa-gate", action="store_true")
+    run_parser.add_argument("--force-retry", action="store_true")
     run_parser.add_argument("--advisory-speed", action="store_true")
     run_parser.add_argument("--summary-md", type=Path, required=True)
     run_parser.add_argument("--summary-json", type=Path, required=True)
@@ -191,6 +198,10 @@ def main():
         parser.error("--noise must be in [0, 1)")
     if args.batch_repeats is not None and args.batch_repeats < 1:
         parser.error("--batch-repeats must be at least 1")
+    if args.aa_gate and not args.aa:
+        parser.error("--aa-gate requires --aa")
+    if args.force_retry and not args.aa_gate:
+        parser.error("--force-retry requires --aa-gate")
     if args.tier == "tier3" and (args.aa or args.advisory_speed):
         parser.error("Tier 3 requires a strict comparison of two different builds")
     return run(args)

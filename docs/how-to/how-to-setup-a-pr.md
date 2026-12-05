@@ -19,7 +19,11 @@ checks, a timing-only miss adds one balanced set of rounds if every metric's con
 interval reaches the original floor. The reported decision uses all rounds and the same
 floor. The repeated hosted A/A calibration measured Tier 1 deviations of 0.617%, 0.684%,
 and 10.916% on byte-identical builds. Tier 2 keeps its borderline retry within one additional
-noise margin.
+noise margin. Tier 2 uses a separate 0.95 non-regression floor for `batch_ms`: five hosted A/A
+runs on `74621ca` gave batch lower bounds of 0.9583, 0.9777, 0.9833, 0.9874 and 0.9734, while
+wall and rust stayed at or above 0.9948. The other Tier 2 metrics keep the 0.979 floor. The 0.95
+batch floor is an operator ruling: a 5% runtime increase (ratio 0.9524) sits just above it and a
+5.3% increase (0.9497) fails; a deliberately slowed build at about 8.5% fails at 0.8879.
 [Tier 1 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47241941366)
 [Repeated Tier 1 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47303922280)
 [Tier 2 A/A](https://github.com/wd7512/symbfitrs/actions/runs/47241951065).

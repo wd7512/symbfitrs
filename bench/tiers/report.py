@@ -10,6 +10,18 @@ from scipy.stats import t
 
 STATUSES = {"converged", "stalled", "deadline", "failure"}
 
+# Tier 2 batch non-regression floor. Five hosted A/A runs on 74621ca with the repeated
+# measurement gave batch LCBs 0.9583, 0.9777, 0.9833, 0.9874 and 0.9734, so the old 0.979
+# floor rejected three identical-build runs. Operator ruling: 0.95 keeps identical builds green;
+# a 5% increase (0.9524) sits just above the floor and a larger increase fails.
+TIER2_BATCH_FLOOR = 0.95
+
+
+def floor_for(args, name):
+    if name == "batch_ms" and args.tier == "tier2":
+        return TIER2_BATCH_FLOOR
+    return 1.0 - args.noise
+
 
 def paired_ratio(baseline, candidate):
     ratios = [a / b for a, b in zip(baseline, candidate, strict=True)]
@@ -112,15 +124,16 @@ def _speed_failures(summary, args):
         summary["observed_noise"] = max(
             max(1.0 - stat["lcb95"], 1.0 - 1.0 / stat["ucb95"]) for stat in metrics.values()
         )
-        return []
+        if not getattr(args, "aa_gate", False):
+            return []
     failures = []
     for name, stat in metrics.items():
         if args.mode == "speed" and name == args.metric:
             if stat["median"] <= 1.01 or stat["lcb95"] < 1.0:
                 failures.append(f"{name} needs median speedup > 1.01 and LCB >= 1.00")
-        elif stat["lcb95"] < 1.0 - args.noise:
+        elif stat["lcb95"] < floor_for(args, name):
             failures.append(
-                f"{name} lower bound falls below the calibrated floor {1.0 - args.noise:.4f}"
+                f"{name} lower bound falls below the calibrated floor {floor_for(args, name):.4f}"
             )
     if args.mode == "speed" and args.metric not in metrics:
         failures.append(f"missing primary timing metric {args.metric}")
@@ -258,6 +271,8 @@ def compare(summary, cases, pairs, args):
         batch_cases=len(batch),
         metrics=_metrics(pairs, len(batch)),
     )
+    if "batch_ms" in summary["metrics"] and args.tier == "tier2":
+        summary["batch_floor"] = TIER2_BATCH_FLOOR
     if cand_solved < base_solved:
         regressions.append("total solved cases decreased")
     summary["quality_failures"] = evidence_failures + regressions
@@ -279,7 +294,7 @@ def compare(summary, cases, pairs, args):
     fingerprints = summary.get("runtime_sha256")
     summary["identical_runtime"] = bool(fingerprints and fingerprints[0] == fingerprints[1])
     identity_evidence = summary["identical_runtime"] and args.mode in ("feature", "simplify")
-    if not (args.advisory_speed or identity_evidence):
+    if getattr(args, "aa_gate", False) or not (args.advisory_speed or identity_evidence):
         failures.extend(speed_failures)
     if args.tier == "tier1" and summary["measurement_s"] >= 10:
         failures.append("Tier 1 measurement exceeded the 10 s limit")
@@ -353,6 +368,8 @@ def write_report(summary, markdown, machine):
             f"| {name} | {stat['median']:.4f}× | {stat['lcb95']:.4f}× |"
             for name, stat in summary["metrics"].items()
         )
+    if "batch_floor" in summary:
+        lines.append(f"Tier 2 batch floor {summary['batch_floor']:.3f}.")
     if summary.get("base_bytes") is not None and summary.get("cand_bytes") is not None:
         lines.append(f"Wheel bytes {summary['base_bytes']} → {summary['cand_bytes']}.")
     if summary.get("identical_runtime") and not summary.get("calibration"):

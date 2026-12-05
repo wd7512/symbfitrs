@@ -19,6 +19,14 @@ on:
         description: Fetch datasets without restoring the cache
         type: boolean
         default: false
+      calibration_gate:
+        description: Apply the real speed floors and retry to an A/A run
+        type: boolean
+        default: false
+      calibration_retry:
+        description: Force the 16-block retry path on a calibration A/A run
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -92,10 +100,18 @@ jobs:
           GATE_MODE: ${{ steps.revisions.outputs.mode }}
           GATE_METRIC: ${{ steps.revisions.outputs.metric }}
           REPRODUCERS: ${{ steps.revisions.outputs.reproducers }}
+          CALIBRATION_GATE: ${{ inputs.calibration_gate }}
+          CALIBRATION_RETRY: ${{ inputs.calibration_retry }}
         run: |
           extra=()
           if [[ "$BASE_SHA" == "$CAND_SHA" ]]; then
             extra+=(--aa)
+            if [[ "$CALIBRATION_GATE" == "true" ]]; then
+              extra+=(--aa-gate)
+            fi
+            if [[ "$CALIBRATION_RETRY" == "true" ]]; then
+              extra+=(--force-retry)
+            fi
           fi
           if [[ -n "$REPRODUCERS" ]]; then
             IFS=, read -ra cases <<< "$REPRODUCERS"

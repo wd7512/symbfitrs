@@ -174,3 +174,81 @@ def test_identical_runtime_establishes_timing_equivalence_without_hiding_quality
     compare(summary, [c], [(a, b)] * 4, run_options())
     assert not summary["passed"]
     assert "CASE_REGRESSION a" in summary["failures"]
+
+
+def tier2_options(mode="feature"):
+    return SimpleNamespace(
+        tier="tier2", mode=mode, metric="wall_ms", aa=False, advisory_speed=False, noise=0.021
+    )
+
+
+def test_tier2_batch_floor_is_wider_than_the_other_metrics():
+    c = {**case("a"), "batch": True}
+
+    def blocks(batch_ms):
+        return dict(
+            wall_ms=3.0,
+            batch_ms=batch_ms,
+            cases=[observation("a", 0.0, rust_ms=3.0), observation("batch/a", 0.0)],
+        )
+
+    summary = {"measurement_s": 1.0}
+    # Operator ruling: 0.95 accepts a 5% increase (0.9524) at the boundary; 5.3% (0.9497) fails.
+    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, tier2_options())
+    assert summary["batch_floor"] == 0.95
+    assert summary["passed"], summary["failures"]
+
+    summary.update(failures=[])
+    compare(summary, [c], [(blocks(6.0), blocks(6.318))] * 8, tier2_options())
+    assert not summary["passed"]
+    assert any("batch_ms lower bound" in note and "0.9500" in note for note in summary["failures"])
+
+
+def test_tier2_retry_uses_the_batch_floor():
+    args = tier2_options()
+    summary = {
+        "failures": ["batch"],
+        "speed_failures": ["batch"],
+        "metrics": {
+            "wall_ms": {"lcb95": 1.0, "ucb95": 1.0},
+            "batch_ms": {"lcb95": 0.94, "ucb95": 0.99},
+        },
+    }
+    assert retry_timing(summary, args)
+    summary["metrics"]["batch_ms"]["lcb95"] = 0.89
+    assert not retry_timing(summary, args)
+
+
+def test_aa_gate_applies_the_real_floors_but_plain_aa_is_diagnostic():
+    c = {**case("a"), "batch": True}
+
+    def blocks(batch_ms):
+        return dict(
+            wall_ms=3.0,
+            batch_ms=batch_ms,
+            cases=[observation("a", 0.0, rust_ms=3.0), observation("batch/a", 0.0)],
+        )
+
+    args = tier2_options()
+    args.aa, args.aa_gate = True, False
+    summary = {"measurement_s": 1.0, "runtime_sha256": ["same", "same"]}
+    compare(summary, [c], [(blocks(6.0), blocks(6.318))] * 8, args)
+    assert summary["speed_failures"] == []
+    assert summary["passed"]  # diagnostic A/A does not apply the floors
+
+    args.aa_gate = True
+    summary = {"measurement_s": 1.0, "runtime_sha256": ["same", "same"]}
+    compare(summary, [c], [(blocks(6.0), blocks(6.318))] * 8, args)
+    assert not summary["passed"]
+    assert retry_timing(summary, args)
+
+    args.aa_gate = False
+    assert not retry_timing(summary, args)
+
+
+def test_forced_retry_is_calibration_only():
+    args = tier2_options()
+    args.aa = args.aa_gate = args.force_retry = True
+    assert retry_timing({"failures": [], "speed_failures": []}, args)
+    args.aa_gate = False
+    assert not retry_timing({"failures": [], "speed_failures": []}, args)
