@@ -60,22 +60,28 @@ def pack(case, result, elapsed):
     }
 
 
-def measure(cases, use_batch, batch_repeats=1):
+def measure(cases, use_batch, repeats=1):
     prepared = [(case, np.array(case["x"]), np.array(case["y"])) for case in cases]
     records = []
     wall_ns = 0
     for case, x, y in prepared:
-        start = time.perf_counter_ns()
-        try:
-            model = symbfitrs.compile(case["expr"], case["variables"], case["names"])
-        except ValueError as exc:
-            raise ValueError(f"{case['id']}: {exc}") from exc
-        result = model.fit(
-            x, y, p0=case["p0"], weights=case["weights"], budget_ms=case["budget_ms"]
-        )
-        elapsed = time.perf_counter_ns() - start
+        elapsed_runs, rust_runs, result = [], [], None
+        for _ in range(repeats):
+            start = time.perf_counter_ns()
+            try:
+                model = symbfitrs.compile(case["expr"], case["variables"], case["names"])
+            except ValueError as exc:
+                raise ValueError(f"{case['id']}: {exc}") from exc
+            result = model.fit(
+                x, y, p0=case["p0"], weights=case["weights"], budget_ms=case["budget_ms"]
+            )
+            elapsed_runs.append(time.perf_counter_ns() - start)
+            rust_runs.append(float(result.time_ms))
+        elapsed = statistics.median(elapsed_runs)
         wall_ns += elapsed
-        records.append(pack(case, result, elapsed / 1e6))
+        record = pack(case, result, elapsed / 1e6)
+        record["rust_ms"] = statistics.median(rust_runs)
+        records.append(record)
     batch = [(case, x, y) for case, x, y in prepared if case["batch"]] if use_batch else []
     batch_ms = None
     if batch:
@@ -83,7 +89,7 @@ def measure(cases, use_batch, batch_repeats=1):
         jobs = [(case["expr"], x, y, case["p0"]) for case, x, y in batch]
         pool = symbfitrs.Pool(threads=4)
         times = []
-        for _ in range(batch_repeats):
+        for _ in range(repeats):
             start = time.perf_counter_ns()
             results = pool.fit_many(jobs, budget_ms=10.0, progress=False)
             times.append((time.perf_counter_ns() - start) / 1e6)
@@ -110,7 +116,7 @@ def parse_command(command):
 
 
 def respond(cases, command):
-    workload, batch_repeats = parse_command(command)
+    workload, repeats = parse_command(command)
     if workload == "warm":
         measure(cases[:32], False)
         package = Path(symbfitrs.__file__).parent
@@ -120,7 +126,7 @@ def respond(cases, command):
                 digest.update(path.name.encode())
                 digest.update(path.read_bytes())
         return {"runtime_sha256": digest.hexdigest()}
-    return measure(cases, workload == "batch", batch_repeats)
+    return measure(cases, workload == "batch", repeats)
 
 
 if __name__ == "__main__":

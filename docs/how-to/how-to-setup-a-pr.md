@@ -14,11 +14,15 @@ The artifact records the input commit SHAs, a hash of the workload, all per-case
 and the paired timing bounds. The hosted A/A runs compared two installs of commit
 `77de4bdd` and finished measurement in 1.05 seconds (Tier 1) and 5.99 seconds (Tier 2).
 The greatest one-sided deviations from equal speed were 0.385% and 2.025%, respectively.
-The non-regression floors use noise margins of 0.5% and 2.1%. For Tier 1 non-regression
+The non-regression floors use noise margins of 1.5% and 2.1%. For Tier 1 non-regression
 checks, a timing-only miss adds one balanced set of rounds if every metric's confidence
 interval reaches the original floor. The reported decision uses all rounds and the same
 floor. The repeated hosted A/A calibration measured Tier 1 deviations of 0.617%, 0.684%,
-and 10.916% on byte-identical builds. Tier 2 keeps its borderline retry within one additional
+and 10.916% on byte-identical builds. Tier 1 repeats each case's compile and fit twice within
+every block and uses the median; the non-regression floor is 0.985 and the case list and the
+ten-second cap are unchanged. Hosted A/A LCBs were 0.9799, 0.9880, 0.9924, 0.9868 and 0.9977,
+and a deliberate 0.5% control was indistinguishable from noise; the operator chose the 0.985
+floor instead of a longer confirmation. Tier 2 keeps its borderline retry within one additional
 noise margin. Tier 2 uses a separate 0.95 non-regression floor for `batch_ms`: five hosted A/A
 runs on `74621ca` gave batch lower bounds of 0.9583, 0.9777, 0.9833, 0.9874 and 0.9734, while
 wall and rust stayed at or above 0.9948. The other Tier 2 metrics keep the 0.979 floor. The 0.95
