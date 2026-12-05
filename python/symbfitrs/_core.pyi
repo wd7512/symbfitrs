@@ -1,17 +1,9 @@
 from collections.abc import Callable
 
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
-RawResult = tuple[list[str], list[float], float, str, str, int, float, _History]
-
-class _History:
-    @property
-    def steps(self) -> int: ...
-    @property
-    def n_nonfinite(self) -> int: ...
-    @property
-    def ms(self) -> list[float]: ...
-    @property
-    def loss(self) -> list[float]: ...
+Summary = tuple[float, str, str, int, float]
+Telemetry = tuple[int, int, tuple[list[float], list[float]] | None]
+RawResult = tuple[list[str], list[float], Summary, Telemetry]
 
 class Model:
     @property
@@ -20,7 +12,7 @@ class Model:
     def variables(self) -> list[str]: ...
     @property
     def linear(self) -> list[int]: ...
-    def fit(self, raw: RawData, budget_ms: float) -> RawResult: ...
+    def fit(self, raw: RawData, options: tuple[float, bool]) -> RawResult: ...
     def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
 
 RawJob = tuple[Model | None, str, list[str], RawData]
@@ -28,7 +20,7 @@ RawJob = tuple[Model | None, str, list[str], RawData]
 def compile(expr: str, variables: list[str], params: list[str] | None = None) -> Model: ...
 def fit_many(
     jobs: list[RawJob],
-    budget_ms: float,
+    options: tuple[float, bool],
     threads: int,
     progress: Callable[[int], object] | None = None,
 ) -> list[tuple[RawResult | None, str]]: ...

@@ -25,11 +25,21 @@ pub struct Data {
 #[derive(Clone, Debug)]
 pub struct FitOptions {
     pub budget_ms: f64,
+    pub record_history: bool,
 }
 
 impl Default for FitOptions {
     fn default() -> Self {
-        Self { budget_ms: 5.0 }
+        Self::new(5.0, false)
+    }
+}
+
+impl FitOptions {
+    pub(crate) fn new(budget_ms: f64, record_history: bool) -> Self {
+        Self {
+            budget_ms,
+            record_history,
+        }
     }
 }
 
@@ -68,32 +78,29 @@ impl CompiledModel {
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let theta0 = match data.p0 {
-        Some(p0) if p0.len() != p => {
-            return Err(format!(
-                "p0 has {} values, the model has {p} parameters",
-                p0.len()
-            ))
-        }
-        Some(p0) => p0,
-        None => vec![1.0; p],
-    };
+    let theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
+    if theta0.len() != p {
+        return Err(format!(
+            "p0 has {} values, the model has {p} parameters",
+            theta0.len()
+        ));
+    }
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         &[],
         prob.inv_scale,
     );
-    let status = match catch_unwind(AssertUnwindSafe(|| fit(&mut prob, &theta0, &mut tr).0)) {
-        Ok(s) => s,
-        Err(e) => {
+    tr.record_history = options.record_history;
+    let status = catch_unwind(AssertUnwindSafe(|| fit(&mut prob, &theta0, &mut tr).0))
+        .unwrap_or_else(|e| {
             let msg = e
-                .downcast_ref::<&str>()
-                .map(|s| s.to_string())
-                .or_else(|| e.downcast_ref::<String>().cloned());
-            Status::Failure(format!("panicked: {}", msg.unwrap_or_default()))
-        }
-    };
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| e.downcast_ref::<&str>().copied())
+                .unwrap_or_default();
+            Status::Failure(format!("panicked: {msg}"))
+        });
     let message = match &status {
         Status::Failure(m) => m.clone(),
         _ => String::new(),
@@ -194,7 +201,13 @@ mod tests {
     fn fits_an_exponential() {
         let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
         let o = c
-            .fit(exp_data(2.0, 0.7, 0.3), &FitOptions { budget_ms: 100.0 })
+            .fit(
+                exp_data(2.0, 0.7, 0.3),
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
             .unwrap();
         assert_eq!(o.status, "converged", "{o:?}");
         for (got, want) in o.params.iter().zip([2.0, 0.7, 0.3]) {
@@ -224,7 +237,16 @@ mod tests {
             ),
         ];
         let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
-        let r = fit_many(jobs, &FitOptions { budget_ms: 100.0 }, 3, &done, &cancel);
+        let r = fit_many(
+            jobs,
+            &FitOptions {
+                budget_ms: 100.0,
+                ..FitOptions::default()
+            },
+            3,
+            &done,
+            &cancel,
+        );
         assert_eq!(done.load(Ordering::Relaxed), 4);
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());

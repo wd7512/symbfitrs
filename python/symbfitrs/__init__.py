@@ -36,23 +36,17 @@ class FitResult:
     message: str = ""
     nfev: int = 0
     time_ms: float = 0.0
-    _history: _core._History | None = field(default=None, repr=False, compare=False)
-
-    @property
-    def steps(self) -> int:
-        return self._history.steps if self._history else 0
-
-    @property
-    def n_nonfinite(self) -> int:
-        return self._history.n_nonfinite if self._history else 0
+    steps: int = 0
+    n_nonfinite: int = 0
+    _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
 
     @property
     def history_ms(self) -> np.ndarray:
-        return np.asarray(self._history.ms if self._history else [])
+        return np.asarray(self._history[0] if self._history else [])
 
     @property
     def history_loss(self) -> np.ndarray:
-        return np.asarray(self._history.loss if self._history else [])
+        return np.asarray(self._history[1] if self._history else [])
 
     @property
     def converged(self) -> bool:
@@ -101,8 +95,8 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    names, params, *details = raw
-    return FitResult(tuple(names), np.asarray(params), *details)
+    names, params, details, telemetry = raw
+    return FitResult(tuple(names), np.asarray(params), *details, *telemetry)
 
 
 class Model:
@@ -125,9 +119,12 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
-    def fit(self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0) -> FitResult:
+    def fit(
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, record_history: bool = False
+    ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`."""
-        raw = self._core.fit(_args(self.variables, x, y, weights, p0), float(budget_ms))
+        options = float(budget_ms), record_history
+        raw = self._core.fit(_args(self.variables, x, y, weights, p0), options)
         return _result(raw)
 
     def _evaluate(self, x, params, jacobian):
@@ -170,6 +167,7 @@ class Pool:
         variables: Sequence[str] = ("x",),
         budget_ms: float = 5.0,
         progress: bool = True,
+        record_history: bool = False,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
@@ -194,7 +192,8 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            out = _core.fit_many(raw, float(budget_ms), self.threads, bar.update if bar else None)
+            options = float(budget_ms), record_history
+            out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:
                 bar.close()

@@ -115,8 +115,19 @@ def test_predict():
         m.predict(X, [1.0, 2.0])
 
 
-def test_convergence_history_uses_the_status_and_tracks_the_best_loss():
-    r = sf.compile("a*exp(-b*x) + c").fit(X, Y, budget_ms=50)
+@pytest.mark.parametrize("batch", [False, True])
+def test_convergence_history_uses_the_status_and_tracks_the_best_loss(batch):
+    m = sf.compile("a*exp(-b*x) + c")
+    if batch:
+        pool = sf.Pool(threads=1)
+        default = pool.fit_many([(m, X, Y)], budget_ms=50, progress=False)[0]
+        r = pool.fit_many([(m, X, Y)], budget_ms=50, progress=False, record_history=True)[0]
+    else:
+        default = m.fit(X, Y, budget_ms=50)
+        r = m.fit(X, Y, budget_ms=50, record_history=True)
+    assert default.history_ms.size == default.history_loss.size == 0
+    assert default.steps == r.steps and default.n_nonfinite == r.n_nonfinite
+    np.testing.assert_array_equal(default.params, r.params)
     assert r.converged == (r.status == "converged")
     assert r.steps > 0
     assert r.history_loss.size > 0 and r.history_loss[-1] == r.loss

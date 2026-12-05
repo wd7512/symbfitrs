@@ -35,6 +35,16 @@ let data = Data {
 let result = model.fit(data, &FitOptions::default())?;
 ```
 
+`status` describes how the fit ended. `converged` is true when the status is
+`converged`. A finite `loss` identifies usable best-so-far `params`, including
+when the fit reaches its deadline. A NaN loss means the solver found no finite
+solution. In that case the returned parameters may be the starting values.
+
+Set `record_history=True` in Python's `Model.fit` or `Pool.fit_many`, or set
+`FitOptions::record_history` in Rust, to record elapsed times and strictly
+improving losses. History is empty by default. Accepted steps and nonfinite
+evaluation counts are available in either mode.
+
 ## Benchmarks
 
 Share of fits reaching each suite's loose (top) and strict (bottom) target against time per fit, one thread per fit:

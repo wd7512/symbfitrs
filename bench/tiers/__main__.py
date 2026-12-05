@@ -56,7 +56,8 @@ def measure(args, cases, directory):
     with ExitStack() as stack:
         a = stack.enter_context(worker(args.base_python, casefile))
         b = stack.enter_context(worker(args.cand_python, casefile))
-        fingerprints = [block(proc, "warm")["runtime_sha256"] for proc in (a, b)]
+        history = " history" if args.tier == "tier3" else ""
+        fingerprints = [block(proc, "warm" + history)["runtime_sha256"] for proc in (a, b)]
         if (
             not args.aa
             and args.mode in {"accuracy", "speed"}
@@ -66,7 +67,7 @@ def measure(args, cases, directory):
                 "base and candidate installed package code have identical fingerprints"
             )
         start = time.perf_counter()
-        command = "batch" if args.tier != "tier1" else "single"
+        command = ("batch" if args.tier != "tier1" else "single") + history
         pairs = []
         for r in range(ROUNDS[args.tier]):
             if r % 2 == 0:

@@ -30,34 +30,18 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     })
 }
 
-type PyOutcome = (
-    Vec<String>,
-    Vec<f64>,
-    f64,
-    &'static str,
-    String,
-    usize,
-    f64,
-    History,
-);
+type Summary = (f64, &'static str, String, usize, f64);
+type Telemetry = (usize, usize, Option<(Vec<f64>, Vec<f64>)>);
+type PyOutcome = (Vec<String>, Vec<f64>, Summary, Telemetry);
 
-#[pyclass(frozen, get_all, module = "symbfitrs._core", name = "_History")]
-struct History {
-    steps: usize,
-    n_nonfinite: usize,
-    ms: Vec<f64>,
-    loss: Vec<f64>,
-}
-
-fn out(o: FitResult) -> PyOutcome {
-    let history = History {
-        steps: o.steps,
-        n_nonfinite: o.n_nonfinite,
-        ms: o.history_ms,
-        loss: o.history_loss,
-    };
+fn out(r: FitResult) -> PyOutcome {
+    let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
+    let summary = (r.loss, r.status, r.message, r.nfev, r.time_ms);
     (
-        o.names, o.params, o.loss, o.status, o.message, o.nfev, o.time_ms, history,
+        r.names,
+        r.params,
+        summary,
+        (r.steps, r.n_nonfinite, history),
     )
 }
 
@@ -108,10 +92,9 @@ impl Model {
         })
     }
 
-    /// (names, params, loss, status, message, nfev, time_ms)
-    fn fit(&self, py: Python<'_>, raw: RawData, budget_ms: f64) -> PyResult<PyOutcome> {
+    fn fit(&self, py: Python<'_>, raw: RawData, options: (f64, bool)) -> PyResult<PyOutcome> {
         let d = data(raw)?;
-        py.detach(|| self.0.fit(d, &FitOptions { budget_ms }))
+        py.detach(|| self.0.fit(d, &FitOptions::new(options.0, options.1)))
             .map(out)
             .map_err(PyValueError::new_err)
     }
@@ -128,14 +111,15 @@ fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> P
 /// Jobs are (expression or compiled model, variables, data); results in job order, each (outcome tuple, "") or
 /// (None, error). `progress(n)` is called with the number of newly finished jobs.
 #[pyfunction]
-#[pyo3(signature = (jobs, budget_ms, threads, progress=None))]
+#[pyo3(signature = (jobs, options, threads, progress=None))]
 fn fit_many(
     py: Python<'_>,
     jobs: Vec<RawJob>,
-    budget_ms: f64,
+    options: (f64, bool),
     threads: usize,
     progress: Option<Py<PyAny>>,
 ) -> PyResult<Vec<(Option<PyOutcome>, String)>> {
+    let options = FitOptions::new(options.0, options.1);
     let n = jobs.len();
     let jobs = jobs
         .into_iter()
@@ -154,8 +138,7 @@ fn fit_many(
     let results = py.detach(|| {
         std::thread::scope(|s| {
             let worker = s.spawn(|| {
-                let results =
-                    driver::fit_many(jobs, &FitOptions { budget_ms }, threads, &done, &cancel);
+                let results = driver::fit_many(jobs, &options, threads, &done, &cancel);
                 *completed.lock().unwrap() = true;
                 wake.notify_one();
                 results
@@ -200,7 +183,6 @@ fn fit_many(
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Model>()?;
-    m.add_class::<History>()?;
     m.add_function(wrap_pyfunction!(compile, m)?)?;
     m.add_function(wrap_pyfunction!(fit_many, m)?)?;
     Ok(())
