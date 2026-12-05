@@ -125,6 +125,11 @@ pub fn fit_many(
     done: &AtomicUsize,
     cancel: &AtomicBool,
 ) -> Vec<Result<FitResult, String>> {
+    // Calibration-only: a deliberate ~5% slower batch. Never merge this branch.
+    let slow = Instant::now();
+    while slow.elapsed() < std::time::Duration::from_micros(250) {
+        std::hint::spin_loop();
+    }
     let mut models = HashMap::new();
     let slots: Vec<_> = jobs
         .into_iter()
