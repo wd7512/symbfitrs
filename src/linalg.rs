@@ -171,11 +171,18 @@ impl Factor {
 pub(crate) enum LmFactor {
     Qr(DMatrix<f64>, DVector<f64>),
     Svd(Factor),
+    Normal(DMatrix<f64>, DVector<f64>),
 }
 
 impl LmFactor {
     pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>, seed: bool) -> Option<(f64, Self)> {
-        if a.nrows() >= a.ncols() && a.ncols() > 0 {
+        let (m, n) = a.shape();
+        if !seed && n >= 24 && m / n >= 3 {
+            if let Some(normal) = Self::normal(a, b) {
+                return Some(normal);
+            }
+        }
+        if m >= n && n > 0 {
             let qr = a.clone().qr();
             let r = qr.r();
             let pivots = r.diagonal().abs();
@@ -198,9 +205,34 @@ impl LmFactor {
         factor(a, b, false).map(|f| (f.smax, Self::Svd(f)))
     }
 
+    fn normal(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(f64, Self)> {
+        let gram = a.tr_mul(a);
+        let chol = gram.clone().cholesky()?;
+        let pivots = chol.l_dirty().diagonal();
+        let largest = pivots.max();
+        if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= 1e-2 * largest {
+            return None;
+        }
+        let g = a.tr_mul(b);
+        Some((largest, Self::Normal(gram, g)))
+    }
+
     pub(crate) fn step(&self, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
+            Self::Normal(gram, g) => {
+                let mut damped = gram.clone();
+                for j in 0..damped.ncols() {
+                    damped[(j, j)] += lambda;
+                }
+                let Some(chol) = damped.cholesky() else {
+                    return f64::NAN;
+                };
+                out.copy_from(g);
+                out.scale_mut(-1.0);
+                chol.solve_mut(out);
+                -2.0 * out.dot(g) - out.dot(&(gram * &*out))
+            }
             Self::Qr(r, qtb) => {
                 qrsolv(r.clone(), qtb, lambda.sqrt(), out);
                 let delta = r * &*out;
