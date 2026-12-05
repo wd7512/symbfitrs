@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
-use symbfitrs::tape::{Op, Program};
+use symbfitrs::tape::{Bin, Op, Program, Un};
 use symbfitrs::tracker::Tracker;
 
 pub const NAME: &str = "ceres_rs";
@@ -41,7 +41,6 @@ pub struct Encoded {
 }
 
 pub fn encode(prog: &Program) -> Result<Encoded, String> {
-    use Op::*;
     let mut e = Encoded {
         code: vec![],
         a: vec![],
@@ -51,38 +50,48 @@ pub fn encode(prog: &Program) -> Result<Encoded, String> {
     };
     for op in &prog.ops {
         let (k, a, b, c) = match *op {
-            Const(v) => (0, 0, 0, v),
-            Var(j) => (1, j as i32, 0, 0.0),
-            Param(j) => (2, j as i32, 0, 0.0),
-            Add(x, y) => (3, x as i32, y as i32, 0.0),
-            Sub(x, y) => (4, x as i32, y as i32, 0.0),
-            Mul(x, y) => (5, x as i32, y as i32, 0.0),
-            Div(x, y) => (6, x as i32, y as i32, 0.0),
-            PowF(x, y) => (7, x as i32, y as i32, 0.0),
-            Max(x, y) => (8, x as i32, y as i32, 0.0),
-            Min(x, y) => (9, x as i32, y as i32, 0.0),
-            ExpWErfc(x, y) => (10, x as i32, y as i32, 0.0),
-            Atan2(x, y) => (11, x as i32, y as i32, 0.0),
-            PowI(x, n) => (12, x as i32, n, 0.0),
-            Neg(x) => (13, x as i32, 0, 0.0),
-            Sqrt(x) => (14, x as i32, 0, 0.0),
-            Exp(x) => (15, x as i32, 0, 0.0),
-            Log(x) => (16, x as i32, 0, 0.0),
-            Sin(x) => (17, x as i32, 0, 0.0),
-            Cos(x) => (18, x as i32, 0, 0.0),
-            Tan(x) => (19, x as i32, 0, 0.0),
-            Tanh(x) => (20, x as i32, 0, 0.0),
-            Sinh(x) => (21, x as i32, 0, 0.0),
-            Cosh(x) => (22, x as i32, 0, 0.0),
-            Atan(x) => (23, x as i32, 0, 0.0),
-            Asin(x) => (24, x as i32, 0, 0.0),
-            Acos(x) => (25, x as i32, 0, 0.0),
-            Abs(x) => (26, x as i32, 0, 0.0),
-            Sign(x) => (27, x as i32, 0, 0.0),
-            Erf(x) => (28, x as i32, 0, 0.0),
-            Erfc(x) => (29, x as i32, 0, 0.0),
-            Wrap(x) => (30, x as i32, 0, 0.0),
-            Step(x) => (31, x as i32, 0, 0.0),
+            Op::Const(v) => (0, 0, 0, v),
+            Op::Var(j) => (1, j as i32, 0, 0.0),
+            Op::Param(j) => (2, j as i32, 0, 0.0),
+            Op::Bin(op, x, y) => {
+                let code = match op {
+                    Bin::Add => 3,
+                    Bin::Sub => 4,
+                    Bin::Mul => 5,
+                    Bin::Div => 6,
+                    Bin::Pow => 7,
+                    Bin::Max => 8,
+                    Bin::Min => 9,
+                    Bin::ExpWErfc => 10,
+                    Bin::Atan2 => 11,
+                };
+                (code, x as i32, y as i32, 0.0)
+            }
+            Op::PowI(x, n) => (12, x as i32, n, 0.0),
+            Op::Un(op, x) => {
+                let code = match op {
+                    Un::Neg => 13,
+                    Un::Sqrt => 14,
+                    Un::Exp => 15,
+                    Un::Log => 16,
+                    Un::Sin => 17,
+                    Un::Cos => 18,
+                    Un::Tan => 19,
+                    Un::Tanh => 20,
+                    Un::Sinh => 21,
+                    Un::Cosh => 22,
+                    Un::Atan => 23,
+                    Un::Asin => 24,
+                    Un::Acos => 25,
+                    Un::Abs => 26,
+                    Un::Sign => 27,
+                    Un::Erf => 28,
+                    Un::Erfc => 29,
+                    Un::Wrap => 30,
+                    Un::Step => 31,
+                };
+                (code, x as i32, 0, 0.0)
+            }
         };
         e.code.push(k);
         e.a.push(a);
