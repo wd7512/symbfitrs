@@ -7,6 +7,25 @@ from dataclasses import dataclass
 import numpy as np
 
 
+def parse_bounds(params, bounds):
+    """(lower, upper) in parameter order; None is unbounded on that side."""
+    lower, upper = [-np.inf] * len(params), [np.inf] * len(params)
+    for name, (lo, hi) in bounds.items():
+        if name not in params:
+            raise ValueError(f"unknown parameter {name!r}; expected one of {list(params)}")
+        lo = -np.inf if lo is None else float(lo)
+        hi = np.inf if hi is None else float(hi)
+        if np.isnan(lo) or np.isnan(hi):
+            raise ValueError(f"bounds for {name!r} are NaN")
+        if lo > hi:
+            raise ValueError(f"bounds for {name!r}: lower {lo} exceeds upper {hi}")
+        if lo == hi and not np.isfinite(lo):
+            raise ValueError(f"bounds for {name!r} fix a parameter at infinity")
+        i = params.index(name)
+        lower[i], upper[i] = lo, hi
+    return lower, upper
+
+
 @dataclass(frozen=True)
 class Diagnostics:
     """`Model.diagnose` output; see the method for the meaning of each field."""
@@ -86,8 +105,6 @@ def diagnose(  # noqa: PLR0913
 
     `result` is a `FitResult` or a parameter vector in `params` order. Pass the `weights`
     and `bounds` the fit used; nothing here runs during `fit`."""
-    from . import _bounds
-
     p = len(names := tuple(model.params))
     theta = np.array(getattr(result, "params", result), dtype=float)
     if theta.shape != (p,) or not np.all(np.isfinite(theta)):
@@ -105,7 +122,7 @@ def diagnose(  # noqa: PLR0913
         jac, res = jac * w[:, None], res * w
     if not (np.all(np.isfinite(jac)) and np.all(np.isfinite(res))):
         raise ValueError("the Jacobian or residuals are not finite at these parameters")
-    lo, hi = _bounds(names, bounds or {})
+    lo, hi = parse_bounds(names, bounds or {})
     fixed = [i for i in range(p) if lo[i] == hi[i]]
     on = np.isclose(theta[:, None], np.c_[lo, hi], rtol=1e-10, atol=1e-12)
     at_bound = [i for i in range(p) if i not in fixed
