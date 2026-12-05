@@ -116,8 +116,7 @@ impl Lsq for VarPro<'_> {
         self.tr
     }
     fn residual(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
-        self.tr.check()?;
-        let t = std::time::Instant::now();
+        let t = self.tr.evaluation_start()?;
         let sse = self.project(beta, r);
         self.tr.nfev += 1;
         self.tr.fev_ns += t.elapsed().as_nanos() as u64;
