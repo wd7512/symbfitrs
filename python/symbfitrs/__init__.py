@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from importlib.metadata import version
 
 import numpy as np
@@ -36,16 +36,6 @@ class FitResult:
     message: str = ""
     nfev: int = 0
     time_ms: float = 0.0
-    n_nonfinite: int | None = None
-    _history: bytes = field(default=b"", repr=False)
-
-    @property
-    def history_ms(self) -> np.ndarray:
-        return np.frombuffer(self._history, dtype=np.float64)[::2]
-
-    @property
-    def history_loss(self) -> np.ndarray:
-        return np.frombuffer(self._history, dtype=np.float64)[1::2]
 
     @property
     def success(self) -> bool:
@@ -90,18 +80,8 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, nfev, time_ms, nonfinite, history = raw
-    return FitResult(
-        tuple(names),
-        np.array(params),
-        loss,
-        status,
-        message,
-        nfev,
-        time_ms,
-        nonfinite,
-        history,
-    )
+    names, params, loss, status, message, nfev, time_ms = raw
+    return FitResult(tuple(names), np.array(params), loss, status, message, nfev, time_ms)
 
 
 class Model:

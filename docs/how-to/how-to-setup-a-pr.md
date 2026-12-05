@@ -36,5 +36,6 @@ records after measurement. A Tier 2 pass covers its sample. Tier 3 covers the fu
 workload. The JSON report records why a check did not apply and identifies rounds
 with missing required evidence. Target reach uses the first recorded improvement
 at or below the loss target, or the final result if the build has no usable history.
-The non-finite evaluation comparison requires a baseline count. Older builds can
-omit that diagnostic.
+Every tier collects telemetry exposed by the same installed fit entry points.
+If the baseline exposes a non-finite evaluation count, missing candidate counts
+block the comparison. Fit history and telemetry are tracked separately in issue #57.

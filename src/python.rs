@@ -30,39 +30,11 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     })
 }
 
-type PyOutcome = (
-    Vec<String>,
-    Vec<f64>,
-    f64,
-    &'static str,
-    String,
-    usize,
-    f64,
-    usize,
-    Vec<u8>,
-);
+type PyOutcome = (Vec<String>, Vec<f64>, f64, &'static str, String, usize, f64);
 
 fn out(o: FitResult) -> PyOutcome {
-    let history = o
-        .history_ms
-        .into_iter()
-        .zip(o.history_loss)
-        .flat_map(|(time, loss)| {
-            [time.to_ne_bytes(), loss.to_ne_bytes()]
-                .into_iter()
-                .flatten()
-        })
-        .collect();
     (
-        o.names,
-        o.params,
-        o.loss,
-        o.status,
-        o.message,
-        o.nfev,
-        o.time_ms,
-        o.n_nonfinite,
-        history,
+        o.names, o.params, o.loss, o.status, o.message, o.nfev, o.time_ms,
     )
 }
 
@@ -113,7 +85,7 @@ impl Model {
         })
     }
 
-    /// Fit outcome with non-finite evaluation count and improvement history.
+    /// (names, params, loss, status, message, nfev, time_ms)
     fn fit(&self, py: Python<'_>, raw: RawData, budget_ms: f64) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         py.detach(|| self.0.fit(d, &FitOptions { budget_ms }))

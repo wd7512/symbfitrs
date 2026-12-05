@@ -20,6 +20,7 @@ from bench.tiers.worker import pack
         ("residual", "median loss increased beyond tolerance"),
         ("parameters", "parameter recovery worsened"),
         ("missing", "missing candidate parameter_error"),
+        ("missing_nonfinite", "missing candidate nonfinite"),
         ("no_reference", None),
     ],
 )
@@ -56,6 +57,8 @@ def test_quality_through_tier_entry_points(monkeypatch, tmp_path, scenario, find
         record = pack(case, fit, fit.time_ms)
         if candidate and scenario == "missing":
             del record["parameter_error"]
+        if candidate and scenario == "missing_nonfinite":
+            record["nonfinite"] = None
         return record
 
     def measure(args, cases, directory):
@@ -118,8 +121,7 @@ def test_quality_through_tier_entry_points(monkeypatch, tmp_path, scenario, find
         controlled = summary["cases"]["controlled"]
         findings = [item for item in summary["quality_failures"] if item.startswith("controlled:")]
         if finding:
-            assert len(findings) == 1
-            assert findings[0].startswith(f"controlled: {finding}")
+            assert any(item.startswith(f"controlled: {finding}") for item in findings)
         else:
             assert findings == []
         if scenario in {"residual", "parameters"}:

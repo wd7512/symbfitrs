@@ -165,6 +165,7 @@ Every A/B benchmark run executes through the installed package (`Model.fit` and 
 
 ### 5.3 Acceptance Criteria & A/A Noise Calibration
 - **Fixed Case Set & Per-Case Non-Regression**: Base and Candidate are evaluated on the exact same fixed case list (including any failures/NaNs). Both the aggregate score and per-case regressions (any previously solved case becoming unsolved) are reported.
+- **Shared Quality Gate**: All three tiers apply the same blocking per-case rules to the paired fit records, independently of speed. The report identifies missing required evidence and explains when a check does not apply. Tier 2 evidence covers the frozen sample. Tier 3 is the full release comparison against published v0.1.3.
 - **Runner Noise Calibration (A/A Test)**: Before locking the blocking speed floor (e.g., `0.995x`), we run an A/A benchmark (comparing the same build against itself across repeated runs on `ubuntu-latest`) to measure empirical runner variance and define an auto-retry rule for borderline noise.
 - **Four Clear PR Acceptance Modes (with $\Delta\text{LoC}$ Scorecard on Every Report)**:
   1. **Simplification PR ($\Delta \text{LoC} < 0$)**: Passes if no solved cases are lost ($\Delta \text{solved} \ge 0$, 0 case regressions) and runtime is non-regressing within the calibrated noise bound.
