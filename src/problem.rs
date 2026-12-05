@@ -21,6 +21,16 @@ impl Tape {
     }
 }
 
+fn weight_columns(out: &mut [f64], weights: Option<&[f64]>) {
+    if let Some(weights) = weights {
+        for column in out.chunks_exact_mut(weights.len()) {
+            for (value, weight) in column.iter_mut().zip(weights) {
+                *value *= weight;
+            }
+        }
+    }
+}
+
 pub struct Problem {
     pub p: usize,
     pub m: usize,
@@ -82,21 +92,12 @@ impl Problem {
         })
     }
 
-    #[inline]
-    fn weight(&self, out: &mut [f64]) {
-        if let Some(w) = &self.w {
-            for (o, wi) in out.iter_mut().zip(w) {
-                *o *= wi;
-            }
-        }
-    }
-
     /// r = w (f − y); returns Σ r² (non-finite if the model overflowed).
     pub fn residual(&mut self, theta: &[f64], out: &mut [f64]) -> f64 {
         let f = self.f.get(&self.x, self.m, self.p);
         f.eval(theta);
         f.output_into(0, out);
-        self.weight(out);
+        weight_columns(&mut out[..self.m], self.w.as_deref());
         let mut sse = 0.0;
         for (o, y) in out.iter_mut().zip(&self.y_eff) {
             *o -= y;
@@ -114,18 +115,11 @@ impl Problem {
         let m = self.m;
         let fj = self.fj.get(&self.x, m, self.p);
         fj.eval(theta);
-        let s = jac.as_mut_slice();
-        for j in 0..self.p {
-            let col = &mut s[j * m..(j + 1) * m];
-            fj.output_into(1 + j, col);
+        let columns = &mut jac.as_mut_slice()[..m * self.p];
+        for (j, col) in columns.chunks_exact_mut(m).enumerate() {
+            fj.output_into(j + 1, col);
         }
-        if let Some(w) = &self.w {
-            for j in 0..self.p {
-                for (v, wi) in s[j * m..(j + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
-        }
+        weight_columns(columns, self.w.as_deref());
     }
 
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
@@ -137,18 +131,12 @@ impl Problem {
         };
         let tape = tape.get(&self.x, m, self.p);
         tape.eval(theta);
-        let s = out.as_mut_slice();
-        for (c, &j) in self.nonlin.iter().enumerate() {
+        let columns = &mut out.as_mut_slice()[..m * self.nonlin.len()];
+        for (c, (col, &j)) in columns.chunks_exact_mut(m).zip(&self.nonlin).enumerate() {
             let register = if nonlinear_only { c } else { j + 1 };
-            tape.output_into(register, &mut s[c * m..(c + 1) * m]);
+            tape.output_into(register, col);
         }
-        if let Some(w) = &self.w {
-            for c in 0..self.nonlin.len() {
-                for (v, wi) in s[c * m..(c + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
-        }
+        weight_columns(columns, self.w.as_deref());
     }
 
     /// Weighted separable parts at θ (α ignored): c → `c`, Φ → `phi` (m × k).
@@ -161,20 +149,12 @@ impl Problem {
         let sep = sep.get(&self.x, m, self.p);
         sep.eval(theta);
         sep.output_into(0, c);
-        let s = phi.as_mut_slice();
-        for k in 0..self.lin.len() {
-            sep.output_into(1 + k, &mut s[k * m..(k + 1) * m]);
+        let columns = &mut phi.as_mut_slice()[..m * self.lin.len()];
+        for (j, col) in columns.chunks_exact_mut(m).enumerate() {
+            sep.output_into(j + 1, col);
         }
-        if let Some(w) = &self.w {
-            for (v, wi) in c.iter_mut().zip(w) {
-                *v *= wi;
-            }
-            for k in 0..self.lin.len() {
-                for (v, wi) in s[k * m..(k + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
-        }
+        weight_columns(&mut c[..m], self.w.as_deref());
+        weight_columns(columns, self.w.as_deref());
     }
 
     pub fn loss(&self, sse: f64) -> f64 {
