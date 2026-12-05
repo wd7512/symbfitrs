@@ -61,10 +61,12 @@ requested. This is a deliberate behaviour change and is listed in `CHANGELOG.md`
 
 ## 4. Size and packaging
 
-- Production lines for the release candidate must be **at most 2,710**, about **15%
-  fewer** than v0.1.3's 3,188.
+- Production lines for the release candidate must be **at most 3,000**, about **6%
+  fewer** than v0.1.3's 3,188. The owner relaxed the original 2,710 (~15%) ceiling after
+  the four required features measured 2,998 lines; even their issue budgets summed to
+  2,712, so the original cap could not coexist with the required scope.
 - The release wheel must be **at least 10% smaller** than the published v0.1.3 wheel.
-- The 2,710 ceiling is a release gate, not a per-PR budget. Per-file budgets in
+- The 3,000 ceiling is a release gate, not a per-PR budget. Per-file budgets in
   `tests/unit/test_architecture.py` remain in force.
 
 ## 5. Routing-first architecture
@@ -113,7 +115,7 @@ The router and #57 may proceed in parallel in separate worktrees. #61 and #62 fo
 - All in-scope features are merged, except a router that failed its own gate and was
   parked.
 - `static`, Tier 1, and Tier 2 pass on the exact staging HEAD.
-- Production lines are at most 2,710; the wheel size gate passes.
+- Production lines are at most 3,000; the wheel size gate passes.
 - The known-regression reproducers **pass**, not merely exist. This includes the five
   Stringer solved-to-unsolved cases and the worst loss, parameter-recovery, and
   deadline-loss regressions from the last Tier 3 report.
@@ -145,7 +147,7 @@ The router and #57 may proceed in parallel in separate worktrees. #61 and #62 fo
 - The router may fail its standalone speed gate.
 - #61 and #62's historical implementations exceed their target budgets; both need
   tighter rewrites.
-- The projected feature total is around 2,640 production lines, leaving about 70 lines
-  under the 2,710 ceiling.
+- The measured feature total is 2,998 production lines, two lines under the relaxed
+  3,000 ceiling. Further feature growth needs trimming or a new owner decision.
 - Tier 3 will still surface unknown issues. The targeted reproducers reduce, but do not
   eliminate, that risk.

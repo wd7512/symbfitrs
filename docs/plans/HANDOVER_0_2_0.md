@@ -43,7 +43,7 @@ Do not merge into `main` until the Tier 3 release gate passes on the exact candi
 9. **`0.2.0` may intentionally drop experimental `0.1.x` API.** Removals are listed in `CHANGELOG.md`; the required release surface is inventoried in plan §3.2.
 10. **History is opt-in.** v0.1.3 always recorded history; v0.2.0 records it only when requested. This is a deliberate behaviour change. `status` stays authoritative, and deadline fits must still return usable best-so-far parameters and loss when history is off.
 11. **Route first.** Solver dispatch is one explicit `Linear` / `Separable` / `Full` classifier. A new bin exists only if it selects a materially different algorithm. The router and `#60` bounds are separate PRs; if the router's speed gate fails, park it rather than folding it into `#60`.
-12. **The release is about 15% smaller in production lines.** The ceiling is 2,710 lines (about 15% fewer than v0.1.3's 3,188). The wheel must be at least 10% smaller. The old 25% line gate is retired.
+12. **The release is smaller in production lines.** The ceiling is 3,000 lines (about 6% fewer than v0.1.3's 3,188), relaxed from 2,710 by the owner because the required feature set measures 2,998. The wheel must be at least 10% smaller. The old 25% line gate is retired.
 13. **Diagnostics are in scope, deferred features are not.** `#61` supports `weights` and `bounds`, not `prior`. `#62` supports one `p0` and optional `bounds`, not multi-start.
 
 ## 5. Execution order
@@ -69,7 +69,7 @@ Do not start Tier 3 until the sign-off row is complete.
 - `uv run gate` and `uv run check` pass, including the architecture and packaging checks.
 - A wheel built from the sdist installs in a clean venv and fits; a minimal external Rust consumer builds against the packaged crate with default features.
 - Staging sign-off is complete: all in-scope features merged, `static`/Tier 1/Tier 2 green on the exact HEAD, and the known-regression reproducers **pass** rather than merely exist.
-- Production lines are at most 2,710 (about 15% fewer than v0.1.3); the wheel is at least 10% smaller.
+- Production lines are at most 3,000 (about 6% fewer than v0.1.3); the wheel is at least 10% smaller.
 - Tier 3 passes on the exact frozen release candidate SHA against `v0.1.3`: no case regressions, quality at least equal, speed clearly better, size limits met.
 - All Phase B issues merged; #57/#60/#61/#62 merged; #11/#14/#19 deferred and documented; #63/#64 discontinued.
 - `CHANGELOG.md` and version updated; `dev` synced to the release commit; `dev-2-0` deleted.

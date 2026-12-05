@@ -218,7 +218,7 @@ To ensure the published `v0.2.0` package on `main` (PyPI & Cargo) is **strictly 
 3. Release Promotion (`dev-2-0` ──> `main` & `dev`):
    - Complete staging sign-off first: all in-scope features merged, `static`/Tier 1/Tier 2 green, known-regression reproducers passing, and version/changelog/docs frozen.
    - Run Tier 3 Full Release Gate (`G2`, manual workflow_dispatch) on the exact frozen candidate SHA, comparing it against published `v0.1.3` (`origin/main`). Do not run Tier 3 on unfinished staging.
-   - Verify the candidate beats `v0.1.3` on speed and quality with no per-case regressions, has at least about 15% fewer production lines (<= 2,710), and produces a wheel at least 10% smaller.
+   - Verify the candidate beats `v0.1.3` on speed and quality with no per-case regressions, has at most 3,000 production lines (about 6% fewer than v0.1.3), and produces a wheel at least 10% smaller.
    - Remove temporary `dev-2-0` trigger from `ci.yml`, sync `dev` to `dev-2-0`, merge `dev -> main` via Release PR, tag `v0.2.0`, publish wheels + crate, and delete temporary `dev-2-0`.
 ```
 
