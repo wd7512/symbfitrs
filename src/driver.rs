@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
-use crate::fit::fit;
+use crate::fit::{fit, fit_with};
 use crate::problem::Problem;
+use crate::solvers::core::Opts;
 use crate::solvers::Status;
 use crate::tracker::Tracker;
 
@@ -26,6 +27,9 @@ pub struct Data {
 pub struct FitOptions {
     pub budget_ms: f64,
     pub record_history: bool,
+    /// Box constraints per parameter (±∞ = free), used by the bounded LM.
+    pub lower: Option<Vec<f64>>,
+    pub upper: Option<Vec<f64>>,
 }
 
 impl Default for FitOptions {
@@ -39,8 +43,39 @@ impl FitOptions {
         Self {
             budget_ms,
             record_history,
+            lower: None,
+            upper: None,
         }
     }
+}
+
+/// Validate the bounds once per fit and hand them to the solver.
+fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
+    for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
+        if b.as_ref().is_some_and(|b| b.len() != p) {
+            return Err(format!(
+                "{side} bounds must have {p} values, one per parameter"
+            ));
+        }
+    }
+    let (lo, hi) = (o.lower.as_deref(), o.upper.as_deref());
+    if let (Some(lo), Some(hi)) = (lo, hi) {
+        if let Some((i, (lo, hi))) = lo.iter().zip(hi).enumerate().find(|(_, (lo, hi))| {
+            lo.is_nan() || hi.is_nan() || lo > hi || (lo == hi && !lo.is_finite())
+        }) {
+            return Err(format!("invalid bounds for parameter {i}: {lo}..{hi}"));
+        }
+    } else if let Some((i, _)) = lo
+        .or(hi)
+        .and_then(|b| b.iter().enumerate().find(|(_, v)| v.is_nan()))
+    {
+        return Err(format!("bounds for parameter {i} are NaN"));
+    }
+    Ok(Opts {
+        lower: o.lower.clone(),
+        upper: o.upper.clone(),
+        ..Opts::default()
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -85,6 +120,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             theta0.len()
         ));
     }
+    let opts = (options.lower.is_some() || options.upper.is_some())
+        .then(|| solver_opts(p, options))
+        .transpose()?;
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
@@ -92,15 +130,18 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         prob.inv_scale,
     );
     tr.record_history = options.record_history;
-    let status = catch_unwind(AssertUnwindSafe(|| fit(&mut prob, &theta0, &mut tr)))
-        .unwrap_or_else(|e| {
-            let msg = e
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| e.downcast_ref::<&str>().copied())
-                .unwrap_or_default();
-            Status::Failure(format!("panicked: {msg}"))
-        });
+    let status = catch_unwind(AssertUnwindSafe(|| match &opts {
+        Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
+        None => fit(&mut prob, &theta0, &mut tr),
+    }))
+    .unwrap_or_else(|e| {
+        let msg = e
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| e.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        Status::Failure(format!("panicked: {msg}"))
+    });
     let message = match &status {
         Status::Failure(m) => m.clone(),
         _ => String::new(),
@@ -131,6 +172,7 @@ pub enum FitModel {
 pub struct FitJob {
     pub model: FitModel,
     pub data: Data,
+    pub options: FitOptions,
 }
 
 /// Run `jobs` on `threads` threads, results in job order. Each job's budget starts when a thread
@@ -138,7 +180,6 @@ pub struct FitJob {
 /// results are `Err("cancelled")`).
 pub fn fit_many(
     jobs: Vec<FitJob>,
-    options: &FitOptions,
     threads: usize,
     done: &AtomicUsize,
     cancel: &AtomicBool,
@@ -146,7 +187,12 @@ pub fn fit_many(
     let mut models = HashMap::new();
     let slots: Vec<_> = jobs
         .into_iter()
-        .map(|FitJob { model, data }| {
+        .map(|job| {
+            let FitJob {
+                model,
+                data,
+                options,
+            } = job;
             let model = match model {
                 FitModel::Expression(e, v) => models
                     .entry((e, v))
@@ -154,7 +200,7 @@ pub fn fit_many(
                     .clone(),
                 FitModel::Compiled(c) => Ok(c),
             };
-            Mutex::new(Some((model, data)))
+            Mutex::new(Some((model, data, options)))
         })
         .collect();
     let results: Vec<_> = slots
@@ -170,8 +216,8 @@ pub fn fit_many(
                 }
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(slot) = slots.get(i) else { return };
-                let (model, data) = slot.lock().unwrap().take().expect("job picked once");
-                let r = model.and_then(|c| c.fit(data, options));
+                let (model, data, options) = slot.lock().unwrap().take().expect("job picked once");
+                let r = model.and_then(|c| c.fit(data, &options));
                 *results[i].lock().unwrap() = r;
                 done.fetch_add(1, Ordering::Relaxed);
             });
@@ -216,12 +262,87 @@ mod tests {
         assert!(o.loss < 1e-20);
     }
 
+    fn options(lower: Option<Vec<f64>>, upper: Option<Vec<f64>>) -> FitOptions {
+        FitOptions {
+            budget_ms: 200.0,
+            record_history: false,
+            lower,
+            upper,
+        }
+    }
+
+    #[test]
+    fn bounds_hold_the_optimum_and_inactive_bounds_change_nothing() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let free = c
+            .fit(exp_data(2.0, 0.7, 0.3), &options(None, None))
+            .unwrap();
+        let mut d = exp_data(2.0, 0.7, 0.3);
+        d.p0 = Some(vec![1.0, 0.2, 0.0]);
+        let bounded = c
+            .fit(
+                d,
+                &options(
+                    Some(vec![f64::NEG_INFINITY; 3]),
+                    Some(vec![f64::INFINITY, 0.5, f64::INFINITY]),
+                ),
+            )
+            .unwrap();
+        assert!((bounded.params[1] - 0.5).abs() < 1e-12, "{bounded:?}");
+        let wide = c
+            .fit(
+                exp_data(2.0, 0.7, 0.3),
+                &options(
+                    Some(vec![f64::NEG_INFINITY, -1e6, f64::NEG_INFINITY]),
+                    Some(vec![f64::INFINITY, 1e6, f64::INFINITY]),
+                ),
+            )
+            .unwrap();
+        assert_eq!((wide.status, wide.nfev), (free.status, free.nfev));
+        assert_eq!(wide.params, free.params);
+    }
+
+    #[test]
+    fn a_bounded_linear_parameter_is_held_at_its_bound() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let o = c
+            .fit(
+                exp_data(-2.0, 0.7, 0.3),
+                &options(
+                    Some(vec![0.0, f64::NEG_INFINITY, f64::NEG_INFINITY]),
+                    Some(vec![f64::INFINITY; 3]),
+                ),
+            )
+            .unwrap();
+        assert!(o.params[0] >= 0.0 && o.params[0].abs() < 1e-12, "{o:?}");
+    }
+
+    #[test]
+    fn bad_bounds_are_rejected() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let bad = [
+            (Some(vec![0.0; 2]), None),
+            (Some(vec![1.0; 3]), Some(vec![0.0; 3])),
+            (Some(vec![f64::NAN; 3]), None),
+            (Some(vec![f64::INFINITY; 3]), Some(vec![f64::INFINITY; 3])),
+        ];
+        for (lower, upper) in bad {
+            assert!(c
+                .fit(exp_data(2.0, 0.7, 0.3), &options(lower, upper))
+                .is_err());
+        }
+    }
+
     #[test]
     fn batch_keeps_order_and_reports_bad_jobs() {
         let vars = vec!["x".to_string()];
         let job = |expr: &str, d: Data| FitJob {
             model: FitModel::Expression(expr.into(), vars.clone()),
             data: d,
+            options: FitOptions {
+                budget_ms: 100.0,
+                ..Default::default()
+            },
         };
         let jobs = vec![
             job("a*exp(-b*x) + c", exp_data(2.0, 0.7, 0.3)),
@@ -237,16 +358,7 @@ mod tests {
             ),
         ];
         let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
-        let r = fit_many(
-            jobs,
-            &FitOptions {
-                budget_ms: 100.0,
-                ..FitOptions::default()
-            },
-            3,
-            &done,
-            &cancel,
-        );
+        let r = fit_many(jobs, 3, &done, &cancel);
         assert_eq!(done.load(Ordering::Relaxed), 4);
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());

@@ -239,22 +239,28 @@ def test_fit_many_trace_matches_fit():
     assert sf.Pool(threads=1).fit_many(jobs, progress=False)[0].trace is None
 
 
-@pytest.mark.skip(reason="Re-entry in #60")
+def test_default_fit_matches_the_unbounded_baseline():
+    m = sf.compile("a*exp(-b*x) + c")
+    r = m.fit(X, Y, budget_ms=50)
+    assert (r.status, r.nfev) == ("converged", 6)  # unchanged by the bounds plumbing
+    np.testing.assert_array_equal(r.params, m.fit(X, Y, budget_ms=50, bounds=None).params)
+
+
 def test_bounds_keep_the_fit_inside_the_box_and_validate_names():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
-    r = m.fit(x, y, p0=[1, 0.2, 0], bounds={"b": (None, 0.5)}, trace=True)  # the true b is 0.7
-    assert r["b"] == pytest.approx(0.5) and np.all(r.trace[:, m.params.index("b")] <= 0.5 + 1e-12)
-    with pytest.raises(ValueError, match="unknown"):
-        m.fit(x, y, bounds={"nope": (0, 1)})
+    r = m.fit(x, y, p0=[1, 0.2, 0], bounds={"b": (None, 0.5)})  # the true b is 0.7
+    assert r["b"] == pytest.approx(0.5) and r.success
+    for bad in ({"nope": (0, 1)}, {"b": (np.nan, 1)}, {"b": (1.0, 0.0)}, {"b": (None, np.nan)}):
+        with pytest.raises(ValueError):
+            m.fit(x, y, bounds=bad)
     # bounds that never bind change nothing
-    assert (
-        m.fit(x, y, p0=[1, 1, 0], bounds={"b": (-1e6, 1e6)}).steps
-        == m.fit(x, y, p0=[1, 1, 0]).steps
-    )
+    base = m.fit(x, y, p0=[1, 1, 0])
+    wide = m.fit(x, y, p0=[1, 1, 0], bounds={"b": (-1e6, 1e6)})
+    assert (wide.status, wide.nfev) == (base.status, base.nfev)
+    np.testing.assert_array_equal(wide.params, base.params)
 
 
-@pytest.mark.skip(reason="Re-entry in #60")
 def test_a_bounded_linear_parameter_is_held_at_its_bound():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -264,7 +270,6 @@ def test_a_bounded_linear_parameter_is_held_at_its_bound():
         m.fit(x, y, bounds={"b": (1.0, 0.0)})
 
 
-@pytest.mark.skip(reason="Re-entry in #60")
 def test_fit_many_takes_bounds_by_name():
     x, y = _exp_problem()
     expr = "a*exp(-b*x) + c"

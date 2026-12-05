@@ -13,6 +13,50 @@ use nalgebra::{DMatrix, DVector};
 
 use crate::tracker::{Res, Tracker};
 
+/// Box constraints with the unbounded sides filled in.
+struct Bounds {
+    lo: DVector<f64>,
+    hi: DVector<f64>,
+}
+
+impl Bounds {
+    fn new(n: usize, lower: &Option<Vec<f64>>, upper: &Option<Vec<f64>>) -> Option<Bounds> {
+        let fill =
+            |b: &Option<Vec<f64>>, v| DVector::from_vec(b.clone().unwrap_or_else(|| vec![v; n]));
+        (lower.is_some() || upper.is_some()).then(|| Bounds {
+            lo: fill(lower, f64::NEG_INFINITY),
+            hi: fill(upper, f64::INFINITY),
+        })
+    }
+
+    /// Variables not held by an active bound, and the gradient (cosine) test over them.
+    fn free_and_cosine(
+        &self,
+        x: &DVector<f64>,
+        js: &DMatrix<f64>,
+        r: &DVector<f64>,
+    ) -> (Vec<usize>, f64) {
+        let (grad, rn) = (js.tr_mul(r), r.norm());
+        let free: Vec<_> = (0..x.len())
+            .filter(|&j| {
+                !((x[j] <= self.lo[j] && grad[j] > 0.0) || (x[j] >= self.hi[j] && grad[j] < 0.0))
+            })
+            .collect();
+        let cosine = free
+            .iter()
+            .map(|&j| {
+                let cn = js.column(j).norm();
+                if cn > 0.0 {
+                    grad[j].abs() / (cn * rn)
+                } else {
+                    0.0
+                }
+            })
+            .fold(0.0, f64::max);
+        (free, cosine)
+    }
+}
+
 /// A residual vector r(x) ∈ ℝᵐ over n free variables, with its Jacobian.
 pub trait Lsq {
     fn dims(&self) -> (usize, usize);
