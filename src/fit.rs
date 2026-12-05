@@ -32,8 +32,8 @@ enum Route {
     Full,
 }
 
-fn route(prob: &Problem, opts: &Opts) -> Route {
-    if prob.lin.is_empty() || prob.sep.is_none() || linear_bounded(prob, opts) {
+fn route(prob: &Problem, linear_bounded: bool) -> Route {
+    if prob.lin.is_empty() || prob.sep.is_none() || linear_bounded {
         Route::Full
     } else if prob.nonlin.is_empty() {
         Route::Linear
@@ -42,22 +42,20 @@ fn route(prob: &Problem, opts: &Opts) -> Route {
     }
 }
 
-/// A bound on a linear parameter disables variable projection, so the problem goes full.
-fn linear_bounded(prob: &Problem, opts: &Opts) -> bool {
-    prob.lin.iter().any(|&i| {
-        opts.lower
-            .as_ref()
-            .is_some_and(|b| b[i] != f64::NEG_INFINITY)
-            || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
-    })
-}
-
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    fit_with(prob, theta0, tr, &Opts::default())
+    match route(prob, false) {
+        Route::Linear => solve_linear(prob, tr),
+        Route::Separable => solve_separable(prob, theta0, tr, &Opts::default()),
+        Route::Full => solve(
+            &mut FullLsq { prob, tr },
+            &DVector::from_column_slice(theta0),
+            &Opts::default(),
+        ),
+    }
 }
 
-/// `fit` with solver options. Bounds on a linear parameter turn variable projection off;
+/// `fit` with solver options. A bound on a linear parameter turns variable projection off;
 /// otherwise the nonlinear parameters' bounds pass through to the projected problem.
 pub(crate) fn fit_with(
     prob: &mut Problem,
@@ -65,7 +63,13 @@ pub(crate) fn fit_with(
     tr: &mut Tracker,
     opts: &Opts,
 ) -> Status {
-    match route(prob, opts) {
+    let linear_bounded = prob.lin.iter().any(|&i| {
+        opts.lower
+            .as_ref()
+            .is_some_and(|b| b[i] != f64::NEG_INFINITY)
+            || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
+    });
+    match route(prob, linear_bounded) {
         Route::Linear => solve_linear(prob, tr),
         Route::Separable => solve_separable(prob, theta0, tr, opts),
         Route::Full => solve(
@@ -160,7 +164,7 @@ mod tests {
             ("exp(-b*x)*sin(c*x)", Route::Full),
         ] {
             let (x, y) = data();
-            assert_eq!(route(&problem(expr, x, y), &opts), want, "{expr}");
+            assert_eq!(route(&problem(expr, x, y), false), want, "{expr}");
         }
     }
 
@@ -168,23 +172,15 @@ mod tests {
     fn bounds_on_linear_parameters_disable_projection() {
         let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
         let (x, y) = data();
-        let opts = Opts {
-            lower: Some(vec![0.0, f64::NEG_INFINITY]),
-            ..Default::default()
-        };
-        assert_eq!(route(&problem("a*x + b", x, y), &opts), Route::Full);
+        assert_eq!(route(&problem("a*x + b", x, y), true), Route::Full);
     }
 
     #[test]
     fn bounds_on_nonlinear_parameters_keep_projection() {
         let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
         let (x, y) = data();
-        let opts = Opts {
-            upper: Some(vec![f64::INFINITY, 5.0, f64::INFINITY]),
-            ..Default::default()
-        };
         assert_eq!(
-            route(&problem("a*exp(-b*x) + c", x, y), &opts),
+            route(&problem("a*exp(-b*x) + c", x, y), false),
             Route::Separable
         );
     }

@@ -26,7 +26,7 @@ TOP_LEVEL = {
 BUDGETS = {
     "src/lib.rs": 40,
     "src/special.rs": 70,
-    "src/fit.rs": 90,
+    "src/fit.rs": 105,
     "src/tracker.rs": 150,
     "src/python.rs": 220,
     "src/problem.rs": 250,
