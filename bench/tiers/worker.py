@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -59,7 +60,7 @@ def pack(case, result, elapsed):
     }
 
 
-def measure(cases, use_batch):
+def measure(cases, use_batch, batch_repeats=1):
     prepared = [(case, np.array(case["x"]), np.array(case["y"])) for case in cases]
     records = []
     wall_ns = 0
@@ -81,9 +82,12 @@ def measure(cases, use_batch):
         affinity(CPUS)
         jobs = [(case["expr"], x, y, case["p0"]) for case, x, y in batch]
         pool = symbfitrs.Pool(threads=4)
-        start = time.perf_counter_ns()
-        results = pool.fit_many(jobs, budget_ms=10.0, progress=False)
-        batch_ms = (time.perf_counter_ns() - start) / 1e6
+        times = []
+        for _ in range(batch_repeats):
+            start = time.perf_counter_ns()
+            results = pool.fit_many(jobs, budget_ms=10.0, progress=False)
+            times.append((time.perf_counter_ns() - start) / 1e6)
+        batch_ms = statistics.median(times)
         affinity(CPUS[:1])
         records.extend(
             pack({**case, "id": "batch/" + case["id"]}, result, 0.0)
@@ -100,8 +104,14 @@ def affinity(cpus):
         os.sched_setaffinity(0, cpus)
 
 
+def parse_command(command):
+    workload, _, count = command.partition(" ")
+    return workload, int(count) if count.isdigit() else 1
+
+
 def respond(cases, command):
-    if command == "warm":
+    workload, batch_repeats = parse_command(command)
+    if workload == "warm":
         measure(cases[:32], False)
         package = Path(symbfitrs.__file__).parent
         digest = hashlib.sha256()
@@ -110,7 +120,7 @@ def respond(cases, command):
                 digest.update(path.name.encode())
                 digest.update(path.read_bytes())
         return {"runtime_sha256": digest.hexdigest()}
-    return measure(cases, command == "batch")
+    return measure(cases, workload == "batch", batch_repeats)
 
 
 if __name__ == "__main__":
