@@ -29,10 +29,10 @@ impl Lsq for FullLsq<'_> {
         self.tr.record(x.as_slice(), sse);
         Ok(sse)
     }
-    fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+    fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<()> {
         let prob = &mut *self.prob;
         self.tr.check()?;
         prob.jacobian(x.as_slice(), j);
-        Ok(true)
+        Ok(())
     }
 }
