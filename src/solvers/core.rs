@@ -80,6 +80,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let floor = o.loss_floor / f.tracker().inv_scale;
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
+    let mut cnorm = DVector::zeros(n);
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
@@ -92,7 +93,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
         if !f.jacobian(&x, &mut js)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
-        let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r) else {
+        let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, &mut cnorm) else {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         };
         let (free, cosine) = if BOUNDED {
@@ -105,26 +106,23 @@ fn run<F: Lsq, const BOUNDED: bool>(
         if cosine <= o.gtol {
             return Ok(Status::Converged);
         }
-        let Some((scale, fac)) = (if BOUNDED {
+        let selected = if BOUNDED {
             let free = free.as_ref().expect("bounded run has a free set");
-            if free.len() == n {
-                LmFactor::new(&js, &r, damping.lambda < 0.0)
-            } else {
-                let selected = js.select_columns(free.iter());
-                LmFactor::new(&selected, &r, damping.lambda < 0.0)
-            }
+            (free.len() < n).then(|| js.select_columns(free.iter()))
         } else {
-            LmFactor::new(&js, &r, damping.lambda < 0.0)
-        }) else {
+            None
+        };
+        let jsr = selected.as_ref().unwrap_or(&js);
+        let Some((scale, fac)) = LmFactor::new(jsr, &r, damping.lambda < 0.0) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
         damping.initialize(o.tau, scale);
         let (pred, sse_t) = loop {
             let mut pred = if BOUNDED {
-                fac.step_free(damping.lambda, free.as_deref(), n, &mut step)
+                fac.step_free(jsr, damping.lambda, free.as_deref(), n, &mut step)
             } else {
-                fac.step(damping.lambda, &mut step)
+                fac.step(jsr, damping.lambda, &mut step)
             };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
@@ -183,26 +181,28 @@ fn scale_and_max_cosine(
     js: &mut DMatrix<f64>,
     d: &mut DVector<f64>,
     r: &DVector<f64>,
+    sse: f64,
+    cnorm: &mut DVector<f64>,
 ) -> Option<f64> {
     // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
-    for (mut column, scale) in js.column_iter_mut().zip(d.iter_mut()) {
+    for (j, (mut column, scale)) in js.column_iter_mut().zip(d.iter_mut()).enumerate() {
         let norm = column.norm();
         if !norm.is_finite() {
             return None;
         }
         *scale = (*scale).max(if norm > 0.0 { norm } else { 1.0 });
         column.unscale_mut(*scale);
+        cnorm[j] = if norm > 0.0 { norm / *scale } else { 0.0 };
     }
-    // gradient (cosine) test on the scaled problem
-    let rn = r.norm();
+    // gradient (cosine) test on the scaled problem, reusing the released norms
+    let rn = sse.sqrt();
     let grad = js.tr_mul(r);
     let max_cosine = (0..js.ncols())
         .map(|j| {
-            let cn = js.column(j).norm();
-            if cn > 0.0 {
-                grad[j].abs() / (cn * rn)
+            if cnorm[j] > 0.0 {
+                grad[j].abs() / (cnorm[j] * rn)
             } else {
-                0.0_f64
+                0.0
             }
         })
         .fold(0.0, f64::max);

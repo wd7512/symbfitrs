@@ -127,14 +127,15 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
     let mut vp = VarPro::new(prob, tr);
     let beta0 = vp.beta_of(theta0);
     let status = solve(&mut vp, &beta0, &vp_opts);
-    if !matches!(status, Status::Converged | Status::Stalled) {
+    if !matches!(status, Status::Converged | Status::Stalled) || !vp.zero_rank() {
         return status;
     }
-    let Some(start) = vp.restart_full(theta0) else {
-        return status;
-    };
     let (prob, tr) = (vp.prob, vp.tr);
-    solve(&mut FullLsq { prob, tr }, &start, opts)
+    solve(
+        &mut FullLsq { prob, tr },
+        &DVector::from_column_slice(theta0),
+        opts,
+    )
 }
 
 #[cfg(test)]

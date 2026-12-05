@@ -8,14 +8,13 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::projected_fit;
+use crate::linalg::{projected_fit, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
 struct Proj {
     alpha: DVector<f64>,
-    u: DMatrix<f64>,
-    restart: Option<(DVector<f64>, DMatrix<f64>)>,
+    projection: Projection,
 }
 
 pub struct VarPro<'a> {
@@ -53,21 +52,12 @@ impl<'a> VarPro<'a> {
         )
     }
 
-    pub(crate) fn restart_full(&self, initial: &[f64]) -> Option<DVector<f64>> {
-        let current = self.current.as_ref()?;
-        let (beta, determined) = current.restart.as_ref()?;
-        let linear = &self.prob.lin;
-        let alpha0 = DVector::from_iterator(linear.len(), linear.iter().map(|&i| initial[i]));
-        // Retain the component of the initial α in the numerical null space of Φ.
-        let alpha = &current.alpha + &alpha0 - determined * determined.tr_mul(&alpha0);
-        let mut theta = DVector::from_column_slice(initial);
-        for (&i, &value) in linear.iter().zip(alpha.iter()) {
-            theta[i] = value;
-        }
-        for (&i, &value) in self.prob.nonlin.iter().zip(beta.iter()) {
-            theta[i] = value;
-        }
-        theta.iter().all(|v| v.is_finite()).then_some(theta)
+    /// The accepted projection had no numerical basis, so the reduced problem carries no
+    /// linear information; the caller retries with full LM.
+    pub(crate) fn zero_rank(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|p| matches!(&p.projection, Projection::Svd(_, keep) if keep.is_empty()))
     }
 
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
@@ -88,7 +78,7 @@ impl<'a> VarPro<'a> {
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some((alpha, u, determined)) = projected_fit(&self.phi, &self.target, r) else {
+        let Some((alpha, projection)) = projected_fit(&self.phi, &self.target) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
@@ -99,8 +89,7 @@ impl<'a> VarPro<'a> {
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
         }
-        let restart = determined.map(|basis| (beta.clone(), basis));
-        self.trial = Some(Proj { alpha, u, restart });
+        self.trial = Some(Proj { alpha, projection });
         r.norm_squared()
     }
 }
@@ -139,18 +128,35 @@ impl Lsq for VarPro<'_> {
             .as_ref()
             .expect("jacobian before an accepted residual");
         let prob = &mut *self.prob;
-        let mut theta = vec![0.0; prob.p];
+        let theta = &mut self.theta;
         for (&i, &b) in prob.nonlin.iter().zip(beta.iter()) {
             theta[i] = b;
         }
         for (&i, &a) in prob.lin.iter().zip(cur.alpha.iter()) {
             theta[i] = a;
         }
-        prob.jacobian_nonlinear(&theta, &mut self.dnl);
-        // J = D − U (Uᵀ D)
-        let utd = cur.u.tr_mul(&self.dnl);
-        j.copy_from(&self.dnl);
-        j.gemm(-1.0, &cur.u, &utd, 1.0);
-        Ok(true)
+        prob.jacobian_nonlinear(theta, &mut self.dnl);
+        // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
+        match &cur.projection {
+            Projection::Normal(chol) => {
+                let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
+                j.copy_from(&self.dnl);
+                j.gemm(-1.0, &self.phi, &xtd, 1.0);
+            }
+            Projection::Svd(fac, keep) => {
+                let Some(u) = fac.u() else {
+                    return Ok(false);
+                };
+                let u = if keep.len() == u.ncols() {
+                    u
+                } else {
+                    u.select_columns(keep)
+                };
+                let utd = u.tr_mul(&self.dnl);
+                j.copy_from(&self.dnl);
+                j.gemm(-1.0, &u, &utd, 1.0);
+            }
+        }
+        Ok(j.iter().all(|v| v.is_finite()))
     }
 }
