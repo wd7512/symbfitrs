@@ -176,7 +176,6 @@ def test_fit_paths_never_compute_diagnostics(monkeypatch):
     m.fit(X, Y, p0=[[1, 1, 0], [2, 1, 0]], weights=np.ones(X.size), bounds={"c": (0, 1)},
           trace=True, max_steps=50, budget_ms=20)  # fmt: skip
     m.fit(X, Y, prior=([2, 0.7, 0.3], np.eye(3)), budget_ms=20)
-    m.fit(X, Y, method="adam", max_steps=20, budget_ms=20)
     sf.Pool(1).fit_many([(m, X, Y), (EXPR, X, Y)], budget_ms=20, progress=False)
     m.profile(X, Y, fix={"b": [0.6, 0.7]}, threads=1, budget_ms=20)
 

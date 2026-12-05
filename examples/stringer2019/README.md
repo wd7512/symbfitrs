@@ -48,8 +48,10 @@ Key figures are in `figures/`. Every number above comes from the executed notebo
 
 ## Running it
 
+This notebook reproduces a 0.1.x analysis that uses the built-in Adam solver and empirical Bayes. Use the published v0.1.3 package for these historical results.
+
 ```bash
-pip install symbfitrs numpy pandas matplotlib jupyter
+pip install 'symbfitrs==0.1.3' numpy pandas matplotlib jupyter
 ```
 
 ```bash

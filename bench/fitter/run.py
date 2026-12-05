@@ -157,8 +157,7 @@ def bench_package(
     the same jobs once per entry. Before compiled batch jobs return, use Model.fit on the same jobs. Each fit gets the largest budget; ``theta_at`` (parameters at
     each checkpoint, for problems with reference parameters) comes from refits at the smaller
     ones. ``wall_s`` in the meta record is the time spent in ``fit_many`` per thread count.
-    ``options`` gives fit options per solver label (``{"symbfitrs_adam": {"method": "adam"}}``)
-    for labels added to ``threads``."""
+    ``options`` gives fit options for labels added to ``threads``."""
     options = options or {}
     runs = {FITTER: threads} if isinstance(threads, int) else threads
     t_start = time.perf_counter()
