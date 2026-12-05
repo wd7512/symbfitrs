@@ -50,7 +50,7 @@ Do not merge into `main` until the Tier 3 release gate passes on the exact candi
 | A3 | #46 | Tier 1 (<10 s) and Tier 2 (~2 min), per-event baseline SHA, A/A calibration. |
 | A4 | #47 | Tier 3 manual release gate and atomic publish. |
 | B | #50–#56 | Core math and speed re-entry. All required before release. |
-| C | #57, #58, #59, #60, #11, #14, #19, #61, #62, #63 | Feature re-entry. #64 (Adam) is optional and may close as not planned. |
+| C | #57, #58, #59, #60 | Required telemetry and core API, with bounds as the only optional addition. Multistart, tracing, priors, diagnostics, and profiles are deferred. Empirical Bayes and Adam are discontinued. |
 | Release | — | Tier 3 `dev-2-0` vs `origin/main` (v0.1.3), tag `v0.2.0`, sync `dev`, delete `dev-2-0`. |
 
 Start B only after Tier 2 exists: the re-entry PRs are the point of the exercise.
@@ -86,8 +86,6 @@ Inspect with `git show <sha>`; rewrite, do not copy wholesale.
 | Priors | `42ecd87` |
 | Diagnostics | `9785460`, `0f4b5d9` |
 | Profile | `b40f92d` |
-| Empirical Bayes | `42ecd87`, `a7e76eb` |
-| Adam | `3af7965`, `ee33d00` |
 
 Full detail, including target LoC budgets and exact file lists, is in plan §8.4.
 

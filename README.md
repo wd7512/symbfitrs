@@ -37,7 +37,7 @@ let result = model.fit(data, &FitOptions::default())?;
 
 ## Benchmarks
 
-Share of fits reaching each suite's loose (top) and strict (bottom) target against time per fit, one thread per fit:
+Historical 0.1.x measurements. Share of fits reaching each suite's loose (top) and strict (bottom) target against time per fit, one thread per fit:
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/main/docs/benchmark-dark.png"><img alt="Share of fits reaching the target against time per fit, one panel per suite at a loose and a strict target. symbfitrs leads every suite: at 1 ms it reaches 100% / 98% on NIST against 87% / 85% for native Ceres with autodiff, and 80% / 78% on the synthetic suite against 48% / 39%; symbfitrs Adam reaches 20-52% of loose targets at the full budget while PyTorch Adam, identical step for step but about 300 times slower per step, reaches almost none" src="https://raw.githubusercontent.com/wd7512/symbfitrs/main/docs/benchmark-light.png"></picture>
 
@@ -51,7 +51,7 @@ Fits in parallel (1 to 5 at once, 4 CPUs), and the speed-up clearing a queue of 
 - **Suites:** NIST StRD, Moré–Garbow–Hillstrom, FitBenchmarking, Stringer 2019, synthetic up to 99 parameters; SAGE-Fit when fetched.
 - **Baselines at their best setting:** Ceres in C++ with automatic differentiation on the same compiled expressions, tolerances tightened to 1e-15 (its defaults stop at a relative change of 1e-6); iminuit with `tol=1e-6`; SciPy, GSL, lmfit and Optimistix at their defaults.
 - **Line styles:** solid is native with exact derivatives; dashed is driven from Python with finite-difference Jacobians, except PyTorch, which uses autograd.
-- **Adam:** both run at the usual defaults (lr 1e-3); symbfitrs's follows `torch.optim.Adam` step for step (`bench/adam_check.py`) at 2.6–180× less time per step.
+- **Adam in the historical charts:** both use the usual defaults (lr 1e-3). The built-in Adam solver used for those measurements was discontinued for v0.2.0.
 - **Timing:** setup (compiling, building Ceres's problem, PyTorch's first step) is not timed for any solver.
 - **Parallel charts:** rerun through the package on the four single-expression suites (not MGH); the queue uses a 100 ms budget per fit, and every fit that settles on its own gives the same loss at every worker count.
 - **Version:** symbfitrs 0.1.1 plus unreleased commits (`v0.1.1-21-g42ecd87` to `v0.1.1-30-g6b27e84`). 0.1.2 adds one fitter change after that (`6d75eee`, same results with less work per fit), so the charts were not rerun for it.
@@ -68,7 +68,6 @@ uv sync && uv run python -m bench.fetch nist fitbenchmarking sagefit stringer201
 for s in nist_strd mgh fitbenchmarking synthetic_scale sagefit_spb stringer2019_gratings; do
   uv run python -m bench run $s && uv run python -m bench run $s --fitter; done
 uv run python -m bench.figure
-uv run python -m bench.eb run && uv run python -m bench.eb figure  # empirical Bayes
 ```
 
 For iterating on the fitter itself, `python -m bench.jobqueue` is a local queue of quick

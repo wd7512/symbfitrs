@@ -101,11 +101,13 @@ symbfitrs/
 Before merging `dev-2-0 -> main` for `v0.2.0`, every `v0.1.3` capability is classified explicitly:
 - **Required for `v0.2.0` Release (Must earn re-entry into `dev-2-0` before `main` merge)**:
   - All 7 Phase B core math & speed improvements (`qrsolv`, flat-buffer normal equations, Jacobi SVD verification, VarPro rank-deficiency handover, live-register tape reuse, in-place Jacobian scaling, immediate worker wakeup).
-  - Core Phase C ergonomics: convergence output (`converged` / `steps` / `history_ms` / `history_loss`), `Model.predict`, compiled `Model` jobs in `Pool.fit_many`, and extended special functions (`atan2`, `wrap`, `step`, `expwerfc`).
-- **Candidate `v0.2.0` / `v0.2.x` Features (Re-enter only if they pass the zero-overhead & LoC conciseness gate; otherwise documented in `CHANGELOG.md` as intentional `0.2.0` simplifications slated for `0.2.x`)**:
-  - `bounds`, 2-D multi-start `p0`, `trace` / `max_steps`, `prior`, `Model.diagnose`, `Model.profile`, `empirical_bayes`.
-- **Intentionally Dropped unless Proven**:
-  - `method="adam"` / `lr=` (first-order Adam optimizer).
+  - Core Phase C ergonomics: convergence output and fit telemetry (`converged`, `steps`, `n_nonfinite`, and opt-in `history_ms` / `history_loss`), `Model.predict`, compiled `Model` jobs in `Pool.fit_many`, and extended special functions (`atan2`, `wrap`, `step`, `expwerfc`). `FitResult.status` remains the source for the stopping reason. The history records elapsed time and loss at each new best fit.
+- **Sole optional `v0.2.0` feature**
+  - Parameter bounds (`bounds={name: (lo, hi)}`, #60) may re-enter if the implementation passes the zero-overhead and line-budget gates. Record a deferral in `CHANGELOG.md` if the release ships before bounds qualify.
+- **Deferred beyond `v0.2.0`**
+  - 2-D multi-start `p0`, `trace` / `max_steps`, `prior`, fit diagnostics, and `Model.profile`.
+- **Discontinued**
+  - `symbfitrs.empirical_bayes` and the built-in Adam optimizer (`method="adam"` / `lr=`).
 
 ---
 
@@ -228,18 +230,22 @@ Each proven post-0.1.0 algorithmic win re-enters `dev-2-0` via its own gated PR 
 - **#56 — Phase B11: Immediate worker wakeup in `Pool.fit_many`** (budget ≤ 25 LoC).
 
 ### Phase C Issues (Feature Re-entry into `dev-2-0` / `v0.2.x`)
-Each stripped user-facing feature gets its own issue and must pass the zero-overhead gate + LoC budget:
+Each feature returning to the package must pass the zero-overhead and LoC gates.
+
 - **#57 — Phase C12: Convergence output and step history** (`converged`, `steps`, `history_ms`, `history_loss`, `n_nonfinite`).
 - **#58 — Phase C13: `Model.predict`, `Model.jacobian` and compiled models in `Pool.fit_many`**.
 - **#59 — Phase C14: `atan2`, `wrap`, `step`, `expwerfc` and parameter-wins-over-`pi`**.
-- **#60 — Phase C15: Parameter bounds (`bounds={name: (lo, hi)}`)**.
+- **#60 — Phase C15: Parameter bounds (`bounds={name: (lo, hi)}`)**, the only optional v0.2.0 addition.
+
+Deferred beyond v0.2.0:
+
 - **#11 — Phase C16: Multi-start fitting (2-D `p0`, `start_losses`, `start_params`)**.
 - **#14 — Phase C17: Accepted-step parameter trace and `max_steps`**.
 - **#19 — Phase C18: Gaussian priors / MAP regularisation (`prior=(mean, cov)`)**.
 - **#61 — Phase C19: Fit diagnostics (`Model.diagnose`)** (re-queued from #36).
 - **#62 — Phase C20: Profile likelihoods (`Model.profile`)**.
-- **#63 — Phase C21: Empirical Bayes (`symbfitrs.empirical_bayes`)**.
-- **#64 — Phase C22: First-order optimizer (`method="adam"`, `lr=`)** (evaluate; may be closed as not planned).
+
+Discontinued: empirical Bayes (#63) and first-order Adam (#64).
 
 ---
 
@@ -461,7 +467,6 @@ Every milestone issue has an exact reference SHA in git history so the implement
 | **Phase C18: Gaussian Priors (`prior=`)** | `42ecd87` | `problem.rs`, `FitOptions` | $\le 50$ LoC |
 | **Phase C19: Fit Diagnostics (`Model.diagnose`)** | `9785460`, `0f4b5d9` | `python/symbfitrs/__init__.py` (or dedicated `python/symbfitrs/diagnose.py`) | $\le 95$ LoC |
 | **Phase C20: Profile Likelihoods (`Model.profile`)** | `b40f92d` | `python/symbfitrs/__init__.py` | $\le 55$ LoC |
-| **Phase C21: Empirical Bayes (`empirical_bayes`)** | `42ecd87`, `a7e76eb` | `python/symbfitrs/__init__.py` (or `python/symbfitrs/eb.py`) | $\le 110$ LoC |
 
 ---
 

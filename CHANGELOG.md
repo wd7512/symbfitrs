@@ -5,6 +5,8 @@ not listed here.
 
 ## Unreleased
 
+- The v0.2.0 package removes `symbfitrs.empirical_bayes` and the built-in `method="adam"` and `lr=` options. Multistart fitting, parameter traces and `max_steps`, Gaussian priors, fit diagnostics, and profile likelihoods are outside the v0.2.0 scope.
+
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 

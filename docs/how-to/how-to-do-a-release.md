@@ -1,7 +1,8 @@
 # How to Do a Release
 
-1. Land all Phase B work and the required Phase C surface in `dev-2-0`. Record any other
-   feature deferrals in `CHANGELOG.md`.
+1. Land all Phase B work and the required Phase C surface in `dev-2-0`, including convergence
+   and fit telemetry. Parameter bounds are the sole optional addition. Record the final
+   status of bounds and other API changes in `CHANGELOG.md`.
 2. Bump the version in root `Cargo.toml`, update `Cargo.lock` and `CHANGELOG.md`, and merge the
    version PR into staging. Wait for **static** and **Paired tier2** on that integration push.
 3. Dispatch **Wheels and release** from `dev-2-0` with `operation=report` and the full
