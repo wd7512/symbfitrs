@@ -22,6 +22,11 @@ not listed here.
 
 - The v0.2.0 package removes `symbfitrs.empirical_bayes` and the built-in `method="adam"` and `lr=` options. Multistart fitting, parameter traces and `max_steps`, and Gaussian priors are outside the v0.2.0 scope.
 
+- `Model.profile(x, y, fix={name: grid, ...})` fits the model with the named parameters held
+  at every point of their outer-product grid, using a single `p0` and optional `bounds`, and
+  returns the loss, parameters and status at each point. It runs only when called; `fit` is
+  unchanged.
+
 - `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
   check for interrupts and report progress at the existing 20 ms interval.
 

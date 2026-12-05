@@ -327,7 +327,6 @@ def test_fit_many_takes_several_starts():
     assert r[2].status == "error"
 
 
-@pytest.mark.skip(reason="Re-entry in #62")
 def test_profile_minimum_matches_the_free_fit():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -342,7 +341,6 @@ def test_profile_minimum_matches_the_free_fit():
     assert prof.best()["b"] == grid[k]
 
 
-@pytest.mark.skip(reason="Re-entry in #62")
 def test_profile_two_parameters_and_bad_names():
     m = sf.compile("a*exp(-b*x) + c*x")
     x = np.linspace(0, 4, 60)
@@ -360,16 +358,15 @@ def test_profile_two_parameters_and_bad_names():
         m.profile(x, y, fix={"b": []}).best()
 
 
-@pytest.mark.skip(reason="Re-entry in #60, #11, #62")
-def test_profile_takes_bounds_and_several_starts():
+def test_profile_takes_bounds():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
     # bounds on the fixed parameter are dropped; those on free ones apply at every grid point
     prof = m.profile(x, y, fix={"b": [0.6, 0.7]}, bounds={"b": (0, 0.1), "c": (None, 0.2)})
     assert np.all(prof.params[..., m.params.index("c")] <= 0.2 + 1e-12)
-    # a 2-D p0 gives every grid point several starts (fixed entries ignored)
-    prof = m.profile(x, y, fix={"b": [0.7]}, p0=[[1, 0, 0], [2, 0, 0.3]])
-    assert prof.loss[0] < 1e-20
+    # multi-start is deferred, so p0 must be one vector
+    with pytest.raises(ValueError):
+        m.profile(x, y, fix={"b": [0.7]}, p0=[[1, 0, 0], [2, 0, 0.3]])
 
 
 def test_jacobian_matches_finite_differences():

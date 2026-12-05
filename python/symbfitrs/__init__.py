@@ -17,8 +17,10 @@ import numpy as np
 
 from . import _core
 from .diagnose import Diagnostics, diagnose
+from .diagnose import parse_bounds as _bounds
+from .profile import ProfileResult, profile
 
-__all__ = ["Diagnostics", "FitResult", "Model", "Pool", "compile"]
+__all__ = ["Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
 __version__ = version("symbfitrs")
 
 
@@ -95,25 +97,6 @@ def _args(variables, x, y, weights, p0):
     return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
-def _bounds(params: Sequence[str], bounds) -> tuple[list[float], list[float]]:
-    """(lower, upper) in parameter order; None is unbounded on that side."""
-    lower, upper = [-np.inf] * len(params), [np.inf] * len(params)
-    for name, (lo, hi) in bounds.items():
-        if name not in params:
-            raise ValueError(f"unknown parameter {name!r}; expected one of {list(params)}")
-        lo = -np.inf if lo is None else float(lo)
-        hi = np.inf if hi is None else float(hi)
-        if np.isnan(lo) or np.isnan(hi):
-            raise ValueError(f"bounds for {name!r} are NaN")
-        if lo > hi:
-            raise ValueError(f"bounds for {name!r}: lower {lo} exceeds upper {hi}")
-        if lo == hi and not np.isfinite(lo):
-            raise ValueError(f"bounds for {name!r} fix a parameter at infinity")
-        i = params.index(name)
-        lower[i], upper[i] = lo, hi
-    return lower, upper
-
-
 def _result(raw) -> FitResult:
     names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
     names, params = tuple(names), np.asarray(params)
@@ -124,8 +107,9 @@ class Model:
     """A compiled expression: parsed, differentiated and split into linear and nonlinear
     parameters once, then fitted any number of times."""
 
-    def __init__(self, core: _core.Model) -> None:
+    def __init__(self, core: _core.Model, expr: str | None = None) -> None:
         self._core = core
+        self._expr = expr  # kept so that `profile` can recompile with parameters fixed
 
     @property
     def params(self) -> list[str]:
@@ -197,6 +181,16 @@ class Model:
             corr_warn=corr_warn,
         )
 
+    # fmt: off
+    def profile(  # noqa: PLR0913
+        self, x, y, fix, *, p0=None, weights=None, bounds=None, budget_ms: float = 5.0,
+        threads: int | None = None,
+    ) -> ProfileResult:
+        """The best fit at every point of a grid of fixed parameters (see `ProfileResult`)."""
+        return profile(self, x, y, fix, p0=p0, weights=weights, bounds=bounds,
+                       budget_ms=budget_ms, threads=threads)
+    # fmt: on
+
     def __repr__(self) -> str:
         return f"Model(params={self.params}, variables={self.variables}, linear={self.linear})"
 
@@ -208,7 +202,8 @@ def compile(  # noqa: A001 (the natural name for the API)
     of first appearance unless `params` gives the order. Supports + - * / ^ (or **), exp, log,
     sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, abs, sign, erf, erfc, max, min, pow
     and pi. Raises ValueError on a malformed expression."""
-    return Model(_core.compile(expr, list(variables), None if params is None else list(params)))
+    core = _core.compile(expr, list(variables), None if params is None else list(params))
+    return Model(core, expr)
 
 
 class Pool:
