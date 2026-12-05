@@ -18,8 +18,9 @@ The non-regression floors use noise margins of 0.5% and 2.1%. For Tier 1 non-reg
 checks, a timing-only miss adds one balanced set of rounds if every metric's confidence
 interval reaches the original floor. The reported decision uses all rounds and the same
 floor. The repeated hosted A/A calibration measured Tier 1 deviations of 0.617%, 0.684%,
-and 10.916% on byte-identical builds. Tier 2 keeps its borderline retry within one additional
-noise margin. Tier 2 uses a separate 0.955 non-regression floor for `batch_ms`: five hosted A/A
+and 10.916% on byte-identical builds. Tier 1 repeats each case's compile and fit twice within
+every block and uses the median; the 0.995 floor, the case list and the ten-second cap are
+unchanged. Tier 2 keeps its borderline retry within one additional noise margin. Tier 2 uses a separate 0.955 non-regression floor for `batch_ms`: five hosted A/A
 runs on `74621ca` gave batch lower bounds of 0.9583, 0.9777, 0.9833, 0.9874 and 0.9734, while
 wall and rust stayed at or above 0.9948. The other Tier 2 metrics keep the 0.979 floor. A 5%
 runtime increase has ratio 1/1.05 = 0.9524, below the batch floor, so it fails; a 4.5% increase

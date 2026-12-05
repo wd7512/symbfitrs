@@ -16,6 +16,7 @@ from .report import compare, floor_for, loc_at, write_report
 ROUNDS = {"tier1": 4, "tier2": 8, "tier3": 12}
 NOISE = {"tier1": 0.005, "tier2": 0.021, "tier3": 0.0}
 BATCH_REPEATS = {"tier1": 1, "tier2": 5, "tier3": 1}
+FIT_REPEATS = {"tier1": 2, "tier2": 1, "tier3": 1}
 WORKER = Path(__file__).with_name("worker.py")
 
 
@@ -67,10 +68,10 @@ def measure(args, cases, directory):
                 "base and candidate installed package code have identical fingerprints"
             )
         start = time.perf_counter()
-        repeats = args.batch_repeats or BATCH_REPEATS[args.tier]
+        batch_repeats = args.batch_repeats or BATCH_REPEATS[args.tier]
+        fit_repeats = args.fit_repeats or FIT_REPEATS[args.tier]
         command = "batch" if args.tier != "tier1" else "single"
-        if args.tier != "tier1":
-            command = f"{command} {repeats}"
+        command = f"{command} {fit_repeats if args.tier == 'tier1' else batch_repeats}"
         pairs = []
         for r in range(ROUNDS[args.tier]):
             if r % 2 == 0:
@@ -93,6 +94,7 @@ def run(args):
         "advisory_speed": args.advisory_speed,
         "rounds": ROUNDS[args.tier],
         "batch_repeats": args.batch_repeats or BATCH_REPEATS[args.tier],
+        "fit_repeats": args.fit_repeats or FIT_REPEATS[args.tier],
         "passed": False,
         "base_bytes": args.base_bytes,
         "cand_bytes": args.cand_bytes,
@@ -180,6 +182,7 @@ def main():
     )
     run_parser.add_argument("--reproducer", action="append", default=[])
     run_parser.add_argument("--batch-repeats", type=int)
+    run_parser.add_argument("--fit-repeats", type=int)
     run_parser.add_argument("--noise", type=float)
     run_parser.add_argument("--base-bytes", type=int)
     run_parser.add_argument("--cand-bytes", type=int)
@@ -195,6 +198,8 @@ def main():
         parser.error("--noise must be in [0, 1)")
     if args.batch_repeats is not None and args.batch_repeats < 1:
         parser.error("--batch-repeats must be at least 1")
+    if args.fit_repeats is not None and args.fit_repeats < 1:
+        parser.error("--fit-repeats must be at least 1")
     if args.aa_gate and not args.aa:
         parser.error("--aa-gate requires --aa")
     if args.tier == "tier3" and (args.aa or args.advisory_speed):
