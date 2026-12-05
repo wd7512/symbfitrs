@@ -1,9 +1,8 @@
 from collections.abc import Callable
 
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
-Summary = tuple[float, str, str, int, float]
-Telemetry = tuple[int, int, tuple[list[float], list[float]] | None]
-RawResult = tuple[list[str], list[float], Summary, Telemetry]
+Stats = tuple[int, float, int, int, tuple[list[float], list[float]] | None]
+RawResult = tuple[list[str], list[float], float, str, str, Stats]
 
 class Model:
     @property

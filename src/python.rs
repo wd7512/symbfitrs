@@ -30,15 +30,13 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     })
 }
 
-type Summary = (f64, &'static str, String, usize, f64);
-type Telemetry = (usize, usize, Option<(Vec<f64>, Vec<f64>)>);
-type PyOutcome = (Vec<String>, Vec<f64>, Summary, Telemetry);
+type Stats = (usize, f64, usize, usize, Option<(Vec<f64>, Vec<f64>)>);
+type PyOutcome = (Vec<String>, Vec<f64>, f64, &'static str, String, Stats);
 
 fn out(r: FitResult) -> PyOutcome {
     let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
-    let summary = (r.loss, r.status, r.message, r.nfev, r.time_ms);
-    let telemetry = (r.steps, r.n_nonfinite, history);
-    (r.names, r.params, summary, telemetry)
+    let stats = (r.nfev, r.time_ms, r.steps, r.n_nonfinite, history);
+    (r.names, r.params, r.loss, r.status, r.message, stats)
 }
 
 #[pyclass(frozen, module = "symbfitrs._core")]
