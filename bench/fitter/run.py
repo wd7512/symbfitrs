@@ -111,9 +111,11 @@ def _fit_record(pb: dict, model, start: str, loss0: float, r, theta_at, solver: 
     failed = r.status in ("failure", "error")
     finite = np.isfinite(r.loss)
     best = r.loss / denom if finite else sys.float_info.max
-    if hasattr(r, "history_loss"):
-        history_ms = r.history_ms.tolist()
-        history_loss = (r.history_loss / denom).tolist()
+    times = getattr(r, "history_ms", None)
+    losses = getattr(r, "history_loss", None)
+    if times is not None and losses is not None and times.size:
+        history_ms = times.tolist()
+        history_loss = (losses / denom).tolist()
     else:
         history_ms = [r.time_ms] if finite else []
         history_loss = [best] if finite else []
