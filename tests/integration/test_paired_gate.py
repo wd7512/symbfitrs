@@ -174,3 +174,45 @@ def test_identical_runtime_establishes_timing_equivalence_without_hiding_quality
     compare(summary, [c], [(a, b)] * 4, run_options())
     assert not summary["passed"]
     assert "CASE_REGRESSION a" in summary["failures"]
+
+
+def tier2_options(mode="feature"):
+    return SimpleNamespace(
+        tier="tier2", mode=mode, metric="wall_ms", aa=False, advisory_speed=False, noise=0.021
+    )
+
+
+def test_tier2_batch_floor_is_wider_than_the_other_metrics():
+    c = {**case("a"), "batch": True}
+
+    def blocks(batch_ms):
+        return dict(
+            wall_ms=3.0,
+            batch_ms=batch_ms,
+            cases=[observation("a", 0.0, rust_ms=3.0), observation("batch/a", 0.0)],
+        )
+
+    summary = {"measurement_s": 1.0}
+    compare(summary, [c], [(blocks(6.0), blocks(6.3))] * 8, tier2_options())
+    assert summary["batch_floor"] == 0.95
+    assert summary["passed"], summary["failures"]
+
+    summary.update(failures=[])
+    compare(summary, [c], [(blocks(6.0), blocks(6.6))] * 8, tier2_options())
+    assert not summary["passed"]
+    assert any("batch_ms lower bound" in note and "0.9500" in note for note in summary["failures"])
+
+
+def test_tier2_retry_uses_the_batch_floor():
+    args = tier2_options()
+    summary = {
+        "failures": ["batch"],
+        "speed_failures": ["batch"],
+        "metrics": {
+            "wall_ms": {"lcb95": 1.0, "ucb95": 1.0},
+            "batch_ms": {"lcb95": 0.94, "ucb95": 0.99},
+        },
+    }
+    assert retry_timing(summary, args)
+    summary["metrics"]["batch_ms"]["lcb95"] = 0.89
+    assert not retry_timing(summary, args)

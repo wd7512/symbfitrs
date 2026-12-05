@@ -11,7 +11,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from .cases import build_cases
-from .report import compare, loc_at, write_report
+from .report import compare, floor_for, loc_at, write_report
 
 ROUNDS = {"tier1": 4, "tier2": 8, "tier3": 12}
 NOISE = {"tier1": 0.005, "tier2": 0.021, "tier3": 0.0}
@@ -149,7 +149,7 @@ def retry_timing(summary, args):
         if args.mode == "speed" and name == args.metric:
             if timing["lcb95"] < 1.0 - args.noise or timing["median"] < 1.01 - args.noise:
                 return False
-        elif timing["lcb95"] < 1.0 - 2 * args.noise:
+        elif timing["lcb95"] < 1.0 - 2 * (1.0 - floor_for(args, name)):
             return False
     return True
 

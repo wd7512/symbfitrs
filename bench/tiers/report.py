@@ -10,6 +10,17 @@ from scipy.stats import t
 
 STATUSES = {"converged", "stalled", "deadline", "failure"}
 
+# Tier 2 batch non-regression floor. Five hosted A/A runs on 74621ca with the repeated
+# measurement gave batch LCBs 0.9583, 0.9777, 0.9833, 0.9874 and 0.9734, so the old 0.979
+# floor rejected three identical-build runs. A build deliberately slowed by 5% must still fail.
+TIER2_BATCH_FLOOR = 0.95
+
+
+def floor_for(args, name):
+    if name == "batch_ms" and args.tier == "tier2":
+        return TIER2_BATCH_FLOOR
+    return 1.0 - args.noise
+
 
 def paired_ratio(baseline, candidate):
     ratios = [a / b for a, b in zip(baseline, candidate, strict=True)]
@@ -118,9 +129,9 @@ def _speed_failures(summary, args):
         if args.mode == "speed" and name == args.metric:
             if stat["median"] <= 1.01 or stat["lcb95"] < 1.0:
                 failures.append(f"{name} needs median speedup > 1.01 and LCB >= 1.00")
-        elif stat["lcb95"] < 1.0 - args.noise:
+        elif stat["lcb95"] < floor_for(args, name):
             failures.append(
-                f"{name} lower bound falls below the calibrated floor {1.0 - args.noise:.4f}"
+                f"{name} lower bound falls below the calibrated floor {floor_for(args, name):.4f}"
             )
     if args.mode == "speed" and args.metric not in metrics:
         failures.append(f"missing primary timing metric {args.metric}")
@@ -258,6 +269,8 @@ def compare(summary, cases, pairs, args):
         batch_cases=len(batch),
         metrics=_metrics(pairs, len(batch)),
     )
+    if "batch_ms" in summary["metrics"] and args.tier == "tier2":
+        summary["batch_floor"] = TIER2_BATCH_FLOOR
     if cand_solved < base_solved:
         regressions.append("total solved cases decreased")
     summary["quality_failures"] = evidence_failures + regressions
@@ -353,6 +366,8 @@ def write_report(summary, markdown, machine):
             f"| {name} | {stat['median']:.4f}× | {stat['lcb95']:.4f}× |"
             for name, stat in summary["metrics"].items()
         )
+    if "batch_floor" in summary:
+        lines.append(f"Tier 2 batch floor {summary['batch_floor']:.3f}.")
     if summary.get("base_bytes") is not None and summary.get("cand_bytes") is not None:
         lines.append(f"Wheel bytes {summary['base_bytes']} → {summary['cand_bytes']}.")
     if summary.get("identical_runtime") and not summary.get("calibration"):
