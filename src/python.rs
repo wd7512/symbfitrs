@@ -39,11 +39,20 @@ type PyOutcome = (
     usize,
     f64,
     usize,
-    Vec<f64>,
-    Vec<f64>,
+    Vec<u8>,
 );
 
 fn out(o: FitResult) -> PyOutcome {
+    let history = o
+        .history_ms
+        .into_iter()
+        .zip(o.history_loss)
+        .flat_map(|(time, loss)| {
+            [time.to_ne_bytes(), loss.to_ne_bytes()]
+                .into_iter()
+                .flatten()
+        })
+        .collect();
     (
         o.names,
         o.params,
@@ -53,8 +62,7 @@ fn out(o: FitResult) -> PyOutcome {
         o.nfev,
         o.time_ms,
         o.n_nonfinite,
-        o.history_ms,
-        o.history_loss,
+        history,
     )
 }
 

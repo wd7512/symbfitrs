@@ -69,13 +69,16 @@ def _snapshot(case, results):
 
 
 def _metrics(pairs, batch_count):
+    for pair in pairs:
+        for block in pair:
+            for record in block["cases"]:
+                elapsed = record.get("rust_ms")
+                if elapsed is None or not math.isfinite(elapsed):
+                    raise ValueError(f"{record['id']}: non-finite or missing Rust timing")
     columns = {
         "wall_ms": [[block["wall_ms"] for block in side] for side in zip(*pairs, strict=True)],
         "rust_ms": [
-            [
-                sum(r.get("rust_ms") or 0.0 for r in block["cases"][: -batch_count or None])
-                for block in side
-            ]
+            [sum(r["rust_ms"] for r in block["cases"][: -batch_count or None]) for block in side]
             for side in zip(*pairs, strict=True)
         ],
     }
