@@ -66,18 +66,23 @@ impl Tracker {
     /// Cooperative deadline check, done before starting any evaluation.
     #[inline]
     pub fn check(&self) -> Res<()> {
-        if self.elapsed_ns() >= self.deadline_ns {
+        self.evaluation_start().map(|_| ())
+    }
+
+    #[inline]
+    pub(crate) fn evaluation_start(&self) -> Res<Instant> {
+        let start = Instant::now();
+        if start.duration_since(self.t0).as_nanos() as u64 >= self.deadline_ns {
             Err(Stop::Deadline)
         } else {
-            Ok(())
+            Ok(start)
         }
     }
 
     /// Time a residual evaluation, after the deadline check.
     #[inline]
     pub fn timed<T>(&mut self, f: impl FnOnce() -> T) -> Res<T> {
-        self.check()?;
-        let t = Instant::now();
+        let t = self.evaluation_start()?;
         let out = f();
         self.nfev += 1;
         self.fev_ns += t.elapsed().as_nanos() as u64;
