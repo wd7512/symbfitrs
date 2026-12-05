@@ -81,7 +81,9 @@ def _args(variables, x, y, weights, p0):
 
 def _result(raw) -> FitResult:
     names, params, loss, status, message, nfev, time_ms = raw
-    return FitResult(tuple(names), np.array(params), loss, status, message, nfev, time_ms)
+    return FitResult(
+        tuple(names), np.frombuffer(params).copy(), loss, status, message, nfev, time_ms
+    )
 
 
 class Model:
