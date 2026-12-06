@@ -5,6 +5,10 @@ time-to-target with the merged ``minpack_rs`` records.
 
 The threshold/ref logic mirrors ``analysis/ttt_ratio.py`` so ratios are comparable with the
 full census.
+
+``--repeat N`` takes the minimum ttt across N runs, which is optimistic: the benchmark runs
+each case once, so use ``--repeat 1`` for the acceptance census and interpret ``N > 1`` as a
+best-case bound only.
 """
 from __future__ import annotations
 
