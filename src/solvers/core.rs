@@ -72,13 +72,21 @@ fn run<F: Lsq, const BOUNDED: bool>(
         }
     }
     let mut r = DVector::zeros(m);
-    let mut sse = f.residual(&x, &mut r)?;
+    let fused = f.fused();
+    let mut js = DMatrix::zeros(m, n);
+    let mut jt = DMatrix::zeros(m, n);
+    // A fused problem hands us J at the start point for free; keep it for the first iteration.
+    let mut sse = if fused {
+        f.residual_jacobian(&x, &mut r, &mut js)?
+    } else {
+        f.residual(&x, &mut r)?
+    };
+    let mut js_fresh = fused;
     if !sse.is_finite() {
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
     let floor = o.loss_floor / f.tracker().inv_scale;
-    let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
     let mut delta = DVector::zeros(n);
@@ -86,11 +94,17 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
     let mut damping = Damping::default();
+    // Large problems amortise the subproblem solve: use MINPACK's trust region there. On
+    // small problems the extra solves cost more than the step-quality gain.
+    let use_trust = !BOUNDED && m >= 256;
+    let mut trust = TrustRegion::default();
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
         }
-        if !f.jacobian(&x, &mut js)? {
+        if js_fresh {
+            js_fresh = false;
+        } else if !f.jacobian(&x, &mut js)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
         let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, &mut cnorm) else {
@@ -118,11 +132,19 @@ fn run<F: Lsq, const BOUNDED: bool>(
         };
         let xs_norm = x.component_mul(&d).norm();
         damping.initialize(o.tau, scale);
+        trust.initialize(xs_norm);
+        // Only the first trial is likely to be accepted; fuse its Jacobian so an accepted
+        // step feeds the next iteration without a second tape pass.
+        let mut first_trial = fused;
         let (pred, sse_t) = loop {
-            let mut pred = if BOUNDED {
-                fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
+            let (mut pred, pnorm) = if BOUNDED {
+                let p = fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step);
+                (p, step.norm())
+            } else if use_trust {
+                trust.solve(&fac, jsr, &mut step)
             } else {
-                fac.step(jsr, damping.lambda, &mut step)
+                let p = fac.step(jsr, damping.lambda, &mut step);
+                (p, step.norm())
             };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
@@ -151,17 +173,36 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
-            let sse_t = f.residual(&xt, &mut rt)?;
+            let used_fused = first_trial;
+            first_trial = false;
+            let sse_t = if used_fused {
+                f.residual_jacobian(&xt, &mut rt, &mut jt)?
+            } else {
+                f.residual(&xt, &mut rt)?
+            };
+            let rho = if pred > 0.0 && sse_t.is_finite() {
+                (sse - sse_t) / pred
+            } else {
+                -1.0
+            };
             if sse_t.is_finite() && sse_t < sse {
-                let rho = if clipped && pred <= 0.0 {
-                    0.0
+                let rho = if clipped && pred <= 0.0 { 0.0 } else { rho };
+                if used_fused {
+                    std::mem::swap(&mut js, &mut jt);
+                    js_fresh = true;
+                }
+                if use_trust {
+                    trust.update(rho, pnorm, sse, sse_t, pred);
                 } else {
-                    (sse - sse_t) / pred
-                };
-                damping.accept(rho);
+                    damping.accept(rho);
+                }
                 break (pred, sse_t);
             }
-            if damping.exhausted(scale) {
+            if use_trust {
+                if trust.update(rho, pnorm, sse, sse_t, pred) {
+                    return Ok(Status::Stalled);
+                }
+            } else if damping.exhausted(o.tau, scale) {
                 return Ok(Status::Stalled);
             }
         };
@@ -210,6 +251,10 @@ fn scale_and_max_cosine(
     Some(max_cosine)
 }
 
+/// LM damping. The first trial is an undamped Gauss–Newton step; λ only turns on after that
+/// step is rejected. MINPACK behaves this way (λ = 0 on entry), and an unconditional
+/// λ = τ·max‖J_j‖² is actively harmful on ill-conditioned Jacobians: the damped normal
+/// equations take a large step along the near-null directions where the GN step is small.
 struct Damping {
     lambda: f64,
     growth: f64,
@@ -225,9 +270,9 @@ impl Default for Damping {
 }
 
 impl Damping {
-    fn initialize(&mut self, tau: f64, smax: f64) {
+    fn initialize(&mut self, _tau: f64, _smax: f64) {
         if self.lambda < 0.0 {
-            self.lambda = tau * smax * smax;
+            self.lambda = 0.0;
         }
     }
 
@@ -236,9 +281,136 @@ impl Damping {
         self.growth = 2.0;
     }
 
-    fn exhausted(&mut self, smax: f64) -> bool {
-        self.lambda *= self.growth;
-        self.growth *= 2.0;
+    fn exhausted(&mut self, tau: f64, smax: f64) -> bool {
+        if self.lambda <= 0.0 {
+            self.lambda = tau * smax * smax;
+        } else {
+            self.lambda *= self.growth;
+            self.growth *= 2.0;
+        }
         !self.lambda.is_finite() || self.lambda > 1e32 * smax * smax
+    }
+}
+
+
+/// MINPACK's trust-region control. The step solves `min ‖A p + r‖²` subject to `‖p‖ ≤ delta`,
+/// with columns already scaled by [`scale_and_max_cosine`]. A Gauss–Newton step (λ = 0) is
+/// tried first; a larger λ is found by bisection only when that step exceeds the radius.
+struct TrustRegion {
+    delta: f64,
+    lambda: f64,
+    floor: f64,
+    initialized: bool,
+}
+
+impl Default for TrustRegion {
+    fn default() -> Self {
+        Self {
+            delta: 0.0,
+            lambda: 0.0,
+            floor: 0.0,
+            initialized: false,
+        }
+    }
+}
+
+impl TrustRegion {
+    fn initialize(&mut self, xs_norm: f64) {
+        if !self.initialized {
+            self.delta = if xs_norm.is_finite() && xs_norm > 0.0 {
+                100.0 * xs_norm
+            } else {
+                100.0
+            };
+            self.floor = 1e-14 * (1.0 + xs_norm.abs());
+            self.initialized = true;
+        }
+    }
+
+    /// Solve the subproblem, writing the scaled step to `out`; returns `(pred, ‖out‖)`.
+    fn solve(&mut self, fac: &LmFactor, a: &DMatrix<f64>, out: &mut DVector<f64>) -> (f64, f64) {
+        let pred0 = fac.step(a, 0.0, out);
+        let n0 = out.norm();
+        if n0.is_finite() && n0 <= 1.1 * self.delta {
+            self.lambda = 0.0;
+            return (pred0, n0);
+        }
+        let mut hi = if self.lambda > 0.0 {
+            self.lambda
+        } else {
+            self.delta.max(1.0) * 1e-8
+        };
+        let mut p = out.clone();
+        let mut best = (pred0, n0, hi);
+        let mut feasible = false;
+        for _ in 0..80 {
+            let pred = fac.step(a, hi, &mut p);
+            let n = p.norm();
+            if n.is_finite() && n <= 1.1 * self.delta {
+                best = (pred, n, hi);
+                feasible = true;
+                break;
+            }
+            hi *= 4.0;
+            if !hi.is_finite() {
+                break;
+            }
+        }
+        if !feasible {
+            out.copy_from(&p);
+            self.lambda = hi;
+            return (best.0, best.1);
+        }
+        let mut lo = 0.0;
+        for _ in 0..20 {
+            let mid = 0.5 * (lo + hi);
+            let pred = fac.step(a, mid, out);
+            let n = out.norm();
+            if !n.is_finite() {
+                lo = mid;
+                continue;
+            }
+            if n > self.delta {
+                lo = mid;
+            } else {
+                hi = mid;
+                best = (pred, n, mid);
+            }
+            if (n - self.delta).abs() <= 0.1 * self.delta {
+                break;
+            }
+        }
+        let _ = fac.step(a, best.2, out);
+        self.lambda = best.2;
+        (best.0, best.1)
+    }
+
+    /// MINPACK's δ/λ update after a trial. Returns true when the radius has collapsed.
+    fn update(&mut self, ratio: f64, pnorm: f64, sse: f64, sse_t: f64, pred: f64) -> bool {
+        let ratio = if ratio.is_finite() { ratio } else { -1.0 };
+        let actual = if sse_t.is_finite() && sse_t * 0.01 < sse {
+            1.0 - sse_t / sse
+        } else {
+            -1.0
+        };
+        if ratio <= 0.25 {
+            let dir_der = -pred / sse;
+            let mut temp = if actual >= 0.0 {
+                0.5
+            } else if dir_der < 0.0 {
+                0.5 * dir_der / (dir_der + 0.5 * actual)
+            } else {
+                0.1
+            };
+            if !temp.is_finite() || temp < 0.1 || sse_t * 0.01 >= sse {
+                temp = 0.1;
+            }
+            self.delta = temp * self.delta.min(pnorm * 10.0);
+            self.lambda /= temp;
+        } else if self.lambda == 0.0 || ratio >= 0.75 {
+            self.delta = pnorm / 0.5;
+            self.lambda *= 0.5;
+        }
+        !self.delta.is_finite() || self.delta < self.floor
     }
 }

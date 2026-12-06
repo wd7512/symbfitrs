@@ -128,6 +128,38 @@ impl Problem {
         }
     }
 
+    /// Weighted residual and full Jacobian in one derivative-tape pass.
+    ///
+    /// The `fj` tape has the residual in output 0 and the Jacobian columns in outputs 1..=p,
+    /// so evaluating it once serves both the trial and the next iteration's factorisation.
+    /// Returns Σ r² exactly as [`Problem::residual`] does.
+    pub fn residual_jacobian(&mut self, theta: &[f64], out: &mut [f64], jac: &mut DMatrix<f64>) -> f64 {
+        let m = self.m;
+        let fj = self.fj.get(&self.x, m, self.p);
+        fj.eval(theta);
+        fj.output_into(0, out);
+        let s = jac.as_mut_slice();
+        for j in 0..self.p {
+            fj.output_into(1 + j, &mut s[j * m..(j + 1) * m]);
+        }
+        if let Some(w) = &self.w {
+            for (o, wi) in out.iter_mut().zip(w) {
+                *o *= wi;
+            }
+            for j in 0..self.p {
+                for (v, wi) in s[j * m..(j + 1) * m].iter_mut().zip(w) {
+                    *v *= wi;
+                }
+            }
+        }
+        let mut sse = 0.0;
+        for (o, y) in out.iter_mut().zip(&self.y_eff) {
+            *o -= y;
+            sse += *o * *o;
+        }
+        sse
+    }
+
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
     pub fn jacobian_nonlinear(&mut self, theta: &[f64], out: &mut DMatrix<f64>) {
         let m = self.m;

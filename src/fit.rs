@@ -37,6 +37,10 @@ fn route(prob: &Problem, linear_bounded: bool) -> Route {
         Route::Full
     } else if prob.nonlin.is_empty() {
         Route::Linear
+    } else if prob.lin.len() == 1 && prob.m < 256 {
+        // A single linear amplitude does not buy back the per-trial projection cost on small
+        // problems: plain LM on p parameters is cheaper and reaches the target sooner.
+        Route::Full
     } else {
         Route::Separable
     }

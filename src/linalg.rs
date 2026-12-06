@@ -199,20 +199,23 @@ pub(crate) enum LmFactor {
 
 impl LmFactor {
     pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(f64, Self)> {
-        // Tall, well-conditioned systems take the same normal-equations fast path as the
-        // released fitter; square and ill-conditioned systems keep the SVD step.
-        if a.nrows() > a.ncols() && a.ncols() > 0 {
+        // MINPACK's damping scale: λ = τ · max_j ‖J_j‖². A row-sum bound of the Gram matrix
+        // overestimates λ by up to n on correlated Jacobians, which makes the first accepted
+        // step far too short on the structured MGH problems.
+        let scale = column_scale(a);
+        // Tall or square, well-conditioned systems take the normal-equations fast path. The
+        // undamped Gram matrix decides the path; LM damping keeps the damped system positive
+        // definite, so an accepted Cholesky here is safe for every λ. Wide or ill-conditioned
+        // systems keep the SVD step.
+        if a.nrows() >= a.ncols() && a.ncols() > 0 {
             let ata = gram(a);
             if let Some(chol) = ata.clone().cholesky() {
                 let pivots = chol.l_dirty().diagonal();
                 let (lo, hi) = (pivots.min(), pivots.max());
                 if hi.is_finite() && lo > 1e-2 * hi {
                     let g = a.tr_mul(b);
-                    let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
-                        m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
-                    });
                     return Some((
-                        smax2.sqrt(),
+                        scale,
                         Self::Normal {
                             ata,
                             g,
@@ -222,7 +225,7 @@ impl LmFactor {
                 }
             }
         }
-        factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
+        factor_with(a, b, false, false).map(|f| (scale, Self::Svd(f)))
     }
 
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
@@ -318,6 +321,15 @@ pub(crate) fn linear_fit(
     residual.copy_from(b);
     residual.gemv(-1.0, a, &x, 1.0);
     x.iter().all(|v| v.is_finite()).then_some(x)
+}
+
+/// Largest column norm: the scale in MINPACK's λ = τ · max_j ‖J_j‖².
+fn column_scale(a: &DMatrix<f64>) -> f64 {
+    let mut best = 0.0_f64;
+    for column in a.column_iter() {
+        best = best.max(column.norm_squared());
+    }
+    best.sqrt()
 }
 
 /// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the

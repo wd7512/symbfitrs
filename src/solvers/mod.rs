@@ -67,6 +67,24 @@ pub trait Lsq {
     fn accept(&mut self) {}
     /// Jacobian at the accepted iterate. The solver checks finiteness during scaling.
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool>;
+    /// Whether [`Lsq::residual_jacobian`] shares work with [`Lsq::residual`].
+    ///
+    /// The LM loop only asks for a fused evaluation when this is true, so solvers whose
+    /// Jacobian is not a by-product of the residual keep their exact evaluation sequence.
+    fn fused(&self) -> bool {
+        false
+    }
+    /// Evaluate r(x) and J(x) together, recording the trial like [`Lsq::residual`].
+    fn residual_jacobian(
+        &mut self,
+        x: &DVector<f64>,
+        r: &mut DVector<f64>,
+        j: &mut DMatrix<f64>,
+    ) -> Res<f64> {
+        let sse = self.residual(x, r)?;
+        let _ = self.jacobian(x, j)?;
+        Ok(sse)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

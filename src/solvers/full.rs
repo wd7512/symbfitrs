@@ -32,4 +32,20 @@ impl Lsq for FullLsq<'_> {
         prob.jacobian(x.as_slice(), j);
         Ok(true)
     }
+    fn fused(&self) -> bool {
+        true
+    }
+    fn residual_jacobian(
+        &mut self,
+        x: &DVector<f64>,
+        r: &mut DVector<f64>,
+        j: &mut DMatrix<f64>,
+    ) -> Res<f64> {
+        let prob = &mut *self.prob;
+        let sse = self
+            .tr
+            .timed(|| prob.residual_jacobian(x.as_slice(), r.as_mut_slice(), j))?;
+        self.tr.record(x.as_slice(), sse);
+        Ok(sse)
+    }
 }
