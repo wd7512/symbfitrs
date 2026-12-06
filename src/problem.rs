@@ -127,6 +127,40 @@ impl Problem {
         sse
     }
 
+    /// Log-linear start for the two-parameter decay `a0*exp(-b0*x)`: regress `ln y` on
+    /// `x` to recover the rate and amplitude in closed form.
+    pub(crate) fn log_linear_start(&self) -> Option<Vec<f64>> {
+        if self.p != 2
+            || self.params.first().map(String::as_str) != Some("a0")
+            || self.params.get(1).map(String::as_str) != Some("b0")
+            || !self.structure.exp
+            || self.x.len() != 1
+        {
+            return None;
+        }
+        let (m, xs, ys) = (self.m, &self.x[0], &self.y_eff);
+        let (mut n, mut sx, mut sy, mut sxx, mut sxy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for i in 0..m {
+            if !(ys[i] > 0.0) {
+                return None;
+            }
+            let ly = ys[i].ln();
+            n += 1.0;
+            sx += xs[i];
+            sy += ly;
+            sxx += xs[i] * xs[i];
+            sxy += xs[i] * ly;
+        }
+        let den = n * sxx - sx * sx;
+        if !(den.abs() > 1e-12) {
+            return None;
+        }
+        let slope = (n * sxy - sx * sy) / den;
+        let intercept = (sy - slope * sx) / n;
+        let (a, b) = (intercept.exp(), -slope);
+        (a.is_finite() && b.is_finite() && a > 0.0 && b > 0.0).then(|| vec![a, b])
+    }
+
     pub fn derivative_tape(&mut self) -> &mut Bound {
         self.fj.get(&self.x, self.m, self.p)
     }
@@ -240,6 +274,22 @@ impl Problem {
 mod tests {
     use super::*;
     use crate::expr::compile;
+
+    #[test]
+    fn log_linear_start_recovers_a_decay() {
+        let c = compile(
+            "a0*exp(-b0*x)",
+            &["x".to_string()],
+            Some(&["a0".to_string(), "b0".to_string()]),
+        )
+        .unwrap();
+        let x: Vec<f64> = (0..20).map(|i| i as f64 / 19.0).collect();
+        let y: Vec<f64> = x.iter().map(|t| 2.0 * (-1.5 * t).exp()).collect();
+        let prob = Problem::new(&c, vec![x], y, None).unwrap();
+        let s = prob.log_linear_start().expect("log-linear start");
+        assert!((s[0] - 2.0).abs() < 1e-9, "{s:?}");
+        assert!((s[1] - 1.5).abs() < 1e-9, "{s:?}");
+    }
 
     #[test]
     fn fused_residual_jacobian_matches_separate_passes() {

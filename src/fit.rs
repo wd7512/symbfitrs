@@ -256,7 +256,10 @@ pub(crate) fn fit_with(
         routed.factor = FactorChoice::Svd;
     }
 
-    let status = dispatch(prob, theta0, tr, &routed, selected.family());
+    // Single-decay models have a closed-form log-linear start; it is exact up to noise
+    // and saves the far starts from a long rate-space search.
+    let start0 = prob.log_linear_start().unwrap_or_else(|| theta0.to_vec());
+    let status = dispatch(prob, &start0, tr, &routed, selected.family());
     // A stalled damped iteration is usually a bad local linearisation, not an optimum.
     // Retry from the best point with a different solver and step control; the tracker keeps
     // the better of the two and the deadline still bounds the work.
