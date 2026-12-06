@@ -258,16 +258,14 @@ impl LmFactor {
     }
 
     /// A damped step over `free`, scattered back into the full `out`.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step_free(
         &self,
         a: &DMatrix<f64>,
         lambda: f64,
         free: Option<&[usize]>,
-        n: usize,
         out: &mut DVector<f64>,
     ) -> f64 {
-        let Some(free) = free.filter(|free| free.len() < n) else {
+        let Some(free) = free.filter(|free| free.len() < out.len()) else {
             return self.step(a, lambda, out);
         };
         let mut sub = DVector::zeros(free.len());

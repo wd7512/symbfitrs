@@ -120,7 +120,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
         damping.initialize(o.tau, scale);
         let (pred, sse_t) = loop {
             let mut pred = if BOUNDED {
-                fac.step_free(jsr, damping.lambda, free.as_deref(), n, &mut step)
+                fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
             } else {
                 fac.step(jsr, damping.lambda, &mut step)
             };

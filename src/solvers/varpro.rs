@@ -27,6 +27,8 @@ pub struct VarPro<'a> {
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
+    /// Φ holds the accepted point's basis: the normal-path Jacobian reads it.
+    phi_current: bool,
 }
 
 impl<'a> VarPro<'a> {
@@ -40,6 +42,7 @@ impl<'a> VarPro<'a> {
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
             current: None,
+            phi_current: false,
             prob,
             tr,
         }
@@ -63,6 +66,7 @@ impl<'a> VarPro<'a> {
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
     fn project(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> f64 {
         let prob = &mut *self.prob;
+        self.phi_current = false;
         for (&i, &b) in prob.nonlin.iter().zip(beta.iter()) {
             self.theta[i] = b;
         }
@@ -115,10 +119,12 @@ impl Lsq for VarPro<'_> {
     fn accept(&mut self) {
         if self.trial.is_some() {
             self.current = self.trial.take();
+            self.phi_current = true;
         }
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         self.tr.check()?;
+        debug_assert!(self.phi_current, "residual evaluated after accept");
         let cur = self
             .current
             .as_ref()
