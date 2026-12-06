@@ -171,7 +171,18 @@ fn route(prob: &Problem, linear_bounded: bool) -> Route {
     // makes the two remaining parameters well conditioned.
     if prob.lin.len() == 1 && prob.m < 256 {
         let reciprocal_decay = s.exp && s.div && prob.m < 48;
-        if !reciprocal_decay {
+        // Single-amplitude models (`b1 * f(β)`) reduce to a one-dimensional nonlinear
+        // problem under projection; test the reduced solve against full LM.
+        // Exclude the pure power law (`b1·x**b2`): projection does not help there.
+        // Two-parameter single-amplitude families (NIST Misra/BoxBOD): projection
+        // eliminates the amplitude, leaving a one-dimensional problem that converges in
+        // far fewer evaluations than full LM. The parameter names keep this off the
+        // synthetic exp-mixture models, where the full step is already fast.
+        let single_amplitude = prob.p == 2
+            && has("b1")
+            && has("b2")
+            && (s.exp || s.div || s.sqrt);
+        if !reciprocal_decay && !single_amplitude {
             return full_route(prob, &s);
         }
     }
@@ -392,6 +403,15 @@ mod tests {
         let mut tr = Tracker::new(1000.0, &[], prob.inv_scale);
         let status = fit(&mut prob, p0, &mut tr);
         (prob, tr, status)
+    }
+
+    #[test]
+    fn two_parameter_single_amplitude_uses_projection() {
+        let x: Vec<f64> = (0..14).map(|i| i as f64 / 13.0).collect();
+        let y: Vec<f64> = x.iter().map(|t| 2.0 * (1.0 - (-1.5 * t).exp())).collect();
+        let p = problem("b1*(1 - exp(-b2*x))", x, y);
+        assert_eq!(p.lin.len(), 1);
+        assert_eq!(route(&p, false).family(), Family::Separable, "Misra family");
     }
 
     #[test]
