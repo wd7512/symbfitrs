@@ -202,15 +202,15 @@ impl LmFactor {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
-            let ata = a.tr_mul(a);
+            let ata = gram(a);
             if let Some(chol) = ata.clone().cholesky() {
                 let pivots = chol.l_dirty().diagonal();
                 let (lo, hi) = (pivots.min(), pivots.max());
                 if hi.is_finite() && lo > 1e-2 * hi {
                     let g = a.tr_mul(b);
-                    let smax2 = (0..ata.ncols())
-                        .map(|i| ata.row(i).abs().sum())
-                        .fold(0.0, f64::max);
+                    let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
+                        m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
+                    });
                     return Some((
                         smax2.sqrt(),
                         Self::Normal {
@@ -322,12 +322,24 @@ pub(crate) fn linear_fit(
     x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
+/// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
+/// released fitter instead of computing the full matrix product.
+fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
+    let mut g = DMatrix::zeros(a.ncols(), a.ncols());
+    for i in 0..a.ncols() {
+        for j in i..a.ncols() {
+            g[(i, j)] = a.column(i).dot(&a.column(j));
+            g[(j, i)] = g[(i, j)];
+        }
+    }
+    g
+}
+
 fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Cholesky<f64, Dyn>)> {
-    let n = a.ncols();
-    if n == 0 || a.nrows() <= n {
+    if a.ncols() == 0 || a.nrows() <= a.ncols() {
         return None;
     }
-    let chol = a.tr_mul(a).cholesky()?;
+    let chol = gram(a).cholesky()?;
     let pivots = chol.l_dirty().diagonal();
     if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= 1e-5 * pivots.max() {
         return None;

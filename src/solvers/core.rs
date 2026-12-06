@@ -127,8 +127,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
-            delta.copy_from(&step.component_div(&d));
-            xt.copy_from(&(&x + &delta));
+            for i in 0..n {
+                xt[i] = x[i] + step[i] / d[i];
+            }
             let clipped = if BOUNDED {
                 let (b, free) = (
                     bounds.as_ref().expect("bounded run has bounds"),

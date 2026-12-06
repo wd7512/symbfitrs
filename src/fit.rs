@@ -44,15 +44,7 @@ fn route(prob: &Problem, linear_bounded: bool) -> Route {
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    match route(prob, false) {
-        Route::Linear => solve_linear(prob, tr),
-        Route::Separable => solve_separable(prob, theta0, tr, &Opts::default()),
-        Route::Full => solve(
-            &mut FullLsq { prob, tr },
-            &DVector::from_column_slice(theta0),
-            &Opts::default(),
-        ),
-    }
+    fit_with(prob, theta0, tr, &Opts::default())
 }
 
 /// `fit` with solver options. A bound on a linear parameter turns variable projection off;
