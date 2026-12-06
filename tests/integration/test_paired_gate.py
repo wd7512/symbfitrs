@@ -50,8 +50,25 @@ def test_paired_gain_does_not_hide_a_lost_case():
     assert not summary["passed"]
     assert summary["quality_failures"] == [
         "CASE_REGRESSION a",
-        "a: median loss increased beyond tolerance",
         "a: candidate did not reach baseline loss target",
+    ]
+    assert summary["quality_drift"] == {
+        "worse": ["a: median loss"],
+        "better": ["b: median loss"],
+    }
+
+
+def test_drift_on_unsolved_cases_does_not_block():
+    cases = [case("a")]
+    base = {"wall_ms": 2.0, "cases": [observation("a", 1e-3, parameter_error=0.2)]}
+    cand = {"wall_ms": 2.0, "cases": [observation("a", 2e-3, parameter_error=0.5, nonfinite=3)]}
+    summary = {"measurement_s": 1.0}
+    compare(summary, cases, [(base, cand)] * 4, run_options())
+    assert summary["quality_failures"] == []
+    assert summary["quality_drift"]["worse"] == [
+        "a: median loss",
+        "a: parameter recovery",
+        "a: non-finite evaluation count",
     ]
 
 
