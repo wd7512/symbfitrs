@@ -206,7 +206,35 @@ pub(crate) enum LmFactor {
         g: DVector<f64>,
         refine: bool,
     },
+    /// Householder QR of a tall/square, non-rank-deficient Jacobian. The Gauss–Newton step
+    /// is a triangular solve; damped retries solve the small Gram system. This avoids the
+    /// SVD on the many moderately conditioned square problems where normal equations are
+    /// numerically unsafe but an SVD is overkill.
+    Qr {
+        r: DMatrix<f64>,
+        qtb: DVector<f64>,
+        rtg: DVector<f64>,
+        ata: DMatrix<f64>,
+    },
     Svd(Factor),
+}
+
+/// Solve `R x = b` for upper-triangular `R` by back substitution; false if a pivot is zero.
+fn back_subst(r: &DMatrix<f64>, b: &DVector<f64>, out: &mut DVector<f64>) -> bool {
+    let n = r.nrows();
+    out.copy_from(b);
+    for i in (0..n).rev() {
+        let mut s = out[i];
+        for j in i + 1..n {
+            s -= r[(i, j)] * out[j];
+        }
+        let d = r[(i, i)];
+        if !d.is_finite() || d == 0.0 {
+            return false;
+        }
+        out[i] = s / d;
+    }
+    true
 }
 
 impl LmFactor {
@@ -241,12 +269,62 @@ impl LmFactor {
                 }
             }
         }
+        // Moderately conditioned tall/square systems: keep QR and avoid the SVD. The
+        // unpivoted R diagonal is the rank test; below it, a rank-revealing SVD is required.
+        if choice != FactorChoice::Svd && a.nrows() >= a.ncols() && a.ncols() > 0 {
+            let qr = a.clone().qr();
+            let r = qr.r();
+            let diag = r.diagonal().abs();
+            let (lo, hi) = (diag.min(), diag.max());
+            if hi.is_finite() && lo.abs() > 1e-7 * hi {
+                let mut qtb = b.clone();
+                qr.q_tr_mul(&mut qtb);
+                qtb = qtb.rows(0, a.ncols()).into_owned();
+                let ata = r.tr_mul(&r);
+                let rtg = r.tr_mul(&qtb);
+                return Some((scale, Self::Qr { r, qtb, rtg, ata }));
+            }
+        }
         factor_with(a, b, false, false).map(|f| (scale, Self::Svd(f)))
     }
 
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
+            Self::Qr { r, qtb, rtg, ata } => {
+                if lambda <= 0.0 {
+                    let mut rhs = qtb.clone();
+                    rhs.scale_mut(-1.0);
+                    if !back_subst(r, &rhs, out) {
+                        out.fill(0.0);
+                        return 0.0;
+                    }
+                    let pred = -rtg.dot(out);
+                    if pred.is_finite() {
+                        return pred;
+                    }
+                    out.fill(0.0);
+                    return 0.0;
+                }
+                let mut damped = ata.clone();
+                for i in 0..damped.ncols() {
+                    damped[(i, i)] += lambda;
+                }
+                let Some(chol) = damped.cholesky() else {
+                    out.fill(0.0);
+                    return 0.0;
+                };
+                out.copy_from(rtg);
+                out.scale_mut(-1.0);
+                chol.solve_mut(out);
+                let pred = -rtg.dot(out) + lambda * out.norm_squared();
+                if pred.is_finite() {
+                    pred
+                } else {
+                    out.fill(0.0);
+                    0.0
+                }
+            }
             Self::Normal { ata, g, refine } => {
                 let mut damped = ata.clone();
                 for i in 0..damped.ncols() {
@@ -407,6 +485,40 @@ mod tests {
         assert_eq!(fac.s.iter().filter(|&&s| s > fac.tol).count(), 1);
         assert!(((&a * &x - &b).norm_squared() - 4.634146341463414).abs() < 1e-12);
         assert!((x[9] - 2100.0 / (2870.0 * 385.0)).abs() < 1e-13);
+    }
+
+    #[test]
+    fn qr_path_matches_the_regularized_solution() {
+        // Third column scaled by 1e-2: cond ~1e2, so the normal-equations pivot test
+        // rejects it but the triangular QR solve is safe.
+        let a = DMatrix::from_row_slice(
+            6,
+            3,
+            &[
+                1.0, 0.0, 0.01, 0.0, 1.0, 0.01, 0.0, 0.0, 0.01, 1.0, 1.0, 0.01, 2.0, -1.0,
+                0.01, -1.0, 2.0, 0.01,
+            ],
+        );
+        let b = DVector::from_vec(vec![1.0, -2.0, 0.5, 3.0, 1.5, -0.25]);
+        let (_, factor) = LmFactor::new(&a, &b, FactorChoice::Auto).unwrap();
+        assert!(matches!(factor, LmFactor::Qr { .. }), "expected the QR path");
+
+        let ata = a.tr_mul(&a);
+        let g = -a.tr_mul(&b);
+        let mut step = DVector::zeros(3);
+        for lambda in [0.0, 0.25, 10.0] {
+            let pred = factor.step(&a, lambda, &mut step);
+            let want = (ata.clone() + DMatrix::identity(3, 3) * lambda)
+                .lu()
+                .solve(&g)
+                .unwrap();
+            assert!((&step - &want).norm() < 1e-9, "λ={lambda}: {step:?} vs {want:?}");
+            let actual = b.norm_squared() - (&a * &step + &b).norm_squared();
+            assert!(
+                (pred - actual).abs() < 1e-9,
+                "λ={lambda}: pred {pred} vs {actual}"
+            );
+        }
     }
 
     #[test]
