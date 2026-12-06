@@ -317,7 +317,7 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
         let _ = fit(sur, &st, &mut tr_sur);
         if let Some(theta) = tr_sur.best_theta {
             for (j, name) in sur.params.iter().enumerate() {
-                if name == "m" || name == "s" {
+                if matches!(name.as_str(), "m" | "s" | "mu1" | "mu2" | "k") {
                     if let Some(i) = prob.params.iter().position(|p| p == name) {
                         start[i] = theta[j];
                     }

@@ -292,4 +292,30 @@ mod surrogate_tests {
         let p2 = Problem::new(&c2, vec![x2], vec![1.0; 8], None).unwrap();
         assert!(p2.surrogate.is_none());
     }
+
+    #[test]
+    fn tanh_and_mu_peak_families_get_surrogates() {
+        let x: Vec<f64> = (0..16).map(|i| i as f64 / 15.0 * 6.28).collect();
+        let params: Vec<String> = ["a1", "a2", "b", "m", "k", "r", "s", "h", "phi"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let expr = "a1*(r*tanh(wrap(-m+theta)/s)+1)*exp(k*(cos(wrap(-m+theta))-1)) \
+                    + a2*(-r*tanh(wrap(-m+theta-pi)/s)+1)*exp(k*(cos(wrap(-m+theta-pi))-1)) \
+                    + b + h*cos(phi-theta)";
+        let c = compile(expr, &["theta".to_string()], Some(&params)).unwrap();
+        let p = Problem::new(&c, vec![x.clone()], vec![1.0; 16], None).unwrap();
+        assert!(p.surrogate.is_some());
+
+        let params: Vec<String> = ["a1", "a2", "b", "mu1", "mu2", "s", "c", "q", "h", "phi"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let expr = "a1*exp(-0.5*wrap(-mu1+theta)**2/(c*tanh(wrap(-mu1+theta)/q)+s)**2) \
+                    + a2*exp(-0.5*wrap(-mu2+theta)**2/(c*tanh(wrap(-mu2+theta)/q)+s)**2) \
+                    + b + h*cos(phi-theta)";
+        let c = compile(expr, &["theta".to_string()], Some(&params)).unwrap();
+        let p = Problem::new(&c, vec![x], vec![1.0; 16], None).unwrap();
+        assert!(p.surrogate.is_some());
+    }
 }

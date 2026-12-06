@@ -680,24 +680,46 @@ pub fn compile(
     };
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
-    // Reduced start model for the sinusoid-modulated peak family (idea_125): two plain
-    // Gaussians with projected amplitudes. Compiled once per model, not per fit.
-    let surrogate = {
-        let needed = ["a1", "a2", "b", "m", "s", "r1", "g1", "r2", "g2"];
-        let matches = variables.len() == 1
-            && needed.iter().all(|n| params.iter().any(|p| p == n));
-        if matches {
-            let expr = "a1*exp(-0.5*wrap(theta-m)**2/s**2) \
-                        + a2*exp(-0.5*wrap(theta-m-pi)**2/s**2) + b";
-            let sp: Vec<String> = ["a1", "a2", "b", "m", "s"]
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect();
+    // Reduced start models for the peak families: the same envelope with the shape
+    // modulation dropped, keeping only the centre/width (and the envelope curvature for the
+    // cosine envelope). Compiled once per model, not per fit.
+    let surrogate = if variables.len() != 1 {
+        None
+    } else {
+        let has = |n: &str| params.iter().any(|p| p == n);
+        let set = |names: &[&str]| names.iter().all(|&n| has(n));
+        let (expr, sp): (&str, &[&str]) = if set(&["a1", "a2", "b", "m", "s", "r1", "g1", "r2", "g2"])
+            || set(&["a1", "a2", "b", "m", "s", "r1", "q1", "kp", "r2", "q2", "ko"])
+        {
+            (
+                "a1*exp(-0.5*wrap(theta-m)**2/s**2) \
+                 + a2*exp(-0.5*wrap(theta-m-pi)**2/s**2) + b",
+                &["a1", "a2", "b", "m", "s"],
+            )
+        } else if set(&["a1", "a2", "b", "mu1", "mu2", "s"])
+            && (has("c") || has("k") || has("h"))
+        {
+            (
+                "a1*exp(-0.5*wrap(theta-mu1)**2/s**2) \
+                 + a2*exp(-0.5*wrap(theta-mu2)**2/s**2) + b",
+                &["a1", "a2", "b", "mu1", "mu2", "s"],
+            )
+        } else if set(&["a1", "a2", "b", "m", "k", "r", "s", "h", "phi"]) {
+            (
+                "a1*exp(k*(cos(wrap(theta-m))-1)) \
+                 + a2*exp(k*(cos(wrap(theta-m-pi))-1)) + b",
+                &["a1", "a2", "b", "m", "k"],
+            )
+        } else {
+            ("", &[])
+        };
+        if sp.is_empty() {
+            None
+        } else {
+            let sp: Vec<String> = sp.iter().map(|s| (*s).to_string()).collect();
             compile(expr, &["theta".to_string()], Some(&sp))
                 .ok()
                 .map(Arc::new)
-        } else {
-            None
         }
     };
     Ok(Compiled {
