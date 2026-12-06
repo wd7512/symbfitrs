@@ -441,6 +441,12 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
     }
     let g = a.tr_mul(b);
     let mut x = chol.solve(&g);
+    // The normal-equations solve is already accurate for a large, well-conditioned system;
+    // the two extra gemvs of iterative refinement only matter for small/ill-conditioned ones.
+    let well_conditioned = pivots.min() > 1e-3 * pivots.max();
+    if a.nrows() >= 64 && well_conditioned {
+        return x.iter().all(|v| v.is_finite()).then_some((x, chol));
+    }
     // Refine with the residual of the original (unsquared) system, as the released fitter does.
     let mut dr = &g - a.tr_mul(&(a * &x));
     chol.solve_mut(&mut dr);
