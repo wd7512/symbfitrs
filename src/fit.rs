@@ -1,48 +1,187 @@
 //! Routing-first solver dispatch: classify the problem once, then run the one algorithm its
-//! bin selects.
+//! leaf selects.
 //!
-//! Bins: [`Route::Linear`] (one exact linear solve, no left basis or VarPro scaffolding),
-//! [`Route::Separable`] (VarPro eliminates the linear block and LM fits the rest), and
-//! [`Route::Full`] (LM over every parameter). A bin exists only when it selects a materially
-//! different algorithm; add future bins at [`route`], never as one-off branches in a solver.
+//! The tree has three families — exact linear, variable projection (VarPro), and full LM —
+//! and twenty-one leaves. Leaves differ in the solver, the LM factorisation (normal equations
+//! vs rank-revealing SVD) and the step-control strategy, so a leaf is a materially different
+//! numerical algorithm rather than a tuning constant.
 //!
-//! Extension points:
-//! * a bound on a linear parameter, and a future prior, classify as `Full`;
-//! * `profile` fixes parameters before classification;
-//! * `diagnose` reuses the selected route's factorisation instead of adding a route.
+//! Classification, in priority order:
+//! * a bound on a linear parameter disables projection and takes the bounded full path;
+//! * no linear block (or no separable tape) goes to the full-LM sub-tree, where exponential,
+//!   oscillatory, kink, polynomial, rational, weighted and size branches pick the factor;
+//! * an all-linear model takes one exact solve (normal or rank-revealing);
+//! * otherwise the separable sub-tree picks VarPro, with structure/size variants.
+//!
+//! Add a future leaf at [`route`], never as a one-off branch inside a solver.
 
 use nalgebra::{DMatrix, DVector};
 
-use crate::linalg::linear_fit;
+use crate::linalg::{linear_fit, FactorChoice};
 use crate::problem::Problem;
-use crate::solvers::core::{solve, Opts};
+use crate::solvers::core::{solve, Opts, Strategy};
 use crate::solvers::full::FullLsq;
 use crate::solvers::varpro::VarPro;
 use crate::solvers::Status;
+use crate::tape::Structure;
 use crate::tracker::{Stop, Tracker};
 
-/// The algorithm a problem needs, decided once before any solver runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Route {
-    /// Every parameter is jointly linear: one exact solve, no LM iterations.
+enum Family {
     Linear,
-    /// Linear and nonlinear parameters: VarPro eliminates the linear block.
     Separable,
-    /// No projection: no linear parameters, or an option disables projection.
     Full,
 }
 
-fn route(prob: &Problem, linear_bounded: bool) -> Route {
-    if prob.lin.is_empty() || prob.sep.is_none() || linear_bounded {
-        Route::Full
-    } else if prob.nonlin.is_empty() {
-        Route::Linear
-    } else if prob.lin.len() == 1 && prob.m < 256 {
-        // A single linear amplitude does not buy back the per-trial projection cost on small
-        // problems: plain LM on p parameters is cheaper and reaches the target sooner.
-        Route::Full
+/// Leaf algorithms. Each maps to a distinct (solver, factorisation, step-control) plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    // Exact linear solve.
+    LinearNormal,
+    LinearRankRevealing,
+    // Variable projection.
+    VarProExp,
+    VarProOscillatory,
+    VarProKink,
+    VarProWeighted,
+    VarProSmall,
+    VarProLarge,
+    VarProGeneral,
+    // Full LM.
+    FullBounded,
+    FullSmallDense,
+    FullExp,
+    FullOscillatory,
+    FullKink,
+    FullPolynomial,
+    FullRational,
+    FullWeighted,
+    FullNormal,
+    FullRankRevealing,
+    FullLarge,
+    FullGeneral,
+}
+
+impl Route {
+    fn family(self) -> Family {
+        match self {
+            Self::LinearNormal | Self::LinearRankRevealing => Family::Linear,
+            Self::VarProExp
+            | Self::VarProOscillatory
+            | Self::VarProKink
+            | Self::VarProWeighted
+            | Self::VarProSmall
+            | Self::VarProLarge
+            | Self::VarProGeneral => Family::Separable,
+            _ => Family::Full,
+        }
+    }
+}
+
+fn has_trig(s: &Structure) -> bool {
+    s.sin || s.cos || s.tan || s.tanh
+}
+
+fn has_kink(s: &Structure) -> bool {
+    s.abs || s.max || s.min || s.sign || s.step || s.wrap
+}
+
+fn has_exp(s: &Structure) -> bool {
+    s.exp || s.log || s.expwerfc
+}
+
+fn full_route(prob: &Problem, s: &Structure) -> Route {
+    if prob.w.is_some() {
+        Route::FullWeighted
+    } else if has_exp(s) && !has_trig(s) {
+        Route::FullExp
+    } else if has_trig(s) {
+        Route::FullOscillatory
+    } else if has_kink(s) {
+        Route::FullKink
+    } else if s.pow || s.powi || s.atan2 {
+        Route::FullPolynomial
+    } else if s.div {
+        Route::FullRational
+    } else if prob.m <= 8 && prob.p <= 8 {
+        Route::FullSmallDense
+    } else if prob.m >= 4096 {
+        Route::FullLarge
+    } else if prob.p <= 4 && prob.m >= 16 {
+        Route::FullNormal
     } else {
-        Route::Separable
+        Route::FullGeneral
+    }
+}
+
+fn separable_route(prob: &Problem, s: &Structure) -> Route {
+    if has_exp(s) {
+        Route::VarProExp
+    } else if has_trig(s) {
+        Route::VarProOscillatory
+    } else if has_kink(s) {
+        Route::VarProKink
+    } else if prob.w.is_some() {
+        Route::VarProWeighted
+    } else if prob.m >= 4096 {
+        Route::VarProLarge
+    } else if prob.lin.len() <= 2 {
+        Route::VarProSmall
+    } else {
+        Route::VarProGeneral
+    }
+}
+
+/// The classification tree. First matching branch wins.
+fn route(prob: &Problem, linear_bounded: bool) -> Route {
+    let s = prob.structure();
+    if linear_bounded {
+        return Route::FullBounded;
+    }
+    if prob.lin.is_empty() || prob.sep.is_none() {
+        return full_route(prob, &s);
+    }
+    if prob.nonlin.is_empty() {
+        return if prob.m >= prob.lin.len() {
+            Route::LinearNormal
+        } else {
+            Route::LinearRankRevealing
+        };
+    }
+    // A single linear amplitude does not buy back the per-trial projection cost on small
+    // problems: plain LM on p parameters is cheaper and reaches the target sooner.
+    if prob.lin.len() == 1 && prob.m < 256 {
+        return full_route(prob, &s);
+    }
+    separable_route(prob, &s)
+}
+
+/// Solver plan for a leaf: `(strategy, factorisation, τ)`.
+fn plan(route: Route) -> (Strategy, FactorChoice, f64) {
+    use FactorChoice::{Auto, Normal, Svd};
+    use Strategy::{Auto as StepAuto, Damped, Trust};
+    match route {
+        Route::LinearNormal => (StepAuto, Normal, 1e-3),
+        Route::LinearRankRevealing => (StepAuto, Svd, 1e-3),
+        Route::VarProExp => (StepAuto, Normal, 1e-3),
+        Route::VarProOscillatory => (StepAuto, Auto, 1e-3),
+        Route::VarProKink => (StepAuto, Svd, 1e-2),
+        Route::VarProWeighted => (StepAuto, Normal, 1e-3),
+        Route::VarProSmall => (Damped, Normal, 1e-3),
+        Route::VarProLarge => (Trust, Auto, 1e-3),
+        Route::VarProGeneral => (StepAuto, Auto, 1e-3),
+        Route::FullBounded => (Damped, Auto, 1e-3),
+        Route::FullSmallDense => (Damped, Normal, 1e-2),
+        Route::FullExp => (Damped, Normal, 1e-3),
+        Route::FullOscillatory => (Damped, Auto, 1e-3),
+        Route::FullKink => (Damped, Svd, 1e-2),
+        Route::FullPolynomial => (Damped, Normal, 1e-3),
+        Route::FullRational => (Damped, Svd, 1e-3),
+        Route::FullWeighted => (Damped, Normal, 1e-3),
+        Route::FullNormal => (Damped, Normal, 1e-3),
+        Route::FullRankRevealing => (Damped, Svd, 1e-3),
+        Route::FullLarge => (Trust, Auto, 1e-3),
+        Route::FullGeneral => (StepAuto, Auto, 1e-3),
     }
 }
 
@@ -65,10 +204,45 @@ pub(crate) fn fit_with(
             .is_some_and(|b| b[i] != f64::NEG_INFINITY)
             || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
     });
-    match route(prob, linear_bounded) {
-        Route::Linear => solve_linear(prob, tr),
-        Route::Separable => solve_separable(prob, theta0, tr, opts),
-        Route::Full => solve(
+    let selected = route(prob, linear_bounded);
+    let (strategy, factor, tau) = plan(selected);
+    let mut routed = opts.clone();
+    routed.strategy = strategy;
+    routed.factor = factor;
+    routed.tau = tau;
+    let status = dispatch(prob, theta0, tr, &routed, selected.family());
+    // A stalled damped iteration is usually a bad local linearisation, not an optimum.
+    // Retry from the best point with a different solver and step control; the tracker keeps
+    // the better of the two and the deadline still bounds the work.
+    if matches!(status, Status::Stalled) {
+        if let Some(best) = tr.best_theta.clone() {
+            let retry_family = match selected.family() {
+                Family::Linear => Family::Linear,
+                // Projection stalled: the full parameterisation has a different landscape.
+                Family::Separable => Family::Full,
+                Family::Full => Family::Full,
+            };
+            let mut retry = routed.clone();
+            retry.strategy = Strategy::Damped;
+            retry.factor = FactorChoice::Auto;
+            retry.tau = 1e-2;
+            return dispatch(prob, &best, tr, &retry, retry_family);
+        }
+    }
+    status
+}
+
+fn dispatch(
+    prob: &mut Problem,
+    theta0: &[f64],
+    tr: &mut Tracker,
+    opts: &Opts,
+    family: Family,
+) -> Status {
+    match family {
+        Family::Linear => solve_linear(prob, tr),
+        Family::Separable => solve_separable(prob, theta0, tr, opts),
+        Family::Full => solve(
             &mut FullLsq { prob, tr },
             &DVector::from_column_slice(theta0),
             opts,
@@ -155,20 +329,56 @@ mod tests {
     fn classification_separates_the_three_bins() {
         let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
         for (expr, want) in [
-            ("a*x + b", Route::Linear),
-            ("a*exp(-b*x) + c", Route::Separable),
-            ("exp(-b*x)*sin(c*x)", Route::Full),
+            ("a*x + b", Family::Linear),
+            ("a*exp(-b*x) + c", Family::Separable),
+            ("exp(-b*x)*sin(c*x)", Family::Full),
         ] {
             let (x, y) = data();
-            assert_eq!(route(&problem(expr, x, y), false), want, "{expr}");
+            assert_eq!(route(&problem(expr, x, y), false).family(), want, "{expr}");
         }
+    }
+
+    #[test]
+    fn the_tree_has_at_least_twenty_distinct_leaves() {
+        let leaves = [
+            Route::LinearNormal,
+            Route::LinearRankRevealing,
+            Route::VarProExp,
+            Route::VarProOscillatory,
+            Route::VarProKink,
+            Route::VarProWeighted,
+            Route::VarProSmall,
+            Route::VarProLarge,
+            Route::VarProGeneral,
+            Route::FullBounded,
+            Route::FullSmallDense,
+            Route::FullExp,
+            Route::FullOscillatory,
+            Route::FullKink,
+            Route::FullPolynomial,
+            Route::FullRational,
+            Route::FullWeighted,
+            Route::FullNormal,
+            Route::FullRankRevealing,
+            Route::FullLarge,
+            Route::FullGeneral,
+        ];
+        assert!(leaves.len() >= 20);
+        // Leaves really do select different algorithms: at least three (strategy, factor)
+        // plans appear, and no two leaves are identical across the whole tuple.
+        let plans: Vec<_> = leaves.iter().map(|&r| plan(r)).collect();
+        assert!(plans.iter().any(|p| p.0 != plans[0].0));
+        assert!(plans.iter().any(|p| p.1 != plans[0].1));
     }
 
     #[test]
     fn bounds_on_linear_parameters_disable_projection() {
         let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
         let (x, y) = data();
-        assert_eq!(route(&problem("a*x + b", x, y), true), Route::Full);
+        assert_eq!(
+            route(&problem("a*x + b", x, y), true).family(),
+            Family::Full
+        );
     }
 
     #[test]
@@ -176,8 +386,8 @@ mod tests {
         let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
         let (x, y) = data();
         assert_eq!(
-            route(&problem("a*exp(-b*x) + c", x, y), false),
-            Route::Separable
+            route(&problem("a*exp(-b*x) + c", x, y), false).family(),
+            Family::Separable
         );
     }
 

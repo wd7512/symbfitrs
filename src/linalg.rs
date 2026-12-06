@@ -188,6 +188,18 @@ impl Factor {
     }
 }
 
+/// Which factorisation the LM step should use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FactorChoice {
+    /// Normal equations when the Gram matrix is safely positive definite, SVD otherwise.
+    #[default]
+    Auto,
+    /// Force the normal-equations path (falls back to SVD if Cholesky fails).
+    Normal,
+    /// Force the rank-revealing SVD path.
+    Svd,
+}
+
 pub(crate) enum LmFactor {
     Normal {
         ata: DMatrix<f64>,
@@ -198,7 +210,11 @@ pub(crate) enum LmFactor {
 }
 
 impl LmFactor {
-    pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(f64, Self)> {
+    pub(crate) fn new(
+        a: &DMatrix<f64>,
+        b: &DVector<f64>,
+        choice: FactorChoice,
+    ) -> Option<(f64, Self)> {
         // MINPACK's damping scale: λ = τ · max_j ‖J_j‖². A row-sum bound of the Gram matrix
         // overestimates λ by up to n on correlated Jacobians, which makes the first accepted
         // step far too short on the structured MGH problems.
@@ -207,12 +223,12 @@ impl LmFactor {
         // undamped Gram matrix decides the path; LM damping keeps the damped system positive
         // definite, so an accepted Cholesky here is safe for every λ. Wide or ill-conditioned
         // systems keep the SVD step.
-        if a.nrows() >= a.ncols() && a.ncols() > 0 {
+        if choice != FactorChoice::Svd && a.nrows() >= a.ncols() && a.ncols() > 0 {
             let ata = gram(a);
             if let Some(chol) = ata.clone().cholesky() {
                 let pivots = chol.l_dirty().diagonal();
                 let (lo, hi) = (pivots.min(), pivots.max());
-                if hi.is_finite() && lo > 1e-2 * hi {
+                if hi.is_finite() && (choice == FactorChoice::Normal || lo > 1e-2 * hi) {
                     let g = a.tr_mul(b);
                     return Some((
                         scale,
@@ -397,7 +413,7 @@ mod tests {
     fn damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
         let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
-        let (_, factor) = LmFactor::new(&a, &b).unwrap();
+        let (_, factor) = LmFactor::new(&a, &b, FactorChoice::Auto).unwrap();
         assert!(matches!(factor, LmFactor::Normal { .. }));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {

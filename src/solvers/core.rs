@@ -10,6 +10,18 @@ use super::{Bounds, Lsq, Status};
 use crate::linalg::LmFactor;
 use crate::tracker::Stop;
 
+/// Step-control strategy chosen by the routing tree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Strategy {
+    /// Damped retries on small problems, MINPACK's trust region on large ones.
+    #[default]
+    Auto,
+    /// Grow λ after a rejected trial; cheapest on tiny dense problems.
+    Damped,
+    /// Solve the step-bound subproblem before every trial.
+    Trust,
+}
+
 #[derive(Debug, Clone)]
 pub struct Opts {
     pub ftol: f64,
@@ -21,6 +33,10 @@ pub struct Opts {
     /// unbounded and takes the original path.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Step control selected by the routing tree.
+    pub strategy: Strategy,
+    /// Factorisation selected by the routing tree.
+    pub factor: crate::linalg::FactorChoice,
 }
 
 impl Default for Opts {
@@ -33,6 +49,8 @@ impl Default for Opts {
             loss_floor: 1e-32,
             lower: None,
             upper: None,
+            strategy: Strategy::Auto,
+            factor: crate::linalg::FactorChoice::Auto,
         }
     }
 }
@@ -95,8 +113,14 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut rt = DVector::zeros(m);
     let mut damping = Damping::default();
     // Large problems amortise the subproblem solve: use MINPACK's trust region there. On
-    // small problems the extra solves cost more than the step-quality gain.
-    let use_trust = !BOUNDED && m >= 256;
+    // small problems the extra solves cost more than the step-quality gain. The router can
+    // override either way.
+    let use_trust = !BOUNDED
+        && match o.strategy {
+            Strategy::Auto => m >= 256,
+            Strategy::Damped => false,
+            Strategy::Trust => true,
+        };
     let mut trust = TrustRegion::default();
     loop {
         if sse <= floor {
@@ -127,7 +151,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             None
         };
         let jsr = selected.as_ref().unwrap_or(&js);
-        let Some((scale, fac)) = LmFactor::new(jsr, &r) else {
+        let Some((scale, fac)) = LmFactor::new(jsr, &r, o.factor) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();

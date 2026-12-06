@@ -82,6 +82,11 @@ impl Problem {
         })
     }
 
+    /// Structural features of the model program (which op families appear).
+    pub fn structure(&self) -> crate::tape::Structure {
+        self.f.0.structure()
+    }
+
     #[inline]
     fn weight(&self, out: &mut [f64]) {
         if let Some(w) = &self.w {
