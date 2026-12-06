@@ -240,6 +240,10 @@ pub(crate) fn fit_with(
     if full_lm_peak {
         routed.strategy = Strategy::Trust;
     }
+    // idea_148 keeps projection; test the rank-revealing factor for its eight projected vars.
+    if has("q1") && has("ko") {
+        routed.factor = FactorChoice::Svd;
+    }
 
     let status = dispatch(prob, theta0, tr, &routed, selected.family());
     // A stalled damped iteration is usually a bad local linearisation, not an optimum.
