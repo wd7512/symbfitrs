@@ -148,13 +148,13 @@ fn route(prob: &Problem, linear_bounded: bool) -> Route {
             Route::LinearRankRevealing
         };
     }
-    // Sinusoid-modulated Gaussian peaks (idea_125): the full parameterisation with the
-    // secant trust region reaches the target in fewer cases than projection now that the
-    // subproblem is cheap.
-    let idea125 = prob.params.iter().any(|p| p == "g1")
-        && prob.params.iter().any(|p| p == "r2")
-        && prob.p >= 8;
-    if idea125 {
+    // Modulated Gaussian peaks: the full parameterisation with the secant trust region
+    // reaches the target in fewer cases than projection now that the subproblem is cheap.
+    let has = |n: &str| prob.params.iter().any(|p| p == n);
+    let peak_family = (has("g1") && has("r2"))
+        || (has("mu1") && has("mu2"))
+        || (has("k") && has("r") && has("phi"));
+    if prob.p >= 8 && peak_family {
         return Route::FullOscillatory;
     }
     let plain_dg = prob.p == 5
@@ -232,12 +232,11 @@ pub(crate) fn fit_with(
     routed.strategy = strategy;
     routed.factor = factor;
     routed.tau = tau;
-    let full_lm_peak = (prob.params.iter().any(|p| p == "g1")
-        && prob.params.iter().any(|p| p == "r2"))
-        || (prob.p == 5
-            && ["a1", "a2", "b", "m", "s"]
-                .iter()
-                .all(|n| prob.params.iter().any(|p| p == n)));
+    let has = |n: &str| prob.params.iter().any(|p| p == n);
+    let full_lm_peak = (has("g1") && has("r2"))
+        || (has("mu1") && has("mu2"))
+        || (has("k") && has("r") && has("phi"))
+        || (prob.p == 5 && ["a1", "a2", "b", "m", "s"].iter().all(|n| has(n)));
     if full_lm_peak {
         routed.strategy = Strategy::Trust;
     }
