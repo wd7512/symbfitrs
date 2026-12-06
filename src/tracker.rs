@@ -21,6 +21,9 @@ pub struct Tracker {
     pub best_theta: Option<Vec<f64>>,
     pub hist_t_ms: Vec<f64>,
     pub hist_loss: Vec<f64>,
+    /// Tape passes (residual + Jacobian) at each recorded improvement.
+    pub hist_eval: Vec<usize>,
+    pub n_passes: usize,
     pub n_trials: usize,
     pub nfev: usize,
     pub steps: usize,
@@ -43,6 +46,8 @@ impl Tracker {
             best_theta: None,
             hist_t_ms: Vec::new(),
             hist_loss: Vec::new(),
+            hist_eval: Vec::new(),
+            n_passes: 0,
             n_trials: 0,
             nfev: 0,
             steps: 0,
@@ -84,6 +89,7 @@ impl Tracker {
         let t = Instant::now();
         let out = f();
         self.nfev += 1;
+        self.n_passes += 1;
         self.fev_ns += t.elapsed().as_nanos() as u64;
         Ok(out)
     }
@@ -107,6 +113,7 @@ impl Tracker {
             if self.record_history {
                 self.hist_t_ms.push(t as f64 / 1e6);
                 self.hist_loss.push(loss);
+                self.hist_eval.push(self.n_passes);
             }
             self.best_loss = loss;
             match &mut self.best_theta {

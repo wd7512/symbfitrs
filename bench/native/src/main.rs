@@ -23,6 +23,7 @@ mod ceres_native;
 #[cfg(feature = "gsl")]
 mod gsl_native;
 mod minpack_crate;
+mod symbfitrs_rs;
 mod varpro_crate;
 
 use serde_json::{json, Map, Value};
@@ -38,7 +39,12 @@ const USAGE: &str = "usage: symbfitrs-bench bench --problems P.json --out record
 /// The native solvers in this build.
 fn solvers() -> Vec<&'static str> {
     #[allow(unused_mut)] // extended with the `ceres` feature
-    let mut v = vec![varpro_crate::NAME, minpack_crate::NAME, minpack_crate::NAME_PATIENT];
+    let mut v = vec![
+        symbfitrs_rs::NAME,
+        varpro_crate::NAME,
+        minpack_crate::NAME,
+        minpack_crate::NAME_PATIENT,
+    ];
     #[cfg(feature = "gsl")]
     v.extend(gsl_native::NAMES);
     #[cfg(feature = "ceres")]
@@ -158,6 +164,7 @@ fn fit(solver: &str, bp: &mut BenchProblem, theta0: &[f64], tr: &mut Tracker) ->
             let (tape, x) = &bp.native;
             ceres_native::fit(&bp.pb, tape, x, theta0, ceres_native::mode(solver), tr)
         }
+        symbfitrs_rs::NAME => symbfitrs_rs::fit(&mut bp.pb, theta0, tr),
         minpack_crate::NAME | minpack_crate::NAME_PATIENT => {
             minpack_crate::fit(&mut bp.pb, theta0, solver == minpack_crate::NAME_PATIENT, tr)
         }
@@ -350,6 +357,8 @@ fn bench(args: Args) -> Result<(), String> {
             ("n_trials", json!(tr.n_trials)),
             ("hist_t_ms", json!(tr.hist_t_ms)),
             ("hist_loss", json!(tr.hist_loss)),
+            ("hist_eval", json!(tr.hist_eval)),
+            ("n_passes", json!(tr.n_passes)),
         ];
         for (k, v) in fields {
             rec.insert(k.into(), v);

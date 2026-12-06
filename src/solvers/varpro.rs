@@ -106,6 +106,7 @@ impl Lsq for VarPro<'_> {
         let t = std::time::Instant::now();
         let sse = self.project(beta, r);
         self.tr.nfev += 1;
+        self.tr.n_passes += 1;
         self.tr.fev_ns += t.elapsed().as_nanos() as u64;
         if self.trial.is_some() {
             let theta = std::mem::take(&mut self.theta);
@@ -159,6 +160,7 @@ impl Lsq for VarPro<'_> {
                 j.gemm(-1.0, &u, &utd, 1.0);
             }
         }
+        self.tr.n_passes += 1;
         Ok(true)
     }
 }

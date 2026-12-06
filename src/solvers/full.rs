@@ -30,6 +30,7 @@ impl Lsq for FullLsq<'_> {
         let prob = &mut *self.prob;
         self.tr.check()?;
         prob.jacobian(x.as_slice(), j);
+        self.tr.n_passes += 1;
         Ok(true)
     }
     fn fused(&self) -> bool {
