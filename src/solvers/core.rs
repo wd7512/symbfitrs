@@ -115,6 +115,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
     let steps0 = f.tracker().steps;
+    let mut fuse_first = fused;
     let mut damping = Damping::default();
     // Large problems amortise the subproblem solve: use MINPACK's trust region there. On
     // small problems the extra solves cost more than the step-quality gain. The router can
@@ -167,8 +168,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
         damping.initialize(o.tau, scale);
         trust.initialize(xs_norm);
         // Only the first trial is likely to be accepted; fuse its Jacobian so an accepted
-        // step feeds the next iteration without a second tape pass.
-        let mut first_trial = fused;
+        // step feeds the next iteration without a second tape pass. After a rejected first
+        // trial the damping persists, so the next one is likely rejected too: skip the
+        // derivative work until a first trial is accepted again.
+        let fuse_this = fused && fuse_first;
+        let mut trial_no = 0usize;
         let (pred, sse_t) = loop {
             let (mut pred, pnorm) = if BOUNDED {
                 let p = fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step);
@@ -206,8 +210,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
-            let used_fused = first_trial;
-            first_trial = false;
+            let used_fused = fuse_this && trial_no == 0;
             let sse_t = if used_fused {
                 f.residual_jacobian(&xt, &mut rt, &mut jt)?
             } else {
@@ -229,8 +232,10 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 } else {
                     damping.accept(rho);
                 }
+                fuse_first = fused && trial_no == 0;
                 break (pred, sse_t);
             }
+            trial_no += 1;
             if use_trust {
                 if trust.update(rho, pnorm, sse, sse_t, pred) {
                     return Ok(Status::Stalled);
