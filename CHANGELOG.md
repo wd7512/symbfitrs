@@ -10,12 +10,10 @@ not listed here.
 Smaller and faster than 0.1.3, with bounds, diagnostics and profiles. Breaking: history is
 opt-in, and `empirical_bayes`, `method="adam"` and `lr=` are removed (see below).
 
-- Against 0.1.3 on the same hosted runner (paired benchmark, 95% lower bounds in brackets):
-  - 662 quick cases: solved 637 → 639; per-fit time 1.16× faster (1.12×).
-  - 900 sampled release cases: solved 877 → 880; per-fit time 1.03× faster (1.03×); batch
-    throughput 2.99× (2.91×).
-  - No case 0.1.3 solves is lost, and no case's loss or parameter recovery is worse.
-- 2,996 production lines (3,188 in 0.1.3); the Linux x86-64 wheel is 11% smaller.
+- Against 0.1.3 on the same hosted runner, over the full 7,162-case release benchmark (paired,
+  95% lower bounds in brackets): solved 3,952 → 3,959; per-fit time 1.02× faster (1.02×);
+  batch throughput 3.03× (1.71×). No case 0.1.3 solves is lost.
+- 2,996 production lines (3,188 in 0.1.3); the Linux x86-64 wheel is 11.5% smaller.
 
 - Pure-linear models take one exact least-squares solve and skip the variable-projection left
   basis; the separable and full routes are unchanged.
@@ -51,7 +49,8 @@ opt-in, and `empirical_bayes`, `method="adam"` and `lr=` are removed (see below)
   and on-bound parameters are left out). It runs only when called; `fit`, `Pool.fit_many`
   and `FitResult` are unchanged.
 
-Two fits that reported "converged" with a wrong answer are fixed; no API changes.
+Three fits that stopped early or reported "converged" with a wrong answer are fixed; no API
+changes.
 
 - Rank-deficient least-squares solves are correct again. nalgebra's SVD, used on the
   rank-revealing path, can return a factorisation that does not reconstruct an exactly
@@ -65,6 +64,9 @@ Two fits that reported "converged" with a wrong answer are fixed; no API changes
   α = 0, "converged" at the start with loss 4.73 instead of 0). When variable projection ends
   there, LM on all parameters restarts from the start values. Every other fit, including
   other rank-deficient bases, returns the variable-projection result as 0.1.3 does.
+- A power with a zero base no longer stops a fit. The derivative of `a**b` evaluated to
+  0 · ∞ (NaN) where `a = 0`, so `abs(x - c)**p` ended with "non-finite Jacobian" whenever `c`
+  landed exactly on a sample, as in 0.1.3. It is now 0, its limit for `b > 0`.
 
 Faster small fits, mainly through less fixed cost per fit and per iteration; no API changes.
 
