@@ -345,6 +345,7 @@ struct TrustRegion {
     lambda: f64,
     floor: f64,
     initialized: bool,
+    first: bool,
 }
 
 impl Default for TrustRegion {
@@ -354,6 +355,7 @@ impl Default for TrustRegion {
             lambda: 0.0,
             floor: 0.0,
             initialized: false,
+            first: true,
         }
     }
 }
@@ -371,13 +373,25 @@ impl TrustRegion {
         }
     }
 
+    /// MINPACK's first-step shrink: after the first subproblem, the radius is no larger
+    /// than the step actually taken.
+    fn finish(&mut self, pnorm: f64, pred: f64) -> (f64, f64) {
+        if self.first {
+            if pnorm < self.delta {
+                self.delta = pnorm;
+            }
+            self.first = false;
+        }
+        (pred, pnorm)
+    }
+
     /// Solve the subproblem, writing the scaled step to `out`; returns `(pred, ‖out‖)`.
     fn solve(&mut self, fac: &LmFactor, a: &DMatrix<f64>, out: &mut DVector<f64>) -> (f64, f64) {
         let pred0 = fac.step(a, 0.0, out);
         let n0 = out.norm();
         if n0.is_finite() && n0 <= 1.1 * self.delta {
             self.lambda = 0.0;
-            return (pred0, n0);
+            return self.finish(n0, pred0);
         }
         let mut hi = if self.lambda > 0.0 {
             self.lambda
@@ -403,30 +417,50 @@ impl TrustRegion {
         if !feasible {
             out.copy_from(&p);
             self.lambda = hi;
-            return (best.0, best.1);
+            return self.finish(best.1, best.0);
         }
+        // MINPACK solves ‖p(λ)‖ = Δ by an approximate Newton iteration on the nearly
+        // linear 1/‖p‖ − 1/Δ. A secant on the same function converges in a few steps,
+        // where plain bisection needed up to twenty factor solves.
         let mut lo = 0.0;
-        for _ in 0..20 {
-            let mid = 0.5 * (lo + hi);
-            let pred = fac.step(a, mid, out);
+        let mut phi_lo = 1.0 / n0 - 1.0 / self.delta;
+        let mut lam_hi = best.2;
+        let mut phi_hi = 1.0 / best.1 - 1.0 / self.delta;
+        for _ in 0..8 {
+            let mut new = (lo * phi_hi - lam_hi * phi_lo) / (phi_hi - phi_lo);
+            if !new.is_finite() || new <= lo || new >= lam_hi {
+                new = 0.5 * (lo + lam_hi);
+            }
+            let pred = fac.step(a, new, out);
             let n = out.norm();
             if !n.is_finite() {
-                lo = mid;
+                lo = new;
+                phi_lo = -1.0 / self.delta;
                 continue;
             }
-            if n > self.delta {
-                lo = mid;
-            } else {
-                hi = mid;
-                best = (pred, n, mid);
+            if n <= 0.0 {
+                lam_hi = new;
+                phi_hi = f64::INFINITY;
+                best = (pred, 0.0, new);
+                continue;
             }
-            if (n - self.delta).abs() <= 0.1 * self.delta {
+            let phi = 1.0 / n - 1.0 / self.delta;
+            if phi > 0.0 {
+                lam_hi = new;
+                phi_hi = phi;
+                best = (pred, n, new);
+            } else {
+                lo = new;
+                phi_lo = phi;
+            }
+            if (n - self.delta).abs() <= 0.05 * self.delta {
+                best = (pred, n, new);
                 break;
             }
         }
         let _ = fac.step(a, best.2, out);
         self.lambda = best.2;
-        (best.0, best.1)
+        self.finish(best.1, best.0)
     }
 
     /// MINPACK's δ/λ update after a trial. Returns true when the radius has collapsed.
