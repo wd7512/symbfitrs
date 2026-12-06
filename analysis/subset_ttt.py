@@ -103,7 +103,15 @@ def main():
 
     from bench.fitter.run import bench_package
 
-    _, base_all = load(d / "records.jsonl")
+    _, merged_all = load(d / "records.jsonl")
+    # The benchmark's reference is fixed from the full merged run (all solvers); do not
+    # recompute it from the new fits, or the threshold moves with our own best_loss.
+    merged_ref = {}
+    for f in merged_all:
+        bl = f.get("best_loss")
+        if bl is not None:
+            merged_ref[f["problem"]] = min(merged_ref.get(f["problem"], float("inf")), bl)
+    base_all = merged_all
     base_by_case = {}
     for f in base_all:
         if f["solver"] == BASE:
@@ -127,7 +135,7 @@ def main():
         bf = base_by_case.get((pid, start), [])
         if not bf:
             continue
-        ref = ref_of(bf + allf, pid)
+        ref = merged_ref.get(pid, ref_of(bf + allf, pid))
         loss0 = allf[0].get("loss0")
         thr = ref + tol_of(allf[0], target, mode, floor, ref, loss0)
         bt = [ttt(f, thr, cap) for f in bf]
