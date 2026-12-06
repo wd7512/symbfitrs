@@ -70,13 +70,32 @@ pub(crate) fn step(x: f64) -> f64 {
     }
 }
 
+/// Fold `x` into `[−π, π)`.
+///
+/// This is exactly `sin(x).atan2(cos(x))`, but the modulo reduction costs a few flops
+/// instead of two transcendental calls plus `atan2`. The symbolic derivative is 1 either
+/// way, so only the value path changes.
 pub(crate) fn wrap(x: f64) -> f64 {
-    x.sin().atan2(x.cos())
+    let two_pi = 2.0 * std::f64::consts::PI;
+    x - two_pi * ((x + std::f64::consts::PI) / two_pi).floor()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrap_matches_the_trigonometric_definition() {
+        for i in -2000..=2000 {
+            let x = i as f64 * 0.37;
+            let a = wrap(x);
+            let b = x.sin().atan2(x.cos());
+            // Away from the ±π branch cut the two agree to rounding.
+            if (a.abs() - std::f64::consts::PI).abs() > 1e-9 {
+                assert!((a - b).abs() < 1e-10, "wrap({x}) = {a} vs {b}");
+            }
+        }
+    }
     #[test]
     fn erfcx_continuity() {
         for x in [2.0f64, 3.0, 5.0, 10.0] {
