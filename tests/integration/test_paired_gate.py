@@ -179,6 +179,37 @@ def test_tier3_requires_speed_quality_and_smaller_artifact():
     assert any("10% smaller" in reason for reason in summary["failures"])
 
 
+def tier3_timing(scale):
+    """Twelve paired blocks whose candidate takes `scale` times the baseline's time."""
+    c = {**case("a"), "batch": True}
+
+    def block(f):
+        cases = [observation("a", 0.0, rust_ms=3.0 * f), observation("batch/a", 0.0)]
+        return dict(wall_ms=3.0 * f, batch_ms=6.0 * f, cases=cases)
+
+    summary = {"measurement_s": 1.0, "base_loc": 3188, "cand_loc": 3000}
+    summary.update(base_bytes=100, cand_bytes=85)
+    options = SimpleNamespace(
+        tier="tier3", mode="speed", metric="wall_ms", aa=False, advisory_speed=False, noise=0.0
+    )
+    pairs = [(block(1.0), block(scale * (1 + (-1) ** r * 1e-4))) for r in range(12)]
+    compare(summary, [c], pairs, options)
+    return summary
+
+
+def test_tier3_passes_a_release_no_slower_than_the_baseline():
+    # 0.5% faster: below the former median > 1.01 rule, which §13 replaced
+    summary = tier3_timing(1 / 1.005)
+    assert summary["passed"], summary["failures"]
+    assert summary["metrics"]["wall_ms"]["median"] < 1.01
+
+
+def test_tier3_rejects_a_slower_release():
+    summary = tier3_timing(1.005)
+    assert not summary["passed"]
+    assert any("wall_ms: Tier 3 requires LCB >= 1.00" in f for f in summary["failures"])
+
+
 def test_identical_runtime_establishes_timing_equivalence_without_hiding_quality():
     c = case("a")
     a = {"wall_ms": 1.0, "cases": [observation("a", 0.0)]}

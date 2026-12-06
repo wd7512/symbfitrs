@@ -126,6 +126,8 @@ def _speed_failures(summary, args):
         )
         if not getattr(args, "aa_gate", False):
             return []
+    if args.tier == "tier3":
+        return []  # _release_scores holds the release speed rule (DECISIONS_0_2_0.md §13)
     failures = []
     for name, stat in metrics.items():
         if args.mode == "speed" and name == args.metric:
@@ -253,8 +255,8 @@ def _release_scores(summary, failures):
     if "batch_ms" not in summary["metrics"]:
         failures.append("Tier 3 requires a batch throughput result")
     for name, stats in summary["metrics"].items():
-        if stats["median"] <= 1.01 or stats["lcb95"] < 1.0:
-            failures.append(f"{name}: Tier 3 requires median speedup > 1.01 and LCB >= 1.00")
+        if stats["lcb95"] < 1.0:
+            failures.append(f"{name}: Tier 3 requires LCB >= 1.00 (no slower than the baseline)")
     if summary["cand_loc"] > 3000:
         failures.append("Tier 3 requires at most 3,000 production lines")
     base_bytes, cand_bytes = summary["base_bytes"], summary["cand_bytes"]

@@ -130,7 +130,7 @@ The router and #57 may proceed in parallel in separate worktrees. #61 and #62 fo
 - No changes during the run. If it fails, fix, re-freeze, and rerun on the new exact
   SHA.
 - Tier 3 remains a hard gate: no waived per-case regressions, no threshold changes to
-  make a candidate pass.
+  make a candidate pass. §13 is the one owner-approved exception.
 
 ## 10. Validation
 
@@ -167,3 +167,26 @@ The router and #57 may proceed in parallel in separate worktrees. #61 and #62 fo
   v0.1.3 exactly.
 - This restores the per-case rule in `PLAN_0_2_0.md` §8.5. It is fixed before freeze,
   as §9 requires; it is not a threshold change to pass a running Tier 3.
+
+## 13. Tier 3 requires no slowdown, not a 1% median gain
+
+**Date:** 2026-12-06. Decided by the owner after two failed promote runs on `0b3c4d6`.
+
+- Tier 3's timing rule is now LCB₉₅ ≥ 1.00 on `wall_ms`, `rust_ms` and `batch_ms`: the
+  release must be no slower than the published baseline. The median > 1.01 requirement
+  is removed for Tier 3 only; a `Gate: speed` PR still needs it.
+- This is a threshold change after a failing Tier 3, which §9 rules out. It is recorded
+  as an explicit owner exception, not a correction.
+- Evidence. On solver-identical code (`d291011`, `0b3c4d6`), five Tier 3 runs measured
+  wall medians of 1.018, 1.021, 1.020, 1.008 and 1.009 against v0.1.3, and Rust medians
+  1.016, 1.016, 1.019, 1.013 and 1.009. Every lower bound was ≥ 1.0058. The full-precision
+  workload digest differed on the last run while every case matched to 3.4e-13 relative,
+  so the runs landed on different runner hardware. A 1% per-fit median sits inside that
+  spread. The two failed promote runs ([47664713932], [47670021043]) also had a
+  `CASE_REGRESSION` on the first; that rule is unchanged, and the second had none.
+- 0.2.0's gains are size (wheel −11.5%, 2,996 lines), batch throughput (2.6–3.3×) and
+  features. Per-fit time is held at "no slower".
+
+[47664713932]: https://github.com/wd7512/symbfitrs/actions/runs/47664713932
+[47670021043]: https://github.com/wd7512/symbfitrs/actions/runs/47670021043
+

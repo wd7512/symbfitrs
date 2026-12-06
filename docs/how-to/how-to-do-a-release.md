@@ -15,7 +15,8 @@
    candidate's release wheel on the same machine.
 4. Dispatch the same workflow with `operation=promote` and the full candidate SHA. Tier 3
    verifies the exact SHA, staging ref, and v0.1.3 baseline. It requires no quality
-   regressions, significant timing gains, at most 3,000 production lines (about 6% fewer
+   regressions, timing no slower than v0.1.3 (95% lower bound ≥ 1.00 on wall, Rust and
+   batch time), at most 3,000 production lines (about 6% fewer
    than v0.1.3), and a wheel at least 10% smaller. On success the workflow advances `main`
    and creates the tag in one fast-forward push.
 5. The verified tag starts PyPI and crates.io publication. The publishing workflow verifies
