@@ -123,10 +123,13 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     let opts = (options.lower.is_some() || options.upper.is_some())
         .then(|| solver_opts(p, options))
         .transpose()?;
-    // Start inside the box: the solvers begin here and an unrecorded fit returns it.
-    for (i, v) in theta0.iter_mut().enumerate() {
-        let lo = options.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-        *v = v.clamp(lo, options.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+    // A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
+    // returns it. Unbounded fits skip the pass.
+    if let Some(o) = &opts {
+        for (i, v) in theta0.iter_mut().enumerate() {
+            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+        }
     }
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     let mut tr = Tracker::new(

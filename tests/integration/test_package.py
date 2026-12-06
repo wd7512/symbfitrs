@@ -453,7 +453,7 @@ def test_declared_parameter_may_share_a_function_name():
 
 def test_a_malformed_start_fails_only_its_own_job():
     m = sf.compile("a*x + b")
-    with pytest.raises(ValueError, match="one start"):
+    with pytest.raises(ValueError, match="one 1-D start"):
         m.fit(X, Y, p0=[[1, 2], [3, 4]])
     bad, good = sf.Pool(threads=2).fit_many(
         [(m, X, X, [[1, 2], [3, 4]]), (m, X, X, [1.0, 1.0])], progress=False
