@@ -39,8 +39,13 @@ principal-angle rewrite has been removed).
 For feature and simplification checks, byte-identical installed package code
 establishes timing equivalence. Speed and accuracy claims require distinct installed code.
 
-All three tiers block on the same per-case quality rules and score the paired fit
-records after measurement. A Tier 2 pass covers its sample. Tier 3 covers the full
+All three tiers block on the same per-case regression rules and score the paired fit
+records after measurement. A case blocks when the candidate loses something the
+baseline had: a solved case, the baseline's loss target, a minimum-norm reference, or a
+fit without solver failure; the total solved count must not fall. Loss, deadline loss,
+parameter error and non-finite counts are reported as drift in both directions and do
+not block, because any trajectory change moves them, including on cases neither build
+solves (`DECISIONS_0_2_0.md` §12). A Tier 2 pass covers its sample. Tier 3 covers the full
 workload. The JSON report records why a check did not apply and identifies rounds
 with missing required evidence. Target reach uses the first recorded improvement
 at or below the loss target, or the final result if the build has no usable history.

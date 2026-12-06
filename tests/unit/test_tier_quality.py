@@ -14,21 +14,21 @@ from bench.tiers.worker import pack
 
 
 @pytest.mark.parametrize(
-    "scenario, finding",
+    "scenario, finding, drift",
     [
-        ("clean", None),
-        ("equivalent", None),
-        ("residual", "median loss increased beyond tolerance"),
-        ("parameters", "parameter recovery worsened"),
-        ("missing", "missing candidate parameter_error"),
-        ("missing_nonfinite", "missing candidate nonfinite"),
-        ("nonfinite_increase", "non-finite evaluation count regressed"),
-        ("deadline", "loss at the deadline increased"),
-        ("rank", "minimum-norm rank-deficient solution worsened"),
-        ("no_reference", None),
+        ("clean", None, None),
+        ("equivalent", None, None),
+        ("residual", None, "median loss"),
+        ("parameters", None, "parameter recovery"),
+        ("missing", "missing candidate parameter_error", None),
+        ("missing_nonfinite", "missing candidate nonfinite", None),
+        ("nonfinite_increase", None, "non-finite evaluation count"),
+        ("deadline", None, "loss at the deadline"),
+        ("rank", "minimum-norm rank-deficient solution worsened", "parameter recovery"),
+        ("no_reference", None, None),
     ],
 )
-def test_quality_through_tier_entry_points(monkeypatch, tmp_path, scenario, finding):
+def test_quality_through_tier_entry_points(monkeypatch, tmp_path, scenario, finding, drift):
     reference = None if scenario == "no_reference" else [1.0, 2.0]
     case = asdict(
         Case(
@@ -129,6 +129,9 @@ def test_quality_through_tier_entry_points(monkeypatch, tmp_path, scenario, find
             assert any(item.startswith(f"controlled: {finding}") for item in findings)
         else:
             assert findings == []
+        # Drift on a case that stays solved is reported, never blocking.
+        worse = summary["quality_drift"]["worse"]
+        assert (f"controlled: {drift}" in worse) if drift else worse == []
         if scenario == "missing_nonfinite":
             assert len(findings) == 1
         if scenario in {"residual", "parameters"}:
