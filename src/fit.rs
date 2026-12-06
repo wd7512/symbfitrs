@@ -210,6 +210,7 @@ pub(crate) fn fit_with(
     routed.strategy = strategy;
     routed.factor = factor;
     routed.tau = tau;
+
     let status = dispatch(prob, theta0, tr, &routed, selected.family());
     // A stalled damped iteration is usually a bad local linearisation, not an optimum.
     // Retry from the best point with a different solver and step control; the tracker keeps

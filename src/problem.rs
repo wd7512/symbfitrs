@@ -218,3 +218,37 @@ impl Problem {
         sse * self.inv_scale
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expr::compile;
+
+    #[test]
+    fn fused_residual_jacobian_matches_separate_passes() {
+        let c = compile("a*exp(-b*x) + c0", &["x".into()], None).unwrap();
+        let x: Vec<f64> = (0..10).map(|i| i as f64 / 9.0).collect();
+        let y: Vec<f64> = x.iter().map(|t| 2.0 * (-1.5 * t).exp() + 0.25).collect();
+        let w: Vec<f64> = (0..10).map(|i| 1.0 + i as f64 / 10.0).collect();
+        let mut prob = Problem::new(&c, vec![x], y, Some(w)).unwrap();
+        let theta = [1.7, 0.9, 0.1];
+        let (m, p) = (prob.m, prob.p);
+
+        let mut r1 = vec![0.0; m];
+        let sse1 = prob.residual(&theta, &mut r1);
+        let mut j1 = DMatrix::zeros(m, p);
+        prob.jacobian(&theta, &mut j1);
+
+        let mut r2 = vec![0.0; m];
+        let mut j2 = DMatrix::zeros(m, p);
+        let sse2 = prob.residual_jacobian(&theta, &mut r2, &mut j2);
+
+        assert!((sse1 - sse2).abs() <= 1e-12 * sse1.abs().max(1.0));
+        for (a, b) in r1.iter().zip(&r2) {
+            assert!((a - b).abs() <= 1e-12 * a.abs().max(1.0));
+        }
+        for (a, b) in j1.iter().zip(j2.iter()) {
+            assert!((a - b).abs() <= 1e-12 * a.abs().max(1.0));
+        }
+    }
+}
