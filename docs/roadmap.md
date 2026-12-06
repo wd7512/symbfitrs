@@ -34,7 +34,7 @@ functions.
 ## Layout
 
 ```
-rust/              the fitter: parser, differentiation, solver, thread pool, bindings
+src/               the fitter: parser, differentiation, solver, thread pool, bindings
 python/symbfitrs/  the installed package
 bench/             suites, gate, baselines, reports; never shipped
 tests/
@@ -55,8 +55,8 @@ def scipy_trf(job):
 | step | work | done when |
 |---|---|---|
 | 1 | split out `bench/`, baseline registry | done |
-| 2 | Rust parser, differentiation, linear detection | done (`rust/src/expr.rs`) |
-| 3 | Python bindings, thread pool, progress bar | done (`rust/src/python.rs`, `python/symbfitrs`) |
+| 2 | Rust parser, differentiation, linear detection | done (`src/expr.rs`) |
+| 3 | Python bindings, thread pool, progress bar | done (`src/python.rs`, `python/symbfitrs`) |
 | 4 | benchmark calls the package; end-to-end and thread-count comparisons | all six suites run |
 | 5 | wheel builds and PyPI release | wheels build in CI; a `v*` tag publishes |
 

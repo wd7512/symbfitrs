@@ -5,6 +5,78 @@ not listed here.
 
 ## Unreleased
 
+## 0.2.0 (2026-12-06)
+
+Smaller and faster than 0.1.3, with bounds, diagnostics and profiles. Breaking: history is
+opt-in, and `empirical_bayes`, `method="adam"` and `lr=` are removed (see below).
+
+- Against 0.1.3 on the same hosted runner, over the full 7,162-case release benchmark (paired,
+  95% lower bounds in brackets): solved 3,952 → 3,959; per-fit time 1.02× faster (1.02×);
+  batch throughput 3.03× (1.71×). No case 0.1.3 solves is lost.
+- 2,996 production lines (3,188 in 0.1.3); the Linux x86-64 wheel is 11.5% smaller.
+
+- Pure-linear models take one exact least-squares solve and skip the variable-projection left
+  basis; the separable and full routes are unchanged.
+
+- Fit results expose `converged`, `steps`, and `n_nonfinite`. History is now opt-in:
+  `Model.fit` and `Pool.fit_many` record none by default; use `Model.fit_with_history` or
+  `Pool.fit_many(record_history=True)`. A deadline fit still returns its best-so-far
+  parameters and loss. This is a change from 0.1.3, which always recorded history.
+
+- `Model.fit` and `Pool.fit_many` accept `bounds={name: (lo, hi)}`. An active-set
+  Levenberg–Marquardt keeps every iterate inside the box: a parameter on a bound is held while
+  its gradient points out and released when it turns inward, and each trial is clipped into
+  the box. `None` leaves a side unbounded and `lo == hi` fixes a parameter. Bounds on nonlinear
+  parameters pass through variable projection; bounding a linear parameter disables projection.
+  Unknown names, NaN and `lo > hi` raise `ValueError`.
+
+- The v0.2.0 package removes `symbfitrs.empirical_bayes` and the built-in `method="adam"` and `lr=` options. Multistart fitting, parameter traces and `max_steps`, and Gaussian priors are outside the v0.2.0 scope.
+
+- `Model.profile(x, y, fix={name: grid, ...})` fits the model with the named parameters held
+  at every point of their outer-product grid, using a single `p0` and optional `bounds`, and
+  returns the loss, parameters and status at each point. It runs only when called; `fit` is
+  unchanged.
+
+- `Pool.fit_many` wakes the caller as soon as the batch completes. Long batches continue to
+  check for interrupts and report progress at the existing 20 ms interval.
+
+- `Model.diagnose(x, y, result)` reports how well the data determine a fit's parameters: the
+  Jacobian's numerical rank, its condition number with columns scaled to unit norm (so units
+  alone do not count) and unscaled, the parameter combinations the data do not determine
+  (`unidentified`, e.g. only `b + c` in `a*exp(-(b + c)*x)`), the covariance, standard errors
+  and correlations (σ² = SSE / (m − rank) without weights, as `curve_fit`; weights are taken
+  as 1/σ), and plain-language `warnings`. It takes the fit's `weights` and `bounds` (fixed
+  and on-bound parameters are left out). It runs only when called; `fit`, `Pool.fit_many`
+  and `FitResult` are unchanged.
+
+Three fits that stopped early or reported "converged" with a wrong answer are fixed; no API
+changes.
+
+- Rank-deficient least-squares solves are correct again. nalgebra's SVD, used on the
+  rank-revealing path, can return a factorisation that does not reconstruct an exactly
+  rank-deficient matrix (zeros on the diagonal of the QR factor, e.g. proportional columns),
+  so the linear solve was wrong: `i*(1*x1 + … + 10*x10)` reported SSE 7.26 instead of 4.63.
+  The linear least-squares solve now checks its SVD (`A V = U Σ`, one n × n product) and
+  replaces it by a one-sided Jacobi SVD when the check fails. Levenberg–Marquardt and
+  variable-projection steps keep 0.1.3's SVD, so their trajectories match 0.1.3.
+- Variable projection no longer stops at a basis with no numerical rank. Where Φ(β) vanishes
+  the projected problem carries no linear information (`a*(1 - b**i)` from b = 1: Φ = 0,
+  α = 0, "converged" at the start with loss 4.73 instead of 0). When variable projection ends
+  there, LM on all parameters restarts from the start values. Every other fit, including
+  other rank-deficient bases, returns the variable-projection result as 0.1.3 does.
+- A power with a zero base no longer stops a fit. The derivative of `a**b` evaluated to
+  0 · ∞ (NaN) where `a = 0`, so `abs(x - c)**p` ended with "non-finite Jacobian" whenever `c`
+  landed exactly on a sample, as in 0.1.3. It is now 0, its limit for `b > 0`.
+
+Faster small fits, mainly through less fixed cost per fit and per iteration; no API changes.
+
+- Tapes are bound to the data the first time they are evaluated: variable projection never
+  binds the plain model tape, full LM never binds the separable one.
+- Tape registers that depend on the parameters share buffer slots once their last reader has
+  run, so a tape's buffer holds its static registers plus the live set instead of one slot per
+  operation. A sum of m per-row terms (how the MGH problems are written) needed O(m²) memory
+  to bind and stream through on every evaluation; it now needs O(m) beyond the data columns.
+
 ## 0.1.3 (2026-12-01)
 
 Faster fits; no API changes. Results match 0.1.2 up to round-off (some fits take a different

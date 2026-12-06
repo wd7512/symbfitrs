@@ -4,7 +4,7 @@
     python -m bench.queue_quick --suite quick-package --problems quick.json --out summary.json
     python -m bench.queue_quick --make-fixture quick.json --config bench/configs/quick.toml
 
-``quick-micro`` builds ``rust/examples/quickbench`` and times the solver directly (no Python
+``quick-micro`` builds ``bench/native/examples/quickbench`` and times the solver directly (no Python
 package, no report). ``quick-package`` runs the real public ``symbfitrs`` API on a fixed problems
 file and scores success at each budget with the same rules as the rest of the benchmark.
 
@@ -37,8 +37,13 @@ def _json_write(path: Path, doc: dict) -> None:
     path.write_text(json.dumps(doc, indent=2) + "\n")
 
 
+def _native_dir(code: Path) -> Path:
+    native = code / "bench" / "native"
+    return native if (native / "Cargo.toml").is_file() else code / "rust"
+
+
 def _existing_binary(code: Path, profile: str) -> Path:
-    return code / "rust" / "target" / profile / "examples" / "quickbench"
+    return _native_dir(code) / "target" / profile / "examples" / "quickbench"
 
 
 def run_micro(args, code: Path, out: Path) -> dict:
@@ -46,7 +51,7 @@ def run_micro(args, code: Path, out: Path) -> dict:
     binary = _existing_binary(code, profile)
     t0 = time.perf_counter()
     cmd = ["cargo", "build", "--profile", profile, "--example", "quickbench"]
-    proc = subprocess.run(cmd, cwd=code / "rust", capture_output=True, text=True)
+    proc = subprocess.run(cmd, cwd=_native_dir(code), capture_output=True, text=True)
     build_s = time.perf_counter() - t0
     if proc.returncode:
         raise SystemExit(f"cargo build failed:\n{proc.stderr[-4000:]}")

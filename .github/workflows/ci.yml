@@ -2,30 +2,138 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: ["**"]
   pull_request:
+    branches: [dev-2-0, dev, main]
+  workflow_dispatch:
+    inputs:
+      calibration_tier:
+        description: Benchmark tier
+        type: choice
+        options: [tier1, tier2]
+        default: tier1
+      comparison_base:
+        description: Full baseline commit SHA (empty runs A/A)
+        type: string
+      cold_datasets:
+        description: Fetch datasets without restoring the cache
+        type: boolean
+        default: false
+      calibration_gate:
+        description: Apply the real speed floors and retry to an A/A run
+        type: boolean
+        default: false
+      calibration_retry:
+        description: Force the 16-block retry path on a calibration A/A run
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
-  python:
+  static:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: astral-sh/setup-uv@v6
-      - run: sudo apt-get update && sudo apt-get install -y libgsl-dev  # the GSL baseline
-      - run: uv sync
-      - run: uv run ruff check
-      - run: uv run ruff format --check
-      - run: uv run pytest
+      - run: sudo apt-get update && sudo apt-get install -y libgsl-dev
+      - run: uv sync --locked
+      - run: uv run check
+      - run: uv run gate
       - run: uv run python -m bench run quick --no-plot
       - run: uv run python -m bench run quick --fitter --no-plot
 
-  rust:
+  paired:
+    if: github.event_name != 'pull_request' || github.base_ref != 'main'
     runs-on: ubuntu-latest
+    timeout-minutes: 35
+    name: Paired ${{ matrix.tier }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: ${{ fromJSON(
+          github.event_name == 'push' &&
+          (contains(fromJSON('["dev-2-0","dev"]'), github.ref_name) && '["tier1","tier2"]' || '["tier1"]')
+          || (inputs.calibration_tier == 'tier1' && '["tier1"]' || '["tier2"]')) }}
+    env:
+      BENCH_TIER: ${{ matrix.tier }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --release --manifest-path rust/Cargo.toml
+      - uses: astral-sh/setup-uv@v6
+      - name: Set isolated build directories
+        run: |
+          echo "BENCH_ROOT=$RUNNER_TEMP/symbfitrs-paired" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/symbfitrs-cargo" >> "$GITHUB_ENV"
+      - run: uv sync --locked --no-install-project
+      - name: Pin benchmark commits
+        id: revisions
+        run: uv run --no-sync python -m bench.tiers.ci
+      - name: Install paired builds
+        env:
+          BASE_SHA: ${{ steps.revisions.outputs.base }}
+          CAND_SHA: ${{ steps.revisions.outputs.candidate }}
+        run: bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
+      - if: env.BENCH_TIER == 'tier2' && !inputs.cold_datasets
+        name: Cache the fixed benchmark datasets
+        uses: actions/cache@v4
+        with:
+          path: data/external
+          key: tier-data-${{ hashFiles('bench/fetch.py') }}
+      - if: env.BENCH_TIER == 'tier2'
+        name: Fetch the Tier 2 datasets
+        run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - name: Measure paired blocks
+        env:
+          BASE_SHA: ${{ steps.revisions.outputs.base }}
+          CAND_SHA: ${{ steps.revisions.outputs.candidate }}
+          GATE_MODE: ${{ steps.revisions.outputs.mode }}
+          GATE_METRIC: ${{ steps.revisions.outputs.metric }}
+          REPRODUCERS: ${{ steps.revisions.outputs.reproducers }}
+          CALIBRATION_GATE: ${{ inputs.calibration_gate }}
+          CALIBRATION_RETRY: ${{ inputs.calibration_retry }}
+        run: |
+          extra=()
+          if [[ "$BASE_SHA" == "$CAND_SHA" ]]; then
+            extra+=(--aa)
+            if [[ "$CALIBRATION_GATE" == "true" ]]; then
+              extra+=(--aa-gate)
+            fi
+            if [[ "$CALIBRATION_RETRY" == "true" ]]; then
+              extra+=(--force-retry)
+            fi
+          fi
+          if [[ -n "$REPRODUCERS" ]]; then
+            IFS=, read -ra cases <<< "$REPRODUCERS"
+            for case_id in "${cases[@]}"; do extra+=(--reproducer "$case_id"); done
+          fi
+          uv run --no-sync python -m bench.tiers run \
+            --tier "$BENCH_TIER" --base-sha "$BASE_SHA" --cand-sha "$CAND_SHA" \
+            --base-python "$BENCH_ROOT/base-env/bin/python" \
+            --cand-python "$BENCH_ROOT/candidate-env/bin/python" \
+            --mode "$GATE_MODE" --metric "$GATE_METRIC" "${extra[@]}" \
+            --summary-md gate/summary.md --summary-json gate/summary.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BENCH_TIER }}-summary
+          path: gate/
+          if-no-files-found: error
+      - if: always()
+        run: |
+          if [[ -f gate/summary.md ]]; then
+            sed '/^<details>/,$d' gate/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:

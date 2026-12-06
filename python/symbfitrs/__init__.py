@@ -3,31 +3,24 @@
 model = symbfitrs.compile("a*exp(-b*x) + c")
 result = model.fit(x, y, budget_ms=5)
 
-results = symbfitrs.Pool(threads=8).fit_many([(expr_or_model, x, y), ...], budget_ms=5)
-eb = symbfitrs.empirical_bayes(model, [(x1, y1), (x2, y2), ...])  # many curves, shared prior
+results = symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...], budget_ms=5)
 """
 
 from __future__ import annotations
 
-import contextlib
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
 
 import numpy as np
 
 from . import _core
+from .diagnose import Diagnostics, diagnose
+from .diagnose import parse_bounds as _bounds
+from .profile import ProfileResult, profile
 
-__all__ = [
-    "EmpiricalBayesResult",
-    "FitResult",
-    "Model",
-    "Pool",
-    "ProfileResult",
-    "compile",
-    "empirical_bayes",
-]
+__all__ = ["Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
 __version__ = version("symbfitrs")
 
 
@@ -35,8 +28,7 @@ __version__ = version("symbfitrs")
 class FitResult:
     """Best parameters found and how the fit ended.
 
-    `status` is "converged", "stalled" (no further progress), "max_steps" (`max_steps` accepted
-    updates taken), "deadline" (budget spent; `params`
+    `status` is "converged", "stalled" (no further progress), "deadline" (budget spent; `params`
     is the best so far), "failure" or "error" (the job could not run; see `message`).
     """
 
@@ -47,21 +39,21 @@ class FitResult:
     message: str = ""
     nfev: int = 0
     time_ms: float = 0.0
-    n_nonfinite: int = 0  # evaluations with a non-finite loss (skipped)
-    # each improvement of the best loss: when (ms since the call) and the new best
-    history_ms: np.ndarray = field(default_factory=lambda: np.array([]))
-    history_loss: np.ndarray = field(default_factory=lambda: np.array([]))
-    # accepted optimizer updates completed; with `trace=True`, the full parameter vector (in
-    # `names` order) at step 0 and after each accepted update: (steps + 1, n_params). Step 0 is
-    # the start; linear parameters that the solver eliminates are already solved exactly at it.
     steps: int = 0
-    trace: np.ndarray | None = None
-    # with several starts (a 2-D `p0`), every start's final loss and parameters, in start order;
-    # `params`, `loss`, `status`, `steps`, the history and the trace are the best start's. Starts
-    # that end at clearly different losses, or at the same loss with different parameters, show
-    # that the fit has more than one optimum.
-    start_losses: np.ndarray = field(default_factory=lambda: np.array([]))
-    start_params: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
+    n_nonfinite: int = 0
+    _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
+
+    @property
+    def history_ms(self) -> np.ndarray:
+        return np.asarray(self._history[0] if self._history else [])
+
+    @property
+    def history_loss(self) -> np.ndarray:
+        return np.asarray(self._history[1] if self._history else [])
+
+    @property
+    def converged(self) -> bool:
+        return self.status == "converged"
 
     @property
     def success(self) -> bool:
@@ -72,30 +64,6 @@ class FitResult:
 
     def as_dict(self) -> dict[str, float]:
         return dict(zip(self.names, self.params.tolist(), strict=True))
-
-
-@dataclass(frozen=True)
-class ProfileResult:
-    """`Model.profile` output: the best fit at every point of the grid of fixed parameters.
-
-    `loss` has one axis per fixed parameter (`fixed` order, values in `grids`); `params` adds a
-    last axis with every parameter in `names` order, the fixed ones included; `status` is each
-    point's fit status. A point whose fit could not run has NaN loss and parameters."""
-
-    fixed: tuple[str, ...]
-    grids: tuple[np.ndarray, ...]
-    loss: np.ndarray
-    params: np.ndarray
-    status: np.ndarray
-    names: tuple[str, ...]
-
-    def best(self) -> dict[str, float]:
-        """The grid point with the lowest loss, as {name: value} for every parameter. Raises
-        ValueError when no point has a finite loss."""
-        if not np.isfinite(self.loss).any():
-            raise ValueError("no grid point has a finite loss")
-        i = np.unravel_index(np.nanargmin(self.loss), self.loss.shape)
-        return dict(zip(self.names, self.params[i].tolist(), strict=True))
 
 
 def _bytes(a, n: int | None, what: str) -> bytes:
@@ -121,115 +89,18 @@ def _columns(x, variables: Sequence[str]) -> list:
     raise ValueError(f"x must give {len(variables)} column(s) for variables {list(variables)}")
 
 
-def _args(variables, x, y, weights, first):
-    """(x columns, y, weights) as bytes for the Rust side, plus `first`, the first start."""
+def _args(variables, x, y, weights, p0):
     yb = _bytes(y, None, "y")
     m = len(yb) // 8
     xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
-    return xs, yb, w, first
-
-
-def _starts(p0):
-    """p0 as (first start, further starts): a 1-D p0 is one start, a 2-D one a start per row."""
-    if p0 is None:
-        return None, []
-    if type(p0) is list or type(p0) is tuple:  # the common case, without a round trip through NumPy
-        try:  # noqa: SIM105 (a plain try is free; contextlib.suppress is not)
-            return [float(v) for v in p0], []
-        except TypeError:  # nested (one start per row): NumPy below
-            pass
-    a = np.asarray(p0, dtype=np.float64)
-    if a.ndim == 1:
-        return a.tolist(), []
-    if a.ndim == 2 and len(a) > 0:
-        return a[0].tolist(), a[1:].tolist()
-    raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row)")
-
-
-Bounds = Mapping[str, tuple[float | None, float | None]]
-
-
-def _bounds(params: Sequence[str], bounds: Bounds | None, strict: bool = True):
-    """{name: (lo, hi)} as (lower, upper) lists in `params` order; (None, None) = no bounds.
-    With `strict`, a name that is not in `params` is an error; otherwise it is skipped."""
-    if not bounds:
-        return None, None
-    unknown = [n for n in bounds if n not in params]
-    if unknown and strict:
-        raise ValueError(f"bounds for unknown parameters {unknown}")
-    if len(unknown) == len(bounds):
-        return None, None
-    lo, hi = [], []
-    for n in params:
-        a, b = bounds.get(n, (None, None))
-        lo.append(-np.inf if a is None else float(a))
-        hi.append(np.inf if b is None else float(b))
-        if not (lo[-1] <= hi[-1] and lo[-1] < np.inf and hi[-1] > -np.inf):  # also catches NaN
-            raise ValueError(
-                f"bounds for {n!r} must have lower <= upper, lower < inf, upper > -inf"
-            )
-    return lo, hi
-
-
-def _prior(p: int, prior):
-    """(mean, cov) -> (mean, L row-major) with Lᵀ L = cov⁻¹, for the Rust side; None stays None."""
-    if prior is None:
-        return None
-    mean, cov = prior
-    mean = np.asarray(mean, dtype=float).ravel()
-    cov = np.atleast_2d(np.asarray(cov, dtype=float))
-    if mean.shape != (p,) or cov.shape != (p, p):
-        raise ValueError(f"prior must be (mean of {p} values, {p} x {p} covariance)")
-    try:
-        c = np.linalg.cholesky(np.linalg.inv(0.5 * (cov + cov.T)))  # cov⁻¹ = C Cᵀ, L = Cᵀ
-    except np.linalg.LinAlgError as e:
-        raise ValueError("the prior covariance must be symmetric positive definite") from e
-    return (mean.tolist(), np.ascontiguousarray(c.T).ravel().tolist())
-
-
-def _stack_columns(per_curve: list) -> list:
-    """Concatenate each variable's column over curves (columns as returned by `_columns`)."""
-    return [np.concatenate([np.asarray(c[j], dtype=float) for c in per_curve])
-            for j in range(len(per_curve[0]))]  # fmt: skip
+    return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
 def _result(raw) -> FitResult:
-    (
-        names,
-        params,
-        loss,
-        status,
-        message,
-        nfev,
-        n_nonfinite,
-        time_ms,
-        hist_ms,
-        hist_loss,
-        steps,
-        (trace, start_losses, start_params),
-    ) = raw
-    names = tuple(names)
-    # Built without FitResult.__init__: a frozen dataclass sets each of its 14 fields through
-    # object.__setattr__, which is a measurable share of a sub-millisecond fit.
-    r = object.__new__(FitResult)
-    r.__dict__.update(
-        names=names,
-        params=np.array(params, dtype=float),
-        loss=loss,
-        status=status,
-        message=message,
-        nfev=nfev,
-        time_ms=time_ms,
-        n_nonfinite=n_nonfinite,
-        history_ms=np.array(hist_ms, dtype=float),
-        history_loss=np.array(hist_loss, dtype=float),
-        steps=steps,
-        trace=None if trace is None else np.array(trace, dtype=float).reshape(-1, len(names)),
-        start_losses=np.array(start_losses, dtype=float),
-        start_params=np.array(start_params, dtype=float).reshape(len(start_losses), len(names)),
-    )
-    return r
+    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
+    names, params = tuple(names), np.asarray(params)
+    return FitResult(names, params, loss, status, message, nfev, ms, steps, nonfinite, history)
 
 
 class Model:
@@ -253,146 +124,72 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
-    def predict(self, x, params) -> np.ndarray:
-        """f(x; params) at every data point."""
-        cols = _columns(x, self.variables)
-        m = np.asarray(cols[0]).size if cols else 1
-        xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(self.variables, cols, strict=True)]
-        return np.array(self._core.predict(xs, [float(v) for v in params]))
-
-    def jacobian(self, x, params) -> np.ndarray:
-        """∂f/∂θ at every data point, shape (m, p), columns in `params` order."""
-        cols = _columns(x, self.variables)
-        m = np.asarray(cols[0]).size if cols else 1
-        xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(self.variables, cols, strict=True)]
-        flat = self._core.jacobian(xs, [float(v) for v in params])
-        return np.array(flat).reshape(-1, len(self.params))
-
-    def fit(
-        self,
-        x,
-        y,
-        *,
-        p0=None,
-        weights=None,
-        budget_ms: float = 5.0,
-        trace: bool = False,
-        max_steps: int | None = None,
-        bounds: Bounds | None = None,
-        method: str = "lm",
-        lr: float | None = None,
-        prior=None,
+    def fit(  # noqa: PLR0913
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
-        `p0` may be 2-D, one start per row: each start is fitted in turn, with an equal share of
-        the budget that is left when it begins, and the lowest loss is kept (`start_losses` and
-        `start_params` report every start). With many starts and a small budget the last starts
-        may get no time at all: their loss is NaN.
+        `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
+        unbounded, and lo == hi fixes a parameter.
+        """
+        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
 
-        `bounds={name: (lo, hi)}` (None = unbounded on that side) keeps every iterate inside the
-        box: a parameter on a bound is held there while its gradient points out of the box, and
-        every start is first moved into the box. Use it instead of clipping inside the
-        expression, where the clipped region has zero gradient and a parameter that lands there
-        cannot come back. `lo == hi` fixes a parameter. Bounding a linear parameter turns
-        variable projection off.
+    def fit_with_history(  # noqa: PLR0913
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+    ) -> FitResult:
+        """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
+        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, float(budget_ms), True, lower, upper))
 
-        `trace=True` also returns θ at step 0 (the start) and after every accepted update;
-        `max_steps` stops after that many accepted updates (status "max_steps"). With several
-        starts, the status, steps and trace are the best start's.
+    def _evaluate(self, x, params, jacobian):
+        cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
+        values = self._core.evaluate(cols, list(map(float, params)), jacobian)
+        return np.asarray(values).reshape(len(values), len(cols[0]) // 8 if cols else 1)
 
-        `method="adam"` runs Adam (exact gradients, bias-corrected moments, β = 0.9 / 0.999,
-        ε = 1e-8) on every parameter instead of Levenberg–Marquardt with variable projection;
-        `lr` is its learning rate (default 1e-3). Every Adam update counts as a step. It is far
-        slower to converge than LM on least squares; it is there for comparison and for losses
-        where a first-order method is wanted.
+    def predict(self, x, params) -> np.ndarray:
+        """Evaluate the model at the supplied parameters."""
+        return self._evaluate(x, params, False)[0]
 
-        `prior=(mean, cov)` adds a Gaussian prior N(mean, cov) on the parameters (in `params`
-        order): the fit minimises Σ (w (f − y))² + (θ − mean)ᵀ cov⁻¹ (θ − mean), the MAP estimate
-        when `weights` are 1/σ. `loss` then includes the prior term. Variable projection is
-        turned off. See `empirical_bayes` for estimating the prior from many curves."""
-        first, more = _starts(p0)
-        lower, upper = _bounds(self.params, bounds) if bounds else (None, None)
-        raw = self._core.fit(
-            *_args(self.variables, x, y, weights, first),
-            float(budget_ms),
-            trace,
-            max_steps,
-            more,
-            lower,
-            upper,
-            method,
-            lr,
-            None if prior is None else _prior(len(self.params), prior),
-        )
-        return _result(raw)
+    def jacobian(self, x, params) -> np.ndarray:
+        """Return one observation per row and one parameter per column."""
+        return self._evaluate(x, params, True).T
 
-    def profile(
+    def diagnose(  # noqa: PLR0913
         self,
         x,
         y,
-        fix: Mapping[str, Sequence[float]],
+        result,
         *,
-        p0=None,
         weights=None,
-        budget_ms: float = 5.0,
-        threads: int | None = None,
-        **fit_kwargs,
-    ) -> ProfileResult:
-        """Fit with the parameters named in `fix` held at every point of their grid.
-
-        `fix` maps each fixed parameter to its grid values; the grid is their outer product, in
-        the order given. Every point is fitted from `p0` (in `params` order; the fixed entries
-        are ignored) within `budget_ms`, on a `Pool` of `threads`. Further keyword arguments go
-        to `Pool.fit_many` for every point (entries of a `bounds` mapping for fixed parameters
-        are dropped). The fixed parameters are passed to one compiled model as data, so the
-        whole grid needs a single compile. A profile log-likelihood under Gaussian noise of
-        variance s² is −n·loss / (2 s²)."""
-        if self._expr is None:
-            raise ValueError("profile needs a Model made by symbfitrs.compile")
-        fixed = list(fix)
-        unknown = [n for n in fixed if n not in self.params]
-        if unknown or not fixed:
-            raise ValueError(f"fix must name parameters of the model; unknown: {unknown}")
-        free = [n for n in self.params if n not in fixed]
-        if not free:
-            raise ValueError("fix leaves no parameter to fit; use predict to evaluate the model")
-        model = compile(self._expr, [*self.variables, *fixed], free)
-        grids = [np.asarray(fix[n], dtype=np.float64).ravel() for n in fixed]
-        shape = tuple(len(g) for g in grids)
-        cols = [np.asarray(c, dtype=np.float64) for c in _columns(x, self.variables)]
-        m = np.asarray(y).size
-        start = None
-        if p0 is not None:
-            a = np.asarray(p0, dtype=np.float64)
-            start = a[..., [self.params.index(n) for n in free]]
-        if fit_kwargs.get("bounds"):
-            fit_kwargs["bounds"] = {k: v for k, v in fit_kwargs["bounds"].items() if k not in fixed}
-        points = list(np.ndindex(*shape))
-        jobs = []
-        for idx in points:
-            data = cols + [np.full(m, g[i]) for g, i in zip(grids, idx, strict=True)]
-            jobs.append((model, data, y, start, weights))
-        res = Pool(threads).fit_many(
-            jobs,
-            variables=[*self.variables, *fixed],
-            budget_ms=budget_ms,
-            progress=False,
-            **fit_kwargs,
+        bounds=None,
+        cond_warn: float = 1e8,
+        corr_warn: float = 0.999,
+    ) -> Diagnostics:
+        """How well the data determine the parameters of a fit: rank, conditioning,
+        non-identifiable combinations, covariance and standard errors (see `Diagnostics`)."""
+        return diagnose(
+            self,
+            x,
+            y,
+            result,
+            weights=weights,
+            bounds=bounds,
+            cond_warn=cond_warn,
+            corr_warn=corr_warn,
         )
-        loss = np.full(shape, np.nan)
-        params = np.full((*shape, len(self.params)), np.nan)
-        status = np.empty(shape, dtype=object)
-        for idx, r in zip(points, res, strict=True):
-            status[idx] = r.status
-            if not r.params.size:
-                continue
-            loss[idx] = r.loss
-            for n in free:
-                params[(*idx, self.params.index(n))] = r[n]
-            for n, g, i in zip(fixed, grids, idx, strict=True):
-                params[(*idx, self.params.index(n))] = g[i]
-        return ProfileResult(tuple(fixed), tuple(grids), loss, params, status, tuple(self.params))
+
+    # fmt: off
+    def profile(  # noqa: PLR0913
+        self, x, y, fix, *, p0=None, weights=None, bounds=None, budget_ms: float = 5.0,
+        threads: int | None = None,
+    ) -> ProfileResult:
+        """The best fit at every point of a grid of fixed parameters (see `ProfileResult`)."""
+        return profile(self, x, y, fix, p0=p0, weights=weights, bounds=bounds,
+                       budget_ms=budget_ms, threads=threads)
+    # fmt: on
 
     def __repr__(self) -> str:
         return f"Model(params={self.params}, variables={self.variables}, linear={self.linear})"
@@ -403,92 +200,76 @@ def compile(  # noqa: A001 (the natural name for the API)
 ) -> Model:
     """Parse `expr`. Names in `variables` are data; every other name is a parameter, in order
     of first appearance unless `params` gives the order. Supports + - * / ^ (or **), exp, log,
-    sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, atan2, abs, sign, erf, erfc, max,
-    min, pow, wrap (angle to (−π, π]), step (1 for x ≥ 0), expwerfc(a, b) = exp(a)·erfc(b) and
-    pi. Raises ValueError on a malformed expression."""
+    sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, abs, sign, erf, erfc, max, min, pow
+    and pi. Raises ValueError on a malformed expression."""
     core = _core.compile(expr, list(variables), None if params is None else list(params))
     return Model(core, expr)
 
 
 class Pool:
-    """Fits many (model, data) jobs on `threads` threads (default: all cores)."""
+    """Fits many (expression, data) jobs on `threads` threads (default: all cores)."""
 
     def __init__(self, threads: int | None = None) -> None:
         self.threads = threads or os.cpu_count() or 1
 
-    def fit_many(
+    def fit_many(  # noqa: PLR0913
         self,
         jobs: Iterable[tuple],
         *,
         variables: Sequence[str] = ("x",),
         budget_ms: float = 5.0,
         progress: bool = True,
-        trace: bool = False,
-        max_steps: int | None = None,
-        bounds: Bounds | None = None,
-        method: str = "lm",
-        lr: float | None = None,
-        prior=None,
+        record_history: bool = False,
+        bounds=None,
     ) -> list[FitResult]:
-        """Each job is (model, x, y), (model, x, y, p0) or (model, x, y, p0, weights), where
-        model is a compiled Model or an expression over `variables`. Results come back in job
-        order; a job that cannot run gets status "error" instead of stopping the batch. Each
-        job's budget starts when a thread picks it up. Repeated expressions are compiled once.
-        A 2-D `p0` gives that job several starts, as in `Model.fit`. `trace`, `max_steps` and
-        `bounds` apply to every job; each job uses the entries of `bounds` that name its model's
-        parameters, so one mapping serves a batch of different expressions. A name in `bounds`
-        that is a parameter of no job's model raises ValueError (it is most likely a typo).
-        `method` and `lr` choose the solver for every job, as in `Model.fit`. `prior=(mean, cov)`
-        applies one Gaussian prior to every job (whose models must all have its p parameters)."""
+        """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
+        that cannot run gets status "error" instead of stopping the batch. Each job's budget
+        starts when a thread picks it up. Repeated expressions are compiled once.
+
+        `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
+        that matches no job raises ValueError.
+        """
         variables = list(variables)
-        raw, errors = [], {}
-        params_of: dict[tuple, list[str]] = {}
-        seen: set[str] = set()  # parameter names of the jobs whose model could be read
-        for i, (model, x, y, *rest) in enumerate(jobs):
-            p0, weights = (*rest, None, None)[:2]
+        bounds = None if bounds is None else dict(bounds)
+        seen, raw, errors, params_cache = set(), [], {}, {}
+        for i, (expr, x, y, *rest) in enumerate(jobs):
             try:
-                if isinstance(model, Model):
-                    src, names, params = model._core, model.variables, model.params
+                if isinstance(expr, Model):
+                    model, names, params = expr._core, expr.variables, expr.params
+                    expr = ""
                 else:
-                    src, names, params = model, variables, None
-                    if bounds:  # bounds are by name, so the expression's parameters are needed here
-                        key = (model, tuple(variables))
-                        if key not in params_of:
-                            params_of[key] = compile(model, variables).params
-                        params = params_of[key]
-                lower, upper = (None, None)
-                if bounds:
+                    model, names = None, variables
+                    if bounds is None:
+                        params = []
+                    else:
+                        key = (expr, tuple(names))
+                        if key not in params_cache:
+                            params_cache[key] = _core.compile(expr, names, None).params
+                        params = params_cache[key]
+                job_bounds = None
+                if bounds is not None:
                     seen.update(params)
-                    lower, upper = _bounds(params, bounds, strict=False)
-                first, more = _starts(p0)
-                pr = None
-                if prior is not None:
-                    n_params = len(params) if params is not None else len(prior[0])
-                    pr = _prior(n_params, prior)
-                raw.append(
-                    (src, names, *_args(names, x, y, weights, first), more, (lower, upper, pr))
-                )
-            except ValueError as e:
+                    relevant = {k: v for k, v in bounds.items() if k in params}
+                    if relevant:
+                        job_bounds = _bounds(params, relevant)
+                start = rest[0] if rest else None
+                weights = rest[1] if len(rest) > 1 else None
+                raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
+            except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
                 errors[i] = str(e)
-                raw.append(("", variables, [], b"", None, None, [], (None, None, None)))
-        if bounds and seen and (unused := [n for n in bounds if n not in seen]):
-            raise ValueError(f"bounds for parameters that no job's model has: {unused}")
+                raw.append((None, "", [], ([], b"", None, None), None))
+        if bounds is not None:
+            missing = sorted(set(bounds) - seen)
+            if missing:
+                raise ValueError(f"no job has parameter {missing[0]!r}")
         bar = None
         if progress:
             from tqdm.auto import tqdm
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            out = _core.fit_many(
-                raw,
-                float(budget_ms),
-                self.threads,
-                bar.update if bar else None,
-                trace,
-                max_steps,
-                method,
-                lr,
-            )
+            options = float(budget_ms), record_history
+            out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:
                 bar.close()
@@ -498,193 +279,3 @@ class Pool:
             else FitResult((), np.array([]), float("nan"), "error", errors.get(i, err))
             for i, (ok, err) in enumerate(out)
         ]
-
-
-@dataclass(frozen=True)
-class EmpiricalBayesResult:
-    """A population prior N(`mean`, `cov`) estimated from many curves, and each curve's fit.
-
-    `fits` are the MAP fits under the final prior (their `loss` includes the prior term);
-    `independent` are the first, unregularised fits. `sigma` is each curve's noise level
-    (estimated from its independent fit unless weights were given), `posterior_cov` each curve's
-    Laplace posterior covariance at its MAP fit, `history` the (mean, cov) after each EM
-    iteration and `converged` whether the prior stopped changing within `tol`. Curves whose
-    independent fit failed are left out of the estimate (`used` marks the ones kept); they still
-    get a MAP fit."""
-
-    names: tuple[str, ...]
-    mean: np.ndarray
-    cov: np.ndarray
-    fits: list[FitResult]
-    independent: list[FitResult]
-    sigma: np.ndarray
-    posterior_cov: np.ndarray
-    used: np.ndarray
-    iterations: int
-    converged: bool
-    history: list[tuple[np.ndarray, np.ndarray]] = field(repr=False)
-
-    @property
-    def params(self) -> np.ndarray:
-        """MAP parameters, one row per curve (NaN for a curve whose fit failed)."""
-        p = len(self.names)
-        return np.array([f.params if f.params.shape == (p,) else np.full(p, np.nan)
-                         for f in self.fits])  # fmt: skip
-
-
-def empirical_bayes(
-    model,
-    curves: Sequence[tuple],
-    *,
-    variables: Sequence[str] = ("x",),
-    p0=None,
-    budget_ms: float = 20.0,
-    threads: int | None = None,
-    max_iter: int = 20,
-    tol: float = 1e-4,
-    ridge: float = 1e-9,
-    progress: bool = False,
-    init: str = "independent",
-) -> EmpiricalBayesResult:
-    """Fit one model to many curves with a shared Gaussian prior estimated from the curves
-    themselves (empirical Bayes; Laplace-approximation EM).
-
-    `curves` holds (x, y) or (x, y, weights) per curve, with weights 1/σ if the noise is known.
-    Steps:
-
-    1. every curve is fitted on its own (from `p0`, default all ones); without weights its noise
-       is estimated as σ² = SSE / (m − p) and the curve is weighted by 1/σ from then on;
-    2. the prior starts at the median of the independent estimates, with a diagonal covariance
-       from their median absolute deviations (robust to the curves whose fits wander off);
-    3. EM: every curve is refitted to its MAP estimate under the prior (E step, from both its
-       previous estimate and the prior mean, keeping the better),
-       with Laplace posterior covariance C_i = (J_iᵀ W_i J_i + cov⁻¹)⁻¹; then
-       mean = avg θ_i and cov = avg[(θ_i − mean)(θ_i − mean)ᵀ + C_i] (M step), plus
-       `ridge` · trace(cov)/p on the diagonal to keep it positive definite;
-    4. stop when mean and cov change by less than `tol` (relative) or after `max_iter` rounds.
-
-    `init="pooled"` starts instead from one fit to all curves' data together: every MAP refit
-    starts from it, and (without weights) each curve's noise is its mean squared residual under
-    it. Better when single curves are so short that most independent fits are degenerate (a
-    spike through a few points), which would anchor the prior and make σ far too small. It
-    over-shrinks curves that are well determined on their own, since the pooled residuals
-    include the real differences between curves (`bench/eb.py` measures both).
-
-    The prior is Gaussian, so write positive or sign-symmetric parameters (a width that enters
-    squared, a rate that must stay positive) on a log scale, e.g. `exp(-((x - mu)*exp(-lw))^2)`:
-    with `w` itself, fits that land on `w` and `-w` pull the prior's width towards zero.
-
-    Every fit gets `budget_ms` and runs on a `Pool(threads)`. Shrinkage helps most when single
-    curves are noisy or barely identify their parameters; with plenty of clean data the prior is
-    broad and the MAP fits match the independent ones."""
-    if not isinstance(model, Model):
-        model = compile(model, variables)
-    p = len(model.params)
-    pool = Pool(threads)
-    xs, ys, ws = [], [], []
-    for c in curves:
-        x, y, *rest = c
-        xs.append(x)
-        ys.append(np.asarray(y, dtype=float))
-        ws.append(None if not rest or rest[0] is None else np.asarray(rest[0], dtype=float))
-    n = len(ys)
-    if n < 2:
-        raise ValueError("empirical Bayes needs at least two curves")
-    start = np.ones(p) if p0 is None else np.asarray(p0, dtype=float)
-
-    def fit_all(theta, weights, prior):
-        jobs = [(model, xs[i], ys[i], theta[i], weights[i]) for i in range(n)]
-        return pool.fit_many(jobs, budget_ms=budget_ms, progress=progress, prior=prior)
-
-    independent = fit_all([start] * n, ws, None)
-    sigma = np.ones(n)
-    for i, r in enumerate(independent):
-        if ws[i] is None:
-            dof = max(ys[i].size - p, 1)
-            sse = r.loss * ys[i].size  # loss is the mean of the squared residuals
-            sigma[i] = np.sqrt(sse / dof) if np.isfinite(sse) and sse > 0 else 1.0
-    weights = [
-        ws[i] if ws[i] is not None else np.full(ys[i].size, 1.0 / max(sigma[i], 1e-300))
-        for i in range(n)
-    ]
-    used = np.array([np.all(np.isfinite(r.params)) and np.isfinite(r.loss) for r in independent])
-    if used.sum() < 2:
-        raise ValueError("fewer than two curves could be fitted on their own")
-    theta = np.array([r.params if used[i] else start for i, r in enumerate(independent)])
-
-    def regularise(cov):
-        """Symmetric with eigenvalues at least ridge · trace/p; None if not finite."""
-        cov = 0.5 * (cov + cov.T)
-        if not np.all(np.isfinite(cov)):
-            return None
-        vals, vecs = np.linalg.eigh(cov)
-        floor = ridge * max(np.trace(cov) / p, 1e-300)
-        return (vecs * np.maximum(vals, floor)) @ vecs.T + floor * np.eye(p)
-
-    if init == "pooled":
-        # one fit to every curve's (weighted) data: the population's typical shape, even when
-        # single curves are too short to fit; every MAP refit then starts from it
-        xs_all = _stack_columns([_columns(x, model.variables) for x in xs])
-        r = model.fit(xs_all, np.concatenate(ys), p0=start, weights=np.concatenate(weights),
-                      budget_ms=budget_ms * 10)  # fmt: skip
-        if np.all(np.isfinite(r.params)):
-            theta[:] = r.params
-            for i in range(n):  # noise from the pooled fit, which cannot overfit one short curve
-                if ws[i] is None:
-                    res = model.predict(xs[i], r.params) - ys[i]
-                    s2 = float(np.mean(res * res)) if np.all(np.isfinite(res)) else np.nan
-                    if np.isfinite(s2) and s2 > 0:
-                        sigma[i] = np.sqrt(s2)
-                        weights[i] = np.full(ys[i].size, 1.0 / sigma[i])
-        mean = theta[0].copy()
-        spread = np.array([f.params for f, u in zip(independent, used, strict=True) if u])
-    elif init == "independent":
-        # robust start (median, MAD): a few independent fits that wander off would otherwise
-        # make the first prior so broad that EM needs many rounds to tighten it
-        mean = np.median(theta[used], axis=0)
-        spread = theta[used]
-    else:
-        raise ValueError(f"init must be 'independent' or 'pooled', not {init!r}")
-    mad = 1.4826 * np.median(np.abs(spread - mean), axis=0)
-    cov = regularise(np.diag(np.maximum(mad, 1e-12 * np.maximum(np.abs(mean), 1.0)) ** 2))
-    if cov is None:
-        raise ValueError("the curves' fits are not finite enough to start a prior from")
-    history, converged, fits, post = [], False, independent, np.zeros((n, p, p))
-    iterations = 0
-    for _ in range(max_iter):
-        iterations += 1
-        # two starts per curve, its previous estimate and the prior mean, the lower MAP objective
-        # kept: a curve stuck on a flat, far-off region (an overflowed width) comes back
-        fits = fit_all([np.vstack([t, mean]) for t in theta], weights, (mean, cov))
-        prec = np.linalg.inv(cov)
-        for i, r in enumerate(fits):
-            if r.params.shape == (p,) and np.all(np.isfinite(r.params)) and np.isfinite(r.loss):
-                theta[i] = r.params  # otherwise the curve keeps its previous estimate
-            with np.errstate(all="ignore"):
-                jac = model.jacobian(xs[i], theta[i]) * weights[i][:, None]
-            post[i] = cov  # the prior, where the data say nothing usable (overflow, singular)
-            if np.all(np.isfinite(jac)):
-                with contextlib.suppress(np.linalg.LinAlgError):
-                    c = np.linalg.inv(jac.T @ jac + prec)
-                    if np.all(np.isfinite(c)):
-                        post[i] = c
-        ok = used & np.all(np.isfinite(theta), axis=1) & np.all(np.isfinite(post), axis=(1, 2))
-        if ok.sum() < 2:
-            break  # nothing left to estimate the prior from: keep the last one
-        d = theta[ok] - theta[ok].mean(axis=0)
-        new_mean = theta[ok].mean(axis=0)
-        new_cov = regularise((d.T @ d + post[ok].sum(axis=0)) / ok.sum())
-        if new_cov is None:
-            break  # an overflowed update: keep the last finite prior (converged stays False)
-        dm = np.linalg.norm(new_mean - mean) / max(np.linalg.norm(mean), 1e-300)
-        dc = np.linalg.norm(new_cov - cov) / max(np.linalg.norm(cov), 1e-300)
-        mean, cov = new_mean, new_cov
-        history.append((mean.copy(), cov.copy()))
-        if dm < tol and dc < tol:
-            converged = True
-            break
-    fits = fit_all(theta, weights, (mean, cov))  # final MAP fits under the final prior
-    return EmpiricalBayesResult(
-        tuple(model.params), mean, cov, fits, independent, sigma, post, used, iterations, converged,
-        history,
-    )  # fmt: skip

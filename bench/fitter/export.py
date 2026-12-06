@@ -33,7 +33,7 @@ class NotExportable(Exception):
 
 
 class _Printer(StrPrinter):
-    """SymPy → the grammar of ``symbfitrs.compile`` (``rust/src/expr.rs``)."""
+    """SymPy → the grammar of ``symbfitrs.compile`` (``src/expr.rs``)."""
 
     def _print_Float(self, e):
         return repr(float(e))
@@ -147,6 +147,11 @@ def export_problems(problems: list[Problem], meta: dict, path: Path) -> dict:
                 "w": _list(pb.weights),
                 "denom": float(pb.denom),
                 "starts": [[k, _list(v)] for k, v in pb.starts.items() if np.all(np.isfinite(v))],
+                "start_loss": {
+                    k: _finite_or_none(pb.loss_at(v))
+                    for k, v in pb.starts.items()
+                    if np.all(np.isfinite(v))
+                },
                 "record": record,
             }
         )

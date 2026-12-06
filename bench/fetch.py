@@ -16,12 +16,17 @@ import subprocess
 import sys
 import urllib.request
 from pathlib import Path
+from shutil import copyfile
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data" / "external"
 REPOS = {
+    "nist-source": (
+        "https://github.com/ceres-solver/ceres-solver.git",
+        "85331393dc0dff09f6fb9903ab0c4bfa3e134b01",
+    ),
     "fitbenchmarking": (
         "https://github.com/fitbenchmarking/fitbenchmarking.git",
         "c894cdafc67581c11877f45ebb62182dd833889e",
@@ -46,6 +51,18 @@ def fetch_nist() -> None:
         with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 - fixed https URL
             target.write_bytes(r.read())
         print(f"  {target.relative_to(ROOT)}")
+
+
+def fetch_pinned_nist() -> None:
+    """Copy the public-domain NIST files from the pinned Ceres 2.2.0 source snapshot."""
+    from .suites.nist import NAMES
+
+    fetch_repo("nist-source")
+    source = OUT / "nist-source" / "data" / "nist"
+    dest = OUT / "nist"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in NAMES:
+        copyfile(source / f"{name}.dat", dest / f"{name}.dat")
 
 
 def fetch_repo(key: str) -> None:
@@ -99,7 +116,9 @@ def main(argv: list[str]) -> None:
     which = argv or ["nist", "fitbenchmarking", "sagefit"]
     for key in which:
         print(f"fetching {key}")
-        if key == "nist":
+        if key == "nist-pinned":
+            fetch_pinned_nist()
+        elif key == "nist":
             fetch_nist()
         elif key == "stringer2019":
             fetch_stringer2019()
