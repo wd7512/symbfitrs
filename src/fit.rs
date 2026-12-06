@@ -301,8 +301,32 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
     let mut vp_opts = opts.clone();
     vp_opts.lower = pick(&opts.lower);
     vp_opts.upper = pick(&opts.upper);
+    // A short fit of the reduced two-Gaussian model recovers the centre/width of these peak
+    // models far more reliably than the provided estimate; it costs a fraction of a ms.
+    let mut start = theta0.to_vec();
+    if let Some(sur) = prob.surrogate.as_mut() {
+        let mut st = vec![1.0; sur.p];
+        for (j, name) in sur.params.iter().enumerate() {
+            if let Some(i) = prob.params.iter().position(|p| p == name) {
+                st[j] = theta0[i];
+            } else if name == "b" {
+                st[j] = 0.0;
+            }
+        }
+        let mut tr_sur = Tracker::new(0.5, &[], sur.inv_scale);
+        let _ = fit(sur, &st, &mut tr_sur);
+        if let Some(theta) = tr_sur.best_theta {
+            for (j, name) in sur.params.iter().enumerate() {
+                if name == "m" || name == "s" {
+                    if let Some(i) = prob.params.iter().position(|p| p == name) {
+                        start[i] = theta[j];
+                    }
+                }
+            }
+        }
+    }
     let mut vp = VarPro::new(prob, tr);
-    let beta0 = vp.beta_of(theta0);
+    let beta0 = vp.beta_of(&start);
     let status = solve(&mut vp, &beta0, &vp_opts);
     if !matches!(status, Status::Converged | Status::Stalled) || !vp.zero_rank() {
         return status;
@@ -310,7 +334,7 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
     let (prob, tr) = (vp.prob, vp.tr);
     solve(
         &mut FullLsq { prob, tr },
-        &DVector::from_column_slice(theta0),
+        &DVector::from_column_slice(&start),
         opts,
     )
 }

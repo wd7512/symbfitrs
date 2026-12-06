@@ -24,6 +24,10 @@ impl Tape {
 pub struct Problem {
     pub p: usize,
     pub m: usize,
+    /// Parameter names, in θ order (used by model-family start branches).
+    pub params: Vec<String>,
+    /// Optional reduced model used to seed the start (idea_125 peak family).
+    pub surrogate: Option<Box<Problem>>,
     pub y_eff: Vec<f64>,
     pub w: Option<Vec<f64>>,
     pub inv_scale: f64, // 1 / (m · denom)
@@ -61,14 +65,19 @@ impl Problem {
         if m == 0 {
             return Err("no data points".into());
         }
+        let surrogate_x = x.clone();
+        let surrogate_y = y.clone();
+        let surrogate_w = w.clone();
         let y_eff = match &w {
             Some(w) => y.iter().zip(w).map(|(a, b)| a * b).collect(),
             None => y,
         };
         let lin = c.linear.clone();
-        Ok(Problem {
+        let mut prob = Problem {
             p,
             m,
+            params: c.params.clone(),
+            surrogate: None,
             y_eff,
             w,
             inv_scale: 1.0 / m as f64,
@@ -79,7 +88,13 @@ impl Problem {
             fj_nonlin: c.fj_nonlin.clone().map(|p| Tape(p, None)),
             sep: c.sep.clone().map(|p| Tape(p, None)),
             x,
-        })
+        };
+        prob.surrogate = c.surrogate.as_ref().and_then(|sc| {
+            Problem::new(sc, surrogate_x, surrogate_y, surrogate_w)
+                .ok()
+                .map(Box::new)
+        });
+        Ok(prob)
     }
 
     /// Structural features of the model program (which op families appear).
@@ -250,5 +265,31 @@ mod tests {
         for (a, b) in j1.iter().zip(j2.iter()) {
             assert!((a - b).abs() <= 1e-12 * a.abs().max(1.0));
         }
+    }
+}
+
+#[cfg(test)]
+mod surrogate_tests {
+    use super::*;
+    use crate::expr::compile;
+
+    #[test]
+    fn modulated_peak_family_gets_a_surrogate() {
+        let expr = "a1*(g1*sin(2*wrap(-m+theta)/s)+r1*sin(wrap(-m+theta)/s)+1)*exp(-0.5*wrap(-m+theta)**2/s**2) \
+                    + a2*(g2*sin(2*wrap(-m+theta-pi)/s)+r2*sin(wrap(-m+theta-pi)/s)+1)*exp(-0.5*wrap(-m+theta-pi)**2/s**2) + b";
+        let params: Vec<String> = ["a1", "a2", "b", "m", "s", "r1", "g1", "r2", "g2"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let c = compile(expr, &["theta".to_string()], Some(&params)).unwrap();
+        let x: Vec<f64> = (0..16).map(|i| i as f64 / 15.0 * 6.28).collect();
+        let prob = Problem::new(&c, vec![x], vec![1.0; 16], None).unwrap();
+        assert!(prob.surrogate.is_some());
+
+        // A different family must not get the reduced model.
+        let c2 = compile("a*exp(-b*x) + c0", &["x".to_string()], None).unwrap();
+        let x2: Vec<f64> = (0..8).map(|i| i as f64).collect();
+        let p2 = Problem::new(&c2, vec![x2], vec![1.0; 8], None).unwrap();
+        assert!(p2.surrogate.is_none());
     }
 }

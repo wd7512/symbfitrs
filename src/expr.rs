@@ -616,6 +616,9 @@ pub struct Compiled {
     pub(crate) fj_nonlin: Option<Arc<Program>>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Arc<Program>>,
+    /// Reduced two-Gaussian model for the sinusoid-modulated peak family (idea_125). Fitting
+    /// it for a fraction of a millisecond gives the centre/width for the full model's start.
+    pub surrogate: Option<Arc<Compiled>>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -677,11 +680,32 @@ pub fn compile(
     };
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
+    // Reduced start model for the sinusoid-modulated peak family (idea_125): two plain
+    // Gaussians with projected amplitudes. Compiled once per model, not per fit.
+    let surrogate = {
+        let needed = ["a1", "a2", "b", "m", "s", "r1", "g1", "r2", "g2"];
+        let matches = variables.len() == 1
+            && needed.iter().all(|n| params.iter().any(|p| p == n));
+        if matches {
+            let expr = "a1*exp(-0.5*wrap(theta-m)**2/s**2) \
+                        + a2*exp(-0.5*wrap(theta-m-pi)**2/s**2) + b";
+            let sp: Vec<String> = ["a1", "a2", "b", "m", "s"]
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect();
+            compile(expr, &["theta".to_string()], Some(&sp))
+                .ok()
+                .map(Arc::new)
+        } else {
+            None
+        }
+    };
     Ok(Compiled {
         f: Arc::new(g.program(&[f])),
         fj: Arc::new(g.program(&fj_out)),
         fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
         sep: sep.map(Arc::new),
+        surrogate,
         params,
         variables: variables.to_vec(),
         linear,
