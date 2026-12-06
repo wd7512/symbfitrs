@@ -5,6 +5,18 @@ not listed here.
 
 ## Unreleased
 
+## 0.2.0 (2026-12-06)
+
+Smaller and faster than 0.1.3, with bounds, diagnostics and profiles. Breaking: history is
+opt-in, and `empirical_bayes`, `method="adam"` and `lr=` are removed (see below).
+
+- Against 0.1.3 on the same hosted runner (paired benchmark, 95% lower bounds in brackets):
+  - 662 quick cases: solved 637 → 639; per-fit time 1.16× faster (1.12×).
+  - 900 sampled release cases: solved 877 → 880; per-fit time 1.03× faster (1.03×); batch
+    throughput 2.99× (2.91×).
+  - No case 0.1.3 solves is lost, and no case's loss or parameter recovery is worse.
+- 2,996 production lines (3,188 in 0.1.3); the Linux x86-64 wheel is 11% smaller.
+
 - Pure-linear models take one exact least-squares solve and skip the variable-projection left
   basis; the separable and full routes are unchanged.
 
