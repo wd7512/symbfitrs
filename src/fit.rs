@@ -317,7 +317,7 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
         // the deadline is only a safety net.
         let mut sur_opts = Opts::default();
         sur_opts.max_steps = Some(6);
-        let mut tr_sur = Tracker::new(5.0, &[], sur.inv_scale);
+        let mut tr_sur = Tracker::new(0.5, &[], sur.inv_scale);
         let sur_status = fit_with(sur, &st, &mut tr_sur, &sur_opts);
         if std::env::var_os("SYMBFITRS_DEBUG").is_some() {
             eprintln!(
