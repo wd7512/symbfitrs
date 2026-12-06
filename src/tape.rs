@@ -96,6 +96,68 @@ impl Program {
             .collect();
         Some(Arc::new(g.program(&outputs)))
     }
+
+    /// Structural features of the program: which unary/binary op types appear.
+    pub fn structure(&self) -> Structure {
+        let mut s = Structure::default();
+        for op in &self.ops {
+            match op {
+                Op::Un(u, _) => match u {
+                    Un::Exp => s.exp = true,
+                    Un::Sin => s.sin = true,
+                    Un::Cos => s.cos = true,
+                    Un::Tan => s.tan = true,
+                    Un::Tanh => s.tanh = true,
+                    Un::Sqrt => s.sqrt = true,
+                    Un::Log => s.log = true,
+                    Un::Abs => s.abs = true,
+                    Un::Sign => s.sign = true,
+                    Un::Step => s.step = true,
+                    Un::Wrap => s.wrap = true,
+                    Un::Erf => s.erf = true,
+                    Un::Erfc => s.erfc = true,
+                    _ => {}
+                },
+                Op::Bin(b, _, _) => match b {
+                    Bin::Pow => s.pow = true,
+                    Bin::Div => s.div = true,
+                    Bin::Max => s.max = true,
+                    Bin::Min => s.min = true,
+                    Bin::Atan2 => s.atan2 = true,
+                    Bin::ExpWErfc => s.expwerfc = true,
+                    _ => {}
+                },
+                Op::PowI(_, _) => s.powi = true,
+                _ => {}
+            }
+        }
+        s
+    }
+}
+
+/// Structural classification of an expression program.
+#[derive(Clone, Debug, Default)]
+pub struct Structure {
+    pub exp: bool,
+    pub sin: bool,
+    pub cos: bool,
+    pub tan: bool,
+    pub tanh: bool,
+    pub sqrt: bool,
+    pub log: bool,
+    pub abs: bool,
+    pub sign: bool,
+    pub step: bool,
+    pub wrap: bool,
+    pub erf: bool,
+    pub erfc: bool,
+    pub pow: bool,
+    pub div: bool,
+    pub max: bool,
+    pub min: bool,
+    pub atan2: bool,
+    pub expwerfc: bool,
+    pub powi: bool,
 }
 
 /// A program bound to data: widths, offsets and pre-evaluated static registers.
