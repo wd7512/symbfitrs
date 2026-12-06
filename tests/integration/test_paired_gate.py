@@ -140,8 +140,8 @@ def test_tier3_requires_speed_quality_and_smaller_artifact():
     )
     summary = {
         "measurement_s": 1.0,
-        "base_loc": 100,
-        "cand_loc": 85,
+        "base_loc": 3188,
+        "cand_loc": 3000,
         "base_bytes": 100,
         "cand_bytes": 85,
     }
@@ -151,12 +151,12 @@ def test_tier3_requires_speed_quality_and_smaller_artifact():
     compare(summary, [c], [(base, cand)] * 12, options)
     assert summary["passed"]
 
-    summary.update(cand_loc=86, failures=[])
+    summary.update(cand_loc=3001, failures=[])
     compare(summary, [c], [(base, cand)] * 12, options)
     assert not summary["passed"]
-    assert any("15% fewer" in reason for reason in summary["failures"])
+    assert any("3,000 production lines" in reason for reason in summary["failures"])
 
-    summary.update(cand_loc=85, cand_bytes=99, failures=[])
+    summary.update(cand_loc=3000, cand_bytes=99, failures=[])
     compare(summary, [c], [(base, cand)] * 12, options)
     assert not summary["passed"]
     assert any("10% smaller" in reason for reason in summary["failures"])
