@@ -110,7 +110,6 @@ def test_nist_certified_rss_from_both_starts():
             assert rss == pytest.approx(nb.certified_rss, rel=1e-6, abs=1e-20), (nb.name, start)
 
 
-@pytest.mark.skip(reason="Re-entry in #58")
 def test_predict():
     m = sf.compile("a*exp(-b*x) + c")
     np.testing.assert_allclose(m.predict(X, [2.0, 0.7, 0.3]), Y, rtol=1e-15)
@@ -285,7 +284,7 @@ def test_fit_many_takes_bounds_by_name():
         sf.Pool(threads=1).fit_many(jobs, bounds={"aa": (0, None)}, progress=False)
 
 
-@pytest.mark.skip(reason="Re-entry in #60")
+@pytest.mark.skip(reason="Re-entry in #11 (several starts)")
 def test_bounds_apply_to_every_start_and_reject_empty_boxes():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -432,3 +431,31 @@ def test_a_rank_one_linear_model_gets_the_least_squares_answer(k):
         np.arange(1, k + 1) * i.sum() / (i**2).sum() / (np.arange(1, k + 1) ** 2).sum(),
         rtol=1e-10,
     )
+
+
+def test_unrecorded_bounded_fit_returns_the_clamped_start():
+    r = sf.compile("a*x").fit(X, 2 * X, p0=[5.0], bounds={"a": (0, 1)}, budget_ms=0)
+    np.testing.assert_array_equal(r.params, [1.0])
+
+
+def test_finite_jacobian_whose_norm_overflows_still_fits():
+    x = np.array([0.0, 1.0, 2.0])
+    r = sf.compile("1e200*a + b*x").fit(x, x, p0=[0.0, 0.0], bounds={"a": (0, 0)})
+    assert r.status == "converged" and r.loss == 0.0
+    np.testing.assert_allclose(r.params, [0.0, 1.0], atol=1e-12)
+
+
+def test_declared_parameter_may_share_a_function_name():
+    np.testing.assert_allclose(sf.compile("max*x", params=["max"]).predict([1, 2], [3]), [3, 6])
+    with pytest.raises(ValueError, match="max is a function"):
+        sf.compile("max*x")
+
+
+def test_a_malformed_start_fails_only_its_own_job():
+    m = sf.compile("a*x + b")
+    with pytest.raises(ValueError, match="one 1-D start"):
+        m.fit(X, Y, p0=[[1, 2], [3, 4]])
+    bad, good = sf.Pool(threads=2).fit_many(
+        [(m, X, X, [[1, 2], [3, 4]]), (m, X, X, [1.0, 1.0])], progress=False
+    )
+    assert bad.status == "error" and good.status == "converged"

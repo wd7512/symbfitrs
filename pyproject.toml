@@ -116,4 +116,4 @@ mirror_exceptions = [
 ]
 changelog_dir = ".github/changes"
 changelog_exempt = ["docs/", "bench/", "tests/"]
-base = "origin/dev-2-0"
+base = "origin/dev"  # survives the release, which deletes dev-2-0

@@ -154,3 +154,15 @@ def test_fit_result_has_no_diagnostics_fields():
     # FitResult is built for every fit; diagnostics live in Diagnostics, not here.
     names = {f.name for f in dataclasses.fields(sf.FitResult)}
     assert not names & {"diagnostics", "cov", "stderr", "corr", "rank"}
+
+
+def test_an_interior_parameter_in_a_tiny_box_stays_free():
+    x = np.array([1e12, 2e12, 3e12])
+    m = sf.compile("a*x")
+    d = m.diagnose(
+        x,
+        5e-13 * x,
+        m.fit(x, 5e-13 * x, p0=[5e-13], bounds={"a": (0, 1e-12)}),
+        bounds={"a": (0, 1e-12)},
+    )
+    assert d.at_bound == () and d.rank == 1 and d.cov is not None

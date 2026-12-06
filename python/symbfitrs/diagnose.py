@@ -124,9 +124,8 @@ def diagnose(  # noqa: PLR0913
         raise ValueError("the Jacobian or residuals are not finite at these parameters")
     lo, hi = parse_bounds(names, bounds or {})
     fixed = [i for i in range(p) if lo[i] == hi[i]]
-    on = np.isclose(theta[:, None], np.c_[lo, hi], rtol=1e-10, atol=1e-12)
-    at_bound = [i for i in range(p) if i not in fixed
-                and (on[i] & np.isfinite([lo[i], hi[i]])).any()]
+    # The solver's test: a parameter is on a bound only when it equals it (fits clamp exactly).
+    at_bound = [i for i in range(p) if i not in fixed and (theta[i] <= lo[i] or theta[i] >= hi[i])]
     free = [i for i in range(p) if i not in fixed and i not in at_bound]
     free_names = tuple(names[i] for i in free)
     nf = len(free)
