@@ -113,7 +113,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             None
         };
         let jsr = selected.as_ref().unwrap_or(&js);
-        let Some((scale, fac)) = LmFactor::new(jsr, &r, damping.lambda < 0.0) else {
+        let Some((scale, fac)) = LmFactor::new(jsr, &r) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();

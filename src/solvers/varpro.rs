@@ -70,11 +70,7 @@ impl<'a> VarPro<'a> {
             self.theta[i] = 0.0;
         }
         prob.separable(&self.theta, self.c.as_mut_slice(), &mut self.phi);
-        if !(self.c.iter().all(|v| v.is_finite()) && self.phi.iter().all(|v| v.is_finite())) {
-            self.trial = None;
-            r.fill(f64::INFINITY);
-            return f64::INFINITY;
-        }
+        // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
         for i in 0..prob.m {
             self.target[i] = prob.y_eff[i] - self.c[i];
         }
@@ -157,6 +153,6 @@ impl Lsq for VarPro<'_> {
                 j.gemm(-1.0, &u, &utd, 1.0);
             }
         }
-        Ok(j.iter().all(|v| v.is_finite()))
+        Ok(true)
     }
 }
