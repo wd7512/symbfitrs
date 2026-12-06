@@ -187,7 +187,7 @@ fn scale_and_max_cosine(
             if !column.iter().all(|v| v.is_finite()) || big == 0.0 {
                 return None;
             }
-            norm = big * (&column / big).norm();
+            norm = big * column.iter().map(|v| (v / big).powi(2)).sum::<f64>().sqrt();
         }
         *scale = (*scale).max(if norm > 0.0 { norm } else { 1.0 });
         column.unscale_mut(*scale);
