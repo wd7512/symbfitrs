@@ -49,6 +49,7 @@ fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
         Bin::Add => a + b,
         Bin::Sub => a - b,
         Bin::Mul => a * b,
+        Bin::MulZ => a * if a == 0.0 { 0.0 } else { b },
         Bin::Div => a / b,
         Bin::Pow => a.powf(b),
         Bin::Max => a.max(b),
@@ -113,7 +114,7 @@ impl Graph {
             Bin::Add | Bin::Sub if kb == Some(0.0) => return a,
             Bin::Sub if ka == Some(0.0) => return self.neg(b),
             Bin::Sub if a == b => return self.c(0.0),
-            Bin::Mul if ka == Some(0.0) || kb == Some(0.0) => return self.c(0.0),
+            Bin::Mul | Bin::MulZ if ka == Some(0.0) || kb == Some(0.0) => return self.c(0.0),
             Bin::Mul if ka == Some(1.0) => return b,
             Bin::Mul if kb == Some(1.0) => return a,
             Bin::Mul if ka == Some(-1.0) => return self.neg(b),
@@ -244,7 +245,7 @@ impl Graph {
         match op {
             Bin::Add => self.bin(Bin::Add, da, db),
             Bin::Sub => self.bin(Bin::Sub, da, db),
-            Bin::Mul => {
+            Bin::Mul | Bin::MulZ => {
                 let x = self.bin(Bin::Mul, da, b);
                 let y = self.bin(Bin::Mul, a, db);
                 self.bin(Bin::Add, x, y)
@@ -256,7 +257,8 @@ impl Graph {
                 self.bin(Bin::Div, n, b)
             }
             Bin::Pow => {
-                // f (db ln a + b da / a)
+                // f (db ln a + b da / a), and 0 where f = 0: at a = 0 the factor in brackets
+                // is infinite or NaN while the derivative's limit is 0 (b > 0).
                 let x = if self.konst(db) == Some(0.0) {
                     self.c(0.0)
                 } else {
@@ -270,7 +272,7 @@ impl Graph {
                     self.bin(Bin::Div, t, a)
                 };
                 let s = self.bin(Bin::Add, x, y);
-                self.bin(Bin::Mul, f, s)
+                self.bin(Bin::MulZ, f, s)
             }
             Bin::Atan2 | Bin::ExpWErfc => self.special_deriv(op, [a, b], [da, db], f),
             Bin::Max | Bin::Min => {

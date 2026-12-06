@@ -45,6 +45,8 @@ pub enum Bin {
     Add,
     Sub,
     Mul,
+    /// a·b, but 0 wherever a is 0, even when b is not finite (0 · ∞ is 0 here).
+    MulZ,
     Div,
     Pow,
     Max,
@@ -285,6 +287,7 @@ impl Bound {
                     Bin::Add => binary(buf, o, args, w, |x, y| x + y),
                     Bin::Sub => binary(buf, o, args, w, |x, y| x - y),
                     Bin::Mul => binary(buf, o, args, w, |x, y| x * y),
+                    Bin::MulZ => binary(buf, o, args, w, |x, y| if x == 0.0 { 0.0 } else { x * y }),
                     Bin::Div => binary(buf, o, args, w, |x, y| x / y),
                     Bin::Pow => binary(buf, o, args, w, f64::powf),
                     Bin::Max => binary(buf, o, args, w, f64::max),

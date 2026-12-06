@@ -94,10 +94,7 @@ def _args(variables, x, y, weights, p0):
     m = len(yb) // 8
     xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
-    try:
-        return xs, yb, w, None if p0 is None else [float(v) for v in p0]
-    except TypeError:  # caught here, not checked up front, so valid starts cost nothing
-        raise ValueError(f"p0 must be one 1-D start, got shape {np.shape(p0)}") from None
+    return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
 def _result(raw) -> FitResult:
@@ -258,7 +255,7 @@ class Pool:
                 start = rest[0] if rest else None
                 weights = rest[1] if len(rest) > 1 else None
                 raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
-            except ValueError as e:
+            except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
                 errors[i] = str(e)
                 raw.append((None, "", [], ([], b"", None, None), None))
         if bounds is not None:

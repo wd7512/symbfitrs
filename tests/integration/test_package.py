@@ -453,9 +453,19 @@ def test_declared_parameter_may_share_a_function_name():
 
 def test_a_malformed_start_fails_only_its_own_job():
     m = sf.compile("a*x + b")
-    with pytest.raises(ValueError, match="one 1-D start"):
+    with pytest.raises(TypeError):
         m.fit(X, Y, p0=[[1, 2], [3, 4]])
     bad, good = sf.Pool(threads=2).fit_many(
         [(m, X, X, [[1, 2], [3, 4]]), (m, X, X, [1.0, 1.0])], progress=False
     )
     assert bad.status == "error" and good.status == "converged"
+
+
+def test_power_of_a_zero_base_has_a_finite_derivative():
+    # abs(x - c)**p at x = c: the derivative's limit is 0, not 0 * inf
+    m = sf.compile("a*abs(x - c)**p + b")
+    x = np.linspace(0, 4, 41)
+    assert np.all(np.isfinite(m.jacobian(x, [1.0, 2.0, 0.7, 0.0])))
+    r = m.fit(x, m.predict(x, [1.5, 1.05, 0.8, 0.3]), p0=[1.0, 2.0, 1.0, 0.0])
+    assert r.status == "converged" and r.loss < 1e-20
+    np.testing.assert_allclose(r.params, [1.5, 1.05, 0.8, 0.3], rtol=1e-8)
