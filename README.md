@@ -4,13 +4,13 @@ A fast CPU fitter for nonlinear equations, written in Rust, for symbolic regress
 
 ## Install
 
-The `dev-2-0` branch stages the v0.2.0 core. Install the published Python release with:
+Install the Python package with:
 
 ```bash
 uv pip install symbfitrs  # Linux, macOS
 ```
 
-Build the staged Python package with `uv run maturin develop --release`. To use a checkout as a
+Build the Python package from a checkout with `uv run maturin develop --release`. To use a checkout as a
 Rust dependency, run `cargo add symbfitrs --path /path/to/symbfitrs` from your Rust project.
 
 ## Usage
