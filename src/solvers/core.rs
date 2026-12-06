@@ -37,6 +37,8 @@ pub struct Opts {
     pub strategy: Strategy,
     /// Factorisation selected by the routing tree.
     pub factor: crate::linalg::FactorChoice,
+    /// Stop after this many accepted steps (a load-independent phase boundary).
+    pub max_steps: Option<usize>,
 }
 
 impl Default for Opts {
@@ -51,6 +53,7 @@ impl Default for Opts {
             upper: None,
             strategy: Strategy::Auto,
             factor: crate::linalg::FactorChoice::Auto,
+            max_steps: None,
         }
     }
 }
@@ -111,6 +114,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
+    let steps0 = f.tracker().steps;
     let mut damping = Damping::default();
     // Large problems amortise the subproblem solve: use MINPACK's trust region there. On
     // small problems the extra solves cost more than the step-quality gain. The router can
@@ -242,6 +246,12 @@ fn run<F: Lsq, const BOUNDED: bool>(
         sse = sse_t;
         f.accept();
         f.tracker().steps += 1;
+        if o.max_steps
+            .is_some_and(|k| f.tracker().steps - steps0 >= k)
+        {
+            // Phase boundary, not a numerical stall; the caller decides what runs next.
+            return Ok(Status::Stalled);
+        }
         if small_f {
             return Ok(Status::Converged);
         }

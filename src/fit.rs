@@ -221,7 +221,7 @@ pub(crate) fn fit_with(
     // A stalled damped iteration is usually a bad local linearisation, not an optimum.
     // Retry from the best point with a different solver and step control; the tracker keeps
     // the better of the two and the deadline still bounds the work.
-    if matches!(status, Status::Stalled) {
+    if matches!(status, Status::Stalled) && opts.max_steps.is_none() {
         if let Some(best) = tr.best_theta.clone() {
             let retry_family = match selected.family() {
                 Family::Linear => Family::Linear,
@@ -313,8 +313,18 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
                 st[j] = 0.0;
             }
         }
-        let mut tr_sur = Tracker::new(0.5, &[], sur.inv_scale);
-        let _ = fit(sur, &st, &mut tr_sur);
+        // A fixed number of accepted steps makes the seed independent of machine load;
+        // the deadline is only a safety net.
+        let mut sur_opts = Opts::default();
+        sur_opts.max_steps = Some(6);
+        let mut tr_sur = Tracker::new(5.0, &[], sur.inv_scale);
+        let sur_status = fit_with(sur, &st, &mut tr_sur, &sur_opts);
+        if std::env::var_os("SYMBFITRS_DEBUG").is_some() {
+            eprintln!(
+                "surrogate: status={:?} steps={} nfev={}",
+                sur_status, tr_sur.steps, tr_sur.nfev
+            );
+        }
         if let Some(theta) = tr_sur.best_theta {
             for (j, name) in sur.params.iter().enumerate() {
                 if matches!(name.as_str(), "m" | "s" | "mu1" | "mu2" | "k") {
