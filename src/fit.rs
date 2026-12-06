@@ -149,9 +149,15 @@ fn route(prob: &Problem, linear_bounded: bool) -> Route {
         };
     }
     // A single linear amplitude does not buy back the per-trial projection cost on small
-    // problems: plain LM on p parameters is cheaper and reaches the target sooner.
+    // problems: plain LM on p parameters is cheaper and reaches the target sooner. The
+    // exception is a decaying exponential with a reciprocal rate (`b1·exp(b2/(b3+x))`,
+    // Eckerle4): its amplitude is the source of a long flat valley, and projecting it out
+    // makes the two remaining parameters well conditioned.
     if prob.lin.len() == 1 && prob.m < 256 {
-        return full_route(prob, &s);
+        let reciprocal_decay = s.exp && s.div && prob.m < 48;
+        if !reciprocal_decay {
+            return full_route(prob, &s);
+        }
     }
     separable_route(prob, &s)
 }
@@ -370,6 +376,29 @@ mod tests {
         let plans: Vec<_> = leaves.iter().map(|&r| plan(r)).collect();
         assert!(plans.iter().any(|p| p.0 != plans[0].0));
         assert!(plans.iter().any(|p| p.1 != plans[0].1));
+    }
+
+    #[test]
+    fn reciprocal_decay_uses_projection_on_small_data() {
+        let small = || {
+            (
+                (1..=16).map(|i| i as f64).collect::<Vec<_>>(),
+                vec![1.0; 16],
+            )
+        };
+        let (x, y) = small();
+        assert_eq!(
+            route(&problem("b1*exp(b2/(b3+x))", x, y), false).family(),
+            Family::Separable
+        );
+        // The same amplitude on 64 points keeps full LM: projection no longer pays for the
+        // per-trial cost.
+        let x: Vec<f64> = (0..64).map(|i| i as f64 / 63.0).collect();
+        let y = vec![1.0; 64];
+        assert_eq!(
+            route(&problem("a*exp(-b*x)", x, y), false).family(),
+            Family::Full
+        );
     }
 
     #[test]

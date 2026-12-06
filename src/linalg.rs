@@ -238,15 +238,15 @@ fn back_subst(r: &DMatrix<f64>, b: &DVector<f64>, out: &mut DVector<f64>) -> boo
 }
 
 impl LmFactor {
+    /// `scale` is the largest scaled column norm and `g` (when supplied) is `Jᵀr` for the
+    /// same `a = J`; the LM loop already has both, so the normal path reuses them.
     pub(crate) fn new(
         a: &DMatrix<f64>,
         b: &DVector<f64>,
         choice: FactorChoice,
+        scale: f64,
+        g: Option<&DVector<f64>>,
     ) -> Option<(f64, Self)> {
-        // MINPACK's damping scale: λ = τ · max_j ‖J_j‖². A row-sum bound of the Gram matrix
-        // overestimates λ by up to n on correlated Jacobians, which makes the first accepted
-        // step far too short on the structured MGH problems.
-        let scale = column_scale(a);
         // Tall or square, well-conditioned systems take the normal-equations fast path. The
         // undamped Gram matrix decides the path; LM damping keeps the damped system positive
         // definite, so an accepted Cholesky here is safe for every λ. Wide or ill-conditioned
@@ -257,7 +257,7 @@ impl LmFactor {
                 let pivots = chol.l_dirty().diagonal();
                 let (lo, hi) = (pivots.min(), pivots.max());
                 if hi.is_finite() && (choice == FactorChoice::Normal || lo > 1e-2 * hi) {
-                    let g = a.tr_mul(b);
+                    let g = g.cloned().unwrap_or_else(|| a.tr_mul(b));
                     return Some((
                         scale,
                         Self::Normal {
@@ -417,15 +417,6 @@ pub(crate) fn linear_fit(
     x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
-/// Largest column norm: the scale in MINPACK's λ = τ · max_j ‖J_j‖².
-fn column_scale(a: &DMatrix<f64>) -> f64 {
-    let mut best = 0.0_f64;
-    for column in a.column_iter() {
-        best = best.max(column.norm_squared());
-    }
-    best.sqrt()
-}
-
 /// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
 /// released fitter instead of computing the full matrix product.
 fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
@@ -500,7 +491,7 @@ mod tests {
             ],
         );
         let b = DVector::from_vec(vec![1.0, -2.0, 0.5, 3.0, 1.5, -0.25]);
-        let (_, factor) = LmFactor::new(&a, &b, FactorChoice::Auto).unwrap();
+        let (_, factor) = LmFactor::new(&a, &b, FactorChoice::Auto, 1.0, None).unwrap();
         assert!(matches!(factor, LmFactor::Qr { .. }), "expected the QR path");
 
         let ata = a.tr_mul(&a);
@@ -525,7 +516,7 @@ mod tests {
     fn damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
         let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
-        let (_, factor) = LmFactor::new(&a, &b, FactorChoice::Auto).unwrap();
+        let (_, factor) = LmFactor::new(&a, &b, FactorChoice::Auto, 1.0, None).unwrap();
         assert!(matches!(factor, LmFactor::Normal { .. }));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {

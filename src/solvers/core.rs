@@ -131,7 +131,8 @@ fn run<F: Lsq, const BOUNDED: bool>(
         } else if !f.jacobian(&x, &mut js)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
-        let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, &mut cnorm) else {
+        let Some((base, grad)) = scale_and_max_cosine(&mut js, &mut d, &r, sse, &mut cnorm)
+        else {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         };
         let (free, cosine) = if BOUNDED {
@@ -151,7 +152,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
             None
         };
         let jsr = selected.as_ref().unwrap_or(&js);
-        let Some((scale, fac)) = LmFactor::new(jsr, &r, o.factor) else {
+        // The normal path reuses the already-scaled columns' largest norm and Jᵀr; a bounded
+        // subset has different columns, so it recomputes g itself.
+        let scale = cnorm.max().max(1e-300);
+        let g = selected.is_none().then_some(&grad);
+        let Some((scale, fac)) = LmFactor::new(jsr, &r, o.factor, scale, g) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
@@ -249,7 +254,7 @@ fn scale_and_max_cosine(
     r: &DVector<f64>,
     sse: f64,
     cnorm: &mut DVector<f64>,
-) -> Option<f64> {
+) -> Option<(f64, DVector<f64>)> {
     // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
     for (j, (mut column, scale)) in js.column_iter_mut().zip(d.iter_mut()).enumerate() {
         let norm = column.norm();
@@ -272,7 +277,7 @@ fn scale_and_max_cosine(
             }
         })
         .fold(0.0, f64::max);
-    Some(max_cosine)
+    Some((max_cosine, grad))
 }
 
 /// LM damping. The first trial is an undamped Gauss–Newton step; λ only turns on after that
