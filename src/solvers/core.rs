@@ -63,14 +63,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     } else {
         None
     };
-    let mut x = x0.clone();
-    if BOUNDED {
-        if let Some(b) = &bounds {
-            for j in 0..n {
-                x[j] = x[j].clamp(b.lo[j], b.hi[j]);
-            }
-        }
-    }
+    let mut x = x0.clone(); // the driver clamps the start into any bounds
     let mut r = DVector::zeros(m);
     let mut sse = f.residual(&x, &mut r)?;
     if !sse.is_finite() {
@@ -187,9 +180,14 @@ fn scale_and_max_cosine(
 ) -> Option<f64> {
     // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
     for (j, (mut column, scale)) in js.column_iter_mut().zip(d.iter_mut()).enumerate() {
-        let norm = column.norm();
+        let mut norm = column.norm();
         if !norm.is_finite() {
-            return None;
+            // Finite entries can still overflow when squared: rescale by the largest one.
+            let big = column.amax();
+            if !column.iter().all(|v| v.is_finite()) || big == 0.0 {
+                return None;
+            }
+            norm = big * (&column / big).norm();
         }
         *scale = (*scale).max(if norm > 0.0 { norm } else { 1.0 });
         column.unscale_mut(*scale);

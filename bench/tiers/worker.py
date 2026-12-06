@@ -70,6 +70,12 @@ def history_options(fit, record_history):
 
 def measure(cases, use_batch, repeats=1, record_history=False):
     prepared = [(case, np.array(case["x"]), np.array(case["y"])) for case in cases]
+    # Resolve the fit method once: signature inspection inside the timer costs a few
+    # microseconds per fit and differs between builds.
+    method = "fit"
+    if record_history and hasattr(symbfitrs.Model, "fit_with_history"):
+        method = "fit_with_history"
+    fit_options = history_options(getattr(symbfitrs.Model, method), record_history)
     records = []
     wall_ns = 0
     for case, x, y in prepared:
@@ -80,14 +86,13 @@ def measure(cases, use_batch, repeats=1, record_history=False):
                 model = symbfitrs.compile(case["expr"], case["variables"], case["names"])
             except ValueError as exc:
                 raise ValueError(f"{case['id']}: {exc}") from exc
-            fit = getattr(model, "fit_with_history", model.fit) if record_history else model.fit
-            result = fit(
+            result = getattr(model, method)(
                 x,
                 y,
                 p0=case["p0"],
                 weights=case["weights"],
                 budget_ms=case["budget_ms"],
-                **history_options(fit, record_history),
+                **fit_options,
             )
             elapsed_runs.append(time.perf_counter_ns() - start)
             rust_runs.append(float(result.time_ms))

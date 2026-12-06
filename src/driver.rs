@@ -113,7 +113,7 @@ impl CompiledModel {
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
+    let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
     if theta0.len() != p {
         return Err(format!(
             "p0 has {} values, the model has {p} parameters",
@@ -123,6 +123,11 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     let opts = (options.lower.is_some() || options.upper.is_some())
         .then(|| solver_opts(p, options))
         .transpose()?;
+    // Start inside the box: the solvers begin here and an unrecorded fit returns it.
+    for (i, v) in theta0.iter_mut().enumerate() {
+        let lo = options.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+        *v = v.clamp(lo, options.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+    }
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,

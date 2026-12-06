@@ -550,13 +550,14 @@ impl Parser<'_> {
                 if name == "pi" && !self.params.iter().any(|p| p == &name) {
                     return Ok(self.g.c(std::f64::consts::PI));
                 }
-                if FUNCS.iter().any(|(f, _)| *f == name)
-                    || ["max", "min", "pow", "atan2", "expwerfc"].contains(&name.as_str())
-                {
-                    return Err(format!("{name} is a function: write {name}(...)"));
-                }
+                // A declared parameter wins over a function of the same name, as `pi` does.
                 let j = match self.params.iter().position(|p| *p == name) {
                     Some(j) => j,
+                    None if FUNCS.iter().any(|(f, _)| *f == name)
+                        || ["max", "min", "pow", "atan2", "expwerfc"].contains(&name.as_str()) =>
+                    {
+                        return Err(format!("{name} is a function: write {name}(...)"));
+                    }
                     None if self.fixed_params => return Err(format!("unknown name {name:?}")),
                     None => {
                         self.params.push(name);
