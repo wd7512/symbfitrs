@@ -4,7 +4,15 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::linalg::{Cholesky, QR};
+use nalgebra::{DMatrix, DVector, Dyn};
+
+/// The left basis, kept unfused so a residual evaluation does not form Q: `U = Q U_r`
+/// on the tall path, and U itself on the wide path.
+pub(crate) enum Basis {
+    Tall(QR<f64, Dyn, Dyn>, DMatrix<f64>),
+    Wide(DMatrix<f64>),
+}
 
 pub struct Factor {
     /// singular values (any order)
@@ -13,31 +21,42 @@ pub struct Factor {
     pub v: DMatrix<f64>,
     /// Uᵀ b
     pub g: DVector<f64>,
-    /// left singular vectors, m × r (only if requested)
-    pub u: Option<DMatrix<f64>>,
+    basis: Option<Basis>,
     pub smax: f64,
     /// singular values ≤ tol are treated as zero (rank truncation)
     pub tol: f64,
 }
 
 pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor> {
+    factor_with(a, b, want_u, true)
+}
+
+fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -> Option<Factor> {
     let (m, n) = a.shape();
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let (s, v, g, u) = if m > n {
+    let (s, v, g, basis) = if m > n {
         let qr = a.clone().qr();
         let r = qr.r();
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
-        let (ur, s, v) = verified_svd(&r)?;
+        let (ur, s, v) = if verify {
+            verified_svd(&r)?
+        } else {
+            plain_svd(&r)?
+        };
         let g = ur.tr_mul(&qtb.rows(0, n));
-        let u = if want_u { Some(qr.q() * &ur) } else { None };
-        (s, v, g, u)
+        let basis = want_u.then_some(Basis::Tall(qr, ur));
+        (s, v, g, basis)
     } else {
-        let (u, s, v) = verified_svd(a)?;
+        let (u, s, v) = if verify {
+            verified_svd(a)?
+        } else {
+            plain_svd(a)?
+        };
         let g = u.tr_mul(b);
-        (s, v, g, want_u.then_some(u))
+        (s, v, g, want_u.then_some(Basis::Wide(u)))
     };
     if !s.iter().all(|x| x.is_finite()) {
         return None;
@@ -48,26 +67,23 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
         s,
         v,
         g,
-        u,
+        basis,
         smax,
         tol,
     })
 }
 
+fn plain_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
+    let svd = a
+        .clone()
+        .try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
+    Some((svd.u?, svd.singular_values, svd.v_t?.transpose()))
+}
+
 type ThinSvd = (DMatrix<f64>, DVector<f64>, DMatrix<f64>);
 
 fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
-    if a.shape() == (1, 1) {
-        let entry = a[(0, 0)];
-        let u = DMatrix::from_element(1, 1, entry.signum());
-        let s = DVector::from_element(1, entry.abs());
-        return Some((u, s, DMatrix::identity(1, 1)));
-    }
-    if let Some(svd) = a
-        .clone()
-        .try_svd_unordered(true, true, f64::EPSILON, 10_000)
-    {
-        let (u, s, v) = (svd.u?, svd.singular_values, svd.v_t?.transpose());
+    if let Some((u, s, v)) = plain_svd(a) {
         let bound = 32.0 * f64::EPSILON * a.nrows().max(a.ncols()) as f64 * a.amax();
         let product = a * &v;
         let verified = product.column_iter().zip(u.column_iter()).zip(&s).all(
@@ -135,6 +151,14 @@ fn rotate(a: &mut DMatrix<f64>, [p, q]: [usize; 2], c: f64, s: f64) {
 }
 
 impl Factor {
+    /// The left singular vectors U, formed only when a projected Jacobian needs them.
+    pub fn u(&self) -> Option<DMatrix<f64>> {
+        match self.basis.as_ref()? {
+            Basis::Tall(qr, ur) => Some(qr.q() * ur),
+            Basis::Wide(u) => Some(u.clone()),
+        }
+    }
+
     /// Damped step for min ‖A δ + b‖² + λ‖δ‖²: δ = −V diag(σ/(σ²+λ)) g. λ = 0 gives the
     /// rank-truncated Gauss–Newton step. Returns (δ, predicted reduction of ‖·‖²).
     pub fn step(&self, lam: f64, out: &mut DVector<f64>) -> f64 {
@@ -162,49 +186,73 @@ impl Factor {
             }
         }
     }
-
-    pub fn rank(&self) -> usize {
-        self.s.iter().filter(|&&s| s > self.tol).count()
-    }
 }
 
 pub(crate) enum LmFactor {
-    Qr(DMatrix<f64>, DVector<f64>),
+    Normal {
+        ata: DMatrix<f64>,
+        g: DVector<f64>,
+        refine: bool,
+    },
     Svd(Factor),
 }
 
 impl LmFactor {
-    pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>, seed: bool) -> Option<(f64, Self)> {
-        if a.nrows() >= a.ncols() && a.ncols() > 0 {
-            let qr = a.clone().qr();
-            let r = qr.r();
-            let pivots = r.diagonal().abs();
-            let largest = pivots.max();
-            if largest.is_finite() && pivots.min() > 1e-2 * largest {
-                let mut qtb = b.clone();
-                qr.q_tr_mul(&mut qtb);
-                // Preserve the SVD solver's spectral scale when starting the damping sequence.
-                let scale = if seed {
-                    let svd = r
-                        .clone()
-                        .try_svd_unordered(false, false, f64::EPSILON, 10_000)?;
-                    svd.singular_values.max()
-                } else {
-                    largest
-                };
-                return Some((scale, Self::Qr(r, qtb.rows(0, a.ncols()).into_owned())));
+    pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(f64, Self)> {
+        // Tall, well-conditioned systems take the same normal-equations fast path as the
+        // released fitter; square and ill-conditioned systems keep the SVD step.
+        if a.nrows() > a.ncols() && a.ncols() > 0 {
+            let ata = gram(a);
+            if let Some(chol) = ata.clone().cholesky() {
+                let pivots = chol.l_dirty().diagonal();
+                let (lo, hi) = (pivots.min(), pivots.max());
+                if hi.is_finite() && lo > 1e-2 * hi {
+                    let g = a.tr_mul(b);
+                    let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
+                        m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
+                    });
+                    return Some((
+                        smax2.sqrt(),
+                        Self::Normal {
+                            ata,
+                            g,
+                            refine: a.ncols() < 4,
+                        },
+                    ));
+                }
             }
         }
-        factor(a, b, false).map(|f| (f.smax, Self::Svd(f)))
+        factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
     }
 
-    pub(crate) fn step(&self, lambda: f64, out: &mut DVector<f64>) -> f64 {
+    pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
-            Self::Qr(r, qtb) => {
-                qrsolv(r.clone(), qtb, lambda.sqrt(), out);
-                let delta = r * &*out;
-                -2.0 * delta.dot(qtb) - delta.norm_squared()
+            Self::Normal { ata, g, refine } => {
+                let mut damped = ata.clone();
+                for i in 0..damped.ncols() {
+                    damped[(i, i)] += lambda;
+                }
+                let Some(chol) = damped.cholesky() else {
+                    out.fill(0.0);
+                    return 0.0;
+                };
+                out.copy_from(g);
+                out.scale_mut(-1.0);
+                chol.solve_mut(out);
+                if *refine {
+                    // Small fits refine through the original A, not the squared system.
+                    let mut r = -a.tr_mul(&(a * &*out)) - g - &*out * lambda;
+                    chol.solve_mut(&mut r);
+                    *out += r;
+                }
+                let pred = -g.dot(out) + lambda * out.norm_squared();
+                if pred.is_finite() {
+                    pred
+                } else {
+                    out.fill(0.0);
+                    0.0
+                }
             }
         }
     }
@@ -212,16 +260,16 @@ impl LmFactor {
     /// A damped step over `free`, scattered back into the full `out`.
     pub(crate) fn step_free(
         &self,
+        a: &DMatrix<f64>,
         lambda: f64,
         free: Option<&[usize]>,
-        n: usize,
         out: &mut DVector<f64>,
     ) -> f64 {
-        let Some(free) = free.filter(|free| free.len() < n) else {
-            return self.step(lambda, out);
+        let Some(free) = free.filter(|free| free.len() < out.len()) else {
+            return self.step(a, lambda, out);
         };
         let mut sub = DVector::zeros(free.len());
-        let pred = self.step(lambda, &mut sub);
+        let pred = self.step(a, lambda, &mut sub);
         out.fill(0.0);
         for (k, &j) in free.iter().enumerate() {
             out[j] = sub[k];
@@ -230,55 +278,25 @@ impl LmFactor {
     }
 }
 
-fn qrsolv(mut r: DMatrix<f64>, qtb: &DVector<f64>, damping: f64, out: &mut DVector<f64>) {
-    out.copy_from(qtb);
-    out.scale_mut(-1.0);
-    let n = r.ncols();
-    let mut row = DVector::zeros(n);
-    for k in 0..n {
-        row.fill(0.0);
-        row[k] = damping;
-        let mut rhs = 0.0;
-        for i in k..n {
-            let diagonal = r[(i, i)];
-            let norm = diagonal.hypot(row[i]);
-            let (c, s) = (diagonal / norm, row[i] / norm);
-            for j in i..n {
-                (r[(i, j)], row[j]) = (c * r[(i, j)] + s * row[j], c * row[j] - s * r[(i, j)]);
-            }
-            (out[i], rhs) = (c * out[i] + s * rhs, c * rhs - s * out[i]);
-        }
-    }
-    r.solve_upper_triangular_mut(out);
+/// The projection operator behind a variable-projection factor: the normal equations keep
+/// their Cholesky factor, so `J = D − Φ (ΦᵀΦ)⁻¹ Φᵀ D` matches the released fitter exactly.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum Projection {
+    Normal(Cholesky<f64, Dyn>),
+    Svd(Factor, Vec<usize>),
 }
 
-type ProjectedFit = (DVector<f64>, DMatrix<f64>, Option<DMatrix<f64>>);
+type ProjectedFit = (DVector<f64>, Projection);
 
-type NormalFit = (DVector<f64>, Option<DMatrix<f64>>);
-
-pub(crate) fn projected_fit(
-    a: &DMatrix<f64>,
-    b: &DVector<f64>,
-    residual: &mut DVector<f64>,
-) -> Option<ProjectedFit> {
-    if let Some((x, u)) = normal_fit(a, b, residual, true) {
-        return Some((x, u?, None));
+pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
+    if let Some((x, chol)) = normal_fit(a, b) {
+        return Some((x, Projection::Normal(chol)));
     }
-    let mut fac = factor(a, b, true)?;
+    let fac = factor_with(a, b, true, false)?;
     let mut x = DVector::zeros(a.ncols());
     fac.solve_with_g(&mut x);
-    let u = fac.u.take()?;
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-    let determined = (keep.len() < a.nrows().min(a.ncols())).then(|| fac.v.select_columns(&keep));
-    Some((
-        x,
-        if keep.len() == u.ncols() {
-            u
-        } else {
-            u.select_columns(&keep)
-        },
-        determined,
-    ))
+    Some((x, Projection::Svd(fac, keep)))
 }
 
 /// Least-squares solution of `a x = b` without the left basis: the same numerical path as
@@ -288,7 +306,7 @@ pub(crate) fn linear_fit(
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
 ) -> Option<DVector<f64>> {
-    let x = match normal_fit(a, b, residual, false) {
+    let x = match normal_fit(a, b) {
         Some((x, _)) => x,
         None => {
             let fac = factor(a, b, false)?;
@@ -302,48 +320,38 @@ pub(crate) fn linear_fit(
     x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
-fn normal_fit(
-    a: &DMatrix<f64>,
-    b: &DVector<f64>,
-    residual: &mut DVector<f64>,
-    want_u: bool,
-) -> Option<NormalFit> {
-    let (m, n) = a.shape();
-    if n == 0 || m < 2 * n || n > 16 {
-        return None;
-    }
-    let mut gram = [0.0; 16 * 16];
-    for j in 0..n {
-        for i in j..n {
-            gram[j * n + i] = a.column(i).dot(&a.column(j));
+/// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
+/// released fitter instead of computing the full matrix product.
+fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
+    let mut g = DMatrix::zeros(a.ncols(), a.ncols());
+    for i in 0..a.ncols() {
+        for j in i..a.ncols() {
+            g[(i, j)] = a.column(i).dot(&a.column(j));
+            g[(j, i)] = g[(i, j)];
         }
     }
-    let chol = DMatrix::from_column_slice(n, n, &gram[..n * n]).cholesky()?;
-    let l = chol.l_dirty();
-    let pivots = l.diagonal();
+    g
+}
+
+fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Cholesky<f64, Dyn>)> {
+    if a.ncols() == 0 || a.nrows() <= a.ncols() {
+        return None;
+    }
+    let chol = gram(a).cholesky()?;
+    let pivots = chol.l_dirty().diagonal();
     if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= 1e-5 * pivots.max() {
         return None;
     }
-    let mut x = chol.solve(&a.tr_mul(b));
-    residual.copy_from(b);
-    residual.gemv(-1.0, a, &x, 1.0);
-    x += chol.solve(&a.tr_mul(residual));
+    let g = a.tr_mul(b);
+    let mut x = chol.solve(&g);
+    // Refine with the residual of the original (unsquared) system, as the released fitter does.
+    let mut dr = &g - a.tr_mul(&(a * &x));
+    chol.solve_mut(&mut dr);
+    x += dr;
     if !x.iter().all(|v| v.is_finite()) {
         return None;
     }
-    if !want_u {
-        return Some((x, None));
-    }
-    // U = A L⁻ᵀ, so the existing orthogonal projection can use either factorisation.
-    let mut u = a.clone();
-    for j in 0..n {
-        for k in 0..j {
-            let (mut dst, src) = u.columns_range_pair_mut(j, k);
-            dst.axpy(-l[(j, k)], &src, 1.0);
-        }
-        u.column_mut(j).scale_mut(l[(j, j)].recip());
-    }
-    Some((x, Some(u)))
+    Some((x, chol))
 }
 
 #[cfg(test)]
@@ -368,20 +376,20 @@ mod tests {
         let fac = factor(&a, &b, true).unwrap();
         let mut x = DVector::zeros(10);
         fac.solve_with_g(&mut x);
-        assert_eq!(fac.rank(), 1);
+        assert_eq!(fac.s.iter().filter(|&&s| s > fac.tol).count(), 1);
         assert!(((&a * &x - &b).norm_squared() - 4.634146341463414).abs() < 1e-12);
         assert!((x[9] - 2100.0 / (2870.0 * 385.0)).abs() < 1e-13);
     }
 
     #[test]
-    fn qr_damping_matches_the_regularized_solution() {
+    fn damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
         let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
-        let (_, factor) = LmFactor::new(&a, &b, true).unwrap();
-        assert!(matches!(factor, LmFactor::Qr(..)));
+        let (_, factor) = LmFactor::new(&a, &b).unwrap();
+        assert!(matches!(factor, LmFactor::Normal { .. }));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {
-            let pred = factor.step(lambda, &mut step);
+            let pred = factor.step(&a, lambda, &mut step);
             let g = -a.tr_mul(&b);
             let gram = a.tr_mul(&a) + DMatrix::identity(2, 2) * lambda;
             let want = gram.cholesky().unwrap().solve(&g);
