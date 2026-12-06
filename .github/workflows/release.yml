@@ -39,7 +39,7 @@ jobs:
         with:
           target: ${{ matrix.target }}
           manylinux: auto
-          args: --release --out dist
+          args: --release --compression-method deflated --compression-level 9 --out dist
       - if: matrix.smoke
         uses: astral-sh/setup-uv@v6
       - if: matrix.smoke

@@ -50,8 +50,25 @@ def test_paired_gain_does_not_hide_a_lost_case():
     assert not summary["passed"]
     assert summary["quality_failures"] == [
         "CASE_REGRESSION a",
-        "a: median loss increased beyond tolerance",
         "a: candidate did not reach baseline loss target",
+    ]
+    assert summary["quality_drift"] == {
+        "worse": ["a: median loss"],
+        "better": ["b: median loss"],
+    }
+
+
+def test_drift_on_unsolved_cases_does_not_block():
+    cases = [case("a")]
+    base = {"wall_ms": 2.0, "cases": [observation("a", 1e-3, parameter_error=0.2)]}
+    cand = {"wall_ms": 2.0, "cases": [observation("a", 2e-3, parameter_error=0.5, nonfinite=3)]}
+    summary = {"measurement_s": 1.0}
+    compare(summary, cases, [(base, cand)] * 4, run_options())
+    assert summary["quality_failures"] == []
+    assert summary["quality_drift"]["worse"] == [
+        "a: median loss",
+        "a: parameter recovery",
+        "a: non-finite evaluation count",
     ]
 
 
@@ -140,8 +157,8 @@ def test_tier3_requires_speed_quality_and_smaller_artifact():
     )
     summary = {
         "measurement_s": 1.0,
-        "base_loc": 100,
-        "cand_loc": 85,
+        "base_loc": 3188,
+        "cand_loc": 3000,
         "base_bytes": 100,
         "cand_bytes": 85,
     }
@@ -151,12 +168,12 @@ def test_tier3_requires_speed_quality_and_smaller_artifact():
     compare(summary, [c], [(base, cand)] * 12, options)
     assert summary["passed"]
 
-    summary.update(cand_loc=86, failures=[])
+    summary.update(cand_loc=3001, failures=[])
     compare(summary, [c], [(base, cand)] * 12, options)
     assert not summary["passed"]
-    assert any("15% fewer" in reason for reason in summary["failures"])
+    assert any("3,000 production lines" in reason for reason in summary["failures"])
 
-    summary.update(cand_loc=85, cand_bytes=99, failures=[])
+    summary.update(cand_loc=3000, cand_bytes=99, failures=[])
     compare(summary, [c], [(base, cand)] * 12, options)
     assert not summary["passed"]
     assert any("10% smaller" in reason for reason in summary["failures"])

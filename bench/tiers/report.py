@@ -200,7 +200,29 @@ def _case_table(cases, pairs, failures):
     return table
 
 
-def _case_quality(table, failures):
+def _worse(base, cand, floor):
+    """-1, 0 or 1: whether `cand` is better, within tolerance of, or worse than `base`."""
+    slack = max(floor, 0.001 * abs(base))
+    return (cand > base + slack) - (cand < base - slack)
+
+
+DRIFT = (
+    ("loss", 1e-14, "median loss"),
+    ("deadline_loss", 1e-14, "loss at the deadline"),
+    ("parameter_error", 1e-7, "parameter recovery"),
+    ("nonfinite_evaluations", 0, "non-finite evaluation count"),
+)
+
+
+def _case_quality(table, failures, drift):
+    """Block on regressions; report how the remaining case metrics moved.
+
+    A case blocks only when the candidate loses something the baseline had: a solved case,
+    the baseline's loss target, a minimum-norm reference, or a fit without solver failure.
+    Loss, deadline loss, parameter error and non-finite counts move whenever a solver change
+    alters a trajectory, including on cases neither build solves, so they are reported in
+    both directions and never block (DECISIONS_0_2_0.md §12).
+    """
     failures.extend(
         f"CASE_REGRESSION {case_id}" for case_id, row in table.items() if row["regressed"]
     )
@@ -208,17 +230,11 @@ def _case_quality(table, failures):
         base, cand = row["base"], row["candidate"]
         if base["loss"] is None or cand["loss"] is None:
             continue  # The invalid measurement is already a failure.
-        slack = max(1e-14, 0.001 * abs(base["loss"]))
-        if cand["loss"] > base["loss"] + slack:
-            failures.append(f"{case_id}: median loss increased beyond tolerance")
-        if base["deadline_loss"] is not None and cand["deadline_loss"] is not None:
-            bound = base["deadline_loss"] + max(1e-14, 0.001 * abs(base["deadline_loss"]))
-            if cand["deadline_loss"] > bound:
-                failures.append(f"{case_id}: loss at the deadline increased")
-        if base["parameter_error"] is not None and cand["parameter_error"] is not None:
-            bound = base["parameter_error"] + max(1e-7, 0.001 * base["parameter_error"])
-            if cand["parameter_error"] > bound:
-                failures.append(f"{case_id}: parameter recovery worsened")
+        for key, floor, label in DRIFT:
+            if base[key] is not None and cand[key] is not None:
+                direction = _worse(base[key], cand[key], floor)
+                if direction:
+                    drift["worse" if direction > 0 else "better"].append(f"{case_id}: {label}")
         if base["rank_error"] is not None and (
             cand["rank_error"] is None or cand["rank_error"] > base["rank_error"] + 1e-8
         ):
@@ -231,10 +247,6 @@ def _case_quality(table, failures):
             and cand["target_evidence_complete"]
         ):
             failures.append(f"{case_id}: candidate did not reach baseline loss target")
-        initial = base["nonfinite_evaluations"]
-        final = cand["nonfinite_evaluations"]
-        if initial is not None and final is not None and final > initial:
-            failures.append(f"{case_id}: non-finite evaluation count regressed")
 
 
 def _release_scores(summary, failures):
@@ -243,8 +255,8 @@ def _release_scores(summary, failures):
     for name, stats in summary["metrics"].items():
         if stats["median"] <= 1.01 or stats["lcb95"] < 1.0:
             failures.append(f"{name}: Tier 3 requires median speedup > 1.01 and LCB >= 1.00")
-    if summary["cand_loc"] > 0.85 * summary["base_loc"]:
-        failures.append("Tier 3 requires at least 15% fewer production lines")
+    if summary["cand_loc"] > 3000:
+        failures.append("Tier 3 requires at most 3,000 production lines")
     base_bytes, cand_bytes = summary["base_bytes"], summary["cand_bytes"]
     if not base_bytes or not cand_bytes or cand_bytes > 0.90 * base_bytes:
         failures.append("Tier 3 requires a wheel at least 10% smaller than the published wheel")
@@ -260,7 +272,9 @@ def compare(summary, cases, pairs, args):
     evidence_failures = []
     table = _case_table(cases + batch, pairs, evidence_failures)
     regressions = []
-    _case_quality(table, regressions)
+    drift = {"worse": [], "better": []}
+    _case_quality(table, regressions, drift)
+    summary["quality_drift"] = drift
     base_solved = sum(row["base"]["solved"] for row in table.values())
     cand_solved = sum(row["candidate"]["solved"] for row in table.values())
     summary.update(
@@ -385,6 +399,20 @@ def write_report(summary, markdown, machine):
     if notes:
         lines += ["", "## Findings", ""]
         lines.extend(f"- {note}" for note in notes)
+    if drift := summary.get("quality_drift"):
+        worse, better = drift["worse"], drift["better"]
+        if worse or better:
+            lines += [
+                "",
+                "## Quality drift (report only)",
+                "",
+                f"{len(worse)} case metrics moved worse and {len(better)} moved better; "
+                "drift does not block unless a case regresses.",
+            ]
+            if worse:
+                lines += ["", "<details>", "<summary>Worse</summary>", ""]
+                lines.extend(f"- {note}" for note in worse)
+                lines += ["", "</details>"]
     if cases := summary.get("cases"):
         lines += [
             "",

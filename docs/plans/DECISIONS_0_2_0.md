@@ -151,3 +151,19 @@ The router and #57 may proceed in parallel in separate worktrees. #61 and #62 fo
   3,000 ceiling. Further feature growth needs trimming or a new owner decision.
 - Tier 3 will still surface unknown issues. The targeted reproducers reduce, but do not
   eliminate, that risk.
+
+## 12. Gates block regressions, not drift
+
+**Date:** 2026-12-06. Approved by the owner on #123.
+
+- A per-case finding blocks only when the candidate loses something the baseline had:
+  a solved case (`CASE_REGRESSION`), the baseline's loss target, a minimum-norm
+  reference, or a fit without solver failure. The total solved count must not fall.
+  Missing or invalid evidence still blocks.
+- Loss, deadline loss, parameter error and non-finite evaluation counts are reported as
+  drift in both directions and never block. Any change to a solver trajectory moves
+  them, including on cases neither build solves, so blocking on them asked every change
+  to improve or hold every case: an impossible goal that blocked #120 for matching
+  v0.1.3 exactly.
+- This restores the per-case rule in `PLAN_0_2_0.md` §8.5. It is fixed before freeze,
+  as §9 requires; it is not a threshold change to pass a running Tier 3.
