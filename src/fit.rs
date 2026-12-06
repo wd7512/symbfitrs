@@ -260,7 +260,7 @@ pub(crate) fn fit_with(
     // and saves the far starts from a long rate-space search.
     // Adopt a closed-form start only when it improves the initial residual; the model
     // estimate is never worse than the supplied start.
-    let start0 = match prob.log_linear_start().or_else(|| prob.sin_start()) {
+    let start0 = match prob.log_linear_start().or_else(|| prob.sin_start()).or_else(|| prob.tanh_start()) {
         Some(s) => {
             let mut buf = vec![0.0; prob.m];
             let base = prob.residual(theta0, &mut buf);

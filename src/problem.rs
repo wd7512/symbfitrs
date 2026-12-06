@@ -127,6 +127,42 @@ impl Problem {
         sse
     }
 
+    /// Inverted-tanh start for `tanh(√2/2 · (t0 + t1·cos(πx)))`: `atanh(y)` is linear in
+    /// `[1, cos(πx)]`, so a 2×2 least-squares solve gives the parameters in closed form.
+    pub(crate) fn tanh_start(&self) -> Option<Vec<f64>> {
+        if self.p != 2
+            || self.params.first().map(String::as_str) != Some("t0")
+            || self.params.get(1).map(String::as_str) != Some("t1")
+            || !self.structure.tanh
+            || !self.structure.cos
+            || self.x.len() != 1
+            || self.m < 4
+        {
+            return None;
+        }
+        let (m, xs, ys) = (self.m, &self.x[0], &self.y_eff);
+        let (mut s00, mut s01, mut s11, mut b0, mut b1) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for i in 0..m {
+            let c = (std::f64::consts::PI * xs[i]).cos();
+            let y = ys[i].clamp(-1.0 + 1e-12, 1.0 - 1e-12);
+            let u = 0.5 * ((1.0 + y) / (1.0 - y)).ln();
+            s00 += 1.0;
+            s01 += c;
+            s11 += c * c;
+            b0 += u;
+            b1 += u * c;
+        }
+        let det = s00 * s11 - s01 * s01;
+        if !(det.abs() > 1e-12) {
+            return None;
+        }
+        let c0 = (b0 * s11 - b1 * s01) / det;
+        let c1 = (b1 * s00 - b0 * s01) / det;
+        let k = std::f64::consts::SQRT_2;
+        let (t0, t1) = (k * c0, k * c1);
+        (t0.is_finite() && t1.is_finite()).then(|| vec![t0, t1])
+    }
+
     /// Zero-crossing start for the two-parameter sinusoid `a0*sin(b0*x)`: the first
     /// interior zero is at `x = π/b0`, and the amplitude follows from a one-dimensional
     /// projection. Only used when the data actually crosses zero on the support.
@@ -364,6 +400,26 @@ impl Problem {
 mod tests {
     use super::*;
     use crate::expr::compile;
+
+    #[test]
+    fn inverted_tanh_start_recovers_the_linear_sum() {
+        let c = compile(
+            "tanh(sqrt(2)*(t0 + t1*cos(pi*x))/2)",
+            &["x".to_string()],
+            Some(&["t0".to_string(), "t1".to_string()]),
+        )
+        .unwrap();
+        let x: Vec<f64> = (0..64).map(|i| i as f64 / 63.0).collect();
+        for (t0, t1) in [(0.3, 0.5), (-0.7, 0.2)] {
+            let y: Vec<f64> = x
+                .iter()
+                .map(|v| (((t0 + t1 * (std::f64::consts::PI * v).cos()) * std::f64::consts::SQRT_2) / 2.0).tanh())
+                .collect();
+            let prob = Problem::new(&c, vec![x.clone()], y, None).unwrap();
+            let s = prob.tanh_start().expect("tanh start");
+            assert!((s[0] - t0).abs() < 1e-6 && (s[1] - t1).abs() < 1e-6, "{t0},{t1} -> {s:?}");
+        }
+    }
 
     #[test]
     fn zero_crossing_start_recovers_a_sinusoid() {
