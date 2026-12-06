@@ -258,10 +258,21 @@ pub(crate) fn fit_with(
 
     // Single-decay models have a closed-form log-linear start; it is exact up to noise
     // and saves the far starts from a long rate-space search.
-    let start0 = prob
-        .log_linear_start()
-        .or_else(|| prob.sin_start())
-        .unwrap_or_else(|| theta0.to_vec());
+    // Adopt a closed-form start only when it improves the initial residual; the model
+    // estimate is never worse than the supplied start.
+    let start0 = match prob.log_linear_start().or_else(|| prob.sin_start()) {
+        Some(s) => {
+            let mut buf = vec![0.0; prob.m];
+            let base = prob.residual(theta0, &mut buf);
+            let cand = prob.residual(&s, &mut buf);
+            if cand.is_finite() && (!base.is_finite() || cand < base) {
+                s
+            } else {
+                theta0.to_vec()
+            }
+        }
+        None => theta0.to_vec(),
+    };
     let status = dispatch(prob, &start0, tr, &routed, selected.family());
     // A stalled damped iteration is usually a bad local linearisation, not an optimum.
     // Retry from the best point with a different solver and step control; the tracker keeps

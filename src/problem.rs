@@ -141,7 +141,7 @@ impl Problem {
         }
         let (m, xs, ys) = (self.m, &self.x[0], &self.y_eff);
         let ymax = ys.iter().fold(0.0f64, |a, &v| a.max(v.abs()));
-        if !(ymax > 0.0) {
+        if !(ymax > 0.0) || xs[0].abs() > 1e-9 || m < 4 {
             return None;
         }
         let floor = 0.02 * ymax;
@@ -161,11 +161,49 @@ impl Problem {
             }
             prev = Some(i);
         }
-        let xz = xz?;
-        if !(xz > 0.0) {
-            return None;
-        }
-        let b0 = std::f64::consts::PI / xz;
+        let b0 = if let Some(xz) = xz.filter(|&x| x > 0.0) {
+            std::f64::consts::PI / xz
+        } else {
+            // No interior zero: b0 < π. Use the first interior extremum (π/(2b0)) when
+            // the curve turns, otherwise the endpoint/midpoint ratio sin(bt)/sin(bt/2).
+            let mut peak = None;
+            for i in 1..(m - 1) {
+                let (a, b, c) = (ys[i - 1].abs(), ys[i].abs(), ys[i + 1].abs());
+                if b >= a && b >= c && b > 0.0 {
+                    let den = a - 2.0 * b + c;
+                    let dx = if den.abs() > 1e-12 {
+                        0.5 * (a - c) / den
+                    } else {
+                        0.0
+                    };
+                    let xe = xs[i] + dx * (xs[i + 1] - xs[i]);
+                    if xe > 0.0 {
+                        peak = Some(xe);
+                    }
+                    break;
+                }
+            }
+            if let Some(xe) = peak {
+                std::f64::consts::PI / (2.0 * xe)
+            } else {
+                let t = xs[m - 1];
+                let interp = |xq: f64| {
+                    let j = xs.partition_point(|&x| x < xq).clamp(1, m - 1);
+                    let (x0, x1) = (xs[j - 1], xs[j]);
+                    let f = (xq - x0) / (x1 - x0);
+                    ys[j - 1] + f * (ys[j] - ys[j - 1])
+                };
+                let ymid = interp(0.5 * t);
+                if !(ymid.abs() > 0.0) || !(t > 0.0) {
+                    return None;
+                }
+                let r = (interp(t) / ymid).abs();
+                if !(r > 0.0) {
+                    return None;
+                }
+                (2.0 / t) * (r / 2.0).clamp(-1.0, 1.0).acos()
+            }
+        };
         let (mut ss, mut sy) = (0.0, 0.0);
         for i in 0..m {
             let s = (b0 * xs[i]).sin();
@@ -336,7 +374,7 @@ mod tests {
         )
         .unwrap();
         let x: Vec<f64> = (0..64).map(|i| i as f64 / 63.0).collect();
-        for (a, b) in [(2.0, 7.0), (-1.2, 4.5)] {
+        for (a, b) in [(2.0, 7.0), (-1.2, 4.5), (1.5, 2.0), (1.0, 1.2)] {
             let y: Vec<f64> = x.iter().map(|t| a * (b * t).sin()).collect();
             let prob = Problem::new(&c, vec![x.clone()], y, None).unwrap();
             let s = prob.sin_start().expect("sin start");
