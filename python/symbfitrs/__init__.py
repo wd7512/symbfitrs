@@ -94,9 +94,12 @@ def _args(variables, x, y, weights, p0):
     m = len(yb) // 8
     xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
-    if p0 is not None and np.ndim(p0) != 1:
-        raise ValueError(f"p0 must be one start (a 1-D sequence), got shape {np.shape(p0)}")
-    return xs, yb, w, None if p0 is None else [float(v) for v in p0]
+    try:
+        return xs, yb, w, None if p0 is None else [float(v) for v in p0]
+    except TypeError:  # caught here, not checked up front, so valid starts cost nothing
+        raise ValueError(
+            f"p0 must be one start (a 1-D sequence), got shape {np.shape(p0)}"
+        ) from None
 
 
 def _result(raw) -> FitResult:
