@@ -38,6 +38,7 @@ pub struct Problem {
     fj: Tape,
     fj_nonlin: Option<Tape>,
     pub sep: Option<Tape>,
+    structure: crate::tape::Structure,
 }
 
 impl Problem {
@@ -87,6 +88,7 @@ impl Problem {
             fj: Tape(c.fj.clone(), None),
             fj_nonlin: c.fj_nonlin.clone().map(|p| Tape(p, None)),
             sep: c.sep.clone().map(|p| Tape(p, None)),
+            structure: c.f.structure(),
             x,
         };
         prob.surrogate = c.surrogate.as_ref().and_then(|sc| {
@@ -99,7 +101,7 @@ impl Problem {
 
     /// Structural features of the model program (which op families appear).
     pub fn structure(&self) -> crate::tape::Structure {
-        self.f.0.structure()
+        self.structure
     }
 
     #[inline]

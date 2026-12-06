@@ -136,7 +136,7 @@ impl Program {
 }
 
 /// Structural classification of an expression program.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Structure {
     pub exp: bool,
     pub sin: bool,
