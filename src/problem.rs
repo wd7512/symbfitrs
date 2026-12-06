@@ -127,6 +127,58 @@ impl Problem {
         sse
     }
 
+    /// Zero-crossing start for the two-parameter sinusoid `a0*sin(b0*x)`: the first
+    /// interior zero is at `x = π/b0`, and the amplitude follows from a one-dimensional
+    /// projection. Only used when the data actually crosses zero on the support.
+    pub(crate) fn sin_start(&self) -> Option<Vec<f64>> {
+        if self.p != 2
+            || self.params.first().map(String::as_str) != Some("a0")
+            || self.params.get(1).map(String::as_str) != Some("b0")
+            || !self.structure.sin
+            || self.x.len() != 1
+        {
+            return None;
+        }
+        let (m, xs, ys) = (self.m, &self.x[0], &self.y_eff);
+        let ymax = ys.iter().fold(0.0f64, |a, &v| a.max(v.abs()));
+        if !(ymax > 0.0) {
+            return None;
+        }
+        let floor = 0.02 * ymax;
+        let mut xz = None;
+        let mut prev: Option<usize> = None;
+        for i in 0..m {
+            if ys[i].abs() <= floor {
+                continue;
+            }
+            if let Some(j) = prev {
+                if ys[j].signum() != ys[i].signum() {
+                    let (x0, x1) = (xs[j], xs[i]);
+                    let t = ys[j] / (ys[j] - ys[i]);
+                    xz = Some(x0 + t * (x1 - x0));
+                    break;
+                }
+            }
+            prev = Some(i);
+        }
+        let xz = xz?;
+        if !(xz > 0.0) {
+            return None;
+        }
+        let b0 = std::f64::consts::PI / xz;
+        let (mut ss, mut sy) = (0.0, 0.0);
+        for i in 0..m {
+            let s = (b0 * xs[i]).sin();
+            ss += s * s;
+            sy += s * ys[i];
+        }
+        if !(ss > 0.0) {
+            return None;
+        }
+        let a0 = sy / ss;
+        (a0.is_finite() && b0.is_finite() && b0 > 0.0).then(|| vec![a0, b0])
+    }
+
     /// Log-linear start for the two-parameter decay `a0*exp(-b0*x)`: regress `ln y` on
     /// `x` to recover the rate and amplitude in closed form.
     pub(crate) fn log_linear_start(&self) -> Option<Vec<f64>> {
@@ -274,6 +326,23 @@ impl Problem {
 mod tests {
     use super::*;
     use crate::expr::compile;
+
+    #[test]
+    fn zero_crossing_start_recovers_a_sinusoid() {
+        let c = compile(
+            "a0*sin(b0*x)",
+            &["x".to_string()],
+            Some(&["a0".to_string(), "b0".to_string()]),
+        )
+        .unwrap();
+        let x: Vec<f64> = (0..64).map(|i| i as f64 / 63.0).collect();
+        for (a, b) in [(2.0, 7.0), (-1.2, 4.5)] {
+            let y: Vec<f64> = x.iter().map(|t| a * (b * t).sin()).collect();
+            let prob = Problem::new(&c, vec![x.clone()], y, None).unwrap();
+            let s = prob.sin_start().expect("sin start");
+            assert!((s[0] - a).abs() < 1e-3 && (s[1] - b).abs() < 1e-3, "{a},{b} -> {s:?}");
+        }
+    }
 
     #[test]
     fn log_linear_start_recovers_a_decay() {
