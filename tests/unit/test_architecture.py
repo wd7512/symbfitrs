@@ -39,6 +39,8 @@ BUDGETS = {
     "src/solvers/varpro.rs": 220,
     "src/expr.rs": 750,
     "python/symbfitrs/__init__.py": 250,
+    "python/symbfitrs/diagnose.py": 155,
+    "python/symbfitrs/profile.py": 60,
 }
 EXCLUDED = ("bench/", "tests/", "docs/", "examples/", ".github/")
 
@@ -53,6 +55,9 @@ def test_tracked_layout():
     assert not unexpected, f"Disallowed top-level entries: {sorted(unexpected)}"
     unexpected = {path for path in tracked if path.startswith("src/")} - BUDGETS.keys()
     assert not unexpected, f"Disallowed src/ entries: {sorted(unexpected)}"
+    package = {p for p in tracked if p.startswith("python/symbfitrs/") and p.endswith(".py")}
+    unexpected = package - BUDGETS.keys()
+    assert not unexpected, f"Unbudgeted package modules: {sorted(unexpected)}"
 
 
 def test_production_line_budgets():
