@@ -469,3 +469,15 @@ def test_power_of_a_zero_base_has_a_finite_derivative():
     r = m.fit(x, m.predict(x, [1.5, 1.05, 0.8, 0.3]), p0=[1.0, 2.0, 1.0, 0.0])
     assert r.status == "converged" and r.loss < 1e-20
     np.testing.assert_allclose(r.params, [1.5, 1.05, 0.8, 0.3], rtol=1e-8)
+
+
+def test_quotient_by_an_infinite_power_has_a_finite_derivative():
+    # 1/(abs(x - c)**p + 1) with p < 0 at x = c: the quotient is 0, and so is f * db
+    m = sf.compile("a/(abs(x - c)**p + 1) + b")
+    x = np.linspace(0, 4, 41)
+    assert np.all(np.isfinite(m.jacobian(x, [1.0, 2.0, -0.5, 0.0])))
+    y = m.predict(x, [1.5, 1.05, -0.8, 0.3])
+    r = m.fit(x, y, p0=[1.0, 2.0, -0.5, 0.0])
+    assert r.status == "converged" and r.loss < 1e-20
+    # a/(u**-p + 1) = a - a/(u**p + 1), so (-a, c, -p, a + b) fits as well: compare the curve
+    np.testing.assert_allclose(m.predict(x, r.params), y, atol=1e-12)

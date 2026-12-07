@@ -251,8 +251,8 @@ impl Graph {
                 self.bin(Bin::Add, x, y)
             }
             Bin::Div => {
-                // (da - f db) / b
-                let fdb = self.bin(Bin::Mul, f, db);
+                // (da - f db) / b, and f db = 0 where f = 0: at b = ±inf, db can be NaN
+                let fdb = self.bin(Bin::MulZ, f, db);
                 let n = self.bin(Bin::Sub, da, fdb);
                 self.bin(Bin::Div, n, b)
             }

@@ -66,7 +66,9 @@ changes.
   other rank-deficient bases, returns the variable-projection result as 0.1.3 does.
 - A power with a zero base no longer stops a fit. The derivative of `a**b` evaluated to
   0 · ∞ (NaN) where `a = 0`, so `abs(x - c)**p` ended with "non-finite Jacobian" whenever `c`
-  landed exactly on a sample, as in 0.1.3. It is now 0, its limit for `b > 0`.
+  landed exactly on a sample, as in 0.1.3. It is now 0, its limit for `b > 0`. For `b < 0`
+  the power is infinite there and a quotient such as `1/(abs(x - c)**p + 1)` is 0; its
+  derivative was 0 · NaN and is now 0 too.
 
 Faster small fits, mainly through less fixed cost per fit and per iteration; no API changes.
 
