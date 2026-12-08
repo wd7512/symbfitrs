@@ -424,6 +424,11 @@ TIER3_SHA256 = "369fd83417f23f1fa45bd652b12bfb2d7657a4dcef521c365fb7ee81cdfa76a8
 TIER2_SHA256 = "47917c16f5df0848028f6530a5f78c4d868d5f1aee1b0877148a0171a1726df8"
 
 
+def _check_tier3_pin(rows):
+    if canonical(rows) != TIER3_SHA256:
+        raise ValueError("Tier 3 workload changed: rebuild the Tier 2 sample and its pins")
+
+
 def _check_tier2_contract(tier3, tier2):
     """Integrity check for the Tier 2 fixture, run on the workload being measured.
 
@@ -435,8 +440,7 @@ def _check_tier2_contract(tier3, tier2):
     pass over the 6,778-case Tier 3 list.
     """
     rows3 = [asdict(case) for case in tier3]
-    if canonical(rows3) != TIER3_SHA256:
-        raise ValueError("Tier 3 workload changed: rebuild the Tier 2 sample and its pins")
+    _check_tier3_pin(rows3)
     rows2 = [asdict(case) for case in tier2]
     if canonical(rows2) != TIER2_SHA256:
         raise ValueError("Tier 2 sample changed: rebuild TIER2_SHA256")
@@ -471,4 +475,7 @@ def build_cases(tier: str) -> list[dict]:
     builders = {"tier1": _tier1_cases, "tier2": _tier2_cases, "tier3": _tier3_cases}
     if tier not in builders:
         raise ValueError(f"unknown tier {tier!r}")
-    return [asdict(case) for case in builders[tier]()]
+    rows = [asdict(case) for case in builders[tier]()]
+    if tier == "tier3":
+        _check_tier3_pin(rows)
+    return rows

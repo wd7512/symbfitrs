@@ -361,7 +361,8 @@ def write_report(summary, markdown, machine):
     if summary.get("measurement_s") is not None:
         lines.append(
             f"Measured {summary['measurement_s']:.2f} s. "
-            f"Workload SHA-256 `{summary['case_sha256']}`."
+            f"Workload SHA-256 `{summary['case_sha256']}`, "
+            f"canonical `{summary.get('case_canonical_sha256', 'n/a')}`."
         )
     if "retry_measurement_s" in summary:
         lines.append(
