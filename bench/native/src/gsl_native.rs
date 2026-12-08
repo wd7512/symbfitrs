@@ -9,7 +9,7 @@ use nalgebra::DMatrix;
 use symbfitrs_native::residual_jacobian;
 use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
-use symbfitrs::tracker::Tracker;
+use symbfitrs_native::Tracker;
 
 pub const NAMES: [&str; 4] = ["gslrs_lm", "gslrs_lmaccel", "gslrs_dogleg", "gslrs_subspace2d"];
 

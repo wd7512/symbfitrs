@@ -23,7 +23,6 @@ pub struct VarPro<'a> {
     theta: Vec<f64>,
     c: DVector<f64>,
     phi: DMatrix<f64>,
-    target: DVector<f64>,
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
@@ -36,7 +35,6 @@ impl<'a> VarPro<'a> {
             theta: vec![0.0; p],
             c: DVector::zeros(m),
             phi: DMatrix::zeros(m, k),
-            target: DVector::zeros(m),
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
             current: None,
@@ -72,15 +70,14 @@ impl<'a> VarPro<'a> {
         prob.separable(&self.theta, self.c.as_mut_slice(), &mut self.phi);
         // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
         for i in 0..prob.m {
-            self.target[i] = prob.y_eff[i] - self.c[i];
+            r[i] = prob.y_eff[i] - self.c[i];
         }
-        let Some((alpha, projection)) = projected_fit(&self.phi, &self.target) else {
+        let Some((alpha, projection)) = projected_fit(&self.phi, r) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
         };
-        // r = Φ α − target
-        r.copy_from(&self.target);
+        // r = Φ α − target, in place
         r.gemv(1.0, &self.phi, &alpha, -1.0);
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
@@ -99,10 +96,8 @@ impl Lsq for VarPro<'_> {
     }
     fn residual(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
         self.tr.check()?;
-        let t = std::time::Instant::now();
         let sse = self.project(beta, r);
         self.tr.nfev += 1;
-        self.tr.fev_ns += t.elapsed().as_nanos() as u64;
         if self.trial.is_some() {
             let theta = std::mem::take(&mut self.theta);
             self.tr.record(&theta, sse);

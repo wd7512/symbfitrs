@@ -198,7 +198,7 @@ fn fit_start(
     options: &FitOptions,
     budget_ms: f64,
 ) -> FitResult {
-    let mut tr = Tracker::new(budget_ms, &[], prob.inv_scale);
+    let mut tr = Tracker::new(budget_ms, prob.inv_scale);
     tr.record_history = options.record_history;
     tr.trace = options.trace.then(Vec::new);
     tr.max_steps = options.max_steps.unwrap_or(usize::MAX);

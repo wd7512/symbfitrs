@@ -16,7 +16,7 @@ use nalgebra::DMatrix as Mat35;
 use symbfitrs_native::residual_jacobian;
 use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
-use symbfitrs::tracker::Tracker;
+use symbfitrs_native::Tracker;
 
 pub const NAME: &str = "minpack_rs";
 pub const NAME_PATIENT: &str = "minpack_rs_patient";

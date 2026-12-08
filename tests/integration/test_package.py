@@ -55,7 +55,11 @@ def test_deadline_returns_best_so_far():
     assert r.status == "deadline" and r.params.shape == (24,)
     assert r.history_ms.size == r.history_loss.size == 0
     assert np.all(np.isfinite(r.params))
-    assert np.isfinite(r.loss)
+    # the 10 us budget can expire while binding, before any evaluation: then there is no
+    # best loss yet (NaN) and params is the start
+    assert np.isfinite(r.loss) == (r.nfev > 0)
+    if r.nfev == 0:
+        np.testing.assert_array_equal(r.params, np.linspace(0.1, 3, 24))
 
 
 def test_fit_many_keeps_order_and_isolates_errors():

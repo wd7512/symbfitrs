@@ -28,17 +28,17 @@ BUDGETS = {
     "src/special.rs": 70,
     "src/fit.rs": 112,
     "src/tracker.rs": 150,
-    "src/python.rs": 230,  # +10 for multi-start (#11)
+    "src/python.rs": 240,  # +20 for multi-start (#11)
     "src/problem.rs": 250,
     "src/driver.rs": 270,  # +10 for multi-start (#11)
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
-    "src/solvers/core.rs": 220,
+    "src/solvers/core.rs": 230,  # +10 for trace and max_steps (#14)
     "src/solvers/varpro.rs": 220,
     "src/expr.rs": 750,
-    "python/symbfitrs/__init__.py": 300,  # +10 trace (#14), +20 multi-start (#11), +20 prior (#19)
+    "python/symbfitrs/__init__.py": 310,  # +10 trace (#14), +30 multi-start (#11), +20 prior (#19)
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }

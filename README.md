@@ -1,5 +1,12 @@
 # symbfitrs
 
+[![PyPI](https://img.shields.io/pypi/v/symbfitrs)](https://pypi.org/project/symbfitrs/)
+[![crates.io](https://img.shields.io/crates/v/symbfitrs)](https://crates.io/crates/symbfitrs)
+[![docs.rs](https://img.shields.io/docsrs/symbfitrs)](https://docs.rs/symbfitrs)
+[![CI](https://github.com/wd7512/symbfitrs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wd7512/symbfitrs/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/pypi/pyversions/symbfitrs)](https://pypi.org/project/symbfitrs/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 A fast CPU fitter for nonlinear equations, written in Rust, for symbolic regression.
 
 ## Install
