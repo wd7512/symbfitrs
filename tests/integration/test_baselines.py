@@ -77,6 +77,16 @@ def test_deadline_stops_a_baseline(register):
     assert rec["status"] == "deadline" and rec["error"] is None
 
 
+def test_a_deadline_spent_in_setup_is_a_deadline(register):
+    # a loaded machine can spend the whole budget before the start is evaluated
+    @register
+    def never_called(job):
+        raise AssertionError("the solver should get no time")
+
+    rec = run_job(_problem(), "near", "never_called", deadline_ms=0)
+    assert rec["status"] == "deadline" and rec["error"] is None and rec["loss0"] is not None
+
+
 @pytest.mark.parametrize("bad", ["raise", "nan"])
 def test_failures_are_recorded(register, bad):
     @register
