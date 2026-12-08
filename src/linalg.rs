@@ -198,7 +198,11 @@ pub(crate) enum LmFactor {
 }
 
 impl LmFactor {
-    pub(crate) fn new(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(f64, Self)> {
+    pub(crate) fn new(
+        a: &DMatrix<f64>,
+        b: &DVector<f64>,
+        grad: Option<&DVector<f64>>,
+    ) -> Option<(f64, Self)> {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
@@ -207,7 +211,7 @@ impl LmFactor {
                 let pivots = chol.l_dirty().diagonal();
                 let (lo, hi) = (pivots.min(), pivots.max());
                 if hi.is_finite() && lo > 1e-2 * hi {
-                    let g = a.tr_mul(b);
+                    let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
                     let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
                         m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
                     });
@@ -385,7 +389,7 @@ mod tests {
     fn damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
         let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
-        let (_, factor) = LmFactor::new(&a, &b).unwrap();
+        let (_, factor) = LmFactor::new(&a, &b, None).unwrap();
         assert!(matches!(factor, LmFactor::Normal { .. }));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {
