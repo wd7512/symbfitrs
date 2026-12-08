@@ -29,6 +29,7 @@ class Model:
         upper: list[float] | None = None,
         trace: bool = False,
         max_steps: int | None = None,
+        prior: tuple[list[float], list[float]] | None = None,
     ) -> RawResult: ...
     def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
 
@@ -37,7 +38,7 @@ RawJob = tuple[Model | None, str, list[str], RawData, RawBounds | None]
 def compile(expr: str, variables: list[str], params: list[str] | None = None) -> Model: ...
 def fit_many(
     jobs: list[RawJob],
-    options: tuple[float, bool, bool, int | None],
+    options: tuple[float, bool, bool, int | None, tuple[list[float], list[float]] | None],
     threads: int,
     progress: Callable[[int], object] | None = None,
 ) -> list[tuple[RawResult | None, str]]: ...

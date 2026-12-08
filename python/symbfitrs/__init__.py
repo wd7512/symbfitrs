@@ -111,6 +111,14 @@ def _max_steps(k):
     return None if k is None else int(k)
 
 
+def _prior(prior):
+    """(mean, cov) as a mean list and a row-major covariance list; Rust checks the shapes."""
+    if prior is None:
+        return None
+    mean, cov = prior
+    return [float(v) for v in np.ravel(mean)], [float(v) for v in np.ravel(cov)]
+
+
 def _result(raw) -> FitResult:
     names, params, loss, status, message, (nfev, ms, steps, nonfinite, history, trace, st) = raw
     names, params = tuple(names), np.asarray(params)
@@ -153,11 +161,14 @@ class Model:
         bounds=None,
         trace: bool = False,
         max_steps: int | None = None,
+        prior=None,
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
         unbounded, and lo == hi fixes a parameter.
+        `prior=(mean, cov)` adds a Gaussian prior: the fit minimises Σ (w r)² + (θ − mean)ᵀ cov⁻¹
+        (θ − mean), `loss` includes the prior term, and variable projection is off.
         A 2-D `p0` fits each row in turn with an equal share of the budget left; the lowest loss
         wins and `start_losses` / `start_params` report every start.
         `trace=True` returns the start and every accepted iterate in
@@ -166,7 +177,8 @@ class Model:
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
         steps = _max_steps(max_steps)
-        return _result(self._core.fit(data, float(budget_ms), False, lower, upper, trace, steps))
+        raw = data, float(budget_ms), False, lower, upper, trace, steps, _prior(prior)
+        return _result(self._core.fit(*raw))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
@@ -255,6 +267,7 @@ class Pool:
         bounds=None,
         trace: bool = False,
         max_steps: int | None = None,
+        prior=None,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
@@ -302,7 +315,13 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            options = float(budget_ms), record_history, bool(trace), _max_steps(max_steps)
+            options = (
+                float(budget_ms),
+                record_history,
+                bool(trace),
+                _max_steps(max_steps),
+                _prior(prior),
+            )
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

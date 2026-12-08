@@ -5,6 +5,11 @@ not listed here.
 
 ## Unreleased
 
+- Gaussian priors: `prior=(mean, cov)` on `Model.fit` and `Pool.fit_many` gives the MAP fit
+  by appending `L (θ − mean)` residual rows (`LᵀL = cov⁻¹`). `loss` includes the prior term and
+  variable projection is off for these fits. A covariance that is not symmetric positive
+  definite raises `ValueError`.
+
 - Multi-start fitting: `p0` may be 2-D, one start per row, in `Model.fit` and `Pool.fit_many`
   jobs. Each start is fitted in turn with an equal share of the budget left when it begins and
   the lowest loss is kept; `FitResult.start_losses` and `start_params` report every start. The

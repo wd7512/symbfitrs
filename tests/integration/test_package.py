@@ -372,7 +372,6 @@ def test_jacobian_matches_finite_differences():
     np.testing.assert_allclose(jac, fd, rtol=1e-6, atol=1e-8)
 
 
-@pytest.mark.skip(reason="Re-entry in #19")
 def test_prior_gives_the_map_estimate():
     m = sf.compile("a*x + b")
     x = np.linspace(0, 1, 20)

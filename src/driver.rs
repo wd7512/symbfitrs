@@ -35,6 +35,8 @@ pub struct FitOptions {
     /// Record the start and every accepted iterate; stop after this many accepted steps.
     pub trace: bool,
     pub max_steps: Option<usize>,
+    /// Gaussian prior (mean, row-major covariance); variable projection is off with one.
+    pub prior: Option<(Vec<f64>, Vec<f64>)>,
 }
 
 impl Default for FitOptions {
@@ -52,6 +54,7 @@ impl FitOptions {
             upper: None,
             trace: false,
             max_steps: None,
+            prior: None,
         }
     }
 }
@@ -147,6 +150,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         }
     }
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    if let Some((mean, cov)) = &options.prior {
+        prob.set_prior(mean.clone(), cov)?;
+    }
     let (k, mut best) = (starts.len(), None::<FitResult>);
     let (mut start_losses, mut start_params) = (Vec::with_capacity(k), Vec::with_capacity(k));
     let (mut nfev, mut n_nonfinite) = (0, 0);

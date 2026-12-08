@@ -34,6 +34,8 @@ pub struct Problem {
     fj: Tape,
     fj_nonlin: Option<Tape>,
     pub sep: Option<Tape>,
+    /// Gaussian prior as extra residual rows L (θ − mean), with LᵀL = cov⁻¹.
+    pub prior: Option<(Vec<f64>, DMatrix<f64>)>,
 }
 
 impl Problem {
@@ -78,6 +80,7 @@ impl Problem {
             fj: Tape(c.fj.clone(), None),
             fj_nonlin: c.fj_nonlin.clone().map(|p| Tape(p, None)),
             sep: c.sep.clone().map(|p| Tape(p, None)),
+            prior: None,
             x,
         })
     }
@@ -111,21 +114,39 @@ impl Problem {
 
     /// Weighted Jacobian of the full model, m × p (column-major).
     pub fn jacobian(&mut self, theta: &[f64], jac: &mut DMatrix<f64>) {
-        let m = self.m;
+        // rows past m (a prior's) are left to the caller
+        let (m, rows) = (self.m, jac.nrows());
         let fj = self.fj.get(&self.x, m, self.p);
         fj.eval(theta);
         let s = jac.as_mut_slice();
         for j in 0..self.p {
-            let col = &mut s[j * m..(j + 1) * m];
-            fj.output_into(1 + j, col);
+            fj.output_into(1 + j, &mut s[j * rows..j * rows + m]);
         }
         if let Some(w) = &self.w {
             for j in 0..self.p {
-                for (v, wi) in s[j * m..(j + 1) * m].iter_mut().zip(w) {
+                for (v, wi) in s[j * rows..j * rows + m].iter_mut().zip(w) {
                     *v *= wi;
                 }
             }
         }
+    }
+
+    /// Add the Gaussian prior N(mean, cov): fits minimise Σ r² + (θ − mean)ᵀ cov⁻¹ (θ − mean).
+    pub fn set_prior(&mut self, mean: Vec<f64>, cov: &[f64]) -> Result<(), String> {
+        let p = self.p;
+        if mean.len() != p || cov.len() != p * p || mean.iter().chain(cov).any(|v| !v.is_finite()) {
+            return Err(format!(
+                "prior needs a finite mean of {p} and a {p} x {p} covariance"
+            ));
+        }
+        let c = DMatrix::from_row_slice(p, p, cov);
+        let l = (c == c.transpose())
+            .then(|| c.cholesky())
+            .flatten()
+            .and_then(|f| f.l().try_inverse())
+            .ok_or("prior covariance must be symmetric positive definite")?;
+        self.prior = Some((mean, l));
+        Ok(())
     }
 
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).

@@ -38,7 +38,7 @@ BUDGETS = {
     "src/solvers/core.rs": 220,
     "src/solvers/varpro.rs": 220,
     "src/expr.rs": 750,
-    "python/symbfitrs/__init__.py": 270,  # +10 trace/max_steps (#14), +10 multi-start (#11)
+    "python/symbfitrs/__init__.py": 280,  # +10 each: trace (#14), multi-start (#11), prior (#19)
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
