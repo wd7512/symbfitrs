@@ -417,11 +417,17 @@ def canonical(cases):
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+# Repinned for the Roszman1 atan2 fix (#134); the Tier 2 sample does not include it.
 # The unrounded (full-repr) Tier 3 digest at base 7f6b54e8b46884e0cb672674013b15936a44f1fd
 # is 35757b02634bc33663087ea7aba286f8752b4dcd660dc9fd1479b90766bc98ff, and the same
 # computation at the current head returns exactly that value on one machine.
-TIER3_SHA256 = "369fd83417f23f1fa45bd652b12bfb2d7657a4dcef521c365fb7ee81cdfa76a8"
+TIER3_SHA256 = "817bed872cf14ef99b0c13bcda4e5353cafb904d818764f3cbfc8590a885aecf"
 TIER2_SHA256 = "47917c16f5df0848028f6530a5f78c4d868d5f1aee1b0877148a0171a1726df8"
+
+
+def _check_tier3_pin(rows):
+    if canonical(rows) != TIER3_SHA256:
+        raise ValueError("Tier 3 workload changed: rebuild the Tier 2 sample and its pins")
 
 
 def _check_tier2_contract(tier3, tier2):
@@ -435,8 +441,7 @@ def _check_tier2_contract(tier3, tier2):
     pass over the 6,778-case Tier 3 list.
     """
     rows3 = [asdict(case) for case in tier3]
-    if canonical(rows3) != TIER3_SHA256:
-        raise ValueError("Tier 3 workload changed: rebuild the Tier 2 sample and its pins")
+    _check_tier3_pin(rows3)
     rows2 = [asdict(case) for case in tier2]
     if canonical(rows2) != TIER2_SHA256:
         raise ValueError("Tier 2 sample changed: rebuild TIER2_SHA256")
@@ -471,4 +476,7 @@ def build_cases(tier: str) -> list[dict]:
     builders = {"tier1": _tier1_cases, "tier2": _tier2_cases, "tier3": _tier3_cases}
     if tier not in builders:
         raise ValueError(f"unknown tier {tier!r}")
-    return [asdict(case) for case in builders[tier]()]
+    rows = [asdict(case) for case in builders[tier]()]
+    if tier == "tier3":
+        _check_tier3_pin(rows)
+    return rows

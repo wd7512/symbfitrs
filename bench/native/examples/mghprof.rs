@@ -25,8 +25,8 @@ fn f64s(v: &Value) -> Vec<f64> {
     v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()
 }
 
-fn ttt(tr: &Tracker, thr: f64, offset_ms: f64) -> f64 {
-    for (t, l) in tr.hist_t_ms.iter().zip(&tr.hist_loss) {
+fn ttt(hist_t_ms: &[f64], hist_loss: &[f64], thr: f64, offset_ms: f64) -> f64 {
+    for (t, l) in hist_t_ms.iter().zip(hist_loss) {
         if *l <= thr {
             return t + offset_ms;
         }
@@ -126,12 +126,12 @@ fn main() {
             let t = Instant::now();
             let mut pb = Problem::new(c, cs.x.as_slice(), cs.y.clone(), cs.w.clone()).unwrap();
             pb.inv_scale = 1.0 / (pb.m as f64 * cs.denom);
-            let mut tr = Tracker::new(25.0, &[], pb.inv_scale);
+            let mut tr = Tracker::new(25.0, pb.inv_scale);
             let bind_ms = t.elapsed().as_secs_f64() * 1e3;
             let _ = fit(&mut pb, &cs.theta0, &mut tr);
             let sfl = tr.best_loss;
             let l0 = tr.hist_loss.first().copied().unwrap_or(f64::NAN);
-            let mut tr2 = Tracker::new(25.0, &[], pb.inv_scale);
+            let mut tr2 = symbfitrs_native::Tracker::new(25.0, &[], pb.inv_scale);
             if !sf_only {
                 let mut pb2 = Problem::new(c, cs.x.as_slice(), cs.y.clone(), cs.w.clone()).unwrap();
                 pb2.inv_scale = pb.inv_scale;
@@ -142,8 +142,8 @@ fn main() {
             let r = cs.ref_loss.unwrap_or(f64::INFINITY).min(sfl).min(mpl);
             let thr = r + target * (l0 - r).max(0.0);
             cs.bind.push(bind_ms);
-            cs.sf.push(ttt(&tr, thr, bind_ms));
-            cs.mp.push(ttt(&tr2, thr, 0.0));
+            cs.sf.push(ttt(&tr.hist_t_ms, &tr.hist_loss, thr, bind_ms));
+            cs.mp.push(ttt(&tr2.hist_t_ms, &tr2.hist_loss, thr, 0.0));
             cs.info = (tr.nfev, sfl, tr2.nfev, mpl);
             if std::env::var("HIST").is_ok() {
                 let h: Vec<String> = tr.hist_t_ms.iter().take(8).map(|t| format!("{:.1}", (t + bind_ms) * 1e3)).collect();

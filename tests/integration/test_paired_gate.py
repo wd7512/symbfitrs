@@ -168,15 +168,15 @@ def test_tier3_requires_speed_quality_and_smaller_artifact():
     compare(summary, [c], [(base, cand)] * 12, options)
     assert summary["passed"]
 
-    summary.update(cand_loc=3001, failures=[])
+    # The 3,000-line ceiling was removed after v0.2.0 (DECISIONS_0_2_0.md §14).
+    summary.update(cand_loc=3500, failures=[])
     compare(summary, [c], [(base, cand)] * 12, options)
-    assert not summary["passed"]
-    assert any("3,000 production lines" in reason for reason in summary["failures"])
+    assert summary["passed"], summary["failures"]
 
-    summary.update(cand_loc=3000, cand_bytes=99, failures=[])
+    # The wheel-size rule was removed too (§14): a larger wheel passes.
+    summary.update(cand_bytes=150, failures=[])
     compare(summary, [c], [(base, cand)] * 12, options)
-    assert not summary["passed"]
-    assert any("10% smaller" in reason for reason in summary["failures"])
+    assert summary["passed"], summary["failures"]
 
 
 def tier3_timing(scale):
@@ -316,7 +316,7 @@ def test_policy_file_holds_the_recorded_thresholds():
         "min_lcb": 1.0,
         "tier2_batch_floor": 0.95,
     }
-    assert POLICY["release"] == {"min_lcb": 1.0, "max_wheel_ratio": 0.90}
+    assert POLICY["release"] == {"min_lcb": 1.0}
     assert POLICY["drift"] == {
         "relative": 0.001,
         "loss": 1e-14,
@@ -325,3 +325,17 @@ def test_policy_file_holds_the_recorded_thresholds():
         "nonfinite_evaluations": 0,
     }
     assert POLICY["quality"] == {"rank_error_slack": 1e-8}
+
+
+def test_compile_time_is_reported_but_never_gated():
+    cases = [case("a")]
+    base = {"wall_ms": 2.0, "cases": [observation("a", 0.0, compile_ms=0.1)]}
+    slower = [
+        {"wall_ms": 2.0, "cases": [observation("a", 0.0, compile_ms=c)]}
+        for c in (0.3, 0.31, 0.29, 0.3)
+    ]
+    summary = {"measurement_s": 1.0}
+    compare(summary, cases, [(base, s) for s in slower], run_options())
+    assert summary["compile_ms"]["median"] < 0.5
+    assert "compile_ms" not in summary["metrics"]
+    assert summary["passed"], summary["failures"]

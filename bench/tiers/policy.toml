@@ -35,11 +35,10 @@ min_lcb = 1.0
 # increase (0.9524) sits just above it and a larger increase fails.
 tier2_batch_floor = 0.95
 
-# Tier 3 release rules (DECISIONS_0_2_0.md §13): no slower than the baseline on every
-# timing metric, and a wheel at most this fraction of the published wheel's size.
+# Tier 3 release rule (DECISIONS_0_2_0.md §13): no slower than the baseline on every timing
+# metric. Line and wheel size are reported only (§14).
 [release]
 min_lcb = 1.0
-max_wheel_ratio = 0.90
 
 # Report-only drift tolerances: absolute floor per metric, or this share of the baseline.
 [drift]

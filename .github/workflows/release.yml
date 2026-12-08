@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Build artifacts, run Tier 3, promote, or publish a verified tag
+        description: Build artifacts, run Tier 3, promote, publish a verified tag, or check crates.io auth
         type: choice
-        options: [build, report, promote, publish]
+        options: [build, report, promote, publish, crates-auth]
         default: build
       candidate_sha:
         description: Full candidate commit SHA for report, promote, or publish
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   wheels:
-    if: inputs.operation != 'publish'
+    if: inputs.operation != 'publish' && inputs.operation != 'crates-auth'
     name: wheel ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -59,7 +59,7 @@ jobs:
           path: dist
 
   sdist:
-    if: inputs.operation != 'publish'
+    if: inputs.operation != 'publish' && inputs.operation != 'crates-auth'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -243,6 +243,26 @@ jobs:
         run: |
           test -n "$CARGO_REGISTRY_TOKEN"
           cargo publish --locked
+
+  # Exchanges this workflow's OIDC token for a crates.io token exactly as `cargo` does, then
+  # stops: proves the trusted publisher (release.yml, environment crates-io) matches without
+  # publishing. The auth action revokes the token when the job ends.
+  crates-auth:
+    if: inputs.operation == 'crates-auth'
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
+        id: auth
+      - name: Confirm crates.io issued a token (nothing is published)
+        env:
+          TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          test -n "$TOKEN"
+          echo "crates.io accepted the trusted publisher for release.yml in environment crates-io"
 
   finish:
     needs: [pypi, cargo]

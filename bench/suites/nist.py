@@ -68,7 +68,8 @@ MODELS = {
     "Gauss3": _GAUSS,
     "Misra1c": "b1*(1 - (1 + 2*b2*x)**(-1/2))",
     "Misra1d": "b1*b2*x / (1 + b2*x)",
-    "Roszman1": "b1 - b2*x - atan(b3/(x - b4))/pi",
+    # NIST writes arctan[b3/(x-b4)]; its certified b1 takes the (0, pi) branch, i.e. atan2.
+    "Roszman1": "b1 - b2*x - atan2(b3, x - b4)/pi",
     "ENSO": f"b1 + b2*cos({_P}/12) + b3*sin({_P}/12) + b5*cos({_P}/b4) + b6*sin({_P}/b4)"
     f" + b8*cos({_P}/b7) + b9*sin({_P}/b7)",
     "MGH09": "b1*(x**2 + x*b2) / (x**2 + x*b3 + b4)",

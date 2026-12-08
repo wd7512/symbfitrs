@@ -74,6 +74,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
+    let mut grad = DVector::zeros(n);
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
@@ -86,7 +87,8 @@ fn run<F: Lsq, const BOUNDED: bool>(
         if !f.jacobian(&x, &mut js)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
-        let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, &mut cnorm) else {
+        let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
+        else {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         };
         let (free, cosine) = if BOUNDED {
@@ -106,7 +108,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             None
         };
         let jsr = selected.as_ref().unwrap_or(&js);
-        let Some((scale, fac)) = LmFactor::new(jsr, &r) else {
+        let Some((scale, fac)) = LmFactor::new(jsr, &r, selected.is_none().then_some(&grad)) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
@@ -176,7 +178,7 @@ fn scale_and_max_cosine(
     d: &mut DVector<f64>,
     r: &DVector<f64>,
     sse: f64,
-    cnorm: &mut DVector<f64>,
+    (cnorm, grad): (&mut DVector<f64>, &mut DVector<f64>),
 ) -> Option<f64> {
     // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
     for (j, (mut column, scale)) in js.column_iter_mut().zip(d.iter_mut()).enumerate() {
@@ -195,7 +197,7 @@ fn scale_and_max_cosine(
     }
     // gradient (cosine) test on the scaled problem, reusing the released norms
     let rn = sse.sqrt();
-    let grad = js.tr_mul(r);
+    js.tr_mul_to(r, grad);
     let max_cosine = (0..js.ncols())
         .map(|j| {
             if cnorm[j] > 0.0 {

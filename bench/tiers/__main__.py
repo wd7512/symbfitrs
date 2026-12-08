@@ -10,7 +10,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from .cases import build_cases
+from .cases import build_cases, canonical
 from .policy import POLICY
 from .report import compare, floor_for, loc_at, write_report
 
@@ -115,6 +115,7 @@ def run(args):
         start = time.perf_counter()
         cases = build_cases(args.tier)
         summary["fixture_s"] = time.perf_counter() - start
+        summary["case_canonical_sha256"] = canonical(cases)
         summary["expected_cases"] = len(cases)
         with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
             pairs, elapsed, digest, fingerprints = measure(args, cases, Path(tmp))

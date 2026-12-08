@@ -185,14 +185,14 @@ fn main() {
         // warm up once, then keep one bound problem unless binding is measured
         let mut prob = bound();
         for _ in 0..2 {
-            let mut tr = Tracker::new(1_000.0, &[], prob.inv_scale);
+            let mut tr = Tracker::new(1_000.0, prob.inv_scale);
             fit(&mut prob, &case.start, &mut tr);
         }
         let mut times = Vec::with_capacity(args.reps);
         let (mut nfev, mut loss, mut status) = (0, 0.0, String::new());
         for _ in 0..args.reps {
             let t0 = Instant::now();
-            let mut tr = Tracker::new(args.budget_ms, &[], prob.inv_scale);
+            let mut tr = Tracker::new(args.budget_ms, prob.inv_scale);
             if args.binding {
                 let (x, y) = data();
                 let mut p = Problem::new(&c, x.as_slice(), y, None).unwrap();
