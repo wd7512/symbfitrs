@@ -1,0 +1,120 @@
+name: Rebuild benchmark charts
+
+# Reruns the README benchmark sweep on a hosted 4-CPU Linux runner and uploads the charts,
+# the manifest and the per-suite summaries as an artifact. Nothing is committed: review the
+# artifact, then copy docs/benchmark-*.png and docs/benchmark-manifest.json into a PR.
+# The steps follow README "Reproduce" and the existing manifest (SAGE-Fit is left out
+# because its data is code the benchmark executes).
+
+on:
+  # Push a branch named benchmark-charts/<anything> to sweep that commit; dispatch works once
+  # this file is on the default branch.
+  push:
+    branches: ["benchmark-charts/**"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit, branch or tag to benchmark
+        type: string
+        default: dev
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-charts
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      SUITES: nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings
+      THREAD_SUITES: nist_strd fitbenchmarking synthetic_scale stringer2019_gratings
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - name: Native baselines (Ceres, GSL)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libceres-dev libgoogle-glog-dev libgsl-dev
+      - run: uv sync --locked --group bench --group baselines
+      - name: Fetch datasets
+        run: uv run --no-sync python -m bench.fetch nist fitbenchmarking stringer2019
+      - name: Suites, one core (native and through the package)
+        run: |
+          for s in $SUITES; do
+            taskset -c 0 uv run --no-sync python -m bench run "$s" --no-plot
+            taskset -c 0 uv run --no-sync python -m bench run "$s" --fitter --no-plot
+          done
+      - name: Fits in parallel (1 to 5 Pool threads)
+        run: uv run --no-sync python -m bench.fitter.package_run $THREAD_SUITES --threads 1 2 3 4 5
+      - name: Queue throughput (1 to 5 workers, 100 ms per fit)
+        run: >-
+          uv run --no-sync python -m bench.fitter.package_run $THREAD_SUITES
+          --threads 1 2 3 4 5 --budget-ms 100 --kind throughput
+      - name: Charts
+        run: |
+          uv run --no-sync python -m bench.figure
+          uv run --no-sync python -m bench.figure --threads
+          uv run --no-sync python -m bench.throughput
+      - name: Manifest
+        env:
+          REF: ${{ inputs.ref || github.ref_name }}
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import json, os, platform, subprocess
+          from importlib.metadata import PackageNotFoundError, version
+
+          def run(*cmd):
+              try:
+                  return subprocess.check_output(cmd, text=True).strip()
+              except (OSError, subprocess.CalledProcessError):
+                  return None
+
+          def pkg(name):
+              try:
+                  return version(name)
+              except PackageNotFoundError:
+                  return None
+
+          cpu = next(
+              (line.split(":", 1)[1].strip() for line in open("/proc/cpuinfo") if line.startswith("model name")),
+              platform.processor(),
+          )
+          manifest = {
+              "runner": "GitHub-hosted ubuntu-latest (workflow benchmark-charts.yml)",
+              "run": f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+              "ref": os.environ["REF"],
+              "commit": run("git", "rev-parse", "HEAD"),
+              "git_describe": run("git", "describe", "--tags", "--always"),
+              "symbfitrs_version": pkg("symbfitrs"),
+              "cpu": cpu,
+              "n_cpus": str(os.cpu_count()),
+              "pinning": "suites and --fitter runs: taskset -c 0; thread/throughput runs: unpinned",
+              "python": platform.python_version(),
+              "rustc": run("rustc", "--version"),
+              "ceres": run("dpkg-query", "-W", "-f=${Version}", "libceres-dev"),
+              "gsl": run("gsl-config", "--version"),
+              "packages": {n: pkg(n) for n in ("numpy", "scipy", "lmfit", "iminuit", "jax", "optimistix", "pyceres", "sympy")},
+              "suites": os.environ["SUITES"].split(),
+              "thread_suites": os.environ["THREAD_SUITES"].split(),
+          }
+          with open("docs/benchmark-manifest.json", "w") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          EOF
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-charts
+          path: |
+            docs/benchmark-*.png
+            docs/benchmark-manifest.json
+            results/*/summary.md
+          if-no-files-found: warn

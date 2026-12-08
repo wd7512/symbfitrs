@@ -80,6 +80,8 @@ for s in nist_strd mgh fitbenchmarking synthetic_scale sagefit_spb stringer2019_
 uv run python -m bench.figure
 ```
 
+On a hosted 4-CPU Linux runner instead: push a branch named `benchmark-charts/<name>`. `.github/workflows/benchmark-charts.yml` runs the same sweep plus the parallel and queue charts, and uploads the charts, manifest and summaries as an artifact.
+
 For iterating on the fitter itself, `python -m bench.jobqueue` is a local queue of quick
 `quick-micro` / `quick-package` runs: one worker executes timing jobs one at a time, so
 parallel ideas cannot confound each other. See [docs/queue.md](docs/queue.md).
