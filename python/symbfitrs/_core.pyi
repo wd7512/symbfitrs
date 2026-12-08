@@ -9,7 +9,7 @@ Stats = tuple[
     int,
     tuple[list[float], list[float]] | None,
     list[list[float]] | None,
-    tuple[list[float], list[list[float]]],
+    tuple[list[float], list[list[float]]] | None,
 ]
 RawResult = tuple[list[str], list[float], float, str, str, Stats]
 

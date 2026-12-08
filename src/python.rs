@@ -44,13 +44,14 @@ type Stats = (
     usize,
     Option<(Vec<f64>, Vec<f64>)>,
     Option<Vec<Vec<f64>>>,
-    (Vec<f64>, Vec<Vec<f64>>),
+    Option<(Vec<f64>, Vec<Vec<f64>>)>,
 );
 type PyOutcome = (Vec<String>, Vec<f64>, f64, &'static str, String, Stats);
 
 fn out(r: FitResult) -> PyOutcome {
     let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
-    let starts = (r.start_losses, r.start_params);
+    // one start is the result itself: Python rebuilds it, so the common case converts nothing
+    let starts = (!r.start_losses.is_empty()).then_some((r.start_losses, r.start_params));
     let stats = (
         r.nfev,
         r.time_ms,

@@ -107,7 +107,7 @@ pub struct FitResult {
     pub history_loss: Vec<f64>,
     /// Accepted iterates in `names` order, start first (`None` unless traced).
     pub trace: Option<Vec<Vec<f64>>>,
-    /// Final loss and parameters of every start, in order.
+    /// Final loss and parameters of every start, in order; empty for one start (the result).
     pub start_losses: Vec<f64>,
     pub start_params: Vec<Vec<f64>>,
 }
@@ -154,7 +154,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         prob.set_prior(mean.clone(), cov)?;
     }
     let (k, mut best) = (starts.len(), None::<FitResult>);
-    let (mut start_losses, mut start_params) = (Vec::with_capacity(k), Vec::with_capacity(k));
+    let (mut start_losses, mut start_params) = (Vec::new(), Vec::new());
     let (mut nfev, mut n_nonfinite) = (0, 0);
     for (i, theta0) in starts.into_iter().enumerate() {
         // each start gets an equal share of the budget left when it begins
@@ -167,8 +167,10 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             left / (k - i) as f64,
         );
         (nfev, n_nonfinite) = (nfev + r.nfev, n_nonfinite + r.n_nonfinite);
-        start_losses.push(r.loss);
-        start_params.push(r.params.clone());
+        if k > 1 {
+            start_losses.push(r.loss);
+            start_params.push(r.params.clone());
+        }
         if best
             .as_ref()
             .is_none_or(|b| r.loss < b.loss || b.loss.is_nan())

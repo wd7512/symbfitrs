@@ -45,8 +45,17 @@ class FitResult:
     n_nonfinite: int = 0
     _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
     trace: np.ndarray | None = field(default=None, repr=False)
-    start_losses: np.ndarray = field(default_factory=lambda: np.empty(0), repr=False)
-    start_params: np.ndarray = field(default_factory=lambda: np.empty((0, 0)), repr=False)
+    # every start's (losses, params); None means one start, this result
+    _starts: tuple[list[float], list[list[float]]] | None = field(default=None, repr=False)
+
+    @property
+    def start_losses(self) -> np.ndarray:
+        return np.asarray([self.loss] if self._starts is None else self._starts[0], dtype=float)
+
+    @property
+    def start_params(self) -> np.ndarray:
+        rows = [self.params] if self._starts is None else self._starts[1]
+        return np.asarray(rows, dtype=float).reshape(-1, len(self.names))
 
     @property
     def history_ms(self) -> np.ndarray:
@@ -99,10 +108,21 @@ def _args(variables, x, y, weights, p0):
     m = len(yb) // 8
     xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
-    starts = [] if p0 is None else np.asarray(p0, dtype=np.float64)
-    if np.ndim(starts) not in (1, 2):
+    return xs, yb, w, _starts(p0)
+
+
+def _starts(p0) -> list[list[float]]:
+    if p0 is None:
+        return []
+    if getattr(p0, "ndim", 1) == 1:
+        try:  # one start, the common case: no array round trip
+            return [[float(v) for v in p0]]
+        except TypeError:  # nested lists: several starts
+            pass
+    a = np.asarray(p0, dtype=np.float64)
+    if a.ndim not in (1, 2):
         raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row)")
-    return xs, yb, w, np.atleast_2d(starts).tolist() if p0 is not None else []
+    return np.atleast_2d(a).tolist()
 
 
 def _max_steps(k):
@@ -124,8 +144,7 @@ def _result(raw) -> FitResult:
     names, params = tuple(names), np.asarray(params)
     if trace is not None:
         trace = np.asarray(trace, dtype=np.float64).reshape(-1, len(names))
-    st = np.asarray(st[0], dtype=np.float64), np.asarray(st[1], dtype=np.float64)
-    stats = nfev, ms, steps, nonfinite, history, trace, st[0], st[1].reshape(-1, len(names))
+    stats = nfev, ms, steps, nonfinite, history, trace, st
     return FitResult(names, params, loss, status, message, *stats)
 
 
@@ -329,6 +348,8 @@ class Pool:
         return [
             _result(ok)
             if ok is not None and i not in errors
-            else FitResult((), np.array([]), float("nan"), "error", errors.get(i, err))
+            else FitResult(
+                (), np.array([]), float("nan"), "error", errors.get(i, err), _starts=([], [])
+            )
             for i, (ok, err) in enumerate(out)
         ]
