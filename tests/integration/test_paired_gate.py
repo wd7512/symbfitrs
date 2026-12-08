@@ -168,12 +168,12 @@ def test_tier3_requires_speed_quality_and_smaller_artifact():
     compare(summary, [c], [(base, cand)] * 12, options)
     assert summary["passed"]
 
-    summary.update(cand_loc=3001, failures=[])
+    # The 3,000-line ceiling was removed after v0.2.0 (DECISIONS_0_2_0.md §14).
+    summary.update(cand_loc=3500, failures=[])
     compare(summary, [c], [(base, cand)] * 12, options)
-    assert not summary["passed"]
-    assert any("3,000 production lines" in reason for reason in summary["failures"])
+    assert summary["passed"], summary["failures"]
 
-    summary.update(cand_loc=3000, cand_bytes=99, failures=[])
+    summary.update(cand_bytes=99, failures=[])
     compare(summary, [c], [(base, cand)] * 12, options)
     assert not summary["passed"]
     assert any("10% smaller" in reason for reason in summary["failures"])

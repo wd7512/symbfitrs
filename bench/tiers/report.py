@@ -257,8 +257,6 @@ def _release_scores(summary, failures):
     for name, stats in summary["metrics"].items():
         if stats["lcb95"] < 1.0:
             failures.append(f"{name}: Tier 3 requires LCB >= 1.00 (no slower than the baseline)")
-    if summary["cand_loc"] > 3000:
-        failures.append("Tier 3 requires at most 3,000 production lines")
     base_bytes, cand_bytes = summary["base_bytes"], summary["cand_bytes"]
     if not base_bytes or not cand_bytes or cand_bytes > 0.90 * base_bytes:
         failures.append("Tier 3 requires a wheel at least 10% smaller than the published wheel")
