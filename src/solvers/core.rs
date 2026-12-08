@@ -74,6 +74,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
+    let mut grad = DVector::zeros(n);
     let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
@@ -86,15 +87,17 @@ fn run<F: Lsq, const BOUNDED: bool>(
         if !f.jacobian(&x, &mut js)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
-        let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, &mut cnorm) else {
+        if scale_columns(&mut js, &mut d, &mut cnorm).is_none() {
             return Ok(Status::Failure("non-finite Jacobian".into()));
-        };
+        }
+        // gradient (cosine) test on the scaled problem, reusing the column norms
+        js.tr_mul_to(&r, &mut grad);
         let (free, cosine) = if BOUNDED {
             let b = bounds.as_ref().expect("bounded run has bounds");
-            let (free, cosine) = b.free_and_cosine(&x, &js, &r);
+            let (free, cosine) = b.free_and_cosine(&x, &grad, &cnorm, sse.sqrt());
             (Some(free), cosine)
         } else {
-            (None, base)
+            (None, max_cosine(0..n, &grad, &cnorm, sse.sqrt()))
         };
         if cosine <= o.gtol {
             return Ok(Status::Converged);
@@ -171,13 +174,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
     }
 }
 
-fn scale_and_max_cosine(
+fn scale_columns(
     js: &mut DMatrix<f64>,
     d: &mut DVector<f64>,
-    r: &DVector<f64>,
-    sse: f64,
     cnorm: &mut DVector<f64>,
-) -> Option<f64> {
+) -> Option<()> {
     // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
     for (j, (mut column, scale)) in js.column_iter_mut().zip(d.iter_mut()).enumerate() {
         let mut norm = column.norm();
@@ -193,19 +194,24 @@ fn scale_and_max_cosine(
         column.unscale_mut(*scale);
         cnorm[j] = if norm > 0.0 { norm / *scale } else { 0.0 };
     }
-    // gradient (cosine) test on the scaled problem, reusing the released norms
-    let rn = sse.sqrt();
-    let grad = js.tr_mul(r);
-    let max_cosine = (0..js.ncols())
-        .map(|j| {
-            if cnorm[j] > 0.0 {
-                grad[j].abs() / (cnorm[j] * rn)
-            } else {
-                0.0
-            }
-        })
-        .fold(0.0, f64::max);
-    Some(max_cosine)
+    Some(())
+}
+
+/// Largest |gᵢ| / (‖Jᵢ‖ ‖r‖) over `cols` of the scaled Jacobian; zero columns count as 0.
+pub(super) fn max_cosine(
+    cols: impl Iterator<Item = usize>,
+    grad: &DVector<f64>,
+    cnorm: &DVector<f64>,
+    rn: f64,
+) -> f64 {
+    cols.map(|j| {
+        if cnorm[j] > 0.0 {
+            grad[j].abs() / (cnorm[j] * rn)
+        } else {
+            0.0
+        }
+    })
+    .fold(0.0, f64::max)
 }
 
 struct Damping {

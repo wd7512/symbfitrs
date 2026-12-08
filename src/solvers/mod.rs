@@ -33,26 +33,16 @@ impl Bounds {
     fn free_and_cosine(
         &self,
         x: &DVector<f64>,
-        js: &DMatrix<f64>,
-        r: &DVector<f64>,
+        grad: &DVector<f64>,
+        cnorm: &DVector<f64>,
+        rn: f64,
     ) -> (Vec<usize>, f64) {
-        let (grad, rn) = (js.tr_mul(r), r.norm());
         let free: Vec<_> = (0..x.len())
             .filter(|&j| {
                 !((x[j] <= self.lo[j] && grad[j] > 0.0) || (x[j] >= self.hi[j] && grad[j] < 0.0))
             })
             .collect();
-        let cosine = free
-            .iter()
-            .map(|&j| {
-                let cn = js.column(j).norm();
-                if cn > 0.0 {
-                    grad[j].abs() / (cn * rn)
-                } else {
-                    0.0
-                }
-            })
-            .fold(0.0, f64::max);
+        let cosine = core::max_cosine(free.iter().copied(), grad, cnorm, rn);
         (free, cosine)
     }
 }
