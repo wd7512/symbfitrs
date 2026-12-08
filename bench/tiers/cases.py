@@ -417,10 +417,11 @@ def canonical(cases):
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+# Repinned for the Roszman1 atan2 fix (#134); the Tier 2 sample does not include it.
 # The unrounded (full-repr) Tier 3 digest at base 7f6b54e8b46884e0cb672674013b15936a44f1fd
 # is 35757b02634bc33663087ea7aba286f8752b4dcd660dc9fd1479b90766bc98ff, and the same
 # computation at the current head returns exactly that value on one machine.
-TIER3_SHA256 = "369fd83417f23f1fa45bd652b12bfb2d7657a4dcef521c365fb7ee81cdfa76a8"
+TIER3_SHA256 = "817bed872cf14ef99b0c13bcda4e5353cafb904d818764f3cbfc8590a885aecf"
 TIER2_SHA256 = "47917c16f5df0848028f6530a5f78c4d868d5f1aee1b0877148a0171a1726df8"
 
 
