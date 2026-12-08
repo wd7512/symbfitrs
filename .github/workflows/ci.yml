@@ -45,6 +45,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: sudo apt-get update && sudo apt-get install -y libgsl-dev
       - run: uv sync --locked
+      - run: uv run --no-sync python -m bench.fetch nist-pinned
       - run: uv run check
       - run: uv run gate
       - run: uv run python -m bench run quick --no-plot
