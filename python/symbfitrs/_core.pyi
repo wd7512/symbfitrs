@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-RawData = tuple[list[bytes], bytes, bytes | None, list[list[float]]]
+RawData = tuple[list[bytes], bytes, bytes | None, list[float] | list[list[float]] | None]
 RawBounds = tuple[list[float], list[float]]
 Stats = tuple[
     int,

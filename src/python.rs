@@ -18,7 +18,14 @@ fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
 }
 
 /// x columns, y, weights (float64 bytes) and the starts (none: all ones).
-type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Vec<Vec<f64>>);
+type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Option<Starts>);
+
+/// One start as a flat list (the common case, converted without nesting) or several.
+#[derive(FromPyObject)]
+enum Starts {
+    One(Vec<f64>),
+    Many(Vec<Vec<f64>>),
+}
 type RawBounds = (Vec<f64>, Vec<f64>);
 type RawJob = (
     Option<Py<Model>>,
@@ -28,13 +35,18 @@ type RawJob = (
     Option<RawBounds>,
 );
 
-fn data((x, y, w, p0): RawData) -> PyResult<Data> {
+fn data((x, y, w, starts): RawData) -> PyResult<Data> {
+    let (p0, starts) = match starts {
+        None => (None, Vec::new()),
+        Some(Starts::One(v)) => (Some(v), Vec::new()),
+        Some(Starts::Many(s)) => (None, s),
+    };
     Ok(Data {
         x: x.iter().map(|c| f64s(c)).collect::<PyResult<_>>()?,
         y: f64s(&y)?,
         w: w.map(|w| f64s(&w)).transpose()?,
-        p0: None,
-        starts: p0,
+        p0,
+        starts,
     })
 }
 

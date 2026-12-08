@@ -43,27 +43,35 @@ class FitResult:
     time_ms: float = 0.0
     steps: int = 0
     n_nonfinite: int = 0
-    _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
-    trace: np.ndarray | None = field(default=None, repr=False)
-    # every start's (losses, params); None means one start, this result
-    _starts: tuple[list[float], list[list[float]]] | None = field(default=None, repr=False)
+    # (history, trace, starts) as Rust returned them, or None when all three are: one field
+    # keeps the frozen dataclass as cheap to build as before. starts None means one start.
+    _extra: tuple | None = field(default=None, repr=False)
+
+    @property
+    def trace(self) -> np.ndarray | None:
+        rows = self._extra and self._extra[1]
+        return None if rows is None else np.asarray(rows, dtype=float).reshape(-1, len(self.names))
 
     @property
     def start_losses(self) -> np.ndarray:
-        return np.asarray([self.loss] if self._starts is None else self._starts[0], dtype=float)
+        starts = self._extra and self._extra[2]
+        return np.asarray([self.loss] if starts is None else starts[0], dtype=float)
 
     @property
     def start_params(self) -> np.ndarray:
-        rows = [self.params] if self._starts is None else self._starts[1]
+        starts = self._extra and self._extra[2]
+        rows = [self.params] if starts is None else starts[1]
         return np.asarray(rows, dtype=float).reshape(-1, len(self.names))
 
     @property
     def history_ms(self) -> np.ndarray:
-        return np.asarray(self._history[0] if self._history else [])
+        history = self._extra and self._extra[0]
+        return np.asarray(history[0] if history else [])
 
     @property
     def history_loss(self) -> np.ndarray:
-        return np.asarray(self._history[1] if self._history else [])
+        history = self._extra and self._extra[0]
+        return np.asarray(history[1] if history else [])
 
     @property
     def converged(self) -> bool:
@@ -111,18 +119,19 @@ def _args(variables, x, y, weights, p0):
     return xs, yb, w, _starts(p0)
 
 
-def _starts(p0) -> list[list[float]]:
+def _starts(p0) -> list[float] | list[list[float]] | None:
+    """One start as a flat list, several as a list of rows."""
     if p0 is None:
-        return []
+        return None
     if getattr(p0, "ndim", 1) == 1:
         try:  # one start, the common case: no array round trip
-            return [[float(v) for v in p0]]
+            return [float(v) for v in p0]
         except TypeError:  # nested lists: several starts
             pass
     a = np.asarray(p0, dtype=np.float64)
     if a.ndim not in (1, 2):
         raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row)")
-    return np.atleast_2d(a).tolist()
+    return a.tolist()
 
 
 def _max_steps(k):
@@ -133,11 +142,9 @@ def _max_steps(k):
 
 def _result(raw) -> FitResult:
     names, params, loss, status, message, (nfev, ms, steps, nonfinite, history, trace, st) = raw
-    names, params = tuple(names), np.asarray(params)
-    if trace is not None:
-        trace = np.asarray(trace, dtype=np.float64).reshape(-1, len(names))
-    stats = nfev, ms, steps, nonfinite, history, trace, st
-    return FitResult(names, params, loss, status, message, *stats)
+    extra = None if history is None and trace is None and st is None else (history, trace, st)
+    stats = nfev, ms, steps, nonfinite, extra
+    return FitResult(tuple(names), np.asarray(params), loss, status, message, *stats)
 
 
 class Model:
@@ -310,7 +317,7 @@ class Pool:
                 raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
             except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
                 errors[i] = str(e)
-                raw.append((None, "", [], ([], b"", None, []), None))
+                raw.append((None, "", [], ([], b"", None, None), None))
         if bounds is not None:
             missing = sorted(set(bounds) - seen)
             if missing:
@@ -330,7 +337,12 @@ class Pool:
             _result(ok)
             if ok is not None and i not in errors
             else FitResult(
-                (), np.array([]), float("nan"), "error", errors.get(i, err), _starts=([], [])
+                (),
+                np.array([]),
+                float("nan"),
+                "error",
+                errors.get(i, err),
+                _extra=(None, None, ([], [])),
             )
             for i, (ok, err) in enumerate(out)
         ]
