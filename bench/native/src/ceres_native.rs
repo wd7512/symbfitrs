@@ -64,6 +64,8 @@ pub fn encode(prog: &Program) -> Result<Encoded, String> {
                     Bin::Min => 9,
                     Bin::ExpWErfc => 10,
                     Bin::Atan2 => 11,
+                    // only derivative tapes use it; encode sees the forward program
+                    Bin::MulZ => return Err("MulZ has no Ceres op".into()),
                 };
                 (code, x as i32, y as i32, 0.0)
             }
