@@ -19,8 +19,8 @@ pub struct Factor {
     pub s: DVector<f64>,
     /// right singular vectors as columns, n × r
     pub v: DMatrix<f64>,
-    /// Uᵀ b
-    pub g: DVector<f64>,
+    /// σ ⊙ Uᵀ b, so a damped step divides by σ² + λ and never by σ
+    h: DVector<f64>,
     basis: Option<Basis>,
     pub smax: f64,
     /// singular values ≤ tol are treated as zero (rank truncation)
@@ -36,27 +36,35 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let (s, v, g, basis) = if m > n {
+    let (s, v, h, basis) = if m > n {
         let qr = a.clone().qr();
         let r = qr.r();
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
-        let (ur, s, v) = if verify {
-            verified_svd(&r)?
+        let rhs = qtb.rows(0, n);
+        if want_u || verify {
+            let (ur, s, v) = if verify {
+                verified_svd(&r)?
+            } else {
+                plain_svd(&r)?
+            };
+            let h = s.component_mul(&ur.tr_mul(&rhs));
+            (s, v, h, want_u.then_some(Basis::Tall(qr, ur)))
         } else {
-            plain_svd(&r)?
-        };
-        let g = ur.tr_mul(&qtb.rows(0, n));
-        let basis = want_u.then_some(Basis::Tall(qr, ur));
-        (s, v, g, basis)
+            // No left basis is needed: skip accumulating U and map the right side of
+            // Rᵀ (Qᵀ b) through V instead, which is what σ ⊙ Uᵀ b equals.
+            let (s, v) = plain_svd_v(&r)?;
+            let h = v.tr_mul(&r.tr_mul(&rhs));
+            (s, v, h, None)
+        }
     } else {
         let (u, s, v) = if verify {
             verified_svd(a)?
         } else {
             plain_svd(a)?
         };
-        let g = u.tr_mul(b);
-        (s, v, g, want_u.then_some(Basis::Wide(u)))
+        let h = s.component_mul(&u.tr_mul(b));
+        (s, v, h, want_u.then_some(Basis::Wide(u)))
     };
     if !s.iter().all(|x| x.is_finite()) {
         return None;
@@ -66,7 +74,7 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
     Some(Factor {
         s,
         v,
-        g,
+        h,
         basis,
         smax,
         tol,
@@ -78,6 +86,15 @@ fn plain_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
         .clone()
         .try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
     Some((svd.u?, svd.singular_values, svd.v_t?.transpose()))
+}
+
+/// Singular values and right vectors only: skipping the left accumulation is most of the
+/// bidiagonal SVD's work when the left basis is never formed.
+fn plain_svd_v(a: &DMatrix<f64>) -> Option<(DVector<f64>, DMatrix<f64>)> {
+    let svd = a
+        .clone()
+        .try_svd_unordered(false, true, f64::EPSILON, 10_000)?;
+    Some((svd.singular_values, svd.v_t?.transpose()))
 }
 
 type ThinSvd = (DMatrix<f64>, DVector<f64>, DMatrix<f64>);
@@ -159,20 +176,19 @@ impl Factor {
         }
     }
 
-    /// Damped step for min ‖A δ + b‖² + λ‖δ‖²: δ = −V diag(σ/(σ²+λ)) g. λ = 0 gives the
-    /// rank-truncated Gauss–Newton step. Returns (δ, predicted reduction of ‖·‖²).
+    /// Damped step for min ‖A δ + b‖² + λ‖δ‖². λ = 0 gives the rank-truncated
+    /// Gauss–Newton step. Returns (δ, predicted reduction of ‖·‖²).
     pub fn step(&self, lam: f64, out: &mut DVector<f64>) -> f64 {
         out.fill(0.0);
         let mut pred = 0.0;
         for i in 0..self.s.len() {
-            let (s, g) = (self.s[i], self.g[i]);
+            let s = self.s[i];
             if s <= self.tol {
                 continue;
             }
-            let coef = s / (s * s + lam);
-            out.axpy(-coef * g, &self.v.column(i), 1.0);
-            let resid = g * lam / (s * s + lam);
-            pred += g * g - resid * resid;
+            let (h, denom) = (self.h[i], s * s + lam);
+            out.axpy(-h / denom, &self.v.column(i), 1.0);
+            pred += h * h * (s * s + 2.0 * lam) / (denom * denom);
         }
         pred
     }
@@ -182,7 +198,7 @@ impl Factor {
         out.fill(0.0);
         for i in 0..self.s.len() {
             if self.s[i] > self.tol {
-                out.axpy(self.g[i] / self.s[i], &self.v.column(i), 1.0);
+                out.axpy(self.h[i] / (self.s[i] * self.s[i]), &self.v.column(i), 1.0);
             }
         }
     }
