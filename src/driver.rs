@@ -126,11 +126,17 @@ impl CompiledModel {
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let mut starts: Vec<_> = data.p0.into_iter().chain(data.starts).collect();
-    if starts.is_empty() {
-        starts.push(vec![1.0; p]);
-    }
-    if let Some(s) = starts.iter().find(|s| s.len() != p) {
+    // The first start is p0, else the first of `starts`, else all ones; the common single
+    // start allocates nothing beyond it.
+    let mut rest = data.starts.into_iter();
+    let mut first = data
+        .p0
+        .or_else(|| rest.next())
+        .unwrap_or_else(|| vec![1.0; p]);
+    if let Some(s) = std::iter::once(&first)
+        .chain(rest.as_slice())
+        .find(|s| s.len() != p)
+    {
         return Err(format!(
             "p0 has {} values, the model has {p} parameters",
             s.len()
@@ -142,16 +148,32 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
     // returns it. Unbounded fits skip the pass.
     if let Some(o) = &opts {
-        for (i, v) in starts.iter_mut().flat_map(|s| s.iter_mut().enumerate()) {
+        let all = std::iter::once(&mut first).chain(rest.as_mut_slice());
+        for (i, v) in all.flat_map(|s| s.iter_mut().enumerate()) {
             let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
     }
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    let (k, mut best) = (starts.len(), None::<FitResult>);
+    let k = 1 + rest.len();
+    if k == 1 {
+        let r = fit_start(
+            &mut prob,
+            first,
+            opts.as_ref(),
+            options,
+            options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
+        );
+        return Ok(FitResult {
+            names: c.params.clone(),
+            time_ms: t0.elapsed().as_secs_f64() * 1e3,
+            ..r
+        });
+    }
+    let mut best = None::<FitResult>;
     let (mut start_losses, mut start_params) = (Vec::new(), Vec::new());
     let (mut nfev, mut n_nonfinite) = (0, 0);
-    for (i, theta0) in starts.into_iter().enumerate() {
+    for (i, theta0) in std::iter::once(first).chain(rest).enumerate() {
         // each start gets an equal share of the budget left when it begins
         let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
         let r = fit_start(
