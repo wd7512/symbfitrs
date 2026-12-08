@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-INTEGRATION = ("dev-2-0", "dev", "main")
+INTEGRATION = ("dev", "main")
 
 
 def git(*args):
@@ -14,12 +14,10 @@ def git(*args):
 
 
 def merge_base(head):
-    for target in ("origin/dev-2-0", "origin/dev"):
-        try:
-            return git("merge-base", head, target)
-        except subprocess.CalledProcessError:
-            continue
-    raise ValueError("no merge-base with origin/dev-2-0 or origin/dev")
+    try:
+        return git("merge-base", head, "origin/dev")
+    except subprocess.CalledProcessError:
+        raise ValueError("no merge-base with origin/dev") from None
 
 
 def select(event_name, event, branch, head):

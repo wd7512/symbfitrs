@@ -129,7 +129,7 @@ def test_tier1_retries_only_when_the_timing_interval_reaches_the_floor():
 def test_pull_request_and_integration_push_baseline_sources():
     pr = {"pull_request": {"base": {"sha": "base"}, "head": {"sha": "head"}}}
     assert select("pull_request", pr, "branch", "merge") == ("base", "head")
-    assert select("push", {"before": "before"}, "dev-2-0", "head") == ("before", "head")
+    assert select("push", {"before": "before"}, "dev", "head") == ("before", "head")
     assert select("workflow_dispatch", {}, "branch", "head") == ("head", "head")
     assert select(
         "workflow_dispatch", {"inputs": {"comparison_base": "base"}}, "branch", "head"

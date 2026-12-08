@@ -161,7 +161,7 @@ jobs:
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$CAND_SHA"
           version=$(python3 .github/version.py)
           test "v$version" = "$GITHUB_REF_NAME"
-          test "$version" = 0.2.0
+          base=$(git rev-parse "v$(python3 .github/version.py --previous)^{commit}")
           for attempt in {1..12}; do
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GATE_RUN")
             if [[ "$(jq -r .status <<< "$run")" == completed ]]; then break; fi
@@ -175,14 +175,13 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GATE_RUN/jobs" --paginate \
             --jq '.jobs[] | select(.name == "promote") | .conclusion' | grep -qx success
           gh run download "$GATE_RUN" --name tier3-summary --dir "$RUNNER_TEMP/evidence"
-          jq -e --arg sha "$CAND_SHA" --arg base "$(git rev-parse 'v0.1.3^{commit}')" '
+          jq -e --arg sha "$CAND_SHA" --arg base "$base" '
             .tier=="tier3" and .passed==true and .cand_sha==$sha and .base_sha==$base
             and .calibration==false and .advisory_speed==false
           ' "$RUNNER_TEMP/evidence/summary.json" > /dev/null
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft == false' | grep -qx true; then
-            if [[ "$(git ls-remote origin refs/heads/dev | cut -f1)" == "$CAND_SHA" ]] &&
-                [[ -z "$(git ls-remote origin refs/heads/dev-2-0)" ]]; then
+            if [[ "$(git ls-remote origin refs/heads/dev | cut -f1)" == "$CAND_SHA" ]]; then
               echo "complete=true" >> "$GITHUB_OUTPUT"
             fi
           fi
@@ -298,10 +297,4 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" \
               --notes-file "$RUNNER_TEMP/release-notes.md" --verify-tag
           fi
-          staging=$(git ls-remote origin refs/heads/dev-2-0 | cut -f1)
-          if [[ -n "$staging" ]]; then
-            test "$staging" = "$CAND_SHA"
-            git push --atomic origin "$CAND_SHA:refs/heads/dev" ":refs/heads/dev-2-0"
-          else
-            git push origin "$CAND_SHA:refs/heads/dev"
-          fi
+          git push origin "$CAND_SHA:refs/heads/dev"

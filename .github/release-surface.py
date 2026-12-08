@@ -1,4 +1,4 @@
-"""Smoke the required v0.2.0 Python surface in the installed candidate wheel."""
+"""Smoke the required Python surface in the installed candidate wheel."""
 
 import numpy as np
 
