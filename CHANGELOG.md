@@ -13,8 +13,8 @@ not listed here.
 - Multi-start fitting: `p0` may be 2-D, one start per row, in `Model.fit` and `Pool.fit_many`
   jobs. Each start is fitted in turn with an equal share of the budget left when it begins and
   the lowest loss is kept; `FitResult.start_losses` and `start_params` report every start. The
-  data are bound once. A 1-D `p0` behaves as before. Breaking (Rust): `Data.p0` is now
-  `Vec<Vec<f64>>`, empty for the default start.
+  data are bound once. A 1-D `p0` behaves as before. In Rust, the new `Data.starts` holds
+  further starts after `Data.p0`, which is unchanged.
 
 - `Model.fit` and `Pool.fit_many` accept `trace=True`, which returns the start (linear
   parameters already solved) and every accepted iterate as `FitResult.trace`, one row per step in
