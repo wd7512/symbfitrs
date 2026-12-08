@@ -36,9 +36,13 @@ def run_job(
     )
     status, error, theta = "returned", None, None
     with np.errstate(all="ignore"):
-        loss0 = ev.loss_of(ev.residual(theta0))  # initial loss, tracked at its actual time
+        try:  # initial loss, tracked at its actual time
+            loss0 = ev.loss_of(ev.residual(theta0))
+        except DeadlineExceeded:  # setup outran a tiny deadline: the solver gets no time
+            loss0, status = ev.loss_of(ev.weighted_residual(theta0)), "deadline"
         try:  # only the baseline itself; harness errors propagate
-            theta = np.asarray(fn(job), dtype=float)
+            if status == "returned":
+                theta = np.asarray(fn(job), dtype=float)
         except DeadlineExceeded:
             status = "deadline"
         except Exception as exc:  # noqa: BLE001 - one failing baseline must not stop the run
