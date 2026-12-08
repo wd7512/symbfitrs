@@ -6,6 +6,9 @@ description = "Fast nonlinear least-squares fitter (variable projection + LM)"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/wd7512/symbfitrs"
+documentation = "https://docs.rs/symbfitrs"
+keywords = ["curve-fitting", "least-squares", "levenberg-marquardt", "symbolic-regression", "optimization"]
+categories = ["science", "mathematics", "algorithms"]
 autoexamples = false
 exclude = ["bench/**", "tests/**", "docs/**", "examples/**", ".github/**"]
 
