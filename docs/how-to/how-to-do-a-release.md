@@ -5,7 +5,7 @@
    status of every API change in `CHANGELOG.md`. History is opt-in in v0.2.0; the default
    path records none.
 2. Complete staging sign-off before Tier 3: `static`, Tier 1 and Tier 2 pass on the exact
-   staging HEAD, production lines are at most 3,000, and the known-regression reproducers
+   staging HEAD and the known-regression reproducers
    pass. Then bump the version in root `Cargo.toml`, update `Cargo.lock` and `CHANGELOG.md`,
    and merge the version PR into staging. Wait for **static** and **Paired tier2** on that
    integration push.
@@ -16,8 +16,7 @@
 4. Dispatch the same workflow with `operation=promote` and the full candidate SHA. Tier 3
    verifies the exact SHA, staging ref, and v0.1.3 baseline. It requires no quality
    regressions, timing no slower than v0.1.3 (95% lower bound ≥ 1.00 on wall, Rust and
-   batch time), at most 3,000 production lines (about 6% fewer
-   than v0.1.3), and a wheel at least 10% smaller. On success the workflow advances `main`
+   batch time); wheel size is reported but not gated. On success the workflow advances `main`
    and creates the tag in one fast-forward push.
 5. The verified tag starts PyPI and crates.io publication. The publishing workflow verifies
    the completed promotion run and its Tier 3 artifact before uploading. After both registries

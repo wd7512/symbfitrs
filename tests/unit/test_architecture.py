@@ -35,7 +35,7 @@ BUDGETS = {
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
-    "src/solvers/core.rs": 220,
+    "src/solvers/core.rs": 230,  # +10 for trace and max_steps (#14)
     "src/solvers/varpro.rs": 220,
     "src/expr.rs": 750,
     "python/symbfitrs/__init__.py": 290,  # +10 trace/max_steps (#14), +30 multi-start (#11)

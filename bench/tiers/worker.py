@@ -79,13 +79,14 @@ def measure(cases, use_batch, repeats=1, record_history=False):
     records = []
     wall_ns = 0
     for case, x, y in prepared:
-        elapsed_runs, rust_runs, result = [], [], None
+        elapsed_runs, rust_runs, compile_runs, result = [], [], [], None
         for _ in range(repeats):
             start = time.perf_counter_ns()
             try:
                 model = symbfitrs.compile(case["expr"], case["variables"], case["names"])
             except ValueError as exc:
                 raise ValueError(f"{case['id']}: {exc}") from exc
+            compile_runs.append(time.perf_counter_ns() - start)
             result = getattr(model, method)(
                 x,
                 y,
@@ -100,6 +101,8 @@ def measure(cases, use_batch, repeats=1, record_history=False):
         wall_ns += elapsed
         record = pack(case, result, elapsed / 1e6)
         record["rust_ms"] = statistics.median(rust_runs)
+        # Report-only: wall_ms still includes the compile, so the gated metric is unchanged.
+        record["compile_ms"] = statistics.median(compile_runs) / 1e6
         records.append(record)
     batch = [(case, x, y) for case, x, y in prepared if case["batch"]] if use_batch else []
     batch_ms = None
