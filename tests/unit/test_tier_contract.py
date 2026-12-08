@@ -124,3 +124,11 @@ def test_worker_batch_repeat_command():
     assert parse_command("warm") == ("warm", 1, False)
     assert parse_command("warm history") == ("warm", 1, True)
     assert parse_command("single 2 history") == ("single", 2, True)
+
+
+def test_tier3_build_rejects_an_unpinned_workload(monkeypatch):
+    import bench.tiers.cases as cases
+
+    monkeypatch.setattr(cases, "_tier3_cases", lambda: cases._tier1_cases()[:1])
+    with pytest.raises(ValueError, match="Tier 3 workload changed"):
+        build_cases("tier3")
