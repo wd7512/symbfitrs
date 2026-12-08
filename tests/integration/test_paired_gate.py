@@ -173,10 +173,10 @@ def test_tier3_requires_speed_quality_and_smaller_artifact():
     compare(summary, [c], [(base, cand)] * 12, options)
     assert summary["passed"], summary["failures"]
 
-    summary.update(cand_bytes=99, failures=[])
+    # The wheel-size rule was removed too (§14): a larger wheel passes.
+    summary.update(cand_bytes=150, failures=[])
     compare(summary, [c], [(base, cand)] * 12, options)
-    assert not summary["passed"]
-    assert any("10% smaller" in reason for reason in summary["failures"])
+    assert summary["passed"], summary["failures"]
 
 
 def tier3_timing(scale):

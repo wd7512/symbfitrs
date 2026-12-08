@@ -190,10 +190,14 @@ The router and #57 may proceed in parallel in separate worktrees. #61 and #62 fo
 [47664713932]: https://github.com/wd7512/symbfitrs/actions/runs/47664713932
 [47670021043]: https://github.com/wd7512/symbfitrs/actions/runs/47670021043
 
-## 14. The production-line ceiling is removed after v0.2.0
+## 14. The production-line ceiling and wheel-size rule are removed after v0.2.0
 
 On 2026-12-08, after v0.2.0 shipped at 2,996 lines, the owner removed the 3,000-line Tier 3
 ceiling from §4 so that the deferred Phase C features (#11, #14, #19) can land. Tier 3 no
 longer checks total production lines. Per-file budgets in `tests/unit/test_architecture.py`
 stay in force; a feature that needs more room raises its file's budget in the same PR. The
 `simplify` mode still requires fewer production lines, and reports still show the line delta.
+
+The same day the owner also removed §4's rule that the release wheel be at least 10% smaller
+than the published one. Tier 3 still reports both wheel sizes (`Wheel bytes base → candidate`)
+but no longer fails on them, so a release that adds features may grow the wheel.
