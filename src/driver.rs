@@ -134,7 +134,6 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
-        &[],
         prob.inv_scale,
     );
     tr.record_history = options.record_history;
