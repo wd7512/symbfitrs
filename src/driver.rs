@@ -30,6 +30,9 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Record the start and every accepted iterate; stop after this many accepted steps.
+    pub trace: bool,
+    pub max_steps: Option<usize>,
 }
 
 impl Default for FitOptions {
@@ -45,6 +48,8 @@ impl FitOptions {
             record_history,
             lower: None,
             upper: None,
+            trace: false,
+            max_steps: None,
         }
     }
 }
@@ -95,6 +100,8 @@ pub struct FitResult {
     pub n_nonfinite: usize,
     pub history_ms: Vec<f64>,
     pub history_loss: Vec<f64>,
+    /// Accepted iterates in `names` order, start first (`None` unless traced).
+    pub trace: Option<Vec<Vec<f64>>>,
 }
 
 impl FitResult {
@@ -138,6 +145,8 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         prob.inv_scale,
     );
     tr.record_history = options.record_history;
+    tr.trace = options.trace.then(Vec::new);
+    tr.max_steps = options.max_steps.unwrap_or(usize::MAX);
     let status = catch_unwind(AssertUnwindSafe(|| match &opts {
         Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
         None => fit(&mut prob, &theta0, &mut tr),
@@ -167,6 +176,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         n_nonfinite: tr.n_nonfinite,
         history_ms: tr.hist_t_ms,
         history_loss: tr.hist_loss,
+        trace: tr.trace,
     })
 }
 
@@ -272,10 +282,9 @@ mod tests {
 
     fn options(lower: Option<Vec<f64>>, upper: Option<Vec<f64>>) -> FitOptions {
         FitOptions {
-            budget_ms: 200.0,
-            record_history: false,
             lower,
             upper,
+            ..FitOptions::new(200.0, false)
         }
     }
 

@@ -5,6 +5,11 @@ not listed here.
 
 ## Unreleased
 
+- `Model.fit` and `Pool.fit_many` accept `trace=True`, which returns the start (linear
+  parameters already solved) and every accepted iterate as `FitResult.trace`, one row per step in
+  `names` order, and `max_steps=k`, which stops after k accepted steps with status `"max_steps"`.
+  A capped run's trace is a prefix of the uncapped one. Both are off by default.
+
 ## 0.2.0 (2026-12-06)
 
 Smaller and faster than 0.1.3, with bounds, diagnostics and profiles. Breaking: history is

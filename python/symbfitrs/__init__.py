@@ -29,7 +29,9 @@ class FitResult:
     """Best parameters found and how the fit ended.
 
     `status` is "converged", "stalled" (no further progress), "deadline" (budget spent; `params`
-    is the best so far), "failure" or "error" (the job could not run; see `message`).
+    is the best so far), "max_steps" (stopped after `max_steps` accepted steps), "failure" or
+    "error" (the job could not run; see `message`). With `trace=True`, `trace` holds the start
+    and every accepted iterate, one row per step in `names` order.
     """
 
     names: tuple[str, ...]
@@ -42,6 +44,7 @@ class FitResult:
     steps: int = 0
     n_nonfinite: int = 0
     _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
+    trace: np.ndarray | None = field(default=None, repr=False)
 
     @property
     def history_ms(self) -> np.ndarray:
@@ -97,10 +100,19 @@ def _args(variables, x, y, weights, p0):
     return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
+def _max_steps(k):
+    if k is not None and (int(k) != k or k < 0):
+        raise ValueError("max_steps must be a non-negative integer")
+    return None if k is None else int(k)
+
+
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
+    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history, trace) = raw
     names, params = tuple(names), np.asarray(params)
-    return FitResult(names, params, loss, status, message, nfev, ms, steps, nonfinite, history)
+    if trace is not None:
+        trace = np.asarray(trace, dtype=np.float64).reshape(-1, len(names))
+    stats = nfev, ms, steps, nonfinite, history, trace
+    return FitResult(names, params, loss, status, message, *stats)
 
 
 class Model:
@@ -125,16 +137,28 @@ class Model:
         return [self.params[i] for i in self._core.linear]
 
     def fit(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self,
+        x,
+        y,
+        *,
+        p0=None,
+        weights=None,
+        budget_ms: float = 5.0,
+        bounds=None,
+        trace: bool = False,
+        max_steps: int | None = None,
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
         unbounded, and lo == hi fixes a parameter.
+        `trace=True` returns the start and every accepted iterate in
+        `FitResult.trace`; `max_steps=k` stops after k accepted steps with status "max_steps".
         """
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
+        steps = _max_steps(max_steps)
+        return _result(self._core.fit(data, float(budget_ms), False, lower, upper, trace, steps))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
@@ -221,6 +245,8 @@ class Pool:
         progress: bool = True,
         record_history: bool = False,
         bounds=None,
+        trace: bool = False,
+        max_steps: int | None = None,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
@@ -268,7 +294,7 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            options = float(budget_ms), record_history
+            options = float(budget_ms), record_history, bool(trace), _max_steps(max_steps)
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

@@ -25,6 +25,10 @@ pub struct Tracker {
     pub nfev: usize,
     pub steps: usize,
     pub record_history: bool,
+    /// Accepted iterates (start first) when tracing; `last` holds the latest recorded trial.
+    pub trace: Option<Vec<Vec<f64>>>,
+    last: Vec<f64>,
+    pub max_steps: usize,
     pub fev_ns: u64,
     pub n_nonfinite: usize,
 }
@@ -47,6 +51,9 @@ impl Tracker {
             nfev: 0,
             steps: 0,
             record_history: true,
+            trace: None,
+            last: Vec::new(),
+            max_steps: usize::MAX,
             fev_ns: 0,
             n_nonfinite: 0,
         }
@@ -88,6 +95,19 @@ impl Tracker {
         Ok(out)
     }
 
+    /// An accepted update: count it and trace the new iterate.
+    pub fn step(&mut self) {
+        self.steps += 1;
+        self.accepted();
+    }
+
+    /// The last recorded trial became the iterate: trace it.
+    pub fn accepted(&mut self) {
+        if let Some(trace) = &mut self.trace {
+            trace.push(self.last.clone());
+        }
+    }
+
     /// Record a trial with full parameters `theta` and residual sum of squares `sse`.
     pub fn record(&mut self, theta: &[f64], sse: f64) -> f64 {
         let loss = sse * self.inv_scale;
@@ -102,6 +122,10 @@ impl Tracker {
         };
         while self.snapshots.len() < self.snap_ns.len() && t > self.snap_ns[self.snapshots.len()] {
             self.snapshots.push(self.best_theta.clone());
+        }
+        if self.trace.is_some() {
+            self.last.clear();
+            self.last.extend_from_slice(theta);
         }
         if loss < self.best_loss {
             if self.record_history {

@@ -178,7 +178,6 @@ def _exp_problem():
     return x, 2.0 * np.exp(-0.7 * x) + 0.3
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_trace_is_opt_in_and_starts_at_the_start():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -192,7 +191,6 @@ def test_trace_is_opt_in_and_starts_at_the_start():
     np.testing.assert_allclose(r.trace[-1], r.params)  # accepted updates only improve the loss
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -208,7 +206,6 @@ def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     assert r.status == full.status and r.steps == full.steps
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_trace_follows_names_order_on_the_fallback_and_linear_paths():
     x, y = _exp_problem()
     lin = sf.compile("a*x + c").fit(x, 3 * x + 1, trace=True)  # fully linear: one solve
@@ -217,7 +214,6 @@ def test_trace_follows_names_order_on_the_fallback_and_linear_paths():
     assert full.trace.shape[1] == 2 and full.steps <= 2
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_deadline_keeps_the_trace_so_far():
     x, y = _exp_problem()
     r = sf.compile("a*exp(-b*x) + c").fit(x, y, p0=[1, 1, 0], budget_ms=0.0, trace=True)
@@ -225,7 +221,6 @@ def test_deadline_keeps_the_trace_so_far():
     assert len(r.trace) in (0, r.steps + 1)  # nothing evaluated, or the steps taken so far
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_fit_many_trace_matches_fit():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")

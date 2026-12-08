@@ -70,6 +70,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
+    f.tracker().accepted();
     let floor = o.loss_floor / f.tracker().inv_scale;
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
@@ -82,6 +83,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
+        }
+        if f.tracker().steps >= f.tracker().max_steps {
+            return Ok(Status::MaxSteps);
         }
         if !f.jacobian(&x, &mut js)? {
             return Ok(Status::Failure("non-finite Jacobian".into()));
@@ -164,7 +168,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
         f.accept();
-        f.tracker().steps += 1;
+        f.tracker().step();
         if small_f {
             return Ok(Status::Converged);
         }
