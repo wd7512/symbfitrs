@@ -20,9 +20,10 @@ pub struct Data {
     pub x: Vec<Vec<f64>>,
     pub y: Vec<f64>,
     pub w: Option<Vec<f64>>,
-    /// Starts, one per row; none means all ones. Each start gets an equal share of the
-    /// budget left when it begins, and the lowest loss is kept.
-    pub p0: Vec<Vec<f64>>,
+    pub p0: Option<Vec<f64>>,
+    /// Further starts, fitted after `p0`; with neither, one all-ones start. Each start gets an
+    /// equal share of the budget left when it begins, and the lowest loss is kept.
+    pub starts: Vec<Vec<f64>>,
 }
 
 #[derive(Clone, Debug)]
@@ -125,7 +126,7 @@ impl CompiledModel {
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let mut starts = data.p0;
+    let mut starts: Vec<_> = data.p0.into_iter().chain(data.starts).collect();
     if starts.is_empty() {
         starts.push(vec![1.0; p]);
     }
@@ -345,7 +346,7 @@ mod tests {
             .fit(exp_data(2.0, 0.7, 0.3), &options(None, None))
             .unwrap();
         let mut d = exp_data(2.0, 0.7, 0.3);
-        d.p0 = vec![vec![1.0, 0.2, 0.0]];
+        d.p0 = Some(vec![1.0, 0.2, 0.0]);
         let bounded = c
             .fit(
                 d,

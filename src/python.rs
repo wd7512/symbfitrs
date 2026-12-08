@@ -33,7 +33,8 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
         x: x.iter().map(|c| f64s(c)).collect::<PyResult<_>>()?,
         y: f64s(&y)?,
         w: w.map(|w| f64s(&w)).transpose()?,
-        p0,
+        p0: None,
+        starts: p0,
     })
 }
 
