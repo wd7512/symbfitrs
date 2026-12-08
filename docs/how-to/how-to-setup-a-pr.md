@@ -10,6 +10,9 @@ Set a line in the PR description to `Gate: speed`, `Gate: accuracy`, `Gate: simp
 `Gate: speed rust_ms` or `Gate: speed batch_ms`. Add `Reproducer: reproducer/<name>` for every
 targeted accuracy case. The gate defaults to feature mode.
 
+Every threshold below lives in `bench/tiers/policy.toml`; change one only together with its
+recorded decision.
+
 The artifact records the input commit SHAs, a hash of the workload, all per-case results,
 and the paired timing bounds. The hosted A/A runs compared two installs of commit
 `77de4bdd` and finished measurement in 1.05 seconds (Tier 1) and 5.99 seconds (Tier 2).

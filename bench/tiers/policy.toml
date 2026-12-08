@@ -1,0 +1,54 @@
+# Every threshold the paired gate applies, in one place. DECISIONS_0_2_0.md and
+# docs/how-to/how-to-setup-a-pr.md record why each value is what it is; change a value
+# here only together with that record.
+
+# Paired blocks per run, and fit and batch repeats inside each block.
+[rounds]
+tier1 = 4
+tier2 = 8
+tier3 = 12
+
+[fit_repeats]
+tier1 = 2
+tier2 = 1
+tier3 = 1
+
+[batch_repeats]
+tier1 = 1
+tier2 = 5
+tier3 = 1
+
+# Non-regression noise margin: a metric's 95% lower bound must stay >= 1 - noise.
+[noise]
+tier1 = 0.015
+tier2 = 0.021
+tier3 = 0.0
+
+[speed]
+# One-sided confidence level of every paired ratio bound.
+confidence = 0.95
+# `Gate: speed`: the declared metric needs median > min_median and lower bound >= min_lcb.
+min_median = 1.01
+min_lcb = 1.0
+# Tier 2 batch_ms floor: five hosted A/A runs on 74621ca gave batch LCBs 0.9583, 0.9777,
+# 0.9833, 0.9874 and 0.9734. Operator ruling: 0.95 keeps identical builds green; a 5%
+# increase (0.9524) sits just above it and a larger increase fails.
+tier2_batch_floor = 0.95
+
+# Tier 3 release rules (DECISIONS_0_2_0.md §13): no slower than the baseline on every
+# timing metric, and a wheel at most this fraction of the published wheel's size.
+[release]
+min_lcb = 1.0
+max_wheel_ratio = 0.90
+
+# Report-only drift tolerances: absolute floor per metric, or this share of the baseline.
+[drift]
+relative = 0.001
+loss = 1e-14
+deadline_loss = 1e-14
+parameter_error = 1e-7
+nonfinite_evaluations = 0
+
+# Blocking: a rank-deficient case's minimum-norm error may not grow by more than this.
+[quality]
+rank_error_slack = 1e-8

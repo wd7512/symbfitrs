@@ -300,3 +300,28 @@ def test_forced_retry_is_calibration_only():
     assert retry_timing({"failures": [], "speed_failures": []}, args)
     args.aa_gate = False
     assert not retry_timing({"failures": [], "speed_failures": []}, args)
+
+
+def test_policy_file_holds_the_recorded_thresholds():
+    # Moving the thresholds into policy.toml (#129) changed no value.
+    from bench.tiers.policy import POLICY
+
+    assert POLICY["rounds"] == {"tier1": 4, "tier2": 8, "tier3": 12}
+    assert POLICY["noise"] == {"tier1": 0.015, "tier2": 0.021, "tier3": 0.0}
+    assert POLICY["fit_repeats"] == {"tier1": 2, "tier2": 1, "tier3": 1}
+    assert POLICY["batch_repeats"] == {"tier1": 1, "tier2": 5, "tier3": 1}
+    assert POLICY["speed"] == {
+        "confidence": 0.95,
+        "min_median": 1.01,
+        "min_lcb": 1.0,
+        "tier2_batch_floor": 0.95,
+    }
+    assert POLICY["release"] == {"min_lcb": 1.0, "max_wheel_ratio": 0.90}
+    assert POLICY["drift"] == {
+        "relative": 0.001,
+        "loss": 1e-14,
+        "deadline_loss": 1e-14,
+        "parameter_error": 1e-7,
+        "nonfinite_evaluations": 0,
+    }
+    assert POLICY["quality"] == {"rank_error_slack": 1e-8}

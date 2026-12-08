@@ -8,13 +8,12 @@ import subprocess
 
 from scipy.stats import t
 
+from .policy import POLICY
+
 STATUSES = {"converged", "stalled", "deadline", "failure"}
 
-# Tier 2 batch non-regression floor. Five hosted A/A runs on 74621ca with the repeated
-# measurement gave batch LCBs 0.9583, 0.9777, 0.9833, 0.9874 and 0.9734, so the old 0.979
-# floor rejected three identical-build runs. Operator ruling: 0.95 keeps identical builds green;
-# a 5% increase (0.9524) sits just above the floor and a larger increase fails.
-TIER2_BATCH_FLOOR = 0.95
+SPEED, RELEASE, DRIFT_TOL = POLICY["speed"], POLICY["release"], POLICY["drift"]
+TIER2_BATCH_FLOOR = SPEED["tier2_batch_floor"]
 
 
 def floor_for(args, name):
@@ -27,7 +26,11 @@ def paired_ratio(baseline, candidate):
     ratios = [a / b for a, b in zip(baseline, candidate, strict=True)]
     logs = [math.log(value) for value in ratios]
     mean = statistics.mean(logs)
-    margin = float(t.ppf(0.95, len(logs) - 1)) * statistics.stdev(logs) / math.sqrt(len(logs))
+    margin = (
+        float(t.ppf(SPEED["confidence"], len(logs) - 1))
+        * statistics.stdev(logs)
+        / math.sqrt(len(logs))
+    )
     return {
         "ratio": math.exp(mean),
         "median": statistics.median(ratios),
@@ -131,8 +134,11 @@ def _speed_failures(summary, args):
     failures = []
     for name, stat in metrics.items():
         if args.mode == "speed" and name == args.metric:
-            if stat["median"] <= 1.01 or stat["lcb95"] < 1.0:
-                failures.append(f"{name} needs median speedup > 1.01 and LCB >= 1.00")
+            if stat["median"] <= SPEED["min_median"] or stat["lcb95"] < SPEED["min_lcb"]:
+                failures.append(
+                    f"{name} needs median speedup > {SPEED['min_median']:.2f} "
+                    f"and LCB >= {SPEED['min_lcb']:.2f}"
+                )
         elif stat["lcb95"] < floor_for(args, name):
             failures.append(
                 f"{name} lower bound falls below the calibrated floor {floor_for(args, name):.4f}"
@@ -204,15 +210,15 @@ def _case_table(cases, pairs, failures):
 
 def _worse(base, cand, floor):
     """-1, 0 or 1: whether `cand` is better, within tolerance of, or worse than `base`."""
-    slack = max(floor, 0.001 * abs(base))
+    slack = max(floor, DRIFT_TOL["relative"] * abs(base))
     return (cand > base + slack) - (cand < base - slack)
 
 
 DRIFT = (
-    ("loss", 1e-14, "median loss"),
-    ("deadline_loss", 1e-14, "loss at the deadline"),
-    ("parameter_error", 1e-7, "parameter recovery"),
-    ("nonfinite_evaluations", 0, "non-finite evaluation count"),
+    ("loss", DRIFT_TOL["loss"], "median loss"),
+    ("deadline_loss", DRIFT_TOL["deadline_loss"], "loss at the deadline"),
+    ("parameter_error", DRIFT_TOL["parameter_error"], "parameter recovery"),
+    ("nonfinite_evaluations", DRIFT_TOL["nonfinite_evaluations"], "non-finite evaluation count"),
 )
 
 
@@ -238,7 +244,8 @@ def _case_quality(table, failures, drift):
                 if direction:
                     drift["worse" if direction > 0 else "better"].append(f"{case_id}: {label}")
         if base["rank_error"] is not None and (
-            cand["rank_error"] is None or cand["rank_error"] > base["rank_error"] + 1e-8
+            cand["rank_error"] is None
+            or cand["rank_error"] > base["rank_error"] + POLICY["quality"]["rank_error_slack"]
         ):
             failures.append(f"{case_id}: minimum-norm rank-deficient solution worsened")
         if "failure" in cand["statuses"] and "failure" not in base["statuses"]:
@@ -255,12 +262,14 @@ def _release_scores(summary, failures):
     if "batch_ms" not in summary["metrics"]:
         failures.append("Tier 3 requires a batch throughput result")
     for name, stats in summary["metrics"].items():
-        if stats["lcb95"] < 1.0:
-            failures.append(f"{name}: Tier 3 requires LCB >= 1.00 (no slower than the baseline)")
+        if stats["lcb95"] < RELEASE["min_lcb"]:
+            failures.append(
+                f"{name}: Tier 3 requires LCB >= {RELEASE['min_lcb']:.2f} (no slower than the baseline)"
+            )
     if summary["cand_loc"] > 3000:
         failures.append("Tier 3 requires at most 3,000 production lines")
     base_bytes, cand_bytes = summary["base_bytes"], summary["cand_bytes"]
-    if not base_bytes or not cand_bytes or cand_bytes > 0.90 * base_bytes:
+    if not base_bytes or not cand_bytes or cand_bytes > RELEASE["max_wheel_ratio"] * base_bytes:
         failures.append("Tier 3 requires a wheel at least 10% smaller than the published wheel")
 
 

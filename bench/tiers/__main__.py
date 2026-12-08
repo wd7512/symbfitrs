@@ -11,12 +11,14 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from .cases import build_cases
+from .policy import POLICY
 from .report import compare, floor_for, loc_at, write_report
 
-ROUNDS = {"tier1": 4, "tier2": 8, "tier3": 12}
-NOISE = {"tier1": 0.015, "tier2": 0.021, "tier3": 0.0}
-BATCH_REPEATS = {"tier1": 1, "tier2": 5, "tier3": 1}
-FIT_REPEATS = {"tier1": 2, "tier2": 1, "tier3": 1}
+ROUNDS = POLICY["rounds"]
+NOISE = POLICY["noise"]
+BATCH_REPEATS = POLICY["batch_repeats"]
+FIT_REPEATS = POLICY["fit_repeats"]
+SPEED = POLICY["speed"]
 WORKER = Path(__file__).with_name("worker.py")
 
 
@@ -155,7 +157,10 @@ def retry_timing(summary, args):
         return all(timing["ucb95"] >= 1.0 - args.noise for timing in summary["metrics"].values())
     for name, timing in summary["metrics"].items():
         if args.mode == "speed" and name == args.metric:
-            if timing["lcb95"] < 1.0 - args.noise or timing["median"] < 1.01 - args.noise:
+            if (
+                timing["lcb95"] < SPEED["min_lcb"] - args.noise
+                or timing["median"] < SPEED["min_median"] - args.noise
+            ):
                 return False
         elif timing["lcb95"] < 1.0 - 2 * (1.0 - floor_for(args, name)):
             return False
