@@ -29,7 +29,7 @@ use serde_json::{json, Map, Value};
 use symbfitrs::expr::{compile, Compiled};
 use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
-use symbfitrs::tracker::Tracker;
+use symbfitrs_native::Tracker;
 
 const USAGE: &str = "usage: symbfitrs-bench bench --problems P.json --out records.jsonl [--solver S]
                 [--budgets 1,5,10,25] [--deadline-ms 25] [--max-wall-s 600] [--seed 42]

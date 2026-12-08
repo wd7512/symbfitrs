@@ -1,5 +1,8 @@
 //! Helpers shared by the native benchmark adapters.
 
+pub mod tracker;
+pub use tracker::Tracker;
+
 use nalgebra::DMatrix;
 use symbfitrs::problem::Problem;
 

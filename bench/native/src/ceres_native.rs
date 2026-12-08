@@ -14,7 +14,7 @@ use std::time::Instant;
 use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
 use symbfitrs::tape::{Bin, Op, Program, Un};
-use symbfitrs::tracker::Tracker;
+use symbfitrs_native::Tracker;
 
 pub const NAME: &str = "ceres_rs";
 pub const NAME_TIGHT: &str = "ceres_rs_tight";

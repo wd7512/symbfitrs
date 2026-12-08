@@ -142,7 +142,7 @@ mod tests {
 
     fn run(expr: &str, x: Vec<f64>, y: Vec<f64>, p0: &[f64]) -> (Problem, Tracker, Status) {
         let mut prob = problem(expr, x, y);
-        let mut tr = Tracker::new(1000.0, &[], prob.inv_scale);
+        let mut tr = Tracker::new(1000.0, prob.inv_scale);
         let status = fit(&mut prob, p0, &mut tr);
         (prob, tr, status)
     }

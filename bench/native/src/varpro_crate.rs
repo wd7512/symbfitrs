@@ -21,7 +21,7 @@ use varpro::solvers::levmar::LevMarSolver;
 
 use symbfitrs::problem::Problem;
 use symbfitrs::solvers::Status;
-use symbfitrs::tracker::Tracker;
+use symbfitrs_native::Tracker;
 
 pub const NAME: &str = "varpro_rs";
 
