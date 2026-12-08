@@ -1,9 +1,15 @@
 from collections.abc import Callable
 
-RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
+RawData = tuple[list[bytes], bytes, bytes | None, list[list[float]]]
 RawBounds = tuple[list[float], list[float]]
 Stats = tuple[
-    int, float, int, int, tuple[list[float], list[float]] | None, list[list[float]] | None
+    int,
+    float,
+    int,
+    int,
+    tuple[list[float], list[float]] | None,
+    list[list[float]] | None,
+    tuple[list[float], list[list[float]]],
 ]
 RawResult = tuple[list[str], list[float], float, str, str, Stats]
 

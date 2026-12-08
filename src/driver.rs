@@ -20,7 +20,9 @@ pub struct Data {
     pub x: Vec<Vec<f64>>,
     pub y: Vec<f64>,
     pub w: Option<Vec<f64>>,
-    pub p0: Option<Vec<f64>>,
+    /// Starts, one per row; none means all ones. Each start gets an equal share of the
+    /// budget left when it begins, and the lowest loss is kept.
+    pub p0: Vec<Vec<f64>>,
 }
 
 #[derive(Clone, Debug)]
@@ -102,6 +104,9 @@ pub struct FitResult {
     pub history_loss: Vec<f64>,
     /// Accepted iterates in `names` order, start first (`None` unless traced).
     pub trace: Option<Vec<Vec<f64>>>,
+    /// Final loss and parameters of every start, in order.
+    pub start_losses: Vec<f64>,
+    pub start_params: Vec<Vec<f64>>,
 }
 
 impl FitResult {
@@ -120,11 +125,14 @@ impl CompiledModel {
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
-    if theta0.len() != p {
+    let mut starts = data.p0;
+    if starts.is_empty() {
+        starts.push(vec![1.0; p]);
+    }
+    if let Some(s) = starts.iter().find(|s| s.len() != p) {
         return Err(format!(
             "p0 has {} values, the model has {p} parameters",
-            theta0.len()
+            s.len()
         ));
     }
     let opts = (options.lower.is_some() || options.upper.is_some())
@@ -133,23 +141,61 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
     // returns it. Unbounded fits skip the pass.
     if let Some(o) = &opts {
-        for (i, v) in theta0.iter_mut().enumerate() {
+        for (i, v) in starts.iter_mut().flat_map(|s| s.iter_mut().enumerate()) {
             let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
     }
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    let mut tr = Tracker::new(
-        options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
-        &[],
-        prob.inv_scale,
-    );
+    let (k, mut best) = (starts.len(), None::<FitResult>);
+    let (mut start_losses, mut start_params) = (Vec::with_capacity(k), Vec::with_capacity(k));
+    let (mut nfev, mut n_nonfinite) = (0, 0);
+    for (i, theta0) in starts.into_iter().enumerate() {
+        // each start gets an equal share of the budget left when it begins
+        let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
+        let r = fit_start(
+            &mut prob,
+            theta0,
+            opts.as_ref(),
+            options,
+            left / (k - i) as f64,
+        );
+        (nfev, n_nonfinite) = (nfev + r.nfev, n_nonfinite + r.n_nonfinite);
+        start_losses.push(r.loss);
+        start_params.push(r.params.clone());
+        if best
+            .as_ref()
+            .is_none_or(|b| r.loss < b.loss || b.loss.is_nan())
+        {
+            best = Some(r);
+        }
+    }
+    let best = best.expect("at least one start");
+    Ok(FitResult {
+        names: c.params.clone(),
+        nfev,
+        n_nonfinite,
+        time_ms: t0.elapsed().as_secs_f64() * 1e3,
+        start_losses,
+        start_params,
+        ..best
+    })
+}
+
+fn fit_start(
+    prob: &mut Problem,
+    theta0: Vec<f64>,
+    opts: Option<&Opts>,
+    options: &FitOptions,
+    budget_ms: f64,
+) -> FitResult {
+    let mut tr = Tracker::new(budget_ms, &[], prob.inv_scale);
     tr.record_history = options.record_history;
     tr.trace = options.trace.then(Vec::new);
     tr.max_steps = options.max_steps.unwrap_or(usize::MAX);
-    let status = catch_unwind(AssertUnwindSafe(|| match &opts {
-        Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
-        None => fit(&mut prob, &theta0, &mut tr),
+    let status = catch_unwind(AssertUnwindSafe(|| match opts {
+        Some(opts) => fit_with(prob, &theta0, &mut tr, opts),
+        None => fit(prob, &theta0, &mut tr),
     }))
     .unwrap_or_else(|e| {
         let msg = e
@@ -164,20 +210,22 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         _ => String::new(),
     };
     let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
-    Ok(FitResult {
-        names: c.params.clone(),
+    FitResult {
+        names: Vec::new(),
         params: tr.best_theta.unwrap_or(theta0),
         loss,
         status: status.kind(),
         message,
         nfev: tr.nfev,
-        time_ms: t0.elapsed().as_secs_f64() * 1e3,
+        time_ms: 0.0,
         steps: tr.steps,
         n_nonfinite: tr.n_nonfinite,
         history_ms: tr.hist_t_ms,
         history_loss: tr.hist_loss,
         trace: tr.trace,
-    })
+        start_losses: Vec::new(),
+        start_params: Vec::new(),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -295,7 +343,7 @@ mod tests {
             .fit(exp_data(2.0, 0.7, 0.3), &options(None, None))
             .unwrap();
         let mut d = exp_data(2.0, 0.7, 0.3);
-        d.p0 = Some(vec![1.0, 0.2, 0.0]);
+        d.p0 = vec![vec![1.0, 0.2, 0.0]];
         let bounded = c
             .fit(
                 d,

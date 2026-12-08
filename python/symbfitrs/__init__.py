@@ -45,6 +45,8 @@ class FitResult:
     n_nonfinite: int = 0
     _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
     trace: np.ndarray | None = field(default=None, repr=False)
+    start_losses: np.ndarray = field(default_factory=lambda: np.empty(0), repr=False)
+    start_params: np.ndarray = field(default_factory=lambda: np.empty((0, 0)), repr=False)
 
     @property
     def history_ms(self) -> np.ndarray:
@@ -97,7 +99,10 @@ def _args(variables, x, y, weights, p0):
     m = len(yb) // 8
     xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
-    return xs, yb, w, None if p0 is None else [float(v) for v in p0]
+    starts = [] if p0 is None else np.asarray(p0, dtype=np.float64)
+    if np.ndim(starts) not in (1, 2):
+        raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row)")
+    return xs, yb, w, np.atleast_2d(starts).tolist() if p0 is not None else []
 
 
 def _max_steps(k):
@@ -107,11 +112,12 @@ def _max_steps(k):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history, trace) = raw
+    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history, trace, st) = raw
     names, params = tuple(names), np.asarray(params)
     if trace is not None:
         trace = np.asarray(trace, dtype=np.float64).reshape(-1, len(names))
-    stats = nfev, ms, steps, nonfinite, history, trace
+    st = np.asarray(st[0], dtype=np.float64), np.asarray(st[1], dtype=np.float64)
+    stats = nfev, ms, steps, nonfinite, history, trace, st[0], st[1].reshape(-1, len(names))
     return FitResult(names, params, loss, status, message, *stats)
 
 
@@ -152,6 +158,8 @@ class Model:
 
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
         unbounded, and lo == hi fixes a parameter.
+        A 2-D `p0` fits each row in turn with an equal share of the budget left; the lowest loss
+        wins and `start_losses` / `start_params` report every start.
         `trace=True` returns the start and every accepted iterate in
         `FitResult.trace`; `max_steps=k` stops after k accepted steps with status "max_steps".
         """
@@ -283,7 +291,7 @@ class Pool:
                 raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
             except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
                 errors[i] = str(e)
-                raw.append((None, "", [], ([], b"", None, None), None))
+                raw.append((None, "", [], ([], b"", None, []), None))
         if bounds is not None:
             missing = sorted(set(bounds) - seen)
             if missing:

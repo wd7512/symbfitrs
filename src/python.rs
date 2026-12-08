@@ -17,8 +17,8 @@ fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
     }
 }
 
-/// x columns, y, weights (float64 bytes) and p0.
-type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Option<Vec<f64>>);
+/// x columns, y, weights (float64 bytes) and the starts (none: all ones).
+type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Vec<Vec<f64>>);
 type RawBounds = (Vec<f64>, Vec<f64>);
 type RawJob = (
     Option<Py<Model>>,
@@ -44,12 +44,22 @@ type Stats = (
     usize,
     Option<(Vec<f64>, Vec<f64>)>,
     Option<Vec<Vec<f64>>>,
+    (Vec<f64>, Vec<Vec<f64>>),
 );
 type PyOutcome = (Vec<String>, Vec<f64>, f64, &'static str, String, Stats);
 
 fn out(r: FitResult) -> PyOutcome {
     let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
-    let stats = (r.nfev, r.time_ms, r.steps, r.n_nonfinite, history, r.trace);
+    let starts = (r.start_losses, r.start_params);
+    let stats = (
+        r.nfev,
+        r.time_ms,
+        r.steps,
+        r.n_nonfinite,
+        history,
+        r.trace,
+        starts,
+    );
     (r.names, r.params, r.loss, r.status, r.message, stats)
 }
 

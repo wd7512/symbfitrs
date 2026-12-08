@@ -279,7 +279,6 @@ def test_fit_many_takes_bounds_by_name():
         sf.Pool(threads=1).fit_many(jobs, bounds={"aa": (0, None)}, progress=False)
 
 
-@pytest.mark.skip(reason="Re-entry in #11 (several starts)")
 def test_bounds_apply_to_every_start_and_reject_empty_boxes():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -290,7 +289,6 @@ def test_bounds_apply_to_every_start_and_reject_empty_boxes():
         m.fit(x, y, bounds={"b": (np.inf, np.inf)})
 
 
-@pytest.mark.skip(reason="Re-entry in #11")
 def test_several_starts_keep_the_best():
     m = sf.compile("a*sin(c*x)")
     x = np.arange(200) * 0.05
@@ -305,7 +303,6 @@ def test_several_starts_keep_the_best():
         m.fit(x, y, p0=np.ones((1, 2, 2)))
 
 
-@pytest.mark.skip(reason="Re-entry in #11")
 def test_fit_many_takes_several_starts():
     m = sf.compile("a*sin(c*x)")
     x = np.arange(200) * 0.05
@@ -447,13 +444,17 @@ def test_declared_parameter_may_share_a_function_name():
 
 
 def test_a_malformed_start_fails_only_its_own_job():
+    # 2-D p0 is several starts (#11); a 3-D p0 or a row of the wrong length is malformed
     m = sf.compile("a*x + b")
-    with pytest.raises(TypeError):
-        m.fit(X, Y, p0=[[1, 2], [3, 4]])
-    bad, good = sf.Pool(threads=2).fit_many(
-        [(m, X, X, [[1, 2], [3, 4]]), (m, X, X, [1.0, 1.0])], progress=False
+    with pytest.raises(ValueError):
+        m.fit(X, Y, p0=np.ones((2, 2, 2)))
+    with pytest.raises(ValueError, match="p0 has 3 values"):
+        m.fit(X, Y, p0=[[1, 2, 3]])
+    bad, ragged, good = sf.Pool(threads=2).fit_many(
+        [(m, X, X, np.ones((2, 2, 2))), (m, X, X, [[1, 2, 3]]), (m, X, X, [1.0, 1.0])],
+        progress=False,
     )
-    assert bad.status == "error" and good.status == "converged"
+    assert bad.status == ragged.status == "error" and good.status == "converged"
 
 
 def test_power_of_a_zero_base_has_a_finite_derivative():
