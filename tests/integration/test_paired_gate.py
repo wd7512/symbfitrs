@@ -300,3 +300,17 @@ def test_forced_retry_is_calibration_only():
     assert retry_timing({"failures": [], "speed_failures": []}, args)
     args.aa_gate = False
     assert not retry_timing({"failures": [], "speed_failures": []}, args)
+
+
+def test_compile_time_is_reported_but_never_gated():
+    cases = [case("a")]
+    base = {"wall_ms": 2.0, "cases": [observation("a", 0.0, compile_ms=0.1)]}
+    slower = [
+        {"wall_ms": 2.0, "cases": [observation("a", 0.0, compile_ms=c)]}
+        for c in (0.3, 0.31, 0.29, 0.3)
+    ]
+    summary = {"measurement_s": 1.0}
+    compare(summary, cases, [(base, s) for s in slower], run_options())
+    assert summary["compile_ms"]["median"] < 0.5
+    assert "compile_ms" not in summary["metrics"]
+    assert summary["passed"], summary["failures"]

@@ -118,6 +118,20 @@ def _metrics(pairs, batch_count):
     return {name: paired_ratio(*values) for name, values in columns.items()}
 
 
+def _compile_ratio(pairs, batch_count):
+    """Report-only paired ratio of total compile time, so fit-speed changes can be attributed."""
+    sides = [
+        [
+            sum(r.get("compile_ms") or 0.0 for r in block["cases"][: -batch_count or None])
+            for block in side
+        ]
+        for side in zip(*pairs, strict=True)
+    ]
+    if all(value > 0 for side in sides for value in side):
+        return paired_ratio(*sides)
+    return None
+
+
 def _speed_failures(summary, args):
     metrics = summary["metrics"]
     if args.aa:
@@ -286,6 +300,7 @@ def compare(summary, cases, pairs, args):
         delta_solved=cand_solved - base_solved,
         batch_cases=len(batch),
         metrics=_metrics(pairs, len(batch)),
+        compile_ms=_compile_ratio(pairs, len(batch)),
     )
     if "batch_ms" in summary["metrics"] and args.tier == "tier2":
         summary["batch_floor"] = TIER2_BATCH_FLOOR
@@ -385,6 +400,11 @@ def write_report(summary, markdown, machine):
             f"| {name} | {stat['median']:.4f}× | {stat['lcb95']:.4f}× |"
             for name, stat in summary["metrics"].items()
         )
+        if summary.get("compile_ms"):
+            stat = summary["compile_ms"]
+            lines.append(
+                f"| compile_ms (report only) | {stat['median']:.4f}× | {stat['lcb95']:.4f}× |"
+            )
     if "batch_floor" in summary:
         lines.append(f"Tier 2 batch floor {summary['batch_floor']:.3f}.")
     if summary.get("base_bytes") is not None and summary.get("cand_bytes") is not None:
