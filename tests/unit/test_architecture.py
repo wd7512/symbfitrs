@@ -30,7 +30,7 @@ BUDGETS = {
     "src/tracker.rs": 150,
     "src/python.rs": 240,  # +20 for multi-start (#11)
     "src/problem.rs": 250,
-    "src/driver.rs": 270,  # +10 for multi-start (#11)
+    "src/driver.rs": 280,  # +10 for multi-start (#11); +10 allocation-free single start
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,

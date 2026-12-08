@@ -155,39 +155,38 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         }
     }
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    let k = 1 + rest.len();
-    if k == 1 {
-        let r = fit_start(
-            &mut prob,
-            first,
-            opts.as_ref(),
-            options,
-            options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
-        );
-        return Ok(FitResult {
-            names: c.params.clone(),
-            time_ms: t0.elapsed().as_secs_f64() * 1e3,
-            ..r
-        });
-    }
-    let mut best = None::<FitResult>;
-    let (mut start_losses, mut start_params) = (Vec::new(), Vec::new());
-    let (mut nfev, mut n_nonfinite) = (0, 0);
-    for (i, theta0) in std::iter::once(first).chain(rest).enumerate() {
-        // each start gets an equal share of the budget left when it begins
+    let r = if rest.as_slice().is_empty() {
         let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
-        let r = fit_start(
-            &mut prob,
-            theta0,
-            opts.as_ref(),
-            options,
-            left / (k - i) as f64,
-        );
+        fit_start(&mut prob, first, opts.as_ref(), options, left)
+    } else {
+        let starts = std::iter::once(first).chain(rest).collect();
+        best_of(&mut prob, starts, opts.as_ref(), options, t0)
+    };
+    Ok(FitResult {
+        names: c.params.clone(),
+        time_ms: t0.elapsed().as_secs_f64() * 1e3,
+        ..r
+    })
+}
+
+/// Fit every start, each with an equal share of the budget left when it begins. Keep the lowest
+/// loss (a NaN loss never wins) and every start's final loss and parameters.
+fn best_of(
+    prob: &mut Problem,
+    starts: Vec<Vec<f64>>,
+    opts: Option<&Opts>,
+    options: &FitOptions,
+    t0: Instant,
+) -> FitResult {
+    let (k, mut best) = (starts.len(), None::<FitResult>);
+    let (mut start_losses, mut start_params) = (Vec::with_capacity(k), Vec::with_capacity(k));
+    let (mut nfev, mut n_nonfinite) = (0, 0);
+    for (i, theta0) in starts.into_iter().enumerate() {
+        let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
+        let r = fit_start(prob, theta0, opts, options, left / (k - i) as f64);
         (nfev, n_nonfinite) = (nfev + r.nfev, n_nonfinite + r.n_nonfinite);
-        if k > 1 {
-            start_losses.push(r.loss);
-            start_params.push(r.params.clone());
-        }
+        start_losses.push(r.loss);
+        start_params.push(r.params.clone());
         if best
             .as_ref()
             .is_none_or(|b| r.loss < b.loss || b.loss.is_nan())
@@ -195,16 +194,13 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             best = Some(r);
         }
     }
-    let best = best.expect("at least one start");
-    Ok(FitResult {
-        names: c.params.clone(),
+    FitResult {
         nfev,
         n_nonfinite,
-        time_ms: t0.elapsed().as_secs_f64() * 1e3,
         start_losses,
         start_params,
-        ..best
-    })
+        ..best.expect("at least one start")
+    }
 }
 
 fn fit_start(
