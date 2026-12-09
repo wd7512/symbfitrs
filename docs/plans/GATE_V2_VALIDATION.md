@@ -1,7 +1,12 @@
 # Gate v2 cold re-run (PLAN_0_3_0.md §8)
 
-**Status: stopped at row 2.** Row 2 disagrees with its expected result. As instructed, the
-re-run stopped there and is reported to the owner. Rows 3–9 have not been run.
+**Status: stopped at row 2, then validation (2026-12-09).** Row 2 disagreed with its expected
+result. The owner then chose a fix (timing skipped only for a byte-identical build) and asked
+for the validation in the second half of this file before rows 3–9. Rows 3–9 have not been run.
+
+Runner CPUs: runs before #166's second revision did not record the runner. Their bench hash
+identifies the runner class (03dcd5ac0b39 means AVX-512, b4da2b513e67 means no AVX-512; see
+"Bench line" below). These are shown as *AVX-512* or *no AVX-512* in the tables.
 
 Setup:
 
@@ -19,11 +24,11 @@ interval. S counts solved cases over panel + frontier.
 | Row | Run | Stage, mode | Expected | Actual | Passes | LLR | M [95%] | Quality (hash; S; lost/gained) |
 | --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
 | 1 | 48397093944 | STC, feature | Same hash → skipped | **PASS**, timing skipped | — | — | — | 03dcd5ac0b39 → same; 146 → 146; 0/0 |
-| 1 | 48397110068 | STC, feature + Perf | Non-regression passes | **PASS** | 4 | +9.51 | 1.0021 [0.9967, 1.0075] | b4da2b513e67 → same; 146 → 146; 0/0 |
-| 1 | 48397124015 | LTC, feature + Perf | Non-regression passes | **PASS** | 4 | +4.67 | 0.9975 [0.9955, 0.9996] | b4da2b513e67 → same; 1323 → 1323; 0/0 |
+| 1 | 48397110068 | STC, feature + Perf (no AVX-512) | Non-regression passes | **PASS** | 4 | +9.51 | 1.0021 [0.9967, 1.0075] | b4da2b513e67 → same; 146 → 146; 0/0 |
+| 1 | 48397124015 | LTC, feature + Perf (no AVX-512) | Non-regression passes | **PASS** | 4 | +4.67 | 0.9975 [0.9955, 0.9996] | b4da2b513e67 → same; 1323 → 1323; 0/0 |
 | 2 | 48397137804 | STC, **speed** | Functional; quality holds; speed-up passes speed mode if ≥ g | **FAIL**: "speed mode needs a functional change; the bench hash is unchanged" | — | — | — | 03dcd5ac0b39 → same; 146 → 146; 0/0 |
 | 2 | 48397150608 | STC, feature (#154's declared mode) | — | **PASS**, timing skipped | — | — | — | 03dcd5ac0b39 → same; 146 → 146; 0/0 |
-| 2 | 48397165920 | LTC, feature + Perf (diagnostic) | — | **PASS** (non-regression) | 4 | +26.87 | 1.0098 [1.0093, 1.0103] | 03dcd5ac0b39 → same; 1320 → 1320; 0/0 |
+| 2 | 48397165920 | LTC, feature + Perf (diagnostic, AVX-512) | — | **PASS** (non-regression) | 4 | +26.87 | 1.0098 [1.0093, 1.0103] | 03dcd5ac0b39 → same; 1320 → 1320; 0/0 |
 
 Row 2 is `08f4b50` (= `52b989f^1`) → `52b989f`, #154's LM gradient reuse.
 
@@ -93,3 +98,380 @@ timing, and a real speed change, which always changes the compiled code, always 
 
 Rows 3–9, as instructed: they wait for the owner's decision on row 2 and on the
 Bench line.
+
+---
+
+# Validation (2026-12-09, owner's second round)
+
+All runs are on GitHub-hosted `ubuntu-latest` (image ubuntu-26.04). They were dispatched from
+`ci.yml` on `claude/gate-v2-wiring` (4bfd67c and later; identical timing code), and the
+bench-line experiments from the throwaway branch `claude/gate-v2-experiments`. Thresholds
+are the provisional ones above, unchanged. The CPU and AVX-512 support of every runner
+are from `/proc/cpuinfo`, recorded in each summary since 4bfd67c. The run lists and
+analysis scripts are in the session scratchpad, not committed.
+
+## Row 2 under the new rule (timing skipped only for a byte-identical build)
+
+Runs 48406331069 and 48406348366: #154, `08f4b50` → `52b989f`, mode speed, real SPRT.
+
+| Stage | Runner | Result | Test | Passes | LLR | M [95%] | Quality |
+| --- | --- | --- | --- | ---: | ---: | --- | --- |
+| STC | AMD EPYC 9V74, AVX-512 | **PASS** | gainer | 9 | +3.09 | 1.0059 [1.0028, 1.0089] | S 146 → 146, 0 lost / 0 gained |
+| LTC | AMD EPYC 9V74, no AVX-512 | **FAIL** | gainer | 5 | −3.26 | 1.0035 [1.0018, 1.0052] | S 1323 → 1323, 0/0 |
+
+Through feature mode with `Perf: yes` (runs 48411829248 and 48411855347, AMD EPYC 7763, no
+AVX-512), #154 passes both stages:
+
+| Stage | Result | Passes | LLR | M [95%] |
+| --- | --- | ---: | ---: | --- |
+| STC | **PASS** | 4 | +11.44 | 1.0046 [0.9989, 1.0103] |
+| LTC | **PASS** | 4 | +25.44 | 1.0090 [1.0055, 1.0125] |
+
+### Does a speed-up depend on the hardware? Yes.
+
+#154 was timed with 30 fixed STC passes and 16 fixed LTC passes on 14 runners each (runs
+48411804471 and 48411776468). The table shows each runner's mean speed-up M − 1.
+
+| Stage | All runners | AMD (job means) | Intel (job means) | Job-mean SD | Expected from pass noise |
+| --- | --- | --- | --- | ---: | ---: |
+| STC | +1.09% (14) | +1.06% ± 0.14 (12) | +1.25% ± 0.18 (2) | 0.0024 | 0.0011 |
+| LTC | +0.92% (14) | +0.82% ± 0.13 (11) | +1.28% ± 0.45 (3) | 0.0031 | 0.0015 |
+
+- **Per runner:**
+  - STC: EPYC 7763 +1.39%, +1.42%, +1.49%; EPYC 9V74 +0.78% to +1.16%; EPYC 9V45 +0.84% to
+    +1.10%; Xeon 6975P +1.15%; Xeon 8573C +1.34%.
+  - LTC: EPYC 9V74 +0.48% to +0.96%; Xeon 8370C +1.71%.
+- **The spread is twice the noise.** Job means vary twice as much as the pass noise allows, but
+  the A/A jobs in the same batch do not (0.0014 / 0.0011). So a real code change has a
+  CPU-dependent effect, with an SD of about 0.2–0.3% between runners on top of the noise.
+- **#154's two earlier readings were two draws from that spread:** 1.0098 on an AVX-512 runner
+  and 1.0035 on an EPYC 9V74 without AVX-512.
+- **The planted controls show the same pattern, partly as an artifact.** A planted +1% reads:
+  - Xeon 6975P, 6973P and 8573C: +1.3% to +1.7%;
+  - EPYC 9V74 and 9V45: +0.75% to +1.0%;
+  - EPYC 7763: +0.2% to +0.9%.
+
+  On the Intel runners every level reads about 0.6–0.7 points higher, in both directions,
+  which fits a fixed cost per call of the control's `rdtsc` reads on those VMs. The control
+  is not perfectly proportional, but it does not affect the gate itself.
+
+**Proposal for speed mode.** The claim "this is ≥ g faster" should hold for the runner fleet,
+not for whichever runner the PR happened to get. GitHub does not let a job choose the CPU, so
+"require the gain on both runner types" cannot be enforced reliably. Instead:
+
+1. **Speed mode's LTC gain test runs on 3 runners in parallel.** Their passes are pooled into
+   one SPRT whose variance includes the between-runner component: σ² = σ²_pass + n·σ²_runner,
+   with σ_runner ≈ 0.0025 from the #154 runs above. Each runner's M is reported with its CPU.
+2. **The PR summary shows per-CPU-type M**, so the owner can see when a change helps only some
+   hardware.
+3. **Non-regression stays on one runner.** For "not slower than 1%", the 0.25% CPU spread is
+   already inside the δ margin (planted −1% fails on every CPU type above). Speed mode is
+   where a 0.5% CPU spread flips the decision.
+4. **#154 goes through feature mode with `Perf: yes`**, as the owner said. It passes there
+   (above).
+
+Cost: two extra LTC runners for each speed-mode PR only.
+
+## Timing bias: identical code measured 0.15–0.25% slower
+
+Configurations, all ec687b8 against itself. STC uses 30 fixed passes, LTC 16. M is the mean
+over jobs, with a 95% interval using jobs as the unit; above 1 means the candidate side read
+faster.
+
+| Configuration | Jobs | All runners M [95%] | Per CPU type (job means) |
+| --- | ---: | --- | --- |
+| (b) STC, two builds, alternating order (the gate) | 20 | 1.00055 [0.99994, 1.00117] | 7763 1.0000 (6); 9V74 +AVX-512 1.0009 (6); 9V74 1.0006 (2); 6975P 1.0000 (4); 8370C 1.0021 (2) |
+| (a) STC, one binary on both sides | 16 | 1.00005 [0.99948, 1.00061] | 7763 1.0010 (3); 9V45 0.9999 (3); 9V74 +AVX-512 1.0001 (6); 9V74 0.9995 (1); Intel 0.9992–0.9998 (3) |
+| (c) STC, every case ABBA | 16 | 1.00265 [1.00181, 1.00349] | all types 1.0005–1.0058 |
+| (c) STC, every case BAAB | 16 | 0.99829 [0.99774, 0.99884] | all types 0.9978–0.9988 |
+| (d) STC, 5 warm-ups instead of 1 | 16 | 0.99883 [0.99794, 0.99973] | 7763 1.0002 (3); 9V74 +AVX-512 0.9983 (4); 6975P 0.9976 (5) |
+| STC, candidate worker spawned first | 12 | 1.00019 [0.99949, 1.00089] | 0.9993–1.0012 |
+| (b) LTC, two builds (the gate) | 16 | 1.00084 [1.00029, 1.00139] | 7763 1.0008 (5); 9V45 1.0009 (3); 9V74 +AVX-512 1.0010 (4); 6975P 0.9994 (2); 6973P 1.0020 (1); 8370C 1.0024 (1) |
+| (a) LTC, one binary | 10 | 1.00014 [0.99961, 1.00067] | 0.9996–1.0011 |
+
+What this shows:
+
+- **Order effect.** Within one case, measurements 2 and 3 (the middle pair) read about 0.22%
+  faster than measurements 1 and 4. ABBA therefore flatters B and BAAB flatters A. The gate
+  alternates ABBA and BAAB case by case, which cancels it: (1.00265 + 0.99829)/2 = 1.00047,
+  the same as (b). With 147 STC cases (an odd number) the leftover is 0.22%/147, which is
+  negligible. This effect is real, but it is not the bias.
+- **Two builds versus one binary.**
+  - With one binary, M is centred on 1.0000 and job means vary no more than pass noise
+    predicts.
+  - With two builds, job means vary slightly more: the excess per-job offset has an SD of
+    about 0.08% (STC). In the earlier calibration batch it was 0.14%, the "run SD twice
+    i.i.d." of the calibration doc.
+  - The two venvs hold byte-identical extension modules (same `runtime_sha256`) in different
+    files. So each job draws a different physical placement of the two copies, fixed for the
+    whole job, much like the stack alignment fixed earlier with padding.
+  - That gives each job a small random offset, not a persistent bias.
+- **Warm-up.** Five warm-ups instead of one read slightly low (−0.12%, interval just excluding
+  1) in one batch of 16. This is not significant enough to act on.
+- **Spawn order** has no effect.
+- **The −0.15% from the first calibration batch is not reproduced.** It did not recur in 64
+  later STC A/A jobs (configurations a, b, warm-up and spawn) or in 26 LTC jobs, on the same
+  code. Row 1's single LTC job (0.9975) is 2.2 job-SDs from this batch's LTC mean.
+- **No CPU type shows a consistent offset.** Xeon 8370C reads +0.2% in both stages, but on
+  only 1–2 jobs each.
+
+**Cause, as far as it can be identified.** Identical builds in separate files carry a
+job-level placement offset, with an SD of about 0.1% and no fixed sign. The −0.15% batch was
+most likely a run of same-sign draws from it, together with the pool of runner types on the
+day (the first batch did not record CPUs). It is not absorbed into the thresholds.
+
+**Proposed fix, untested.** Before each pass, copy both builds' extension modules to fresh
+files, so the placement is drawn per pass, not per job, as was done for ASLR and the stack.
+This turns the job offset into pass variance that the SPRT already accounts for. It is cheap
+(two file copies per pass) and is the same remedy that worked twice already. I recommend
+testing it with an A/A batch before the thresholds are made final.
+
+## Thresholds against real runs
+
+Each planted point ran 20 STC jobs of 30 fixed passes, or 12 LTC jobs of 16 fixed passes.
+The SPRT was then replayed pass by pass on each job's sequence with the gate's own
+`sprt.state`, exactly as the gate would stop.
+
+- **Cross-check:** 20 real sequential runs at ±1% matched the replay (below).
+- **Planted change:**
+  - throwaway commits on `claude/gate-v2-controls-rdtsc`: ec687b8 plus a `rdtsc` spin of
+    the Rust `Model.fit` time;
+  - slowdowns are on the candidate, speed-ups are the slowed build as base;
+  - 86% of the nominal spin reaches M, so the nominal values were scaled to target the
+    planted M.
+- **Prediction:** the simulated pass rate is what the provisional table predicted, from
+  calibration A/A passes resampled within a runner. It is evaluated at the measured M of
+  the point, and at the nominal M.
+
+| Stage | Planted | Jobs | Measured M [95%] | Test | Observed pass rate [95%] | Simulated at measured M | Simulated at nominal | Mean passes | Capped |
+| --- | ---: | ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
+| STC | +0.0% | 20 | 1.0006 [0.9999, 1.0012] | non-reg δ 1% | 20/20 = 1.00 [0.84, 1.00] | 1.00 | 0.99 | 4.2 | 0 |
+| STC | +0.0% | 20 | 1.0006 [0.9999, 1.0012] | gainer g 1% | 1/20 = 0.05 [0.01, 0.24] | 0.03 | 0.02 | 5.0 | 0 |
+| STC | -0.5% | 20 | 0.9949 [0.9934, 0.9964] | non-reg δ 1% | 14/20 = 0.70 [0.48, 0.85] | 0.47 | 0.47 | 6.0 | 0 |
+| STC | -0.5% | 20 | 0.9949 [0.9934, 0.9964] | gainer g 1% | 0/20 = 0.00 [0.00, 0.16] | 0.00 | 0.00 | 4.1 | 0 |
+| STC | -1.0% | 20 | 0.9910 [0.9891, 0.9929] | non-reg δ 1% | 2/20 = 0.10 [0.03, 0.30] | 0.04 | 0.02 | 6.3 | 1 |
+| STC | -1.0% | 20 | 0.9910 [0.9891, 0.9929] | gainer g 1% | 0/20 = 0.00 [0.00, 0.16] | 0.00 | 0.00 | 5.3 | 1 |
+| STC | -1.0% | 20 | 0.9910 [0.9891, 0.9929] | non-reg δ 2% (Q2) | 13/20 = 0.65 [0.43, 0.82] | 0.68 | 0.49 | 5.5 | 0 |
+| STC | -2.0% | 20 | 0.9790 [0.9771, 0.9808] | non-reg δ 1% | 0/20 = 0.00 [0.00, 0.16] | 0.00 | 0.00 | 4.0 | 0 |
+| STC | -2.0% | 20 | 0.9790 [0.9771, 0.9808] | gainer g 1% | 0/20 = 0.00 [0.00, 0.16] | 0.00 | 0.00 | 4.0 | 0 |
+| STC | -3.0% | 20 | 0.9700 [0.9687, 0.9714] | non-reg δ 1% | 0/20 = 0.00 [0.00, 0.16] | 0.00 | 0.00 | 4.0 | 0 |
+| STC | -3.0% | 20 | 0.9700 [0.9687, 0.9714] | gainer g 1% | 0/20 = 0.00 [0.00, 0.16] | 0.00 | 0.00 | 4.0 | 0 |
+| STC | -3.0% | 20 | 0.9700 [0.9687, 0.9714] | non-reg δ 2% (Q2) | 0/20 = 0.00 [0.00, 0.16] | 0.00 | 0.00 | 4.0 | 0 |
+| STC | +0.5% | 20 | 1.0057 [1.0039, 1.0074] | non-reg δ 1% | 20/20 = 1.00 [0.84, 1.00] | 1.00 | 1.00 | 4.1 | 0 |
+| STC | +0.5% | 20 | 1.0057 [1.0039, 1.0074] | gainer g 1% | 10/20 = 0.50 [0.30, 0.70] | 0.61 | 0.47 | 6.6 | 0 |
+| STC | +1.0% | 20 | 1.0090 [1.0075, 1.0104] | non-reg δ 1% | 20/20 = 1.00 [0.84, 1.00] | 1.00 | 1.00 | 4.0 | 0 |
+| STC | +1.0% | 20 | 1.0090 [1.0075, 1.0104] | gainer g 1% | 20/20 = 1.00 [0.84, 1.00] | 0.98 | 0.99 | 4.5 | 0 |
+| STC | +2.0% | 20 | 1.0196 [1.0180, 1.0213] | non-reg δ 1% | 20/20 = 1.00 [0.84, 1.00] | 1.00 | 1.00 | 4.0 | 0 |
+| STC | +2.0% | 20 | 1.0196 [1.0180, 1.0213] | gainer g 1% | 20/20 = 1.00 [0.84, 1.00] | 1.00 | 1.00 | 4.0 | 0 |
+| LTC | +0.0% | 16 | 1.0008 [1.0003, 1.0014] | non-reg δ 1% | 16/16 = 1.00 [0.81, 1.00] | 1.00 | 1.00 | 4.1 | 0 |
+| LTC | +0.0% | 16 | 1.0008 [1.0003, 1.0014] | gainer g 1% | 0/16 = 0.00 [0.00, 0.19] | 0.02 | 0.01 | 4.4 | 0 |
+| LTC | -0.5% | 12 | 0.9953 [0.9927, 0.9979] | non-reg δ 1% | 7/12 = 0.58 [0.32, 0.81] | 0.50 | 0.43 | 4.6 | 0 |
+| LTC | -0.5% | 12 | 0.9953 [0.9927, 0.9979] | gainer g 1% | 0/12 = 0.00 [0.00, 0.24] | 0.00 | 0.00 | 4.1 | 0 |
+| LTC | -1.0% | 12 | 0.9914 [0.9894, 0.9933] | non-reg δ 1% | 2/12 = 0.17 [0.05, 0.45] | 0.04 | 0.01 | 4.7 | 0 |
+| LTC | -1.0% | 12 | 0.9914 [0.9894, 0.9933] | gainer g 1% | 0/12 = 0.00 [0.00, 0.24] | 0.00 | 0.00 | 4.0 | 0 |
+| LTC | -1.0% | 12 | 0.9914 [0.9894, 0.9933] | non-reg δ 2% (Q2) | 9/12 = 0.75 [0.47, 0.91] | 0.73 | 0.46 | 4.1 | 0 |
+| LTC | -2.0% | 12 | 0.9806 [0.9783, 0.9829] | non-reg δ 1% | 0/12 = 0.00 [0.00, 0.24] | 0.00 | 0.00 | 4.0 | 0 |
+| LTC | -2.0% | 12 | 0.9806 [0.9783, 0.9829] | gainer g 1% | 0/12 = 0.00 [0.00, 0.24] | 0.00 | 0.00 | 4.0 | 0 |
+| LTC | -3.0% | 12 | 0.9734 [0.9725, 0.9744] | non-reg δ 1% | 0/12 = 0.00 [0.00, 0.24] | 0.00 | 0.00 | 4.0 | 0 |
+| LTC | -3.0% | 12 | 0.9734 [0.9725, 0.9744] | gainer g 1% | 0/12 = 0.00 [0.00, 0.24] | 0.00 | 0.00 | 4.0 | 0 |
+| LTC | -3.0% | 12 | 0.9734 [0.9725, 0.9744] | non-reg δ 2% (Q2) | 0/12 = 0.00 [0.00, 0.24] | 0.00 | 0.00 | 4.0 | 0 |
+| LTC | +0.5% | 12 | 1.0065 [1.0047, 1.0084] | non-reg δ 1% | 12/12 = 1.00 [0.76, 1.00] | 1.00 | 1.00 | 4.0 | 0 |
+| LTC | +0.5% | 12 | 1.0065 [1.0047, 1.0084] | gainer g 1% | 8/12 = 0.67 [0.39, 0.86] | 0.77 | 0.43 | 5.4 | 1 |
+| LTC | +1.0% | 12 | 1.0121 [1.0095, 1.0148] | non-reg δ 1% | 12/12 = 1.00 [0.76, 1.00] | 1.00 | 1.00 | 4.0 | 0 |
+| LTC | +1.0% | 12 | 1.0121 [1.0095, 1.0148] | gainer g 1% | 12/12 = 1.00 [0.76, 1.00] | 1.00 | 1.00 | 4.2 | 0 |
+| LTC | +2.0% | 12 | 1.0206 [1.0180, 1.0233] | non-reg δ 1% | 12/12 = 1.00 [0.76, 1.00] | 1.00 | 1.00 | 4.0 | 0 |
+| LTC | +2.0% | 12 | 1.0206 [1.0180, 1.0233] | gainer g 1% | 12/12 = 1.00 [0.76, 1.00] | 1.00 | 1.00 | 4.0 | 0 |
+
+Planted controls by CPU type (M − 1, mean of jobs, job count in brackets):
+
+| Config | 6973P +avx512 | 6975P +avx512 | 7763 | 8370C +avx512 | 8573C +avx512 | 9V45 +avx512 | 9V74 | 9V74 +avx512 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| aa-default |  | +0.00% (4) | +0.00% (6) | +0.21% (2) |  |  | +0.06% (2) | +0.09% (6) |
+| stc-slow05 | -1.13% (1) | -1.01% (2) | -0.26% (6) | -0.65% (2) | -1.04% (1) | -0.42% (2) | -0.20% (1) | -0.41% (5) |
+| stc-slow1 |  | -1.55% (3) | -0.79% (5) |  | -1.46% (2) | -0.61% (4) | -0.49% (3) | -0.85% (3) |
+| stc-slow2 | -2.70% (2) | -2.36% (2) | -1.76% (5) |  | -2.72% (3) | -1.98% (3) |  | -1.82% (5) |
+| stc-slow3 |  | -3.41% (5) | -2.75% (4) |  | -3.34% (1) | -2.73% (2) | -2.96% (2) | -2.86% (6) |
+| stc-fast05 | +1.31% (1) | +1.12% (3) | +0.29% (7) | +0.80% (1) | +1.28% (1) | +0.32% (4) |  | +0.43% (3) |
+| stc-fast1 |  | +1.64% (2) | +0.79% (6) | +1.34% (1) |  | +0.75% (3) | +0.20% (1) | +0.87% (7) |
+| stc-fast2 |  | +2.87% (2) | +1.67% (4) |  |  | +1.85% (4) | +1.84% (2) | +1.97% (8) |
+| row2-stc-fixed |  | +1.15% (1) | +1.43% (3) |  | +1.34% (1) | +0.97% (4) | +0.87% (2) | +0.95% (3) |
+| ltc-aa-default | +0.20% (1) | -0.06% (2) | +0.08% (5) | +0.24% (1) |  | +0.09% (3) |  | +0.10% (4) |
+| ltc-slow05 | -1.13% (1) | -1.37% (1) | -0.11% (5) | -0.73% (1) | -0.86% (1) | -0.42% (2) |  | -0.20% (1) |
+| ltc-slow1 |  | -1.70% (1) | -0.48% (2) | -0.91% (2) | -1.29% (1) | -0.82% (2) |  | -0.74% (4) |
+| ltc-slow2 |  | -2.52% (1) | -1.65% (4) |  | -2.56% (2) | -1.75% (4) |  | -2.00% (1) |
+| ltc-slow3 |  |  | -2.57% (6) |  |  | -2.75% (1) | -2.75% (1) | -2.74% (4) |
+| ltc-fast05 |  | +1.03% (1) | +0.46% (4) |  | +1.37% (1) | +0.33% (1) |  | +0.66% (5) |
+| ltc-fast1 | +2.04% (1) |  | +1.06% (3) |  | +1.90% (2) | +0.87% (2) |  | +0.95% (4) |
+| ltc-fast2 | +3.38% (1) |  | +1.81% (5) |  | +2.49% (1) | +1.95% (2) | +1.88% (1) | +2.03% (2) |
+| row2-ltc-fixed |  | +1.19% (1) | +0.91% (5) | +1.71% (1) | +0.93% (1) | +0.85% (2) |  | +0.69% (4) |
+
+Reading the table:
+
+- **Pass rates agree with the prediction within sampling error at almost every point**, when
+  evaluated at the measured M. Examples: −1% STC δ 1% observes 0.10 against 0.04 predicted;
+  +0.5% STC gainer 0.50 against 0.61; +1% gainer 1.00 against 0.98.
+- **The two exceptions are both "too lenient" near the decision boundary:**
+  - −0.5% STC non-regression observes 0.70 [0.48, 0.85] against 0.47 predicted;
+  - −1% LTC observes 0.17 [0.05, 0.45] against 0.04.
+
+  Both come from the CPU-dependent size of the planted change: on AMD runners the "−0.5%"
+  control is −0.2% to −0.4%, and those jobs pass. Split by the runner's own measured
+  effect, they behave as predicted.
+- **Real sequential runs** (runs 48407747037 and 48407764195, 10 jobs each):
+  - planted −1%, non-regression: 9 of 10 fail. The one pass measured 0.9976 on a 9V74.
+  - planted +1%, gainer: 9 of 10 pass. The one fail measured 1.0022 on an EPYC 7763.
+  - All decided in 4–9 passes.
+- **Passes used:** 4.0–6.6 on average at every point. No point averaged more than 7.
+
+## Q2: δ_acc = 2δ for accuracy mode (replayed with δ = 2%)
+
+| Point | STC pass rate | LTC pass rate |
+| --- | --- | --- |
+| A/A | 20/20 | 16/16 |
+| planted −1% | 13/20 = 0.65 (predicted 0.68 at measured M) | 9/12 = 0.75 (0.73) |
+| planted −3% | 0/20 | 0/12 |
+
+With 2δ, a PR that raises S may cost up to about 1% in speed and usually still passes. A 3%
+cost always fails.
+
+**Recommendation:** adopt 2δ as planned. It is the explicit trade the plan describes, more
+solved problems for at most about 1–2% speed, and the data show the boundary sits where
+intended.
+
+## Q3: how often runs hit the pass cap
+
+Across every replay above (STC cap 30, LTC cap 16):
+
+| Test | STC capped | LTC capped |
+| --- | --- | --- |
+| non-regression δ 1% | 1 / 160 | 0 / 100 |
+| gainer g 1% | 1 / 160 | 1 / 100 |
+| non-regression δ 2% | 0 / 60 | 0 / 40 |
+
+The real sequential runs never capped (0/22 including row 2). Capping happens only at points
+on the decision boundary (−1% STC, +0.5% LTC gainer), about 0.4% of all runs.
+
+**Recommendation:** keep the plan's answer. A capped non-regression test reports
+"inconclusive" and goes to the owner. It will be rare.
+
+## Q5: a loosened assertion must be routed to the owner
+
+Throwaway PR #168 changed `assert d.identifiable and d.rank == 1` to `rank >= 1` in
+`tests/unit/test_diagnose.py`.
+
+- STC and LTC passed: the build is byte-identical, so timing was skipped.
+- The auto-merge job ran the rules from the base branch and labelled the PR `needs-owner`
+  with: "tests/unit/test_diagnose.py: changes an existing test (modified)".
+- The PR was closed unmerged.
+
+**It works, and it is stricter than §9 Q5's recommendation:** any edit to an existing test
+routes to the owner, not only a deletion or loosening.
+
+**Recommendation:** keep the strict rule. Telling a loosened assertion from a tightened one
+mechanically is unreliable. Agents can still add new test files or new test functions, which
+auto-merge.
+
+## Q7: anchor run, dev-3-0 against 0.2.0
+
+LTC, 16 fixed passes (runs 48407790056 and 48407814015). Candidate is dev-3-0 at d33a904.
+
+| Base | Runner | S | Lost / gained | M [95%] |
+| --- | --- | --- | --- | --- |
+| `pypi:0.2.0` (the published wheel) | EPYC 9V74, AVX-512 | 1320 → 1320 | 0 / 0 | **1.0552** [1.0513, 1.0592] |
+| `977f3b5` (v0.2.0 tag, built from source like the candidate) | EPYC 9V74, no AVX-512 | 1323 → 1323 | 0 / 0 | **1.0227** [1.0209, 1.0244] |
+
+- **Quality.** dev-3-0 neither loses nor gains a panel or frontier case against 0.2.0.
+- **Speed.** dev-3-0 is 2.3% faster than 0.2.0 built the same way. Against the published wheel
+  it reads 5.5% faster. About 3 points of that come from how the wheel was built (maturin
+  release wheel versus the gate's source build), not from code. The local smoke test showed
+  the same confound earlier (M 1.019).
+
+**Recommendation for the anchor (§9 Q7):** the weekly anchor times `dev` against the last
+release tag built from source with the same toolchain. That is the code comparison. The
+PyPI-wheel comparison is reported alongside as the user-facing number. The anchor should run
+on 3 runners, as for speed mode, because a release-to-release speed-up also varies by CPU.
+
+## Bench line
+
+Every hash below is for ec687b8 against itself, LTC quality run (which also hashes the STC
+subset).
+
+| Setting | Runners | Hashes | S |
+| --- | --- | --- | --- |
+| Native (no setting) | 8 jobs: EPYC 7763, 9V45, 9V74; Xeon 6973P, 6975P | 03dcd5ac0b39 on all 5 AVX-512 runners; b4da2b513e67 on all 3 without | 1320 / 1323 |
+| Owner's test: `GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-AVX512F` on the quality fits | 16 jobs, 5 CPU types | **same split as native** | 1320 / 1323 |
+| + case data generated under the same setting, numpy at its x86-64-v2 baseline | 16 jobs, 6 CPU types | one hash, 2367a6e6e413 | 1323 |
+| + `OPENBLAS_CORETYPE=Nehalem` | 16 jobs, 5 CPU types (AMD/Intel, with/without AVX-512) | **one hash, becdc50c6f6b; identical case data** | 1321 on all |
+| Same final setting, this session's VM (Xeon, AVX-512, Ubuntu 24.04) | local | b58dd0780184 | 1322 |
+| Same, in an `ubuntu:26.04` container with the hosted toolchain (rustc 1.100.1, CPython 3.12.16) on the same VM | local | b58dd0780184 | 1322 |
+| **Stored data**: the hosted-generated case data (checksummed artifact), fitted on this VM | local, and the hosted-toolchain container | 35d51ad68c67 (both) | 1322 |
+
+What this shows:
+
+1. **`GLIBC_TUNABLES` alone does not help.** The hash depends on the case data, which is
+   generated in the gate's parent process with numpy. numpy picks its own SIMD level
+   (AVX-512 or not) and its own BLAS kernel (OpenBLAS picks by CPU). Both change the data in
+   the last bit, and the solver amplifies that.
+2. **The full setting makes every hosted runner agree.** That is glibc's libm on its generic
+   paths, numpy at its baseline and OpenBLAS pinned, applied to data generation and quality
+   fits (timing stays native). All 16 runners agree on the data, the hash and S, across AMD
+   and Intel, with and without AVX-512. S becomes 1321 everywhere, where it was 1320 or 1323
+   depending on the runner.
+3. **A different machine still differs, even with identical stored data and the identical
+   toolchain.** The OS and toolchain are ruled out: the container matches the VM, not hosted.
+   The fits themselves differ on this VM. The solver has CPU-dispatched code no environment
+   variable controls: `matrixmultiply` selects avx2/fma/avx-512 kernels at runtime. That is
+   the likely cause, but not pinned down.
+
+   So a Docker command for macOS users cannot promise the CI value. Docker on Apple silicon
+   runs x86 code under emulation with yet another CPU feature set.
+
+**Proposal (the owner's fallback): an informational Bench line.**
+
+- CI computes the hash under the full portable setting. It is stable across all hosted runner
+  types seen (7 CPU models), and CI records it in the ledger with the runner CPU.
+- The PR summary shows it, and the `Bench:` commit line becomes optional and unchecked.
+- Nothing in the gate depends on the hash any more: timing skips use `runtime_sha256` and
+  the ledger keys on the build.
+
+**Separate recommendation: adopt the portable setting for every quality run, not just the
+hash.** Today a PR's solved count S, and in principle which panel cases count as lost, depend
+on which CPU type the PR drew: S was 1320 or 1323 for the same build. Under the portable
+setting all hosted runners agree. It costs nothing measurable, because quality runs are not
+timed. This is a gate behaviour change, so it waits for the owner. The code is ready:
+`--experiment portable` with the OpenBLAS pin is on `claude/gate-v2-experiments`.
+
+## Recommended final values
+
+| Setting | Provisional | Recommended | Basis |
+| --- | --- | --- | --- |
+| δ (non-regression) | 1% | **1%** | planted −1% fails 18/20 STC and 10/12 LTC (the passes were on runners where the planted change measured smaller); A/A passes 36/36 |
+| g (gainer) | 1% | **1%** | planted +1% passes 32/32; A/A passes 1/36 (designed 5%) |
+| δ_acc (accuracy mode, Q2) | not set | **2% (2δ)** | −1% passes about 70%, −3% never |
+| σ floor STC / LTC | 0.005 / 0.0047 | **0.005 / 0.0047** | this batch's A/A pass SD: STC 0.0064, LTC 0.0047; the floor binds only below these |
+| Max passes STC / LTC | 30 / 16 | **30 / 16** | capped 3/620 replays; mean passes 4–7 |
+| Pre-release passes | 14 | **14** | LTC pass SD 0.0047 unchanged |
+| min passes, α, β | 4, 0.05, 0.05 | unchanged | |
+
+Before the owner signs off, I recommend two changes that the values do not depend on:
+
+1. **Fresh copies of both builds per pass** (bias section). Validate with one A/A batch.
+2. **Speed mode on 3 runners with a between-runner variance term** (hardware section), and
+   the portable setting for quality runs (Bench section).
+
+## Surprises in this round
+
+- **Speed-ups vary by CPU by about 0.2–0.3% between runners**, more than the timing noise.
+  This is the largest unmodelled effect, and it decides borderline speed-mode PRs such as
+  #154.
+- **numpy's BLAS kernel is a hidden source of nondeterminism in the case data.** The data are
+  "fixed" seeds and files, yet differ by CPU through OpenBLAS kernel choice.
+- **This session's VM computes different fits from every hosted runner on identical inputs**
+  and an identical toolchain. Bit-exact results across arbitrary machines are not achievable
+  without removing runtime CPU dispatch from the solver's dependencies.
+- **The planted `rdtsc` control costs more on the Intel hosted VMs**, so the same planted
+  change reads about 0.6 points larger there. Controls for future calibration should be
+  checked per CPU type.
+- **The validation batch occupied the account's 20 concurrent hosted jobs for about two
+  hours**, which delayed PR CI (#166 waited behind it). Future batches should be smaller, or
+  run when no PRs are open.
