@@ -211,7 +211,7 @@ What this shows:
 - **Spawn order** has no effect.
 - **The −0.15% from the first calibration batch is not reproduced.** It did not recur in 64
   later STC A/A jobs (configurations a, b, warm-up and spawn) or in 26 LTC jobs, on the same
-  code. Row 1's single LTC job (0.9975) is 2.2 job-SDs from this batch's LTC mean.
+  code. Row 1's single LTC job (0.9975) is about 3 job-SDs below this batch's LTC mean (1.0008).
 - **No CPU type shows a consistent offset.** Xeon 8370C reads +0.2% in both stages, but on
   only 1–2 jobs each.
 
@@ -314,9 +314,11 @@ Reading the table:
   - −0.5% STC non-regression observes 0.70 [0.48, 0.85] against 0.47 predicted;
   - −1% LTC observes 0.17 [0.05, 0.45] against 0.04.
 
-  Both come from the CPU-dependent size of the planted change: on AMD runners the "−0.5%"
-  control is −0.2% to −0.4%, and those jobs pass. Split by the runner's own measured
-  effect, they behave as predicted.
+  Both come from the CPU-dependent size of the planted change. Every passing job is one
+  whose own measured slowdown was 0.55% or less, mostly AMD runners, where the planted change
+  reads smaller. Every job that measured a larger slowdown failed. At −0.5% STC, the 14 passes
+  are exactly the jobs with M ≥ 0.9947. At −1% LTC, the 2 passes are the two EPYC 7763 jobs,
+  which measured 0.9951 and 0.9954.
 - **Real sequential runs** (runs 48407747037 and 48407764195, 10 jobs each):
   - planted −1%, non-regression: 9 of 10 fail. The one pass measured 0.9976 on a 9V74.
   - planted +1%, gainer: 9 of 10 pass. The one fail measured 1.0022 on an EPYC 7763.
@@ -348,7 +350,7 @@ Across every replay above (STC cap 30, LTC cap 16):
 | gainer g 1% | 1 / 160 | 1 / 100 |
 | non-regression δ 2% | 0 / 60 | 0 / 40 |
 
-The real sequential runs never capped (0/22 including row 2). Capping happens only at points
+The real sequential runs never capped (0/24, including row 2 and #154 in feature mode). Capping happens only at points
 on the decision boundary (−1% STC, +0.5% LTC gainer), about 0.4% of all runs.
 
 **Recommendation:** keep the plan's answer. A capped non-regression test reports
@@ -429,7 +431,8 @@ What this shows:
 **Proposal (the owner's fallback): an informational Bench line.**
 
 - CI computes the hash under the full portable setting. It is stable across all hosted runner
-  types seen (7 CPU models), and CI records it in the ledger with the runner CPU.
+  types seen (5 CPU models with the final setting,
+  AMD and Intel, with and without AVX-512), and CI records it in the ledger with the runner CPU.
 - The PR summary shows it, and the `Bench:` commit line becomes optional and unchecked.
 - Nothing in the gate depends on the hash any more: timing skips use `runtime_sha256` and
   the ledger keys on the build.
@@ -445,7 +448,7 @@ timed. This is a gate behaviour change, so it waits for the owner. The code is r
 
 | Setting | Provisional | Recommended | Basis |
 | --- | --- | --- | --- |
-| δ (non-regression) | 1% | **1%** | planted −1% fails 18/20 STC and 10/12 LTC (the passes were on runners where the planted change measured smaller); A/A passes 36/36 |
+| δ (non-regression) | 1% | **1%** | planted −1% passes only 2/20 STC and 2/12 LTC (on runners where it measured −0.5% or less); A/A passes 36/36 |
 | g (gainer) | 1% | **1%** | planted +1% passes 32/32; A/A passes 1/36 (designed 5%) |
 | δ_acc (accuracy mode, Q2) | not set | **2% (2δ)** | −1% passes about 70%, −3% never |
 | σ floor STC / LTC | 0.005 / 0.0047 | **0.005 / 0.0047** | this batch's A/A pass SD: STC 0.0064, LTC 0.0047; the floor binds only below these |
