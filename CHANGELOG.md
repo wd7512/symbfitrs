@@ -5,6 +5,21 @@ not listed here.
 
 ## Unreleased
 
+## 0.2.1 (2026-12-09)
+
+A small maintenance release: the Python API and the crate-root Rust API are unchanged.
+
+- The Levenberg–Marquardt step reuses the gradient its cosine convergence test already
+  computes for the normal-equations solve, and variable projection no longer copies the target
+  vector on every fit.
+- Rust: the public `symbfitrs::tracker::Tracker` drops its benchmark-only state.
+  `Tracker::new(deadline_ms, inv_scale)` no longer takes checkpoint budgets, and `snapshots`,
+  `n_trials`, `fev_ns`, `restart`, `elapsed_ms` and `snapshot_thetas` are removed. The
+  crate-root API (`compile`, `fit_many`, `Model`, `Data`, `FitJob`, `FitOptions`,
+  `FitResult`) is unchanged.
+- Package metadata: documentation link, crates.io keywords and categories, PyPI project URLs,
+  and Python 3.10–3.13 classifiers.
+
 ## 0.2.0 (2026-12-06)
 
 Smaller and faster than 0.1.3, with bounds, diagnostics and profiles. Breaking: history is
