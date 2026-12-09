@@ -32,6 +32,10 @@ on:
         description: JSON list of run labels; each runs on its own hosted runner
         type: string
         default: '["1"]'
+      experiment:
+        description: Calibration only; measurement variants (bench/gate/run.py Experiment)
+        type: string
+        default: ""
     outputs:
       result:
         value: ${{ jobs.gate.outputs.result }}
@@ -110,10 +114,12 @@ jobs:
           MODE: ${{ steps.inputs.outputs.mode }}
           PERF: ${{ steps.inputs.outputs.perf }}
           PASSES: ${{ inputs.passes }}
+          EXPERIMENT: ${{ inputs.experiment }}
           BASE_SHA: ${{ steps.inputs.outputs.base }}
           CAND_SHA: ${{ steps.inputs.outputs.candidate }}
         run: |
           extra=()
+          [[ -n "$EXPERIMENT" && "$GITHUB_EVENT_NAME" != pull_request ]] && extra+=(--experiment "$EXPERIMENT")
           [[ "$PERF" == "true" ]] && extra+=(--perf)
           [[ -n "$PASSES" ]] && extra+=(--passes "$PASSES")
           [[ "$GITHUB_EVENT_NAME" == pull_request ]] && extra+=(--ledger "$RUNNER_TEMP/gate-ledger/ledger.jsonl")
@@ -135,6 +141,9 @@ jobs:
         run: bash .github/gate-ledger.sh append "$RUNNER_TEMP/gate-ledger" gate/summary.json "$PR" "$CAND_SHA"
       - if: always() && steps.inputs.outputs.active == 'true' && github.event_name == 'pull_request' && inputs.stage == 'stc' && hashFiles('gate/summary.json') != ''
         name: Check the Bench line of the head commit
+        # Informational until the owner decides (GATE_V2_VALIDATION.md): the bench hash depends
+        # on the runner's CPU and glibc, so an author cannot reproduce the CI value.
+        continue-on-error: true
         run: uv run --no-sync python -m bench.gate.pr bench-line gate/summary.json
       - if: always() && steps.inputs.outputs.active == 'true'
         uses: actions/upload-artifact@v4

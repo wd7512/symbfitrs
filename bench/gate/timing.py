@@ -17,13 +17,18 @@ def _measure(proc, index, repeats):
     return ask(proc, f"time {index} {repeats}")["ns"]
 
 
-def one_pass(base, cand, timed: list[dict], pass_index: int) -> dict:
+ORDERS = ("alternate", "abba", "baab")
+
+
+def one_pass(base, cand, timed: list[dict], pass_index: int, order_rule="alternate") -> dict:
+    """``order_rule`` is ``alternate`` (the gate) or, for calibration, always ``abba``/``baab``."""
     order = list(range(len(timed)))
     random.Random(pass_index).shuffle(order)
     logs = {}
     for position, i in enumerate(order):
         repeats = timed[i]["repeats"]
-        if position % 2 == 0:
+        abba = position % 2 == 0 if order_rule == "alternate" else order_rule == "abba"
+        if abba:
             a1 = _measure(base, i, repeats)
             b1 = _measure(cand, i, repeats)
             b2 = _measure(cand, i, repeats)

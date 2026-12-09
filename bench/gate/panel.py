@@ -187,7 +187,13 @@ def main(argv=None):
     bd = sub.add_parser("build", help="write panel-v1.json from evidence files")
     bd.add_argument("evidence", type=Path, nargs="+")
     bd.add_argument("--source", required=True, help="the build the evidence came from")
+    cs = sub.add_parser("cases", help="write one stage's resolved cases as JSON")
+    cs.add_argument("--stage", choices=("stc", "ltc"), required=True)
+    cs.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.action == "cases":
+        args.out.write_text(json.dumps(stage_cases(args.stage), allow_nan=False))
+        return
     (_evidence if args.action == "evidence" else _build)(args)
 
 

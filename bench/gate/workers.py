@@ -25,14 +25,14 @@ _PAD = random.SystemRandom()
 
 
 @contextmanager
-def worker(python, casefile: Path):
+def worker(python, casefile: Path, env: dict | None = None):
     pad = {"SYMBFITRS_GATE_PAD": "x" * _PAD.randrange(PAD_LIMIT)}
     with subprocess.Popen(
         [str(python), "-I", str(WORKER), str(casefile)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
-        env=os.environ | THREAD_ENV | pad,
+        env=os.environ | THREAD_ENV | pad | (env or {}),
     ) as proc:
         try:
             yield proc

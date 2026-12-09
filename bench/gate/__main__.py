@@ -39,8 +39,13 @@ def markdown(summary: dict) -> str:
         f"Bench hash {q.get('bench_base', '')[:12]} → {q.get('bench_cand', '')[:12]}. "
         f"S {q.get('s_base')} → {q.get('s_cand')} (panel {q.get('panel_size')}, frontier "
         f"{q.get('frontier_size')}). Lost: {len(q.get('lost', []))}. "
-        f"Gained: {len(q.get('gained', []))}.",
+        f"Gained: {len(q.get('gained', []))}. "
+        f"Build {q.get('runtime_base', '')[:12]} → {q.get('runtime_cand', '')[:12]}.",
     ]
+    cpu = summary.get("runner") or {}
+    lines += ["", f"Runner CPU: {cpu.get('model')} ({' '.join(cpu.get('features', []))})."]
+    if summary.get("experiment"):
+        lines += ["", f"Calibration experiment: `{summary['experiment']}`."]
     timing = summary.get("timing")
     if timing and "skipped" in timing:
         lines += ["", f"Timing skipped: {timing['skipped']}."]
@@ -96,9 +101,10 @@ def main(argv=None):
     run.add_argument("--cand-python", required=True)
     run.add_argument("--base-sha")
     run.add_argument("--cand-sha")
-    run.add_argument("--perf", action="store_true", help="time a same-hash change (Perf: yes)")
+    run.add_argument("--perf", action="store_true", help="time an identical build (Perf: yes)")
     run.add_argument("--passes", type=int, help="calibration: this many passes, no decision")
-    run.add_argument("--ledger", type=Path, help="ledger.jsonl: reject hashes that already failed")
+    run.add_argument("--ledger", type=Path, help="ledger.jsonl: reject builds that already failed")
+    run.add_argument("--experiment", help="calibration-only measurement variants (run.Experiment)")
     run.add_argument("--summary-json", type=Path, required=True)
     run.add_argument("--summary-md", type=Path, required=True)
     pre = actions.add_parser("prerelease")
@@ -113,6 +119,8 @@ def main(argv=None):
         return _prerelease(args)
     if args.passes is None and not POLICY["timing"]["calibrated"]:
         parser.error("timing thresholds are not calibrated yet: use --passes")
+    if args.experiment and args.ledger:
+        parser.error("--experiment is for calibration runs, not ledger decisions")
     if args.passes is not None and args.passes < 2:
         parser.error("--passes must be at least 2")
     args.delta_loc = _loc_change(args.base_sha, args.cand_sha) if args.mode == "simplify" else None

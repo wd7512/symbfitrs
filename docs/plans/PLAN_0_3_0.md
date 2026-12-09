@@ -140,7 +140,7 @@ determinism wherever possible so no human needs to judge noise.
 
 - A versioned file, `bench/panel/panel-v1.json` (cases in the existing case schema), pinned by
   SHA-256 in code, changed only by a new version with the owner's approval.
-- Membership (recommendation, confirm with owner: §9 Q1): cases from the Tier 3 workload that
+- Membership (decided: `DECISIONS_0_3_0.md` §5.1): cases from the Tier 3 workload that
   v0.2.0 solves comfortably, finishing (`converged` or `stalled` at target) using at most 25%
   of the case's time budget in every one of several runs, stratified so every family is
   represented, sized so one full ABBA pass takes ~1–2 minutes on a hosted runner.
@@ -182,7 +182,8 @@ Every panel case must solve. To make "solved" independent of runner speed:
 - One **pass** = for each case in a shuffled order (seeded by the pass index): A, B, B, A
   (alternate to B, A, A, B on odd cases). Per case, ratio r = (tA1 + tA2) / (tB1 + tB2).
 - Pass score: log M_pass = mean over cases of log r. M = exp(mean of log M_pass).
-- Batch throughput (`fit_many`) is **not** in M (§9 Q4); the pre-release run reports it.
+- Batch throughput (`fit_many`) is **not** in M (decided: `DECISIONS_0_3_0.md` §5.2); the
+  pre-release run reports it.
 
 ### 6.5 Sequential test
 
@@ -241,8 +242,9 @@ verification machinery; it already uses `.github/version.py --previous`):
 - Full panel quality (blocking: any lost panel case fails).
 - Fixed-size ABBA timing vs the last release's PyPI wheel, large enough for a ±0.25% interval
   (size from calibration). Reports M with its 95% interval, batch throughput, and the full
-  7,162-case workload's solved/gained/lost counts with a paired sign test on deadline-bound
-  cases (§9 Q6).
+  7,162-case workload's solved/gained/lost counts with a one-sided sign test on gained versus
+  lost cases. A raw net loss does not block; a failing sign test blocks unless the owner
+  records an exception (decided: `DECISIONS_0_3_0.md` §5.3; its level is still the owner's).
 - Fails automatically when M's upper bound is below 1 − δ (clearly slower). Otherwise it is
   evidence: the owner reads it and dispatches promote. A measured slowdown is treated as a
   blocker unless the owner records an exception in `DECISIONS_0_3_0.md`.
@@ -302,16 +304,18 @@ thresholds to make a row pass.
 
 ## 9. Open questions (ask the owner; recommendations given)
 
-1. **Panel membership.** Recommended: comfortable v0.2.0 solves (≤ 25% of budget in every
+1. **Panel membership.** *Decided: the recommendation (`DECISIONS_0_3_0.md` §5.1).* Recommended: comfortable v0.2.0 solves (≤ 25% of budget in every
    run), stratified, ~1–2 min per pass. Alternatives: hand-picked; everything 0.2.0 solves.
 2. **δ_acc for accuracy PRs.** Recommended: 2δ.
 3. **Undecided non-regression at N_max.** Recommended: report "inconclusive" and route to the
    owner rather than fail.
-4. **batch_ms.** Recommended: report-only in pre-release evidence, not in M. (Never answered
+4. **batch_ms.** *Decided: report-only (`DECISIONS_0_3_0.md` §5.2).* Recommended: report-only in pre-release evidence, not in M. (Never answered
    in the review: the question was reframed.)
 5. **Tests in auto-merge.** Recommended: agents may add tests and edit them, but deleting or
    loosening an existing assertion routes to the owner.
-6. **Role of the full 7,162-case workload.** Recommended: pre-release report only (solved,
+6. **Role of the full 7,162-case workload.** *Decided: pre-release report; a failing
+   one-sided sign test on gained vs lost blocks unless excepted (`DECISIONS_0_3_0.md` §5.3).*
+   Recommended: pre-release report only (solved,
    gained, lost, sign test on deadline-bound cases), never auto-blocking. (Also reframed in the
    review, so confirm.)
 7. **Anchor workflow.** Recommended: rebuild as a weekly panel run of `dev` vs the last

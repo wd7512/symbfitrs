@@ -1,0 +1,1 @@
+Contributor docs for gate v2: root CONTRIBUTING.md, the stale docs/releasing.md removed, Tier gate calibration history moved to docs/calibration/; owner answers to plan §9 Q1, Q4 and Q6 recorded. Docs only.
