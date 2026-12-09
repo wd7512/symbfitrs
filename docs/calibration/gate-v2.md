@@ -55,3 +55,26 @@ offset into a bias no number of passes removes. `bench/gate/run.py` therefore st
 pair, warms it and runs one pass per SPRT step, so each pass draws a new layout and the
 offset becomes pass-to-pass variance that the test accounts for. Because this variance does
 not shrink with longer measurements, shorter passes reach a decision for less time.
+
+## Timing: random environment padding per worker (2026-12-09)
+
+The first hosted calibration (dispatch runs 48390538365–48390646603, before this fix) read
+byte-identical A/A builds below 1 on all ten STC runners: M 0.9951–0.9993, mean 0.99717.
+The two sides differ only in their venv paths (`base-env` and `candidate-env`, five bytes
+apart), and that is enough: argv and the environment sit at the top of the process stack, so
+their size sets the stack's alignment for the life of the process (the effect described by
+Mytkowicz et al., "Producing Wrong Data Without Doing Anything Obviously Wrong!", 2009).
+
+A local swap test with the same two directory names and the same wheel in both:
+
+| Base env → candidate env | Passes | M [95%] |
+| --- | ---: | --- |
+| base-env → candidate-env | 30 | 0.9992 [0.9975, 1.0010] |
+| candidate-env → base-env | 30 | 1.0016 [1.0002, 1.0031] |
+| base-env → candidate-env, padded | 40 | 1.0000 [0.9986, 1.0015] |
+| candidate-env → base-env, padded | 40 | 1.0006 [0.9988, 1.0023] |
+
+The offset follows the path, not the role. `bench/gate/workers.py` now gives every worker a
+`SYMBFITRS_GATE_PAD` variable of random length (0–4095 bytes), which draws the stack
+alignment afresh for each process, as ASLR already does for the code address. The pass SD is
+unchanged (0.0047–0.0056). The calibration was repeated with the fix.
