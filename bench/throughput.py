@@ -20,8 +20,8 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from .figure import THEMES, THREAD_RAMPS  # noqa: E402
 from .config import SUITES  # noqa: E402
+from .figure import THEMES, THREAD_RAMPS  # noqa: E402
 
 RTOL, ATOL = 1e-6, 1e-12  # losses agree if |a - b| <= ATOL + RTOL * max(a, b)
 
