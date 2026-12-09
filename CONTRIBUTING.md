@@ -26,13 +26,15 @@ benchmark gate measured it, not because someone liked it. Priorities, in order: 
    Simplifications, even one-liners, are judged on non-regression: they need not be faster.
 3. **Carry a `Bench:` line.** Every commit message ends with `Bench: <hash>`, the first 12
    hex digits printed by `uv run python -m bench.signature`. The hash fingerprints solver
-   behaviour on a fixed set of fits. If it matches the base, the change is non-functional
-   (refactor, docs, style) and the quality and speed tests are skipped; add `Perf: yes` to
-   the PR description if the change could still affect speed. CI recomputes the hash and
-   fails a commit whose line disagrees.
+   behaviour (every fit's path) on a fixed set of fits: it says whether behaviour changed,
+   not whether speed did. For now the line is informational: the hash depends on the
+   runner's CPU, so CI reports its own value and does not fail a mismatch (the owner is
+   deciding its final form). Timing is skipped only when the compiled build is
+   byte-identical to the base (docs- or test-only changes); add `Perf: yes` to time it anyway.
+   A speed-up that leaves every fit's path unchanged is still timed and can use `Gate: speed`.
 4. **A failed test is final.** The gate uses a sequential test with designed error rates
    (5% each way); its decision stands. Do not rerun it, and do not resubmit the same code: a
-   ledger of failed bench hashes rejects it without running. Come back with a different idea.
+   ledger of failed builds rejects it without running. Come back with a different idea.
 5. **Passing is not the same as merging.** See below for what merges on its own.
 6. **Run the local checks first:** `uv run gate` and `uv run check` must exit 0.
 
@@ -53,8 +55,8 @@ benchmark gate measured it, not because someone liked it. Priorities, in order: 
 
 A PR into `dev` that passes the full-panel test merges by itself (merge commit) when it only
 changes `src/**`, `python/symbfitrs/**`, `tests/**`, `CHANGELOG.md` or `.github/changes/**`,
-stays within the per-file line budgets in `tests/unit/test_architecture.py`, and its bench
-hash is in the ledger. Adding tests is fine. Whether editing or deleting an existing test
+stays within the per-file line budgets in `tests/unit/test_architecture.py`, and its
+decision is in the ledger. Adding tests is fine. Whether editing or deleting an existing test
 also routes to the owner is still open (plan §9 Q5); until it is settled, assume it does.
 
 Anything touching the gate (`bench/**`), workflows (`.github/**`), benchmark data

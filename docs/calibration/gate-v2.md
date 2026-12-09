@@ -78,3 +78,84 @@ The offset follows the path, not the role. `bench/gate/workers.py` now gives eve
 `SYMBFITRS_GATE_PAD` variable of random length (0–4095 bytes), which draws the stack
 alignment afresh for each process, as ASLR already does for the code address. The pass SD is
 unchanged (0.0047–0.0056). The calibration was repeated with the fix.
+
+## Hosted A/A calibration (2026-12-09)
+
+Dispatch runs 48393587067–48393687723 (head 0f23e20, padded workers, 35 jobs, all on
+GitHub-hosted `ubuntu-latest`). A/A compares ec687b8 with itself. The controls add a
+busy-wait of 1%, 2% or 5% of each fit's own time to `Model.fit` (throwaway branch
+`claude/gate-v2-controls`, not for merging). Each pass is the mean of log r over the stage's
+timed cases. "Run SD" is the SD of the per-run means; i.i.d. passes would give
+pass SD / √passes.
+
+| Stage | Set | Runs × passes | M [95%] | Pass SD | Run SD (i.i.d.) | Runs below 1 |
+| --- | --- | --- | --- | ---: | --- | ---: |
+| STC | A/A | 10 × 30 | 0.99854 [0.99797, 0.99910] | 0.00503 | 0.00167 (0.00089) | 8 |
+| STC | +1% | 3 × 30 | 0.98090 [0.97806, 0.98375] | 0.01404 | | 3 |
+| STC | +2% | 3 × 30 | 0.97077 [0.96973, 0.97182] | 0.00521 | | 3 |
+| STC | +5% | 3 × 30 | 0.94514 [0.94418, 0.94610] | 0.00491 | | 3 |
+| LTC | A/A | 10 × 12 | 1.00015 [0.99932, 1.00099] | 0.00466 | 0.00124 (0.00135) | 6 |
+| LTC | +1% | 2 × 12 | 0.98616 [0.98443, 0.98790] | 0.00440 | | 2 |
+| LTC | +2% | 2 × 12 | 0.97498 [0.97283, 0.97713] | 0.00551 | | 2 |
+| LTC | +5% | 2 × 12 | 0.94749 [0.94534, 0.94965] | 0.00568 | | 2 |
+
+Pass times: STC about 2.5 s, LTC about 28 s, after about 2 minutes of build and setup.
+
+Findings:
+
+- **The controls are detected.** Each control reads slower than its nominal size, by about
+  0.5–1.4 points. The extra slowdown is the busy-wait's own fixed cost per call (a clock read
+  and a loop), so this is a property of the control rather than the gate.
+- **LTC adds coverage, not precision.** LTC passes have the same SD as STC passes, though each
+  is 11 times longer. Per-process layout dominates the variance (see above), and that does
+  not shrink with longer measurement.
+- **STC A/A has a residual bias of −0.15%.** Eight of ten runners read below 1, and the spread
+  of the run means is about twice the i.i.d. value, so runners differ. LTC on the same
+  commits shows no bias. A local reproduction with padding showed none either
+  (1.0000 and 1.0006). The cause is not identified. It is small next to δ = 1%: at
+  μ = −0.15% the non-regression test passes with probability ≈ 0.97.
+- **The +1% STC control's SD of 0.014** comes from one pass of +0.106 (a single 10% outlier on
+  one runner). The tests' Gaussian model does not cover a tail like this. One such pass
+  in 30 moves the STC LLR by less than its bounds.
+
+### Pass probabilities
+
+These come from resampling A/A passes within a runner and shifting them by μ. They use
+1,000 simulated SPRTs per cell, α = β = 0.05 and min 4 passes, with the floors and caps shown.
+Script: `scratchpad/table.py` (not committed); the data are the dispatch artifacts.
+
+STC: σ floor 0.005, cap 30 passes.
+
+| Test | μ: −1% | −0.5% | −0.25% | 0 | +0.25% | +0.5% | +1% | Capped (max) | Mean passes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| non-reg δ 0.5% | 0.00 | 0.09 | 0.41 | 0.94 | 0.99 | 1.00 | 1.00 | 0.066 | 4.0–12.6 |
+| non-reg δ 1% | 0.02 | 0.47 | 0.91 | 0.99 | 1.00 | 1.00 | 1.00 | 0.001 | 4.0–6.7 |
+| non-reg δ 2% | 0.50 | 0.99 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.000 | 4.0–4.7 |
+| gainer g 0.5% | 0.00 | 0.00 | 0.00 | 0.10 | 0.41 | 0.93 | 1.00 | 0.062 | 4.0–12.4 |
+| gainer g 1% | 0.00 | 0.00 | 0.00 | 0.02 | 0.13 | 0.48 | 0.99 | 0.001 | 4.0–6.7 |
+| gainer g 2% | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.03 | 0.50 | 0.000 | 4.0–4.8 |
+
+LTC: σ floor 0.0047, cap 16 passes.
+
+| Test | μ: −1% | −0.5% | −0.25% | 0 | +0.25% | +0.5% | +1% | Capped (max) | Mean passes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| non-reg δ 0.5% | 0.00 | 0.05 | 0.30 | 0.89 | 1.00 | 1.00 | 1.00 | 0.271 | 4.0–10.5 |
+| non-reg δ 1% | 0.01 | 0.43 | 0.93 | 1.00 | 1.00 | 1.00 | 1.00 | 0.038 | 4.0–6.5 |
+| non-reg δ 2% | 0.48 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.001 | 4.0–4.7 |
+| gainer g 0.5% | 0.00 | 0.00 | 0.00 | 0.06 | 0.30 | 0.90 | 1.00 | 0.267 | 4.0–10.3 |
+| gainer g 1% | 0.00 | 0.00 | 0.00 | 0.01 | 0.11 | 0.44 | 1.00 | 0.032 | 4.0–6.4 |
+| gainer g 2% | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.02 | 0.47 | 0.002 | 4.0–4.8 |
+
+### Provisional values (pending the owner)
+
+`bench/gate/policy.toml` uses δ = 1%, g = 1%, σ floor 0.005 (STC) and 0.0047 (LTC, the
+measured pass SD), and caps of 30 (STC) and 16 (LTC) passes. At these values:
+
+- a true 1% regression or gain is decided correctly with probability ≥ 0.98;
+- an unchanged build passes non-regression with probability ≥ 0.99;
+- a test needs 4–7 passes on average: about 20 s of timing for STC and 3 minutes for LTC;
+- a capped (inconclusive) test happens with probability ≤ 0.1% (STC) and ≤ 3.8% (LTC).
+
+δ = 0.5% would cap too often (27% on LTC), and 2% would let a 1% regression pass half the time.
+The pre-release check runs `passes` = 14 fixed LTC passes, which gives a 95% interval of about
+±0.25% on M (1.96 × 0.0047 / √14).

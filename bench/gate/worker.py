@@ -10,6 +10,11 @@ It reads one command per line on stdin and answers with one JSON line:
     case: status, loss, nfev, steps, parameter error and the fit's own ``time_ms``.
     With a large multiplier a case ends by convergence or stall long before the
     deadline, so the record depends only on the code and the data (the quality run).
+``fitone <index> <deadline_mult>``
+    The ``fit`` record of one case (lets a caller alternate builds case by case).
+``batch <repeats>``
+    Median wall time of ``Pool(threads=4).fit_many`` over every case at 10 ms each, on up
+    to four cores (report-only throughput, DECISIONS_0_3_0.md §5.2).
 ``time <index> <repeats>``
     Fit case ``index`` ``repeats`` times and return the median wall time of a single
     ``Model.fit`` call in nanoseconds (``perf_counter_ns`` around the call: the cost a
@@ -94,6 +99,27 @@ def runtime_sha256():
     return digest.hexdigest()
 
 
+def batch_ms(cases, repeats):
+    """Median wall time of one ``Pool(4).fit_many`` over every case (10 ms budget each)."""
+    jobs = [
+        (row["expr"], x, y, row["p0"]) for row, (x, y) in zip(cases.rows, cases.data, strict=True)
+    ]
+    pinned = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
+    if pinned is not None:
+        os.sched_setaffinity(0, ALL_CPUS[:4])
+    try:
+        pool = symbfitrs.Pool(threads=4)
+        times = []
+        for _ in range(repeats):
+            start = time.perf_counter_ns()
+            pool.fit_many(jobs, budget_ms=10.0, progress=False)
+            times.append((time.perf_counter_ns() - start) / 1e6)
+    finally:
+        if pinned is not None:
+            os.sched_setaffinity(0, pinned)
+    return statistics.median(times)
+
+
 def respond(cases, command):
     name, *args = command.split()
     if name == "warm":
@@ -108,6 +134,12 @@ def respond(cases, command):
                 for i, row in enumerate(cases.rows)
             ]
         }
+    if name == "fitone":
+        i, mult = int(args[0]), float(args[1])
+        row = cases.rows[i]
+        return record(row, cases.fit(i, row["budget_ms"] * mult))
+    if name == "batch":
+        return {"ms": batch_ms(cases, int(args[0]))}
     if name == "time":
         i, repeats = int(args[0]), int(args[1])
         row = cases.rows[i]
@@ -122,10 +154,13 @@ def respond(cases, command):
     raise ValueError(f"unknown command {command!r}")
 
 
+ALL_CPUS = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else []
+
+
 def main():
     # One core, the same one for both builds: they never run at the same time.
-    if hasattr(os, "sched_getaffinity"):
-        os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:1])
+    if ALL_CPUS:
+        os.sched_setaffinity(0, ALL_CPUS[:1])
     cases = Cases(json.loads(Path(sys.argv[1]).read_text()))
     for line in sys.stdin:
         try:

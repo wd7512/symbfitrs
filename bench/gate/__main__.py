@@ -39,8 +39,13 @@ def markdown(summary: dict) -> str:
         f"Bench hash {q.get('bench_base', '')[:12]} → {q.get('bench_cand', '')[:12]}. "
         f"S {q.get('s_base')} → {q.get('s_cand')} (panel {q.get('panel_size')}, frontier "
         f"{q.get('frontier_size')}). Lost: {len(q.get('lost', []))}. "
-        f"Gained: {len(q.get('gained', []))}.",
+        f"Gained: {len(q.get('gained', []))}. "
+        f"Build {q.get('runtime_base', '')[:12]} → {q.get('runtime_cand', '')[:12]}.",
     ]
+    cpu = summary.get("runner") or {}
+    lines += ["", f"Runner CPU: {cpu.get('model')} ({' '.join(cpu.get('features', []))})."]
+    if summary.get("experiment"):
+        lines += ["", f"Calibration experiment: `{summary['experiment']}`."]
     timing = summary.get("timing")
     if timing and "skipped" in timing:
         lines += ["", f"Timing skipped: {timing['skipped']}."]
@@ -69,32 +74,59 @@ def markdown(summary: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _write(args, summary, text):
+    for path in (args.summary_json, args.summary_md):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    args.summary_json.write_text(json.dumps(summary, indent=1, allow_nan=False))
+    args.summary_md.write_text(text)
+
+
+def _prerelease(args):
+    from .prerelease import evidence
+    from .prerelease import markdown as prerelease_markdown
+
+    summary = evidence(args, log=lambda line: print(line, file=sys.stderr, flush=True))
+    _write(args, summary, prerelease_markdown(summary))
+    print(f"gate v2 pre-release {'PASS' if summary['passed'] else 'FAIL'}")
+    return 0 if summary["passed"] else 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m bench.gate")
-    run = parser.add_subparsers(dest="action", required=True).add_parser("run")
+    actions = parser.add_subparsers(dest="action", required=True)
+    run = actions.add_parser("run")
     run.add_argument("--stage", choices=("stc", "ltc"), required=True)
     run.add_argument("--mode", choices=MODES, default="feature")
     run.add_argument("--base-python", required=True)
     run.add_argument("--cand-python", required=True)
     run.add_argument("--base-sha")
     run.add_argument("--cand-sha")
-    run.add_argument("--perf", action="store_true", help="time a same-hash change (Perf: yes)")
+    run.add_argument("--perf", action="store_true", help="time an identical build (Perf: yes)")
     run.add_argument("--passes", type=int, help="calibration: this many passes, no decision")
-    run.add_argument("--ledger", type=Path, help="ledger.jsonl: reject hashes that already failed")
+    run.add_argument("--ledger", type=Path, help="ledger.jsonl: reject builds that already failed")
+    run.add_argument("--experiment", help="calibration-only measurement variants (run.Experiment)")
     run.add_argument("--summary-json", type=Path, required=True)
     run.add_argument("--summary-md", type=Path, required=True)
+    pre = actions.add_parser("prerelease")
+    pre.add_argument("--base-python", required=True, help="the last release's PyPI wheel")
+    pre.add_argument("--cand-python", required=True)
+    pre.add_argument("--base-sha", required=True)
+    pre.add_argument("--cand-sha", required=True)
+    pre.add_argument("--summary-json", type=Path, required=True)
+    pre.add_argument("--summary-md", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.action == "prerelease":
+        return _prerelease(args)
     if args.passes is None and not POLICY["timing"]["calibrated"]:
         parser.error("timing thresholds are not calibrated yet: use --passes")
+    if args.experiment and args.ledger:
+        parser.error("--experiment is for calibration runs, not ledger decisions")
     if args.passes is not None and args.passes < 2:
         parser.error("--passes must be at least 2")
     args.delta_loc = _loc_change(args.base_sha, args.cand_sha) if args.mode == "simplify" else None
     summary = decide(args, log=lambda line: print(line, file=sys.stderr, flush=True))
     summary |= {"base_sha": args.base_sha, "cand_sha": args.cand_sha}
-    for path in (args.summary_json, args.summary_md):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    args.summary_json.write_text(json.dumps(summary, indent=1, allow_nan=False))
-    args.summary_md.write_text(markdown(summary))
+    _write(args, summary, markdown(summary))
     print(f"gate v2 {args.stage} {summary['result'].upper()}")
     return EXIT[summary["result"]]
 

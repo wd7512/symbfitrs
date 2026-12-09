@@ -5,29 +5,115 @@ Acceptance (DECISIONS_0_3_0.md §3.6-3.7):
 * no panel case lost, in any mode, and S may not fall;
 * S rises: M must pass non-regression;
 * S unchanged: M must pass the mode's test (``speed``: gainer; others: non-regression);
-* ``accuracy`` additionally requires S to rise; ``speed`` requires a changed bench hash;
+* ``accuracy`` additionally requires S to rise; ``speed`` requires a changed build;
   ``simplify`` requires production lines to fall;
-* an unchanged bench hash is a non-functional change: quality is reported, timing is skipped
-  unless ``--perf`` (the PR's ``Perf: yes``).
+* a byte-identical build (``runtime_sha256``: the compiled extension and the Python package)
+  has nothing to time: quality is reported, timing is skipped unless ``--perf`` (the PR's
+  ``Perf: yes``). The bench hash judges behaviour change only (owner, 2026-12-09: a
+  trajectory-preserving speed-up keeps the hash but must still be timed).
 
 Each timing pass starts a fresh pair of workers: a process's code layout (ASLR) shifts its
 speed by up to about ±0.8% for its whole life, so reusing one pair would turn that offset into
 a bias no number of passes removes (docs/calibration/gate-v2.md).
 """
 
+import json
 import math
+import os
+import re
+import subprocess
+import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import ledger, sprt
 from .panel import stage_cases
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature
-from .timing import one_pass, summarise
+from .timing import ORDERS, one_pass, summarise
 from .workers import ask, worker, write_cases
 
 MODES = ("speed", "accuracy", "feature", "simplify")
+
+
+@dataclass(frozen=True)
+class Experiment:
+    """Calibration-only measurement variants (workflow_dispatch); a PR always uses the defaults.
+
+    ``same-binary`` times the base build against itself (one venv on both sides);
+    ``portable`` generates the case data and runs the quality fits with glibc's libm on its
+    generic paths and numpy at its baseline SIMD level (PORTABLE_ENV), so that the bench hash
+    may not depend on the runner's CPU; timing workers stay native. ``order=abba|baab`` fixes every case's order instead of alternating; ``warmup=N`` warms each
+    worker N times; ``spawn=cand-first`` starts the candidate worker first; ``tunables=...``
+    sets GLIBC_TUNABLES for the quality run's workers only (never for timing).
+    """
+
+    same_binary: bool = False
+    portable: bool = False
+    order: str = "alternate"
+    warmup: int = 1
+    spawn: str = "base-first"
+    tunables: str = ""
+
+    @classmethod
+    def parse(cls, text: str | None) -> "Experiment":
+        values = {}
+        for token in (text or "").split():
+            key, _, value = token.partition("=")
+            if token == "same-binary":
+                values["same_binary"] = True
+            elif token == "portable":
+                values["portable"] = True
+            elif key == "order" and value in ORDERS:
+                values["order"] = value
+            elif key == "warmup" and value.isdigit() and 1 <= int(value) <= 20:
+                values["warmup"] = int(value)
+            elif key == "spawn" and value in ("base-first", "cand-first"):
+                values["spawn"] = value
+            elif key == "tunables" and re.fullmatch(r"[A-Za-z0-9_.=,:+-]+", value):
+                values["tunables"] = value
+            else:
+                raise ValueError(f"unknown experiment option {token!r}")
+        return cls(**values)
+
+    def describe(self) -> str:
+        default = Experiment()
+        return " ".join(f"{k}={v}" for k, v in vars(self).items() if v != getattr(default, k))
+
+
+# Environment for CPU-independent results: glibc's libm without its AVX2/FMA/AVX-512 variants,
+# numpy at its x86-64-v2 baseline (numpy 2.5 feature names).
+PORTABLE_ENV = {
+    "GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX2,-FMA,-AVX512F",
+    "NPY_DISABLE_CPU_FEATURES": "X86_V3 X86_V4 AVX512_ICL AVX512_SPR",
+}
+
+
+def portable_stage_cases(stage: str) -> dict:
+    """``stage_cases`` generated in a subprocess under PORTABLE_ENV (the data uses libm/numpy)."""
+    with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
+        out = Path(tmp) / "cases.json"
+        subprocess.run(
+            [sys.executable, "-m", "bench.gate.panel", "cases", "--stage", stage, "--out", out],
+            check=True,
+            env=os.environ | PORTABLE_ENV,
+        )
+        return json.loads(out.read_text())
+
+
+def runner_cpu() -> dict:
+    """The runner's CPU model and the vector features glibc's libm dispatches on."""
+    try:
+        text = Path("/proc/cpuinfo").read_text()
+    except OSError:
+        return {"model": None, "features": []}
+    model = re.search(r"^model name\s*:\s*(.+)$", text, re.M)
+    flags = re.search(r"^flags\s*:\s*(.+)$", text, re.M)
+    have = set(flags.group(1).split()) if flags else set()
+    features = [f for f in ("avx", "avx2", "fma", "avx512f") if f in have]
+    return {"model": model.group(1).strip() if model else None, "features": features}
 
 
 def design(stage: str) -> sprt.Design:
@@ -48,13 +134,13 @@ def hypotheses(test: str) -> sprt.Hypotheses:
     return sprt.Hypotheses.non_regression(timing["delta"])
 
 
-def quality_run(base_python, cand_python, cases, frontier, stc_ids):
+def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
     rows = cases + frontier
     with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
         casefile = write_cases(rows, Path(tmp) / "cases.json")
         sides = {}
         for side, python in (("base", base_python), ("cand", cand_python)):
-            with worker(python, casefile) as proc:
+            with worker(python, casefile, env) as proc:
                 fingerprint = ask(proc, "warm")["runtime_sha256"]
                 records = ask(proc, f"fit {DEADLINE_MULT}")["records"]
             signed = [r for r in records if r["id"] in stc_ids]
@@ -79,18 +165,30 @@ def quality_run(base_python, cand_python, cases, frontier, stc_ids):
     return result, sides
 
 
-def timing_run(base_python, cand_python, timed, test, stage, fixed_passes=None, log=print):
+def timing_run(
+    base_python, cand_python, timed, test, stage, fixed_passes=None, log=print, exp=Experiment()
+):
     """Sequential passes until the SPRT decides, or ``fixed_passes`` without a decision."""
     hyp, plan = hypotheses(test), design(stage)
+    first, second = (
+        (cand_python, base_python)
+        if exp.spawn == "cand-first"
+        else (
+            base_python,
+            cand_python,
+        )
+    )
     xs, history = [], []
     with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
         casefile = write_cases(timed, Path(tmp) / "timed.json")
         while True:
             start = time.perf_counter()
-            with worker(base_python, casefile) as base, worker(cand_python, casefile) as cand:
-                ask(base, "warm")
-                ask(cand, "warm")
-                result = one_pass(base, cand, timed, len(xs))
+            with worker(first, casefile) as one, worker(second, casefile) as two:
+                base, cand = (two, one) if exp.spawn == "cand-first" else (one, two)
+                for _ in range(exp.warmup):
+                    ask(one, "warm")
+                    ask(two, "warm")
+                result = one_pass(base, cand, timed, len(xs), exp.order)
             xs.append(result["log_m"])
             outcome, llr = sprt.state(xs, hyp, plan)
             history.append(
@@ -121,8 +219,8 @@ def quality_failures(mode, q, delta_loc):
         failures.append(f"solved count S fell: {q['s_base']} -> {q['s_cand']}")
     if mode == "accuracy" and q["s_cand"] <= q["s_base"]:
         failures.append(f"accuracy mode needs S to rise ({q['s_base']} -> {q['s_cand']})")
-    if mode == "speed" and q["bench_base"] == q["bench_cand"]:
-        failures.append("speed mode needs a functional change; the bench hash is unchanged")
+    if mode == "speed" and q["runtime_base"] == q["runtime_cand"]:
+        failures.append("speed mode needs a code change; the build is byte-identical")
     if mode == "simplify" and (delta_loc is None or delta_loc >= 0):
         failures.append(f"simplify mode needs production lines to fall (change {delta_loc})")
     return failures
@@ -144,37 +242,45 @@ def verdict(test, outcome):
 
 
 def decide(args, log=print) -> dict:
-    cases = stage_cases(args.stage)
+    exp = Experiment.parse(getattr(args, "experiment", None))
+    load = portable_stage_cases if exp.portable else stage_cases
+    cases = load(args.stage)
     timed, frontier = cases["timed"], cases["frontier"]
-    stc = stage_cases("stc") if args.stage == "ltc" else cases
+    stc = load("stc") if args.stage == "ltc" else cases
     stc_ids = {c["id"] for c in stc["timed"] + stc["frontier"]}
-    summary = {"stage": args.stage, "mode": args.mode, "perf": args.perf}
+    cand_python = args.base_python if exp.same_binary else args.cand_python
+    summary = {"stage": args.stage, "mode": args.mode, "perf": args.perf, "runner": runner_cpu()}
+    if exp != Experiment():
+        summary["experiment"] = exp.describe()
+    tunables = {"GLIBC_TUNABLES": exp.tunables} if exp.tunables else None
+    if exp.portable:
+        tunables = PORTABLE_ENV
     start = time.perf_counter()
-    q, _ = quality_run(args.base_python, args.cand_python, timed, frontier, stc_ids)
+    q, _ = quality_run(args.base_python, cand_python, timed, frontier, stc_ids, tunables)
     summary["quality_s"] = time.perf_counter() - start
     summary["quality"] = q
     summary["delta_loc"] = getattr(args, "delta_loc", None)
     failures = quality_failures(args.mode, q, summary["delta_loc"])
     if getattr(args, "ledger", None):
-        earlier = ledger.failed(ledger.read(args.ledger), q["bench_cand"], args.mode, args.stage)
+        earlier = ledger.failed(ledger.read(args.ledger), q["runtime_cand"], args.mode, args.stage)
         if earlier:
             failures.append(
-                f"bench {q['bench_cand'][:12]} already failed {args.mode} {args.stage} "
+                f"build {q['runtime_cand'][:12]} already failed {args.mode} {args.stage} "
                 f"(PR {earlier.get('pr')}, {earlier.get('head_sha')}): a decided test is final"
             )
     summary["failures"] = failures
-    unchanged = q["bench_base"] == q["bench_cand"]
+    identical = q["runtime_base"] == q["runtime_cand"]
     if failures:
         summary["result"] = "fail"
         return summary
-    if unchanged and not args.perf and args.passes is None:
+    if identical and not args.perf and args.passes is None:
         summary["result"] = "pass"
-        summary["timing"] = {"skipped": "bench hash unchanged: non-functional change"}
+        summary["timing"] = {"skipped": "build byte-identical (runtime_sha256): nothing to time"}
         return summary
     test = timing_test(args.mode, q)
     start = time.perf_counter()
     timing = timing_run(
-        args.base_python, args.cand_python, timed, test, args.stage, args.passes, log
+        args.base_python, cand_python, timed, test, args.stage, args.passes, log, exp
     )
     timing["seconds"] = time.perf_counter() - start
     summary["timing"] = timing
