@@ -82,10 +82,30 @@ owner before deciding any of them. Answers are recorded in §5 as they arrive.
    reports batch throughput as evidence.
 3. **The full 7,162-case workload (§9 Q6).** A pre-release report. A raw net loss of solved
    cases never blocks, but a failing one-sided sign test on gained versus lost cases blocks
-   the release unless the owner records an exception here. The test's significance level is
-   a threshold and is still to be set by the owner.
+   the release unless the owner records an exception here. The sign test is one-sided at
+   α = 0.05, the level of the other tests (owner, 2026-12-09). It is also reported for each
+   problem family, but only the overall test blocks.
 
 Still open: Q2 (δ_acc), Q3 (undecided non-regression at N_max), Q5 (tests in auto-merge),
 Q7 (anchor workflow), Q8 (bench hash rounding).
+
+## 6. Later decisions
+
+**Date:** 2026-12-09, owner.
+
+1. **The legacy gate is removed.** `bench/gate.py` (the pre-tier gate), its `bench/cli.py`
+   subcommand, `tests/integration/test_gate.py` and `docs/baseline/gate.md` were deleted in
+   their own PR (#163), so that `bench/gate/` could hold gate v2 under that name. The
+   roadmap records that gate success matched the pre-tier gate's baseline.
+2. **Timing is skipped only for a byte-identical build.** The bench hash judges behaviour
+   change only. Timing is skipped when `runtime_sha256` (the compiled extension and the
+   Python package) matches the base, not when the bench hash does. `Gate: speed` needs a
+   changed build, not a changed hash. Cause: cold re-run row 2 (#154, a speed-up that keeps
+   every fit's path) was classed as non-functional and could not use speed mode
+   (`GATE_V2_VALIDATION.md`).
+3. **The `Bench:` line is informational until decided.** The hash depends on the runner's
+   CPU, so CI does not fail a mismatch. The owner decides between an exact line under a
+   CPU-independent setting and an informational line recorded in the ledger with the runner
+   CPU, once the validation is reported.
 
 [48352740922]: https://github.com/wd7512/symbfitrs/actions/runs/48352740922
