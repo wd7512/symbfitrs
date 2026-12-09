@@ -222,7 +222,13 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           OWN_CHECKS: gate-v2-automerge
-        run: python3 .github/gate-automerge.py
+        run: |
+          # The PR that introduces the rules has none on its base yet: the owner merges it.
+          if [[ ! -f .github/gate-automerge.py ]]; then
+            echo "No auto-merge rules on the base branch: routed to the owner." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 .github/gate-automerge.py
 
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:
