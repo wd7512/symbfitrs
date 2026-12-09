@@ -68,6 +68,24 @@ can iterate for hours or days on one goal: speed, and also accuracy.
 ## 4. Open questions for the owner
 
 Recorded in `PLAN_0_3_0.md` §9, each with a recommendation. The implementing session asks the
-owner before deciding any of them.
+owner before deciding any of them. Answers are recorded in §5 as they arrive.
+
+## 5. Answers to the open questions
+
+**Date:** 2026-12-09, asked directly by the implementing session.
+
+1. **Panel membership (§9 Q1).** The recommendation: Tier 3 cases that v0.2.0 solves
+   comfortably (finishing within 25% of the case's time budget in every one of several runs),
+   stratified so every family is represented, sized for about 1–2 minutes per ABBA pass on a
+   hosted runner.
+2. **batch_ms (§9 Q4).** Report-only: not in M and not tested on PRs. The pre-release run
+   reports batch throughput as evidence.
+3. **The full 7,162-case workload (§9 Q6).** A pre-release report. A raw net loss of solved
+   cases never blocks, but a failing one-sided sign test on gained versus lost cases blocks
+   the release unless the owner records an exception here. The test's significance level is
+   a threshold and is still to be set by the owner.
+
+Still open: Q2 (δ_acc), Q3 (undecided non-regression at N_max), Q5 (tests in auto-merge),
+Q7 (anchor workflow), Q8 (bench hash rounding).
 
 [48352740922]: https://github.com/wd7512/symbfitrs/actions/runs/48352740922
