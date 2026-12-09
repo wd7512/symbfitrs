@@ -10,32 +10,35 @@ deadline_mult = 20.0
 rank_tol = 1e-8
 
 [timing]
-# Set by the owner from hosted A/A calibration (PLAN §7 step 5). Until then gating runs refuse
-# to start; fixed-pass calibration runs (--passes) are allowed.
-calibrated = false
+# PROVISIONAL (2026-12-09): from the hosted A/A calibration in docs/calibration/gate-v2.md,
+# for the cold re-run (PLAN §8). The owner makes them final after the re-run.
+calibrated = true
 alpha = 0.05
 beta = 0.05
 # Hypotheses: non-regression H0 mu = log(1 - delta) vs H1 mu = 0; gainer H0 mu = 0 vs
-# H1 mu = log(1 + gain). PLAN §6.5's initial guesses, to be replaced by calibrated values.
+# H1 mu = log(1 + gain). Provisional: see the pass-probability tables in the calibration doc.
 delta = 0.01
 gain = 0.01
 # No decision before this many passes: the sample variance needs a few points.
 min_passes = 4
 
+# Floors: the measured A/A pass SD (STC 0.00503, LTC 0.00466). Caps: capped probability
+# <= 0.1% (STC) and <= 3.8% (LTC) at delta = gain = 1%.
 [timing.stc]
 sigma_floor = 0.005
 max_passes = 30
 
 [timing.ltc]
-sigma_floor = 0.005
-max_passes = 20
+sigma_floor = 0.0047
+max_passes = 16
 
 [prerelease]
 # Full-workload sign test (owner, 2026-12-09: DECISIONS_0_3_0.md §5.3): one-sided, overall
 # test blocks, per-stratum tests are reported only.
 sign_alpha = 0.05
-# Fixed LTC passes against the last release, sized from calibration for a ±0.25% interval.
-passes = 20
+# Fixed LTC passes against the last release: ±0.25% 95% interval at pass SD 0.0047
+# (1.96 * 0.0047 / sqrt(14)). Provisional, as above.
+passes = 14
 # Report-only fit_many throughput: paired rounds, and fit_many calls per round (median).
 batch_rounds = 6
 batch_repeats = 3
