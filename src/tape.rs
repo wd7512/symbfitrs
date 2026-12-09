@@ -239,8 +239,8 @@ impl Bound {
             buf: vec![0.0; total],
             m,
         };
-        for i in 0..n {
-            if !is_dyn[i] {
+        for (i, &dynamic) in is_dyn.iter().enumerate() {
+            if !dynamic {
                 match bound.program.ops[i] {
                     Op::Var(j) => {
                         let o = bound.off[i];
