@@ -17,8 +17,12 @@ speed by up to about ±0.8% for its whole life, so reusing one pair would turn t
 a bias no number of passes removes (docs/calibration/gate-v2.md).
 """
 
+import json
 import math
+import os
 import re
+import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -39,12 +43,15 @@ class Experiment:
     """Calibration-only measurement variants (workflow_dispatch); a PR always uses the defaults.
 
     ``same-binary`` times the base build against itself (one venv on both sides);
-    ``order=abba|baab`` fixes every case's order instead of alternating; ``warmup=N`` warms each
+    ``portable`` generates the case data and runs the quality fits with glibc's libm on its
+    generic paths and numpy at its baseline SIMD level (PORTABLE_ENV), so that the bench hash
+    may not depend on the runner's CPU; timing workers stay native. ``order=abba|baab`` fixes every case's order instead of alternating; ``warmup=N`` warms each
     worker N times; ``spawn=cand-first`` starts the candidate worker first; ``tunables=...``
     sets GLIBC_TUNABLES for the quality run's workers only (never for timing).
     """
 
     same_binary: bool = False
+    portable: bool = False
     order: str = "alternate"
     warmup: int = 1
     spawn: str = "base-first"
@@ -57,6 +64,8 @@ class Experiment:
             key, _, value = token.partition("=")
             if token == "same-binary":
                 values["same_binary"] = True
+            elif token == "portable":
+                values["portable"] = True
             elif key == "order" and value in ORDERS:
                 values["order"] = value
             elif key == "warmup" and value.isdigit() and 1 <= int(value) <= 20:
@@ -72,6 +81,26 @@ class Experiment:
     def describe(self) -> str:
         default = Experiment()
         return " ".join(f"{k}={v}" for k, v in vars(self).items() if v != getattr(default, k))
+
+
+# Environment for CPU-independent results: glibc's libm without its AVX2/FMA/AVX-512 variants,
+# numpy at its x86-64-v2 baseline (numpy 2.5 feature names).
+PORTABLE_ENV = {
+    "GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX2,-FMA,-AVX512F",
+    "NPY_DISABLE_CPU_FEATURES": "X86_V3 X86_V4 AVX512_ICL AVX512_SPR",
+}
+
+
+def portable_stage_cases(stage: str) -> dict:
+    """``stage_cases`` generated in a subprocess under PORTABLE_ENV (the data uses libm/numpy)."""
+    with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
+        out = Path(tmp) / "cases.json"
+        subprocess.run(
+            [sys.executable, "-m", "bench.gate.panel", "cases", "--stage", stage, "--out", out],
+            check=True,
+            env=os.environ | PORTABLE_ENV,
+        )
+        return json.loads(out.read_text())
 
 
 def runner_cpu() -> dict:
@@ -213,16 +242,19 @@ def verdict(test, outcome):
 
 
 def decide(args, log=print) -> dict:
-    cases = stage_cases(args.stage)
-    timed, frontier = cases["timed"], cases["frontier"]
-    stc = stage_cases("stc") if args.stage == "ltc" else cases
-    stc_ids = {c["id"] for c in stc["timed"] + stc["frontier"]}
     exp = Experiment.parse(getattr(args, "experiment", None))
+    load = portable_stage_cases if exp.portable else stage_cases
+    cases = load(args.stage)
+    timed, frontier = cases["timed"], cases["frontier"]
+    stc = load("stc") if args.stage == "ltc" else cases
+    stc_ids = {c["id"] for c in stc["timed"] + stc["frontier"]}
     cand_python = args.base_python if exp.same_binary else args.cand_python
     summary = {"stage": args.stage, "mode": args.mode, "perf": args.perf, "runner": runner_cpu()}
     if exp != Experiment():
         summary["experiment"] = exp.describe()
     tunables = {"GLIBC_TUNABLES": exp.tunables} if exp.tunables else None
+    if exp.portable:
+        tunables = PORTABLE_ENV
     start = time.perf_counter()
     q, _ = quality_run(args.base_python, cand_python, timed, frontier, stc_ids, tunables)
     summary["quality_s"] = time.perf_counter() - start
