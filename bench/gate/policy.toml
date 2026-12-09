@@ -1,0 +1,10 @@
+# Gate v2 thresholds (docs/plans/PLAN_0_3_0.md §6). Every value records where it came from;
+# change one only together with an owner decision in docs/plans/DECISIONS_0_3_0.md.
+
+[quality]
+# Quality-run deadline as a multiple of each case's budget (PLAN §6.2's recommendation).
+# Panel cases finish within 25% of their budget, so this leaves an 80x margin.
+deadline_mult = 20.0
+# A rank-deficient reproducer is solved only at its minimum-norm parameters, to this
+# absolute norm error (the Tier gate's rank_error_slack).
+rank_tol = 1e-8

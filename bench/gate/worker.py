@@ -1,0 +1,140 @@
+"""Gate v2 worker: runs inside one build's venv (``python -I worker.py cases.json``).
+
+It reads one command per line on stdin and answers with one JSON line:
+
+``warm``
+    Compile every case and fit it once, untimed. Returns the installed package's
+    ``runtime_sha256``.
+``fit <deadline_mult>``
+    Fit every case once with ``budget_ms * deadline_mult`` and return one record per
+    case: status, loss, nfev, steps, parameter error and the fit's own ``time_ms``.
+    With a large multiplier a case ends by convergence or stall long before the
+    deadline, so the record depends only on the code and the data (the quality run).
+``time <index> <repeats>``
+    Fit case ``index`` ``repeats`` times and return the median wall time of a single
+    ``Model.fit`` call in nanoseconds (``perf_counter_ns`` around the call: the cost a
+    user sees; the compile is done once at ``warm``).
+
+Self-contained on purpose: ``-I`` keeps the repository off ``sys.path``, so the build
+under test is the only ``symbfitrs`` it can import.
+"""
+
+import hashlib
+import json
+import math
+import os
+import statistics
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+import symbfitrs
+
+
+def _finite(value):
+    return value if value is not None and math.isfinite(value) else None
+
+
+class Cases:
+    def __init__(self, rows):
+        self.rows = rows
+        self.data = [(np.array(r["x"]), np.array(r["y"])) for r in rows]
+        self.models = [None] * len(rows)
+
+    def model(self, i):
+        if self.models[i] is None:
+            row = self.rows[i]
+            try:
+                self.models[i] = symbfitrs.compile(row["expr"], row["variables"], row["names"])
+            except ValueError as exc:
+                raise ValueError(f"{row['id']}: {exc}") from exc
+        return self.models[i]
+
+    def fit(self, i, budget_ms):
+        row = self.rows[i]
+        x, y = self.data[i]
+        return self.model(i).fit(x, y, p0=row["p0"], weights=row["weights"], budget_ms=budget_ms)
+
+
+def record(row, result):
+    params = np.asarray(result.params, dtype=float)
+    finite_params = bool(len(params) == len(row["p0"]) and np.all(np.isfinite(params)))
+    parameter_error = None
+    if row["truth"] is not None and finite_params:
+        targets = np.array([row["truth"], *row.get("equivalent_truth", [])])
+        relative = np.abs(params - targets) / np.maximum(np.abs(targets), 1)
+        parameter_error = _finite(float(np.min(np.max(relative, axis=1))))
+    minimum_norm = row.get("minimum_norm")
+    rank_error = None
+    if minimum_norm is not None and finite_params:
+        rank_error = _finite(abs(float(np.linalg.norm(params)) - minimum_norm))
+    return {
+        "id": row["id"],
+        "status": result.status,
+        "loss": _finite(float(result.loss)),
+        "nfev": int(result.nfev),
+        "steps": int(result.steps),
+        "nonfinite": getattr(result, "n_nonfinite", None),
+        "finite_params": finite_params,
+        "parameter_error": parameter_error,
+        "rank_error": rank_error,
+        "time_ms": _finite(float(result.time_ms)),
+    }
+
+
+def runtime_sha256():
+    package = Path(symbfitrs.__file__).parent
+    digest = hashlib.sha256()
+    for path in sorted(package.iterdir()):
+        if path.suffix in (".py", ".so", ".pyd"):
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def respond(cases, command):
+    name, *args = command.split()
+    if name == "warm":
+        for i, row in enumerate(cases.rows):
+            cases.fit(i, row["budget_ms"])
+        return {"runtime_sha256": runtime_sha256()}
+    if name == "fit":
+        mult = float(args[0])
+        return {
+            "records": [
+                record(row, cases.fit(i, row["budget_ms"] * mult))
+                for i, row in enumerate(cases.rows)
+            ]
+        }
+    if name == "time":
+        i, repeats = int(args[0]), int(args[1])
+        row = cases.rows[i]
+        model, (x, y) = cases.model(i), cases.data[i]
+        p0, weights, budget = row["p0"], row["weights"], row["budget_ms"]
+        runs = []
+        for _ in range(repeats):
+            start = time.perf_counter_ns()
+            model.fit(x, y, p0=p0, weights=weights, budget_ms=budget)
+            runs.append(time.perf_counter_ns() - start)
+        return {"ns": statistics.median(runs)}
+    raise ValueError(f"unknown command {command!r}")
+
+
+def main():
+    # One core, the same one for both builds: they never run at the same time.
+    if hasattr(os, "sched_getaffinity"):
+        os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:1])
+    cases = Cases(json.loads(Path(sys.argv[1]).read_text()))
+    for line in sys.stdin:
+        try:
+            answer = respond(cases, line.strip())
+        except (RuntimeError, TypeError, ValueError, OverflowError, IndexError) as exc:
+            print(json.dumps({"error": str(exc)}), flush=True)
+            break
+        print(json.dumps(answer, allow_nan=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()
