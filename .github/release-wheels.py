@@ -13,7 +13,7 @@ from packaging.utils import parse_wheel_filename
 
 def download_published(directory: Path) -> Path:
     with urllib.request.urlopen(
-        "https://pypi.org/pypi/symbfitrs/0.1.3/json", timeout=30
+        f"https://pypi.org/pypi/symbfitrs/{os.environ['BASE_VERSION']}/json", timeout=30
     ) as response:
         files = json.load(response)["urls"]
 

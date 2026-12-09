@@ -1,33 +1,26 @@
 # How to Do a Release
 
-1. Land all Phase B work and the required Phase C surface in `dev-2-0`: #57 convergence and
-   opt-in fit telemetry, #60 bounds, #61 diagnostics, and #62 profile. Record the final
-   status of every API change in `CHANGELOG.md`. History is opt-in in v0.2.0; the default
-   path records none.
-2. Complete staging sign-off before Tier 3: `static`, Tier 1 and Tier 2 pass on the exact
-   staging HEAD and the known-regression reproducers
-   pass. Then bump the version in root `Cargo.toml`, update `Cargo.lock` and `CHANGELOG.md`,
-   and merge the version PR into staging. Wait for **static** and **Paired tier2** on that
-   integration push.
-3. Dispatch **Wheels and release** from `dev-2-0` with `operation=report` and the full
-   frozen candidate SHA to obtain the Tier 3 comparison without promotion. Do not run this
-   on unfinished staging. The runner uses the installed v0.1.3 PyPI wheel and the
-   candidate's release wheel on the same machine.
-4. Dispatch the same workflow with `operation=promote` and the full candidate SHA. Tier 3
-   verifies the exact SHA, staging ref, and v0.1.3 baseline. It requires no quality
-   regressions, timing no slower than v0.1.3 (95% lower bound ≥ 1.00 on wall, Rust and
-   batch time); wheel size is reported but not gated. On success the workflow advances `main`
-   and creates the tag in one fast-forward push.
-5. The verified tag starts PyPI and crates.io publication. The publishing workflow verifies
-   the completed promotion run and its Tier 3 artifact before uploading. After both registries
-   succeed it creates the GitHub release, fast-forwards `dev`, and removes `dev-2-0`.
+Releases go from `dev` to `main`. The baseline is always the previous release: the newest
+`v*` tag below the version in `Cargo.toml` (`python .github/version.py --previous`).
 
-For the first crates.io release, put a short-lived `publish-new` token in the GitHub
-Actions `crates-io` environment as `CRATES_IO_INITIAL_TOKEN`. Allow the staging branch and
-release tag in that environment. The promotion job checks for the secret before advancing
-`main`. After the first upload, revoke the initial token and configure crates.io trusted
-publishing for `wd7512/symbfitrs`, workflow `release.yml`, environment `crates-io`.
-[crates.io trusted publishing](https://blog.rust-lang.org/2025/07/11/crates-io-development-update-2025-07/).
+1. Merge the release's PRs into `dev`. Each must pass `static`, Paired Tier 1 and Tier 2.
+   A patch release (0.x.y → 0.x.y+1) must not break the Python API or the crate-root Rust
+   API.
+2. Bump the version in root `Cargo.toml`, run `cargo update --workspace`, and turn the
+   `CHANGELOG.md` Unreleased section into `## X.Y.Z (YYYY-MM-DD)`. Merge that PR into `dev`
+   and wait for **static** and **Paired tier2** on the push to `dev`.
+3. Dispatch **Wheels and release** from `dev` with `operation=report` and the full `dev`
+   SHA. This gives the Tier 3 comparison against the previous release's PyPI wheel on the
+   same runner, without promoting.
+4. Dispatch the same workflow with `operation=promote` and the same SHA. Tier 3 requires
+   no quality regressions and timing no slower than the previous release (95% lower bound
+   ≥ 1.00 on wall, Rust and batch time). Production lines and wheel size are reported but
+   not gated (DECISIONS_0_2_0.md §14). On success the workflow advances `main` and creates
+   the tag in one fast-forward push.
+5. The tag starts PyPI and crates.io publication (crates.io through trusted publishing;
+   check it any time with `operation=crates-auth`). The publish run verifies the promotion
+   run and its Tier 3 artifact before uploading. After both registries succeed it creates
+   the GitHub release and fast-forwards `dev` to the release.
 
 If registry publication is interrupted, rerun the tag's **Wheels and release** publish
 operation with the same candidate SHA and successful promotion run ID. Unfinished
