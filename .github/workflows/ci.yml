@@ -33,7 +33,7 @@ on:
         options: ["", stc, ltc]
         default: ""
       gate_v2_base:
-        description: Gate v2 base commit (full SHA)
+        description: Gate v2 base commit (full SHA), or pypi:VERSION for a released wheel
         type: string
       gate_v2_candidate:
         description: Gate v2 candidate commit (full SHA; equal to the base for A/A)
@@ -54,6 +54,10 @@ on:
         description: Gate v2 run labels, one hosted runner each (JSON list)
         type: string
         default: '["1"]'
+      gate_v2_experiment:
+        description: Gate v2 calibration-only measurement variants (bench/gate/run.py Experiment)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -178,6 +182,7 @@ jobs:
       perf: ${{ inputs.gate_v2_perf }}
       passes: ${{ inputs.gate_v2_passes }}
       runs: ${{ inputs.gate_v2_runs }}
+      experiment: ${{ inputs.gate_v2_experiment }}
 
   # Gate v2 on pull requests (PLAN_0_3_0.md §6.7-6.8): STC on every push, LTC once STC passes,
   # then auto-merge (or a label for the owner). Skipped until the timing policy is calibrated.

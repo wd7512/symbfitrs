@@ -3,7 +3,9 @@
 ``uv run python -m bench.signature`` fits the gate's STC panel and STC frontier once each,
 deterministically (deadline far above what any case needs), and prints a hash of every
 case's status, nfev, steps and loss (10 significant digits). Commit messages carry its
-first 12 hex digits as ``Bench: <hash>``. An unchanged hash means a non-functional change.
+first 12 hex digits as ``Bench: <hash>``. An unchanged hash means unchanged behaviour (not
+necessarily unchanged speed). The hash depends on the CPU and glibc, so the CI value is the
+reference (docs/plans/GATE_V2_VALIDATION.md).
 Needs the benchmark data: ``uv run python -m bench.fetch nist-pinned fitbenchmarking
 stringer2019``.
 """
