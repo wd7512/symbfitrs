@@ -9,6 +9,15 @@ from __future__ import annotations
 from pathlib import Path
 
 CONFIG_DIR = Path(__file__).resolve().parent / "configs"  # the suite TOML files
+# The benchmark suites behind the README figures, in plotting order.
+SUITES = [
+    "nist_strd",
+    "mgh",
+    "fitbenchmarking",
+    "sagefit_spb",
+    "synthetic_scale",
+    "stringer2019_gratings",
+]
 MAX_THETA_P = 128  # store parameters in records only for models up to this size
 
 SEED = 42

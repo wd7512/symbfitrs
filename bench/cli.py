@@ -2,7 +2,6 @@
 
   python -m bench run CONFIG [--fitter]     fit every problem, then report
   python -m bench report CONFIG [--fitter]  rebuild the report from saved records
-  python -m bench gate build | run          fixed dev/test cases for changes to the fitter
 
 CONFIG is a TOML path or a name from bench/configs/. Without --fitter the registered SciPy
 baselines run (results/<name>/); with it the Rust fitter runs (results/<name>_rust/, merged
@@ -50,20 +49,7 @@ def main(argv: list[str] | None = None) -> None:
                 "--jobs", type=int, nargs="?", const=4, default=1,
                 help="parallel workers (bare flag: 4; with --fitter, Pool threads); timings get noisier",
             )  # fmt: skip
-    gp = sub.add_parser("gate")
-    gp.add_argument("action", choices=["build", "run"])
-    gp.add_argument("--tier", choices=["quick", "dev", "test", "rank"], default="quick")
-    gp.add_argument("--baseline", type=Path, help="records of an earlier gate run to compare with")
     args = ap.parse_args(argv)
-
-    if args.cmd == "gate":
-        from . import gate
-
-        if args.action == "build":
-            gate.build()
-        else:
-            gate.run(args.tier, args.baseline)
-        return
 
     from .experiment import load_config  # validates the TOML before spawning anything
 
