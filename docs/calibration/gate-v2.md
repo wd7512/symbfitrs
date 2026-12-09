@@ -37,3 +37,21 @@ solves within 25% of the budget, so the panel cannot represent them: Stringer `p
 appear in the frontier; the other six appear only in the full-workload pre-release report.
 Three further Stringer equations have one to three panel cases each. The ≤ 25% rule and
 "every family represented" conflict here; the rule was applied as decided.
+
+## Timing: a fresh worker pair per pass (2026-12-09)
+
+PLAN §6.4 reused two warm workers for every pass. A local A/A run (two venvs with the same
+v0.2.0 wheel, STC panel, 4-CPU Linux container, one core) showed why that is unsound:
+
+- One worker pair, 10 passes: every pass read the candidate slower, M 0.9959
+  [0.9950, 0.9969], pass SD 0.0016. Swapping which venv was A and B, with new processes,
+  gave a different offset (M 0.9990, SD 0.0042).
+- 16 fresh pairs, 3 passes each: the passes inside a pair cluster (e.g. −0.0059, −0.0074,
+  −0.0086) while pairs range about ±0.008; over the 16 pairs M = 1.0005 [0.9982, 1.0027].
+
+A worker's speed carries a fixed offset for its whole life: the same shared library loaded at
+a different address (ASLR) changes code and data alignment. Reusing one pair turns that
+offset into a bias no number of passes removes. `bench/gate/run.py` therefore starts a fresh
+pair, warms it and runs one pass per SPRT step, so each pass draws a new layout and the
+offset becomes pass-to-pass variance that the test accounts for. Because this variance does
+not shrink with longer measurements, shorter passes reach a decision for less time.
