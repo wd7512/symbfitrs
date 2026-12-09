@@ -29,3 +29,19 @@ max_passes = 30
 [timing.ltc]
 sigma_floor = 0.005
 max_passes = 20
+
+[prerelease]
+# Full-workload sign test (owner, 2026-12-09: DECISIONS_0_3_0.md §5.3): one-sided, overall
+# test blocks, per-stratum tests are reported only.
+sign_alpha = 0.05
+# Fixed LTC passes against the last release, sized from calibration for a ±0.25% interval.
+passes = 20
+# Report-only fit_many throughput: paired rounds, and fit_many calls per round (median).
+batch_rounds = 6
+batch_repeats = 3
+
+[automerge]
+# Off until the owner turns it on: a passing PR is labelled gate-v2-would-merge instead.
+enabled = false
+# How long the auto-merge job waits for the PR's other checks to finish.
+wait_minutes = 45

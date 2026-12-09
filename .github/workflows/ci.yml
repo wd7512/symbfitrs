@@ -179,6 +179,46 @@ jobs:
       passes: ${{ inputs.gate_v2_passes }}
       runs: ${{ inputs.gate_v2_runs }}
 
+  # Gate v2 on pull requests (PLAN_0_3_0.md §6.7-6.8): STC on every push, LTC once STC passes,
+  # then auto-merge (or a label for the owner). Skipped until the timing policy is calibrated.
+  gate-v2-stc:
+    if: github.event_name == 'pull_request' && github.base_ref != 'main'
+    uses: ./.github/workflows/gate-v2.yml
+    permissions:
+      contents: write
+    with:
+      stage: stc
+
+  gate-v2-ltc:
+    needs: gate-v2-stc
+    if: needs.gate-v2-stc.outputs.result == 'pass'
+    uses: ./.github/workflows/gate-v2.yml
+    permissions:
+      contents: write
+    with:
+      stage: ltc
+
+  gate-v2-automerge:
+    needs: gate-v2-ltc
+    if: needs.gate-v2-ltc.outputs.result == 'pass'
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      # The rules come from the base branch, so a PR cannot change what judges it.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OWN_CHECKS: gate-v2-automerge
+        run: python3 .github/gate-automerge.py
+
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:
     if: github.base_ref == 'main'

@@ -1,0 +1,1 @@
+Gate v2 wiring: STC and LTC on pull requests (skipped until calibrated), Bench line check, gate ledger, auto-merge (labels only until enabled), and gate v2 pre-release evidence in place of Tier 3 in the release workflows.
