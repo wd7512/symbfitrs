@@ -181,8 +181,6 @@ jobs:
     if: always() && needs.plan.outputs.pooled == 'true'
     runs-on: ubuntu-latest
     name: Gate v2 ${{ inputs.stage }} pooled
-    permissions:
-      contents: write
     outputs:
       result: ${{ steps.pool.outputs.result }}
     steps:
