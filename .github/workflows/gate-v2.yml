@@ -1,0 +1,95 @@
+# Gate v2 (docs/plans/PLAN_0_3_0.md §6): one STC or LTC decision, or a fixed-pass calibration
+# run, between two commits built on the same hosted runner.
+name: Gate v2
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        type: string
+        required: true
+      base:
+        description: Full base commit SHA
+        type: string
+        required: true
+      candidate:
+        description: Full candidate commit SHA
+        type: string
+        required: true
+      mode:
+        type: string
+        default: feature
+      perf:
+        type: boolean
+        default: false
+      passes:
+        description: Calibration only; a fixed number of passes and no decision
+        type: string
+        default: ""
+      runs:
+        description: JSON list of run labels; each runs on its own hosted runner
+        type: string
+        default: '["1"]'
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    name: Gate v2 ${{ inputs.stage }} ${{ matrix.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(inputs.runs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - name: Set isolated build directories
+        run: |
+          echo "BENCH_ROOT=$RUNNER_TEMP/symbfitrs-paired" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/symbfitrs-cargo" >> "$GITHUB_ENV"
+      - run: uv sync --locked --no-install-project
+      - name: Install paired builds
+        env:
+          BASE_SHA: ${{ inputs.base }}
+          CAND_SHA: ${{ inputs.candidate }}
+        run: bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
+      - name: Cache the fixed benchmark datasets
+        uses: actions/cache@v4
+        with:
+          path: data/external
+          key: tier-data-${{ hashFiles('bench/fetch.py') }}
+      - run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - name: Run the gate
+        env:
+          STAGE: ${{ inputs.stage }}
+          MODE: ${{ inputs.mode }}
+          PERF: ${{ inputs.perf }}
+          PASSES: ${{ inputs.passes }}
+          BASE_SHA: ${{ inputs.base }}
+          CAND_SHA: ${{ inputs.candidate }}
+        run: |
+          extra=()
+          [[ "$PERF" == "true" ]] && extra+=(--perf)
+          [[ -n "$PASSES" ]] && extra+=(--passes "$PASSES")
+          uv run --no-sync python -m bench.gate run --stage "$STAGE" --mode "$MODE" \
+            --base-sha "$BASE_SHA" --cand-sha "$CAND_SHA" \
+            --base-python "$BENCH_ROOT/base-env/bin/python" \
+            --cand-python "$BENCH_ROOT/candidate-env/bin/python" \
+            "${extra[@]}" --summary-json gate/summary.json --summary-md gate/summary.md
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-v2-${{ inputs.stage }}-${{ matrix.run }}
+          path: gate/
+          if-no-files-found: error
+      - if: always()
+        run: |
+          if [[ -f gate/summary.md ]]; then
+            sed '/^<details>/,$d' gate/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi

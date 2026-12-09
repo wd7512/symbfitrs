@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,14 +16,23 @@ def write_cases(rows, path: Path) -> Path:
     return path
 
 
+# Stack alignment follows the size of argv and the environment, so two venv paths of
+# different lengths (base-env, candidate-env) gave identical builds a fixed 0.1-0.3% offset.
+# A random-length padding variable draws the alignment afresh for every worker, turning that
+# offset into pass-to-pass variance (docs/calibration/gate-v2.md).
+PAD_LIMIT = 4096
+_PAD = random.SystemRandom()
+
+
 @contextmanager
 def worker(python, casefile: Path):
+    pad = {"SYMBFITRS_GATE_PAD": "x" * _PAD.randrange(PAD_LIMIT)}
     with subprocess.Popen(
         [str(python), "-I", str(WORKER), str(casefile)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
-        env=os.environ | THREAD_ENV,
+        env=os.environ | THREAD_ENV | pad,
     ) as proc:
         try:
             yield proc

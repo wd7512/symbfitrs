@@ -27,12 +27,40 @@ on:
         description: Force the 16-block retry path on a calibration A/A run
         type: boolean
         default: false
+      gate_v2_stage:
+        description: Gate v2 run instead of the Tier gate (empty for the Tier gate)
+        type: choice
+        options: ["", stc, ltc]
+        default: ""
+      gate_v2_base:
+        description: Gate v2 base commit (full SHA)
+        type: string
+      gate_v2_candidate:
+        description: Gate v2 candidate commit (full SHA; equal to the base for A/A)
+        type: string
+      gate_v2_passes:
+        description: Gate v2 calibration passes (empty runs the sequential test)
+        type: string
+      gate_v2_mode:
+        description: Gate v2 mode
+        type: choice
+        options: [feature, speed, accuracy, simplify]
+        default: feature
+      gate_v2_perf:
+        description: Gate v2 times a same-hash change (Perf yes)
+        type: boolean
+        default: false
+      gate_v2_runs:
+        description: Gate v2 run labels, one hosted runner each (JSON list)
+        type: string
+        default: '["1"]'
 
 permissions:
   contents: read
 
 jobs:
   static:
+    if: github.event_name != 'workflow_dispatch' || inputs.gate_v2_stage == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +80,9 @@ jobs:
       - run: uv run python -m bench run quick --fitter --no-plot
 
   paired:
-    if: github.event_name != 'pull_request' || github.base_ref != 'main'
+    if: >-
+      (github.event_name != 'pull_request' || github.base_ref != 'main') &&
+      (github.event_name != 'workflow_dispatch' || inputs.gate_v2_stage == '')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     name: Paired ${{ matrix.tier }}
@@ -135,6 +165,19 @@ jobs:
           if [[ -f gate/summary.md ]]; then
             sed '/^<details>/,$d' gate/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # Gate v2 calibration and replays (docs/plans/PLAN_0_3_0.md §7 steps 5 and 8)
+  gate-v2:
+    if: github.event_name == 'workflow_dispatch' && inputs.gate_v2_stage != ''
+    uses: ./.github/workflows/gate-v2.yml
+    with:
+      stage: ${{ inputs.gate_v2_stage }}
+      base: ${{ inputs.gate_v2_base }}
+      candidate: ${{ inputs.gate_v2_candidate }}
+      mode: ${{ inputs.gate_v2_mode }}
+      perf: ${{ inputs.gate_v2_perf }}
+      passes: ${{ inputs.gate_v2_passes }}
+      runs: ${{ inputs.gate_v2_runs }}
 
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:

@@ -120,6 +120,7 @@ mirror_exceptions = [
     "tests/unit/test_architecture.py",
     "tests/unit/test_gate_panel.py",
     "tests/unit/test_gate_quality.py",
+    "tests/unit/test_gate_run.py",
     "tests/unit/test_gate_sprt.py",
     "tests/unit/test_rust_gate.py",
     "tests/unit/test_tier_contract.py",

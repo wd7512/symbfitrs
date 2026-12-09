@@ -8,3 +8,24 @@ deadline_mult = 20.0
 # A rank-deficient reproducer is solved only at its minimum-norm parameters, to this
 # absolute norm error (the Tier gate's rank_error_slack).
 rank_tol = 1e-8
+
+[timing]
+# Set by the owner from hosted A/A calibration (PLAN §7 step 5). Until then gating runs refuse
+# to start; fixed-pass calibration runs (--passes) are allowed.
+calibrated = false
+alpha = 0.05
+beta = 0.05
+# Hypotheses: non-regression H0 mu = log(1 - delta) vs H1 mu = 0; gainer H0 mu = 0 vs
+# H1 mu = log(1 + gain). PLAN §6.5's initial guesses, to be replaced by calibrated values.
+delta = 0.01
+gain = 0.01
+# No decision before this many passes: the sample variance needs a few points.
+min_passes = 4
+
+[timing.stc]
+sigma_floor = 0.005
+max_passes = 30
+
+[timing.ltc]
+sigma_floor = 0.005
+max_passes = 20
