@@ -1,5 +1,5 @@
 # Every threshold the paired gate applies, in one place. DECISIONS_0_2_0.md and
-# docs/how-to/how-to-setup-a-pr.md record why each value is what it is; change a value
+# docs/calibration/tier-gate-0-2.md record why each value is what it is; change a value
 # here only together with that record.
 
 # Paired blocks per run, and fit and batch repeats inside each block.
