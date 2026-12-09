@@ -1,0 +1,73 @@
+# v0.3.0 Decisions
+
+v0.3.0 replaces the paired-tier gate (Tier 1 / 2 / 3, `DECISIONS_0_2_0.md` §9–§14) with a
+Stockfish-style gate built for agent-driven improvement, and ships the deferred features
+(multi-start, trace and `max_steps`, Gaussian priors) through it. The build order, evidence
+and specifications are in [`PLAN_0_3_0.md`](PLAN_0_3_0.md). This file records only what the
+owner decided.
+
+## 1. Why the gate changes
+
+**Date:** 2026-12-09. Decided by the owner in a question-by-question review after 0.2.1's
+Tier 3 report failed.
+
+- Run [48352740922] (0.2.1 `ec687b8` vs v0.2.0 `977f3b5`): wall, rust and batch medians
+  1.0017, 1.0009, 1.0107; 95% lower bounds 0.9997, 0.9996, 0.9745 against §13's required
+  1.00. Solved 3,961 → 3,960: two lost and one gained case, all three `deadline` in both builds.
+- With that run's noise, §13's rule passes a speed-neutral release 5% of the time per metric;
+  wall and rust need a true 0.5% gain to pass reliably, batch_ms ~10% to pass three times in
+  four. It tests "proven faster", not "no slower".
+- The chain is incoherent: per-PR floors allow 1.5–2.1% slowdowns while the release demands a
+  proven gain, so honest non-regressing work cannot produce a passable release.
+- Per-case zero tolerance on deadline-bound cases blocks on timing flips, the same flaw §12
+  fixed for drift.
+
+## 2. Ethos
+
+Quality first, speed second, code quality third. The gate is scaffolding so that an external
+contributor can submit an AI-made improvement that merges almost automatically, and AI agents
+can iterate for hours or days on one goal: speed, and also accuracy.
+
+## 3. Decisions
+
+1. **Panel.** A fixed, versioned panel of problems that must always solve. The owner widens it
+   over time. Agents overfitting a type of equation is acceptable: users of that type benefit.
+2. **Deterministic quality.** "Solved" must not depend on runner speed. Losing any panel case
+   blocks.
+3. **Pairing.** Base and candidate interleave per case, ABBA, after a global warm-up, so CPU
+   effects locally or on the hosted runner fall on both equally.
+4. **Sequential decision.** SPRT with α = β = 5% and a cap. A decided test is final; no reruns.
+5. **Speed score M.** Geometric mean of the per-case base/candidate time ratios.
+6. **Acceptance.** No panel case lost, and either (a) the solved count S rises and M passes
+   non-regression ("slightly slower is acceptable for a real gain"), or (b) S is unchanged and
+   M passes the test for the PR's mode.
+7. **Bounds per mode** (Stockfish's split): `speed` gets gainer bounds; `simplify` and
+   `feature` get non-regression; `accuracy` uses rule 6(a). Margins come from hosted A/A
+   calibration, not hand-picked values.
+8. **Two stages** (Stockfish's STC → LTC): a small stratified panel subset on push, the full
+   panel on the PR.
+9. **Bench signature.** A deterministic hash of solver trajectories, carried as
+   `Bench: <hash>` in commit messages. Unchanged hash = non-functional change. A ledger of
+   failed hashes prevents resubmitting the same code.
+10. **No stricter α for bots.** A false pass in speed mode merges a neutral change, not a
+    slower one; accumulation is caught by the pre-release run. Two stages plus the ledger.
+11. **Auto-merge with guardrails.** A passing PR merges automatically unless it touches the
+    gate, workflows, policy, benchmark data or dependencies, or exceeds a per-file line
+    budget; those wait for the owner.
+12. **Code size is not priced.** Per-file line budgets only route a PR to the owner.
+    Refinement comes later through `simplify` PRs.
+13. **Pre-release (dev → main).** A large paired run against the last release. It is
+    evidence for the owner, but a measured slowdown blocks in practice.
+14. **Staging and validation.** Built on `dev-3-0` (as `dev-2-0` was for 0.2.0). The new gate
+    is validated cold: replay known historical changes with known answers, then merge #151
+    and #152 through it and see how it responds.
+15. **Version.** This is 0.3.0. The unreleased 0.2.1 content on `dev` (`ec687b8`) ships inside
+    0.3.0; 0.2.1 is not released separately. §13 of `DECISIONS_0_2_0.md` stays in force on
+    `dev` until `dev-3-0` lands.
+
+## 4. Open questions for the owner
+
+Recorded in `PLAN_0_3_0.md` §9, each with a recommendation. The implementing session asks the
+owner before deciding any of them.
+
+[48352740922]: https://github.com/wd7512/symbfitrs/actions/runs/48352740922

@@ -4,7 +4,7 @@ on:
   push:
     branches: ["**"]
   pull_request:
-    branches: [dev, main]
+    branches: [dev, dev-3-0, main]
   workflow_dispatch:
     inputs:
       calibration_tier:
@@ -61,7 +61,7 @@ jobs:
       matrix:
         tier: ${{ fromJSON(
           github.event_name == 'push' &&
-          (github.ref_name == 'dev' && '["tier1","tier2"]' || '["tier1"]')
+          (contains(fromJSON('["dev","dev-3-0"]'), github.ref_name) && '["tier1","tier2"]' || '["tier1"]')
           || (inputs.calibration_tier == 'tier1' && '["tier1"]' || '["tier2"]')) }}
     env:
       BENCH_TIER: ${{ matrix.tier }}

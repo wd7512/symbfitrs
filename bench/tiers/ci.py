@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-INTEGRATION = ("dev", "main")
+INTEGRATION = ("dev", "dev-3-0", "main")  # dev-3-0: gate v2 staging (docs/plans/PLAN_0_3_0.md)
 
 
 def git(*args):
