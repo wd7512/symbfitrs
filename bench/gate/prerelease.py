@@ -8,6 +8,10 @@ Blocking (``passed`` false):
 * on the full Tier 3 workload, a one-sided sign test at ``sign_alpha`` finding significantly
   more lost than gained cases (DECISIONS_0_3_0.md §5.3); a raw net loss alone never blocks.
 
+The panel quality run uses PORTABLE_ENV like the PR gate, so S does not depend on the
+runner's CPU. The full workload runs natively: it fits at each case's normal budget, where
+the deadline is part of the result.
+
 Reported only: M with its interval, batch throughput, and the sign test per stratum. The
 owner reads the report before dispatching promote; a measured slowdown is a blocker unless
 the owner records an exception (§3.13).
@@ -21,9 +25,9 @@ from pathlib import Path
 from bench.tiers.cases import build_cases
 from bench.tiers.report import solved as tier3_solved
 
-from .panel import stage_cases, stratum
+from .panel import stratum
 from .policy import POLICY
-from .run import quality_run, timing_run
+from .run import PORTABLE_ENV, portable_stage_cases, quality_run, timing_run
 from .workers import ask, worker, write_cases
 
 PRE = POLICY["prerelease"]
@@ -96,13 +100,18 @@ def batch(base_python, cand_python) -> dict:
 
 
 def evidence(args, log=print) -> dict:
-    cases = stage_cases("ltc")
-    stc = stage_cases("stc")
+    cases = portable_stage_cases("ltc")
+    stc = portable_stage_cases("stc")
     stc_ids = {c["id"] for c in stc["timed"] + stc["frontier"]}
     summary = {"kind": "prerelease", "base_sha": args.base_sha, "cand_sha": args.cand_sha}
     start = time.perf_counter()
     q, _ = quality_run(
-        args.base_python, args.cand_python, cases["timed"], cases["frontier"], stc_ids
+        args.base_python,
+        args.cand_python,
+        cases["timed"],
+        cases["frontier"],
+        stc_ids,
+        PORTABLE_ENV,
     )
     summary["quality"] = q
     timing = timing_run(

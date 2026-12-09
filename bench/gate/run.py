@@ -4,7 +4,9 @@ Acceptance (DECISIONS_0_3_0.md §3.6-3.7):
 
 * no panel case lost, in any mode, and S may not fall;
 * S rises: M must pass non-regression;
-* S unchanged: M must pass the mode's test (``speed``: gainer; others: non-regression);
+* S unchanged: M must pass the mode's test. ``speed``: non-regression on STC (a screen), and
+  on LTC a gainer test pooled over several runners (``pool.py``; a speed-up's size depends on
+  the runner's CPU). Other modes: non-regression, with ``delta_accuracy`` in accuracy mode;
 * ``accuracy`` additionally requires S to rise; ``speed`` requires a changed build;
   ``simplify`` requires production lines to fall;
 * a byte-identical build (``runtime_sha256``: the compiled extension and the Python package)
@@ -12,15 +14,20 @@ Acceptance (DECISIONS_0_3_0.md §3.6-3.7):
   ``Perf: yes``). The bench hash judges behaviour change only (owner, 2026-12-09: a
   trajectory-preserving speed-up keeps the hash but must still be timed).
 
-Each timing pass starts a fresh pair of workers: a process's code layout (ASLR) shifts its
-speed by up to about ±0.8% for its whole life, so reusing one pair would turn that offset into
-a bias no number of passes removes (docs/calibration/gate-v2.md).
+Each timing pass starts a fresh pair of workers, each importing its build from a fresh copy
+of the package: a process's code layout (ASLR) and a file's place in memory both shift speed
+for as long as they last, so reusing them would turn that offset into a bias no number of
+passes removes (docs/calibration/gate-v2.md, GATE_V2_VALIDATION.md).
+
+Quality runs, and the case data they fit, use PORTABLE_ENV, so that S and the bench hash do
+not depend on which CPU the hosted runner has. Timing stays native.
 """
 
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,7 +40,7 @@ from .panel import stage_cases
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature
 from .timing import ORDERS, one_pass, summarise
-from .workers import ask, worker, write_cases
+from .workers import ask, fresh_copy, worker, write_cases
 
 MODES = ("speed", "accuracy", "feature", "simplify")
 
@@ -43,15 +50,16 @@ class Experiment:
     """Calibration-only measurement variants (workflow_dispatch); a PR always uses the defaults.
 
     ``same-binary`` times the base build against itself (one venv on both sides);
-    ``portable`` generates the case data and runs the quality fits with glibc's libm on its
-    generic paths and numpy at its baseline SIMD level (PORTABLE_ENV), so that the bench hash
-    may not depend on the runner's CPU; timing workers stay native. ``order=abba|baab`` fixes every case's order instead of alternating; ``warmup=N`` warms each
-    worker N times; ``spawn=cand-first`` starts the candidate worker first; ``tunables=...``
-    sets GLIBC_TUNABLES for the quality run's workers only (never for timing).
+    ``native`` generates the case data and runs the quality fits without PORTABLE_ENV;
+    ``fresh=off`` imports each build from its venv in every pass instead of a fresh copy;
+    ``order=abba|baab`` fixes every case's order instead of alternating; ``warmup=N`` warms
+    each worker N times; ``spawn=cand-first`` starts the candidate worker first;
+    ``tunables=...`` sets GLIBC_TUNABLES for the quality run's workers only (never for timing).
     """
 
     same_binary: bool = False
-    portable: bool = False
+    native: bool = False
+    fresh: bool = True
     order: str = "alternate"
     warmup: int = 1
     spawn: str = "base-first"
@@ -64,8 +72,10 @@ class Experiment:
             key, _, value = token.partition("=")
             if token == "same-binary":
                 values["same_binary"] = True
-            elif token == "portable":
-                values["portable"] = True
+            elif token == "native":
+                values["native"] = True
+            elif token == "fresh=off":
+                values["fresh"] = False
             elif key == "order" and value in ORDERS:
                 values["order"] = value
             elif key == "warmup" and value.isdigit() and 1 <= int(value) <= 20:
@@ -83,11 +93,14 @@ class Experiment:
         return " ".join(f"{k}={v}" for k, v in vars(self).items() if v != getattr(default, k))
 
 
-# Environment for CPU-independent results: glibc's libm without its AVX2/FMA/AVX-512 variants,
-# numpy at its x86-64-v2 baseline (numpy 2.5 feature names).
+# Environment for CPU-independent results (owner, 2026-12-09): glibc's libm without its
+# AVX2/FMA/AVX-512 variants, numpy at its x86-64-v2 baseline (numpy 2.5 feature names), and
+# OpenBLAS on one fixed kernel set. With all three, every hosted runner type gave one bench
+# hash and one S (GATE_V2_VALIDATION.md, "Bench line").
 PORTABLE_ENV = {
     "GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX2,-FMA,-AVX512F",
     "NPY_DISABLE_CPU_FEATURES": "X86_V3 X86_V4 AVX512_ICL AVX512_SPR",
+    "OPENBLAS_CORETYPE": "Nehalem",
 }
 
 
@@ -127,11 +140,17 @@ def design(stage: str) -> sprt.Design:
     )
 
 
-def hypotheses(test: str) -> sprt.Hypotheses:
+def hypotheses(test: str, mode: str = "feature") -> sprt.Hypotheses:
     timing = POLICY["timing"]
     if test == "gainer":
         return sprt.Hypotheses.gainer(timing["gain"])
-    return sprt.Hypotheses.non_regression(timing["delta"])
+    delta = timing["delta_accuracy"] if mode == "accuracy" else timing["delta"]
+    return sprt.Hypotheses.non_regression(delta)
+
+
+def pooled(mode: str, stage: str) -> bool:
+    """Speed mode's LTC gainer test runs on several runners and is decided by ``pool.py``."""
+    return mode == "speed" and stage == "ltc"
 
 
 def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
@@ -166,10 +185,18 @@ def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
 
 
 def timing_run(
-    base_python, cand_python, timed, test, stage, fixed_passes=None, log=print, exp=Experiment()
+    base_python,
+    cand_python,
+    timed,
+    test,
+    stage,
+    fixed_passes=None,
+    log=print,
+    exp=Experiment(),
+    mode="feature",
 ):
     """Sequential passes until the SPRT decides, or ``fixed_passes`` without a decision."""
-    hyp, plan = hypotheses(test), design(stage)
+    hyp, plan = hypotheses(test, mode), design(stage)
     first, second = (
         (cand_python, base_python)
         if exp.spawn == "cand-first"
@@ -183,12 +210,21 @@ def timing_run(
         casefile = write_cases(timed, Path(tmp) / "timed.json")
         while True:
             start = time.perf_counter()
-            with worker(first, casefile) as one, worker(second, casefile) as two:
+            copies = [None, None]
+            if exp.fresh:
+                here = Path(tmp) / f"pass-{len(xs)}"
+                copies = [fresh_copy(first, here / "one"), fresh_copy(second, here / "two")]
+            with (
+                worker(first, casefile, package_from=copies[0]) as one,
+                worker(second, casefile, package_from=copies[1]) as two,
+            ):
                 base, cand = (two, one) if exp.spawn == "cand-first" else (one, two)
                 for _ in range(exp.warmup):
                     ask(one, "warm")
                     ask(two, "warm")
                 result = one_pass(base, cand, timed, len(xs), exp.order)
+            if exp.fresh:
+                shutil.rmtree(here)
             xs.append(result["log_m"])
             outcome, llr = sprt.state(xs, hyp, plan)
             history.append(
@@ -226,9 +262,9 @@ def quality_failures(mode, q, delta_loc):
     return failures
 
 
-def timing_test(mode, q):
-    """Which sequential test applies: ``gainer`` or ``non_regression``."""
-    if q["s_cand"] > q["s_base"] or mode != "speed":
+def timing_test(mode, q, stage="ltc"):
+    """Which test applies: ``gainer`` (speed mode's pooled LTC) or ``non_regression``."""
+    if q["s_cand"] > q["s_base"] or not pooled(mode, stage):
         return "non_regression"
     return "gainer"
 
@@ -243,7 +279,7 @@ def verdict(test, outcome):
 
 def decide(args, log=print) -> dict:
     exp = Experiment.parse(getattr(args, "experiment", None))
-    load = portable_stage_cases if exp.portable else stage_cases
+    load = stage_cases if exp.native else portable_stage_cases
     cases = load(args.stage)
     timed, frontier = cases["timed"], cases["frontier"]
     stc = load("stc") if args.stage == "ltc" else cases
@@ -252,11 +288,11 @@ def decide(args, log=print) -> dict:
     summary = {"stage": args.stage, "mode": args.mode, "perf": args.perf, "runner": runner_cpu()}
     if exp != Experiment():
         summary["experiment"] = exp.describe()
-    tunables = {"GLIBC_TUNABLES": exp.tunables} if exp.tunables else None
-    if exp.portable:
-        tunables = PORTABLE_ENV
+    env = {} if exp.native else dict(PORTABLE_ENV)
+    if exp.tunables:
+        env["GLIBC_TUNABLES"] = exp.tunables
     start = time.perf_counter()
-    q, _ = quality_run(args.base_python, cand_python, timed, frontier, stc_ids, tunables)
+    q, _ = quality_run(args.base_python, cand_python, timed, frontier, stc_ids, env or None)
     summary["quality_s"] = time.perf_counter() - start
     summary["quality"] = q
     summary["delta_loc"] = getattr(args, "delta_loc", None)
@@ -277,13 +313,19 @@ def decide(args, log=print) -> dict:
         summary["result"] = "pass"
         summary["timing"] = {"skipped": "build byte-identical (runtime_sha256): nothing to time"}
         return summary
-    test = timing_test(args.mode, q)
+    test = timing_test(args.mode, q, args.stage)
+    # The pooled gainer test: fixed passes here, the decision over all runners in pool.py.
+    share = test == "gainer" and args.passes is None
+    passes = POLICY["timing"]["speed"]["passes"] if share else args.passes
     start = time.perf_counter()
     timing = timing_run(
-        args.base_python, cand_python, timed, test, args.stage, args.passes, log, exp
+        args.base_python, cand_python, timed, test, args.stage, passes, log, exp, args.mode
     )
     timing["seconds"] = time.perf_counter() - start
     summary["timing"] = timing
+    if share:
+        summary["result"] = "pooled"
+        return summary
     summary["result"] = "fixed" if args.passes else verdict(test, timing["outcome"])
     if summary["result"] == "fail":
         failures.append(f"{test} timing test failed: M {timing['m']['m']:.4f}")
