@@ -119,7 +119,6 @@ impl Graph {
             Bin::Mul if kb == Some(1.0) => return a,
             Bin::Mul if ka == Some(-1.0) => return self.neg(b),
             Bin::Mul if kb == Some(-1.0) => return self.neg(a),
-            Bin::Div if ka == Some(0.0) => return self.c(0.0),
             Bin::Div if kb == Some(1.0) => return a,
             Bin::Div if kb == Some(-1.0) => return self.neg(a),
             Bin::Pow => match kb {
@@ -740,6 +739,14 @@ mod tests {
         assert!(compile("a*", &vars(), None).is_err());
         assert!(compile("foo(x)*a", &vars(), None).is_err());
         assert!(compile("2*x", &vars(), None).is_err());
+    }
+
+    #[test]
+    fn zero_numerator_division_preserves_zero_denominator_nan() {
+        let c = compile("0/(x - a)", &vars(), None).unwrap();
+        let out = eval(&c.f, &[2.0], &[2.0])[0][0];
+        assert!(out.is_nan());
+        assert_eq!(eval(&c.f, &[3.0], &[2.0])[0][0], 0.0);
     }
 
     #[test]
