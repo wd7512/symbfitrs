@@ -123,6 +123,21 @@ jobs:
           fi
           python3 .github/gate-automerge.py
 
+  # One stable check name for the dev ruleset to require: the stage jobs' names carry run
+  # numbers. It never skips on a PR into dev, because a skipped required check counts as passed.
+  gate-verdict:
+    name: gate verdict
+    needs: [gate-v2-stc, gate-v2-ltc]
+    if: always() && github.event_name == 'pull_request' && github.base_ref != 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          STC: ${{ needs.gate-v2-stc.outputs.result }}
+          LTC: ${{ needs.gate-v2-ltc.outputs.result }}
+        run: |
+          echo "Gate v2: STC ${STC:-not run}, LTC ${LTC:-not run}" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$STC" = pass && test "$LTC" = pass
+
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:
     if: github.base_ref == 'main'

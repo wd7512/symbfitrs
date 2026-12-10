@@ -20,13 +20,19 @@ Releases go from `dev` to `main`. The baseline is always the previous release: t
    - batch throughput, reported only.
    The owner reads the report. A measured slowdown is a blocker unless the owner records an
    exception in the plan's decisions file.
-4. Dispatch the same workflow with `operation=promote` and the same SHA. It checks that the
+4. Open a PR from `dev` into `main` titled `Release X.Y.Z`, and wait for its **release**
+   and **static** checks. Don't merge it by hand. `main` only accepts changes through a PR,
+   so GitHub accepts the promote's push only while it's the head of an open PR into `main`
+   that has passed those checks. The push then marks the PR merged. Nothing may merge into
+   `dev` until the release finishes, or the PR's head moves.
+5. Dispatch the same workflow with `operation=promote` and the same SHA. It checks that the
    SHA's push CI run passed **static**, repeats the pre-release evidence, and on success
    advances `main` and creates the tag in one fast-forward push.
-5. The tag starts PyPI and crates.io publication (crates.io through trusted publishing;
+6. The tag starts PyPI and crates.io publication (crates.io through trusted publishing;
    check it any time with `operation=crates-auth`). The publish run verifies the promotion
    run and its pre-release evidence artifact before uploading. After both registries
-   succeed it creates the GitHub release and fast-forwards `dev` to the release.
+   succeed it creates the GitHub release. A release from `dev` is already on `dev`;
+   for a release made elsewhere, the run warns and the owner merges `main` into `dev` by PR.
 
 If registry publication is interrupted, rerun the tag's **Wheels and release** publish
 operation with the same candidate SHA and successful promotion run ID. Unfinished
