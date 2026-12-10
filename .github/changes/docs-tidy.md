@@ -1,0 +1,1 @@
+Docs tidy: CONTRIBUTING.md rewritten without repetition (the PR how-to folded in); the v0.1 roadmap and the 0.2.0 plan, handover, decisions and Tier gate calibration removed; README links CONTRIBUTING.
