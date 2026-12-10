@@ -1,8 +1,10 @@
 """Which passing PRs may merge without the owner (PLAN_0_3_0.md §6.8, DECISIONS §3.11).
 
 A PR that passed LTC merges automatically only if every changed path is in ``ALLOWED``, no
-existing test is edited or removed (PLAN §9 Q5 is open; until the owner decides, any change
-to an existing test routes to the owner), and every other check on the head commit passed.
+existing test is edited or removed, and every other check on the head commit passed. The
+owner's Q5 decision allows edits and routes only deleted or loosened assertions; a loosened
+assertion can't be told apart from a tightened one by path alone, so any change to an
+existing test routes to the owner.
 Anything else gets the ``needs-owner`` label. While ``[automerge] enabled`` is false in
 ``policy.toml`` the workflow only labels: ``gate-v2-would-merge`` instead of merging.
 """

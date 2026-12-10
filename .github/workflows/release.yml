@@ -296,4 +296,12 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" \
               --notes-file "$RUNNER_TEMP/release-notes.md" --verify-tag
           fi
-          git push origin "$CAND_SHA:refs/heads/dev"
+          # A release from dev is already on dev, and dev may have moved on since. Only a
+          # release made elsewhere (a hotfix) needs syncing, and the dev ruleset refuses a
+          # direct push, so that case goes to the owner as a PR.
+          git fetch origin dev
+          if git merge-base --is-ancestor "$CAND_SHA" origin/dev; then
+            echo "dev already contains $CAND_SHA"
+          else
+            echo "::warning::dev does not contain $CAND_SHA: open a PR merging main into dev"
+          fi

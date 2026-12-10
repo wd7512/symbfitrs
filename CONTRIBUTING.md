@@ -4,10 +4,9 @@ symbfitrs welcomes improvements from people and from AI agents. A change merges 
 benchmark gate measured it, not because someone liked it. Priorities, in order: **quality**
 (fits that solve), **speed**, then **code quality**.
 
-> **Transition.** Gate v2 is the only gate on `dev-3-0`, the 0.3.0 branch
-> ([`docs/plans/PLAN_0_3_0.md`](docs/plans/PLAN_0_3_0.md)); the Tier 1/2/3 gate was removed
-> there. `dev` keeps the 0.2.x Tier gate until `dev-3-0` merges into it for the 0.3.0
-> release.
+Every change reaches `dev` through a pull request: `dev` refuses direct pushes and requires
+the **static** and **gate verdict** checks. AI agents: read
+[Instructions for AI agents](#instructions-for-ai-agents) before you start.
 
 ## The rules
 
@@ -63,7 +62,11 @@ This is advice, not a gate rule.
 
 ## What merges automatically
 
-A PR into `dev` that passes the full-panel test merges by itself (merge commit) when it only
+**Auto-merge is currently off** (`[automerge] enabled = false` in `bench/gate/policy.toml`).
+A PR that qualifies gets the `gate-v2-would-merge` label instead, and the owner merges it.
+The owner turns auto-merge on once the labels have matched their own judgement for a while.
+
+When it is on, a PR into `dev` that passes the full-panel test merges by itself (merge commit) when it only
 changes `src/**`, `python/symbfitrs/**`, `tests/**`, `CHANGELOG.md` or `.github/changes/**`,
 stays within the per-file line budgets in `tests/unit/test_architecture.py`, and its
 decision is in the ledger. Adding new tests is fine; changing or deleting an existing test
@@ -74,6 +77,36 @@ Anything touching the gate (`bench/**`), workflows (`.github/**`), benchmark dat
 going over a line budget, is labelled `needs-owner` and waits for the owner. A change may
 raise its own file's line budget in the same PR, with a comment saying why; that also routes
 it to the owner.
+
+## Instructions for AI agents
+
+You are welcome to work on this repository on your own for long stretches. The gate, not a
+reviewer, decides whether your work is good enough, so work with it:
+
+1. **Start from `dev`.** `git fetch origin && git switch -c <topic> origin/dev`. One branch
+   per idea, named for the idea.
+2. **Never push to `dev` or `main`.** Push your branch and open a pull request into `dev`.
+   The branch rules refuse direct pushes; don't look for a way around them.
+3. **One idea per PR, with a gate mode.** Put `Gate: speed`, `accuracy`, `simplify` or
+   `feature` on its own line in the PR description (see [the rules](#the-rules)). Say in
+   one or two sentences what you changed and why you expect it to help.
+4. **Stay in your lane.** Change `src/`, `python/symbfitrs/` and `tests/` (new tests only),
+   plus a `.github/changes/<topic>.md` note. Do not edit `bench/`, `data/`, `.github/`
+   workflows, `policy.toml`, dependency files, or existing tests: those route to the owner,
+   and changing what judges your work defeats the gate.
+5. **Check locally first.** `uv run check` and `uv run gate` must exit 0 before you push.
+6. **Read the result, don't fight it.** A failed gate is final: don't rerun it, and don't
+   resubmit the same build (the ledger rejects it). Read the gate summary on the PR. It says
+   which cases were lost or how much slower M was. Close the PR and come back with a
+   different idea. A pass labelled `needs-owner` waits for the owner; leave it alone.
+7. **Look for a deterministic cause.** When something is slower or a case stops solving,
+   find out why (profile it, trace the fit). Never explain a result as noise or luck, and
+   never retry until it passes.
+8. **Report what you tried.** When you stop, leave a short summary on your last PR or issue:
+   ideas tried, gate results, and leads for whoever comes next, as #172 does.
+
+Good targets: speed on the panel's slower families, more frontier cases solved, open issues such
+as #172, and leads in closed PRs' write-ups.
 
 ## Releases
 
