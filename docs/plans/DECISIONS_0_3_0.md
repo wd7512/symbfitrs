@@ -153,3 +153,26 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
    slowdown passes about 70% of the time, a 3% slowdown never.
 
 [48352740922]: https://github.com/wd7512/symbfitrs/actions/runs/48352740922
+
+### 6.5 Threshold sign-off after the fourth round (GATE_V2_VALIDATION.md, fourth round)
+
+**Date:** 2026-12-10, owner.
+
+1. **The thresholds are signed off and final:** δ = g = 1%, δ_acc = 2%, caps 30 (STC) and
+   16 (LTC) passes, speed mode on 3 runners × 8 passes with a between-runner SD of 0.25%,
+   14 pre-release passes; α = β = 0.05 and 4 minimum passes unchanged. The σ floors rise
+   to the A/A pass SD measured with the per-case order rule: **STC 0.006** (was 0.005;
+   measured 0.00602) and **LTC 0.0048** (was 0.0047; measured 0.00484). This supersedes the
+   floors in 6.4.1. Changing any of these values needs a new calibration and the owner's
+   approval.
+   Known property: on one runner, LTC non-regression passes a true −1% change 6% of the
+   time (between-runner offsets; 0.2% without them). A merge needs STC and LTC to pass on
+   separate runners, about 0.1% together.
+2. **#151 and #152 are closed; their branches are kept.** #151 (multi-start and the
+   accepted-step trace), reworked to decide tracing and the step limit per fit, still
+   failed STC non-regression on an EPYC 9V74 (M 0.9906) while reading 0.9994 on an Intel
+   Xeon. #151 and 0.2.1 were never released (the latest release is v0.2.0), so there is no
+   exception and no new rule. Issue #172 tracks the per-fit cost; the work can return
+   through the normal gate. #152 (Gaussian priors) was based on #151 and closes with it.
+3. **Optional features should cost nothing when switched off; decide per fit, not per
+   step.** CONTRIBUTING.md records this as advice, not a gate rule.
