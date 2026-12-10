@@ -125,8 +125,7 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
    `PORTABLE_ENV` (glibc's libm without AVX2/FMA/AVX-512 variants, numpy at its x86-64-v2
    baseline, OpenBLAS on Nehalem kernels), on the PR gate and in the pre-release panel run.
    All 16 hosted jobs gave one bench hash and one S with it. Timing stays native, on natively
-   generated case data: timed on the portable data, identical builds read 0.4–0.5% apart
-   on hosted runners (cause under investigation; GATE_V2_VALIDATION.md, third round).
+   generated case data, the setup that was calibrated.
    Runners stay GitHub's free standard `ubuntu-latest` (the repository is public).
 4. **Speed mode is decided over three runners.** A speed-up's size depends on the CPU (#154:
    +0.85% to +1.4% by model). Speed mode's STC stage is a non-regression screen; its LTC
@@ -139,6 +138,11 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
    with fresh copies the A/A mean did not improve and the job-to-job SD rose (0.0037
    against 0.0025 without, 16 jobs each). Timing imports each build from its venv, as
    before.
+   The bias had another cause: each case's ABBA/BAAB order came from a shuffle shared by
+   every job, so a case could get ABBA in 22 of 30 passes, and the first and last of its
+   four timings read about 0.5% slower than the middle two. Each case now alternates the
+   two orders between passes; two A/A batches then agree within 0.05% and show no per-job
+   offset (GATE_V2_VALIDATION.md, third round).
 6. **Tests in auto-merge stay strict** (PLAN §9 Q5). Changing or deleting an existing test
    routes to the owner, so that a test cannot be bent to enforce unwanted behaviour.
 7. **No weekly anchor** (PLAN §9 Q7). The pre-release check (dev against the last release,
