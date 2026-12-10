@@ -1,8 +1,13 @@
 """Per-case ABBA timing passes (PLAN_0_3_0.md §6.4).
 
 Both builds run in warm workers on the same core. One pass visits every timed case once, in
-an order shuffled by the pass index. Even positions measure A, B, B, A; odd positions
-B, A, A, B. Each measurement is the median single-fit wall time over the case's ``repeats``
+an order shuffled by the pass index. Each case alternates between A, B, B, A and B, A, A, B
+from one pass to the next (case ``i`` in pass ``k`` uses ABBA when ``i + k`` is even), so
+over any two passes every case is measured in both orders once, and in every pass half the
+cases use each order. The first and last of the four measurements read about 0.5% slower
+than the middle two; choosing the order by shuffled position instead left some cases with
+22 ABBA passes out of 30, and identical builds measured up to 0.5% apart
+(GATE_V2_VALIDATION.md, third round). Each measurement is the median single-fit wall time over the case's ``repeats``
 fits. Per case r = (tA1 + tA2) / (tB1 + tB2), so r > 1 means the candidate (B) is faster.
 The pass score is the mean of log r over the cases: log M_pass.
 """
@@ -25,9 +30,9 @@ def one_pass(base, cand, timed: list[dict], pass_index: int, order_rule="alterna
     order = list(range(len(timed)))
     random.Random(pass_index).shuffle(order)
     logs = {}
-    for position, i in enumerate(order):
+    for i in order:
         repeats = timed[i]["repeats"]
-        abba = position % 2 == 0 if order_rule == "alternate" else order_rule == "abba"
+        abba = (i + pass_index) % 2 == 0 if order_rule == "alternate" else order_rule == "abba"
         if abba:
             a1 = _measure(base, i, repeats)
             b1 = _measure(cand, i, repeats)

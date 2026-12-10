@@ -106,6 +106,46 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
 3. **The `Bench:` line is informational until decided.** The hash depends on the runner's
    CPU, so CI does not fail a mismatch. The owner decides between an exact line under a
    CPU-independent setting and an informational line recorded in the ledger with the runner
-   CPU, once the validation is reported.
+   CPU, once the validation is reported. *Superseded by 6.4.2.*
+
+### 6.4 After the second validation (GATE_V2_VALIDATION.md, second half)
+
+**Date:** 2026-12-09, owner.
+
+1. **The thresholds are final.** The planted slowdowns and speed-ups agreed with the
+   simulations, so the calibrated values stand: δ = g = 1%, σ floors 0.005 (STC) and
+   0.0047 (LTC), caps 30 and 16 passes, 14 pre-release passes; α = β = 0.05 and 4 minimum
+   passes unchanged. A speed-up below 1% is not rejected: it merges through feature mode
+   if it is not slower. Halving g would need about four times the passes.
+2. **The `Bench:` line is removed.** It compared the author's machine with a CI runner, and
+   the hash depends on the machine (the fits themselves differ, even on stored case data).
+   Nothing in the gate uses it: base and candidate are always compared on the same runner.
+   CI still computes the hash and records it in the ledger.
+3. **Quality runs use generic CPU code paths.** The quality run and its case data use
+   `PORTABLE_ENV` (glibc's libm without AVX2/FMA/AVX-512 variants, numpy at its x86-64-v2
+   baseline, OpenBLAS on Nehalem kernels), on the PR gate and in the pre-release panel run.
+   All 16 hosted jobs gave one bench hash and one S with it. Timing stays native, on natively
+   generated case data: timed on the portable data, identical builds read 0.4–0.5% apart
+   on hosted runners (cause under investigation; GATE_V2_VALIDATION.md, third round).
+   Runners stay GitHub's free standard `ubuntu-latest` (the repository is public).
+4. **Speed mode is decided over three runners.** A speed-up's size depends on the CPU (#154:
+   +0.85% to +1.4% by model). Speed mode's STC stage is a non-regression screen; its LTC
+   stage runs on 3 hosted runners, each timing base and candidate on itself for 8 passes,
+   and passes when the pooled mean log-ratio exceeds z(0.95) standard errors, with a
+   between-runner SD of 0.25% (measured: #154 on 14 runners). M is reported per runner.
+5. **Fresh copies of both builds per timing pass: tried, dropped.** The owner approved
+   copying both builds' packages afresh for every pass, to remove the 0.05–0.1% per-job
+   offset between two builds of identical code, subject to an A/A check. The check failed:
+   with fresh copies the A/A mean did not improve and the job-to-job SD rose (0.0037
+   against 0.0025 without, 16 jobs each). Timing imports each build from its venv, as
+   before.
+6. **Tests in auto-merge stay strict** (PLAN §9 Q5). Changing or deleting an existing test
+   routes to the owner, so that a test cannot be bent to enforce unwanted behaviour.
+7. **No weekly anchor** (PLAN §9 Q7). The pre-release check (dev against the last release,
+   14 LTC passes plus the full workload) is the one large test. It already compares two
+   wheels built the same way; the 3-point wheel-versus-source gap seen in validation only
+   arises when the two are mixed.
+8. **Accuracy mode uses δ_acc = 2δ = 2%** (PLAN §9 Q2). It buys solves with time: a 1%
+   slowdown passes about 70% of the time, a 3% slowdown never.
 
 [48352740922]: https://github.com/wd7512/symbfitrs/actions/runs/48352740922

@@ -13,13 +13,6 @@ def test_pr_options():
     assert pr.options(None) == ("feature", False)
 
 
-def test_bench_line_takes_the_last_trailer():
-    assert pr.bench_line("Subject\n\nBody\n\nBench: 0123456789ab\n") == "0123456789ab"
-    assert pr.bench_line("Bench: 0123456789ab\nBench: ba9876543210") == "ba9876543210"
-    assert pr.bench_line("Bench: 0123") is None
-    assert pr.bench_line("no trailer") is None
-
-
 def _file(name, status="modified", previous=None):
     entry = {"filename": name, "status": status}
     if previous:
