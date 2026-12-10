@@ -10,7 +10,7 @@ from pathlib import Path
 from .policy import POLICY
 from .run import MODES, decide
 
-EXIT = {"pass": 0, "fail": 1, "inconclusive": 2, "fixed": 0}
+EXIT = {"pass": 0, "fail": 1, "inconclusive": 2, "fixed": 0, "pooled": 0}
 
 
 def _loc_change(base_sha, cand_sha):
@@ -65,6 +65,8 @@ def markdown(summary: dict) -> str:
                 for i, p in enumerate(timing["passes"], 1)
             ),
         ]
+    if summary["result"] == "pooled":
+        lines += ["", "Speed mode on LTC: this runner's passes go to the pooled gainer test."]
     if summary.get("failures"):
         lines += ["", "## Findings", "", *(f"- {f}" for f in summary["failures"])]
     for key in ("lost", "lost_frontier", "gained"):

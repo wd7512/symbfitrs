@@ -18,20 +18,17 @@ benchmark gate measured it, not because someone liked it. Priorities, in order: 
 
    | Line | Use it when | Passes when |
    |---|---|---|
-   | `Gate: speed` | you made fitting faster | no panel case lost, solved count not lower, and the speed test shows a gain |
-   | `Gate: accuracy` | you made more problems solve | no panel case lost, the solved count rises, and it is not clearly slower |
+   | `Gate: speed` | you made fitting faster | no panel case lost, solved count not lower, and a speed-up of at least 1% across three runners |
+   | `Gate: accuracy` | you made more problems solve | no panel case lost, the solved count rises, and it is not more than 2% slower |
    | `Gate: simplify` | you removed code | no panel case lost, not slower, and production lines fall |
    | `Gate: feature` | anything else (default) | no panel case lost, not slower |
 
    Simplifications, even one-liners, are judged on non-regression: they need not be faster.
-3. **Carry a `Bench:` line.** Every commit message ends with `Bench: <hash>`, the first 12
-   hex digits printed by `uv run python -m bench.signature`. The hash fingerprints solver
-   behaviour (every fit's path) on a fixed set of fits: it says whether behaviour changed,
-   not whether speed did. For now the line is informational: the hash depends on the
-   runner's CPU, so CI reports its own value and does not fail a mismatch (the owner is
-   deciding its final form). Timing is skipped only when the compiled build is
-   byte-identical to the base (docs- or test-only changes); add `Perf: yes` to time it anyway.
-   A speed-up that leaves every fit's path unchanged is still timed and can use `Gate: speed`.
+3. **Timing.** Timing is skipped only when the compiled build is byte-identical to the base
+   (docs- or test-only changes); add `Perf: yes` to time it anyway. A speed-up below 1% can
+   still merge through `Gate: feature`, as long as it is not slower. A speed-up's size
+   depends on the machine, so speed mode's long stage runs on three hosted runners and
+   combines them; each runner times base and candidate on itself.
 4. **A failed test is final.** The gate uses a sequential test with designed error rates
    (5% each way); its decision stands. Do not rerun it, and do not resubmit the same code: a
    ledger of failed builds rejects it without running. Come back with a different idea.
@@ -45,7 +42,10 @@ benchmark gate measured it, not because someone liked it. Priorities, in order: 
   with a deadline far above what each case needs, so "solved" depends on the code, not on
   the runner's speed. The solved count S also counts a pinned frontier set of problems the
   last release does not solve.
-- **Speed.** Base and candidate run side by side, warmed up, case by case in A-B-B-A order.
+  The quality run uses generic CPU code paths in numpy, OpenBLAS and libm, so S is the same
+  on every hosted runner type.
+- **Speed.** Base and candidate run side by side on the same runner, warmed up, case by case
+  in A-B-B-A order.
   The score M is the geometric mean of per-case base/candidate time ratios (above 1 means
   faster). A sequential test (SPRT) adds passes until it decides.
 - **Two stages.** A short test on a small panel subset runs on every push (cheap filter); the
@@ -56,8 +56,8 @@ benchmark gate measured it, not because someone liked it. Priorities, in order: 
 A PR into `dev` that passes the full-panel test merges by itself (merge commit) when it only
 changes `src/**`, `python/symbfitrs/**`, `tests/**`, `CHANGELOG.md` or `.github/changes/**`,
 stays within the per-file line budgets in `tests/unit/test_architecture.py`, and its
-decision is in the ledger. Adding tests is fine. Whether editing or deleting an existing test
-also routes to the owner is still open (plan §9 Q5); until it is settled, assume it does.
+decision is in the ledger. Adding new tests is fine; changing or deleting an existing test
+routes to the owner, so that a test cannot be bent to enforce behaviour nobody wanted.
 
 Anything touching the gate (`bench/**`), workflows (`.github/**`), benchmark data
 (`data/**`), dependencies (`pyproject.toml`, `Cargo.toml`, `Cargo.lock`) or policy files, or
