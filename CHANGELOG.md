@@ -5,9 +5,13 @@ not listed here.
 
 ## Unreleased
 
-## 0.2.1 (2026-12-09)
+## 0.3.0 (2026-12-10)
 
-A small maintenance release: the Python API and the crate-root Rust API are unchanged.
+The main change in 0.3.0 is how contributions are gated, not the package itself. Every change
+now passes gate v2: a deterministic solved-count check on a fixed benchmark panel, then a
+paired sequential timing test with base and candidate on the same runner
+([`CONTRIBUTING.md`](CONTRIBUTING.md)). The Python API and the crate-root Rust API are
+unchanged from 0.2.0. 0.2.1 was prepared but never released; its changes ship here.
 
 - The Levenberg–Marquardt step reuses the gradient its cosine convergence test already
   computes for the normal-equations solve, and variable projection no longer copies the target
