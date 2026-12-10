@@ -77,11 +77,9 @@ fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
     let solved = tr.timed(|| {
         let (m, k) = (prob.m, prob.lin.len());
         let theta0 = vec![0.0; prob.p];
-        let mut c = DVector::zeros(m);
+        let mut target = DVector::zeros(m);
         let mut phi = DMatrix::zeros(m, k);
-        prob.separable(&theta0, c.as_mut_slice(), &mut phi);
-        let mut target = DVector::from_column_slice(&prob.y_eff);
-        target -= &c;
+        prob.separable_target(&theta0, target.as_mut_slice(), &mut phi);
         let mut residual = DVector::zeros(m);
         let alpha = linear_fit(&phi, &target, &mut residual)?;
         let mut theta = theta0;
