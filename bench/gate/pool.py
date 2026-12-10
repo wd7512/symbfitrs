@@ -56,7 +56,16 @@ def combine(summaries: list[dict]) -> dict:
     first = summaries[0]
     out = {
         key: first.get(key)
-        for key in ("stage", "mode", "perf", "quality", "base_sha", "cand_sha", "delta_loc")
+        for key in (
+            "stage",
+            "mode",
+            "perf",
+            "quality",
+            "base_sha",
+            "cand_sha",
+            "delta_loc",
+            "panel",
+        )
     }
     out["runner"] = {"model": "pooled", "features": []}
     failures = [f for s in summaries for f in s.get("failures", [])]

@@ -46,6 +46,10 @@ the **static** and **gate verdict** checks. AI agents: read
   in A-B-B-A order.
   The score M is the geometric mean of per-case base/candidate time ratios (above 1 means
   faster). A sequential test (SPRT) adds passes until it decides.
+- **The judge comes from the base branch.** On a PR, the gate's code, panel and policy are
+  taken from the PR's base commit; only the two solver builds come from your branch. A
+  change to the gate or the panel takes effect after it merges
+  ([`docs/how-to/how-to-change-the-panel.md`](docs/how-to/how-to-change-the-panel.md)).
 - **Two stages.** A short test on a small panel subset runs on every push (cheap filter); the
   full panel runs on the PR and is the one that counts.
 
