@@ -84,14 +84,21 @@ def test_ledger_rejects_a_build_that_failed_in_the_same_mode_and_stage(tmp_path)
         "mode": "speed",
         "stage": "ltc",
         "result": "fail",
+        "panel": "p" * 64,
         "quality": {"bench_cand": "b" * 64, "runtime_cand": "c" * 64},
         "timing": {"test": "gainer", "llr": -3.1, "passes": [{}] * 6, "m": {"m": 1.001}},
     }
     path.write_text(json.dumps(ledger.entry(summary, 7, "f" * 40)) + "\n")
     entries = ledger.read(path)
-    assert ledger.failed(entries, "c" * 64, "speed", "ltc")
-    assert not ledger.failed(entries, "c" * 64, "feature", "ltc")
-    assert not ledger.failed(entries, "c" * 64, "speed", "stc")
+    assert ledger.failed(entries, "c" * 64, "speed", "ltc", "p" * 64)
+    assert not ledger.failed(entries, "c" * 64, "feature", "ltc", "p" * 64)
+    assert not ledger.failed(entries, "c" * 64, "speed", "stc", "p" * 64)
+    # A new panel version is a new test.
+    assert not ledger.failed(entries, "c" * 64, "speed", "ltc", "q" * 64)
+    # Entries from before the panel field were measured on panel-v1.
+    legacy = [{k: v for k, v in entries[0].items() if k != "panel"}]
+    assert ledger.failed(legacy, "c" * 64, "speed", "ltc", ledger.PANEL_V1)
+    assert not ledger.failed(legacy, "c" * 64, "speed", "ltc", "q" * 64)
     assert entries[0]["passes"] == 6
 
 

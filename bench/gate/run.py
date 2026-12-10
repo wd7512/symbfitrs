@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import ledger, sprt
-from .panel import stage_cases
+from .panel import PANEL_SHA256, stage_cases
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature
 from .timing import ORDERS, one_pass, summarise
@@ -284,7 +284,13 @@ def decide(args, log=print) -> dict:
     stc = load("stc") if args.stage == "ltc" else cases
     stc_ids = {c["id"] for c in stc["timed"] + stc["frontier"]}
     cand_python = args.base_python if exp.same_binary else args.cand_python
-    summary = {"stage": args.stage, "mode": args.mode, "perf": args.perf, "runner": runner_cpu()}
+    summary = {
+        "stage": args.stage,
+        "mode": args.mode,
+        "perf": args.perf,
+        "runner": runner_cpu(),
+        "panel": PANEL_SHA256,
+    }
     if exp != Experiment():
         summary["experiment"] = exp.describe()
     env = {} if exp.native else dict(PORTABLE_ENV)
@@ -299,7 +305,9 @@ def decide(args, log=print) -> dict:
     summary["delta_loc"] = getattr(args, "delta_loc", None)
     failures = quality_failures(args.mode, q, summary["delta_loc"])
     if getattr(args, "ledger", None):
-        earlier = ledger.failed(ledger.read(args.ledger), q["runtime_cand"], args.mode, args.stage)
+        earlier = ledger.failed(
+            ledger.read(args.ledger), q["runtime_cand"], args.mode, args.stage, PANEL_SHA256
+        )
         if earlier:
             failures.append(
                 f"build {q['runtime_cand'][:12]} already failed {args.mode} {args.stage} "
