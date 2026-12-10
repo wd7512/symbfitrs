@@ -148,6 +148,11 @@ LTC: σ floor 0.0047, cap 16 passes.
 
 ### Provisional values (pending the owner)
 
+*Superseded (owner, 2026-12-10):* the floors are now 0.006 (STC) and 0.0048 (LTC), the A/A
+pass SD re-measured with the per-case order rule. The other values stand. See
+DECISIONS_0_3_0.md §6.5 and GATE_V2_VALIDATION.md, fourth round, for the pass
+probabilities at the final values.
+
 `bench/gate/policy.toml` uses δ = 1%, g = 1%, σ floor 0.005 (STC) and 0.0047 (LTC, the
 measured pass SD), and caps of 30 (STC) and 16 (LTC) passes. At these values:
 
