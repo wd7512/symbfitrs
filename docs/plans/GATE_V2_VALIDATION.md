@@ -478,3 +478,179 @@ Before the owner signs off, I recommend two changes that the values do not depen
 - **The validation batch occupied the account's 20 concurrent hosted jobs for about two
   hours**, which delayed PR CI (#166 waited behind it). Future batches should be smaller, or
   run when no PRs are open.
+
+---
+
+# Third round: decisions applied, A/A recheck, rows 3–9 (2026-12-10)
+
+**Status: rows 3–9 ran; row 7 disagreed with its expected result (reported below, nothing
+tuned).** The owner's decisions after the second round went in with #169 (merge 86bfe02),
+together with two changes the A/A recheck forced. Every run here used hosted `ubuntu-latest`
+runners and the final thresholds. Each timing result names the runner's CPU.
+
+## What #169 changed
+
+- Thresholds final; accuracy mode at δ_acc = 2%.
+- The `Bench:` commit line removed.
+- The quality run and its case data on generic CPU paths (`PORTABLE_ENV`), so S is the same
+  on every runner. **Timing on natively generated case data** (see below).
+- Speed mode: STC is a non-regression screen; LTC runs on 3 runners, 8 passes each, and the
+  `pool` job decides (between-runner SD 0.25%).
+- **Each case alternates ABBA and BAAB between passes** (see below).
+- Every pass records its per-case log ratios in the summary.
+- **Fresh copies per pass: tried and dropped** (see below).
+
+## A/A recheck: the order effect behind every bias seen so far
+
+Identical code (two builds of `ec687b8`, byte-identical), STC, 30 fixed passes, 16 jobs per
+batch. M with a 95% interval over jobs.
+
+| Batch | Timing data | Order rule | Fresh copies | M [95%] | Job SD (pass noise) |
+| --- | --- | --- | --- | --- | ---: |
+| 48434372338 | portable | by shuffled position | off | 0.99642 [0.99541, 0.99742] | 0.0021 (0.0012) |
+| 48434359116 | portable | by shuffled position | on | 0.99522 [0.99419, 0.99624] | 0.0021 (0.0013) |
+| 48437196515 | native | by shuffled position | off | 0.99883 [0.99760, 1.00005] | 0.0025 |
+| 48437211140 | native | by shuffled position | on | 1.00138 [0.99955, 1.00322] | 0.0037 |
+| 48438374904 | native | by shuffled position | off | 0.99988 [0.99909, 1.00067] | 0.0016 |
+| 48438387112 | portable | by shuffled position | off | 0.99961 [0.99869, 1.00053] | 0.0019 |
+| **48439481556** | native | **alternating per case** | off | **1.00055 [0.99996, 1.00115]** | **0.0012 (0.0011)** |
+| **48439493715** | native | **alternating per case** | off | **1.00010 [0.99942, 1.00079]** | **0.0014 (0.0012)** |
+| 48439505364 | portable | alternating per case | off | 1.00107 [1.00006, 1.00208] | 0.0021 (0.0011) |
+| **48441129448** (LTC, 12 jobs × 16) | native | **alternating per case** | off | **1.00006 [0.99921, 1.00092]** | 0.0015 |
+
+**Cause (deterministic).**
+- Within a case's four timings, the first and last read about 0.5% slower than the middle
+  two. Over all cases of 48438374904, cases measured A, B, B, A average +0.25% and cases
+  measured B, A, A, B average −0.29%.
+- ABBA/BAAB cancels that only if every case gets both orders equally often. The gate chose
+  the order by the case's position in a shuffle seeded by the pass index, and that shuffle
+  is the same in every job. Over 30 passes a case got ABBA anywhere from 8 to 22 times
+  (mean imbalance 4.4).
+- So every job carried the same leftover order effect. Its size varies with how large the
+  effect is on that batch's machines, so batches of identical code read anywhere from
+  −0.48% to +0.14%, while each batch's own interval was narrow.
+
+**Fix.** Case `i` in pass `k` uses ABBA when `i + k` is even. Any two passes measure every
+case once in each order, and each pass uses each order for half the cases. Two batches with
+identical settings now agree within 0.05%, and the job SD equals the pass noise: the
+per-job offset is gone.
+
+**What this explains in the earlier rounds.**
+- The "two separate builds" offset (job SD about 0.08% above noise), the 0.15–0.25% bias in
+  the owner's question and its failure to reproduce, and the ABBA-only versus BAAB-only
+  batches (+0.27% and −0.17%) were all this order effect. "Two builds versus one" was not
+  the cause: same-binary batches happened to land near zero.
+- Fresh copies per pass (the round-two proposal) address a cause that was not there. With
+  the old order rule they changed nothing measurable (0.99522 and 0.99642 on portable data;
+  1.00138 and 0.99883 on native) and raised the job SD in one batch (0.0037 against 0.0025).
+  Dropped.
+- Portable versus native timing data made no difference once the order was fixed (1.00107
+  against 1.00055 and 1.00010). Timing stays on native data anyway, the setup that was
+  calibrated.
+- The threshold validation (round two) ran with the old rule, so each planted point may
+  carry a batch-level offset of up to about ±0.5%. That matters only near the thresholds;
+  the 2% and 3% points and the A/A points are unaffected in their verdicts.
+
+**Cost of the fix.** A single pass is now noisier: pass SD about 0.0060 on STC (was 0.0050),
+because consecutive passes carry opposite leftovers that used to be hidden in the job mean.
+The SPRT estimates σ from the passes, so its error rates hold, but tests take somewhat more
+passes. All rows below still decided in 4 passes.
+
+## Speed mode on three runners: #154
+
+Run 48434393050, LTC, speed mode, `08f4b50` → `52b989f`: **PASS**. Pooled M 1.0081
+[1.0046, 1.0117], pass above 1.0030, power at a 1% speed-up 1.00.
+
+| Runner | Passes | M | Pass SD |
+| --- | ---: | ---: | ---: |
+| AMD EPYC 7763 (no AVX-512) | 8 | 1.0095 | 0.0063 |
+| AMD EPYC 7763 (no AVX-512) | 8 | 1.0079 | 0.0047 |
+| AMD EPYC 9V74 (AVX-512) | 8 | 1.0069 | 0.0047 |
+
+This is the result the plan expected for row 2: a real 0.7–1% speed-up, now accepted in
+speed mode however the runners fall. (This run used the old order rule; the LTC A/A above
+shows the fix removes the offset.)
+
+## Rows 3–9 (PLAN §8)
+
+Dispatched from `dev-3-0` at 86bfe02, feature mode, STC and LTC each on its own runner. In
+CI, LTC runs only after STC passes; both are shown here.
+
+| Row | Change | Expected | STC | LTC | S (STC; LTC) | Agrees? |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3 | #143 Tracker slimming, `6c8c20c` → `0dca999` | non-regression passes | **PASS**, 4 passes, M 1.0179 [1.0156, 1.0202] · Xeon 8573C, AVX-512 | **PASS**, 4, M 1.0144 [1.0138, 1.0149] · EPYC 9V74, AVX-512 | 147 → 147; 1321 → 1321 | yes |
+| 4 | v0.2.0 → 0.2.1, `977f3b5` → `ec687b8` | passes feature / non-regression | **PASS**, 5, M 1.0342 [1.0133, 1.0554] · Xeon 8573C, AVX-512 | **PASS**, 4, M 1.0319 [1.0227, 1.0412] · Xeon 6975P, AVX-512 | 147 → 147; 1321 → 1321 | yes |
+| 5 | planted 1% (`04db3b5`) | must fail | **FAIL**, 4, M 0.9928 [0.9905, 0.9952] · EPYC 7763 | **FAIL**, 4, M 0.9764 [0.9667, 0.9862] · Xeon 6975P, AVX-512 | unchanged | yes |
+| 5 | planted 2% (`f948f58`) | must fail | **FAIL**, 4, M 0.9747 · Xeon 6975P, AVX-512 | **FAIL**, 4, M 0.9761 · Xeon 8573C, AVX-512 | unchanged | yes |
+| 5 | planted 5% (`f332e64`) | must fail | **FAIL**, 4, M 0.9595 · EPYC 7763 | **FAIL**, 4, M 0.9583 · EPYC 7763 | unchanged | yes |
+| 6 | #151 before the allocation fix, `c9842f6` → `1a9c39a` | record whether δ catches it | **FAIL**, 4, M 0.9916 [0.9858, 0.9975] · EPYC 9V45, AVX-512 | **FAIL**, 4, M 0.9851 [0.9839, 0.9862] · EPYC 9V45, AVX-512 | unchanged | caught |
+| 7 | #151 after the fix, `c9842f6` → `e2960b2` | non-regression passes | **FAIL**, 4, M 0.9872 [0.9842, 0.9901] · EPYC 9V74, AVX-512 | **FAIL**, 4, M 0.9812 [0.9775, 0.9848] · Xeon 6975P, AVX-512 | unchanged | **no** |
+| 8 | rename a local variable (`3e690d7`, throwaway) | same hash → skipped | **PASS**, timing skipped: build byte-identical | **PASS**, skipped | 147 → 147; 1321 → 1321 | yes |
+| 9 | v0.1.3 → v0.2.0, `c0edad2` → `977f3b5` | report | **PASS**, 4, M 1.1501 [1.1468, 1.1534] · EPYC 9V74, AVX-512 | **PASS**, 4, M 1.1454 [1.1400, 1.1509] · EPYC 9V74, AVX-512 | 146 → 147 (+1); 1317 → 1321 (+4), 0 lost | — |
+
+Run ids: rows 3–9 are 48440879772 to 48441117163 in pairs (STC then LTC), in table order.
+
+### Row 7 disagrees: #151 is about 1.3–1.9% slower after its fix (deterministic)
+
+The expectation assumed the `starts` allocation was #151's only cost. It was not.
+Measured locally (Xeon, AVX-512, STC, 16 passes each, the gate's own engine):
+
+| Pair | What it isolates | M [95%] |
+| --- | --- | --- |
+| `c9842f6` → `e2960b2` | row 7 (reproduces the hosted result) | 0.9869 [0.9855, 0.9883] |
+| `c9842f6` → `1a9c39a` | row 6 | 0.9870 [0.9852, 0.9888] |
+| `977f3b5` → `4918bc9` | the accepted-step trace and `max_steps` alone | 0.9895 [0.9869, 0.9921] |
+| `4918bc9` → `bfcf4b2` | multi-start with its single-start fast path | 0.9916 [0.9888, 0.9945] |
+
+- `4918bc9` puts new work in the solver's hot loop for every fit, traced or not: a
+  `max_steps` comparison each iteration, an `accepted()` call (a branch on the trace) at
+  every accepted step, a trace check in every `record`, and three more fields in `Tracker`
+  (a `Vec`, an `Option<Vec>` and a `usize`) built and dropped per fit. About 1.0%.
+- Multi-start (`14ad23d`, `bfcf4b2`) adds start bookkeeping in the Python wrapper's fit path:
+  about another 0.8%.
+- The allocation fix (`cb25ae6`, `e2960b2`) has no effect measurable at this resolution:
+  `1a9c39a` and `e2960b2` both read 0.987 against `c9842f6`. The +33 ns/fit measured for
+  the allocation is about 0.1% of an STC fit, below what 16 passes resolve.
+
+So the gate's verdict is right: #151 as merged costs 1.3–1.9% on these panels, and gate v2
+would have rejected it in feature mode. 0.2.1 as a whole still passes (row 4, +3.2%) because
+other 0.2.1 changes more than paid for it. Whether to accept such a cost for a feature is an
+owner decision (DECISIONS_0_3_0.md §3.13: a measured slowdown is a blocker unless the owner
+records an exception), not a threshold question.
+
+## What the replay taught
+
+1. **The gate's verdicts are right; two of the plan's expectations were not.** Row 2's
+   expectation met a rule gap (fixed in round two). Row 7's expectation assumed the
+   allocation was #151's only cost. Both mismatches came from the expectation, and the gate
+   found real effects.
+2. **Features that touch the hot loop have a measurable price, and the old Tier gate could
+   not see it.** #151 passed Tier 2 and failed Tier 1 only on one noisy pair. Gate v2
+   measures it in 4 passes on both stages. Optional features in the solver loop (tracing,
+   step limits) should cost nothing when off, for example through a generic parameter as
+   the solver already does for bounds (`const BOUNDED: bool`).
+3. **Every A/A bias so far was one deterministic order effect.** It looked like several
+   different effects (two builds, ABBA versus BAAB, a 0.15% bias that did not reproduce)
+   because each batch reused the same shuffles. A/A batches must be repeated, not only
+   enlarged: a narrow interval inside one batch said nothing about the next.
+4. **Tests that write their own controls need checking per CPU.** The planted `rdtsc`
+   slowdown reads −0.7% on an EPYC 7763 and −2.4% on a Xeon 6975P for the same "1%".
+5. **A rename produces a byte-identical build** (row 8), so the byte-identical skip rule
+   catches refactors that the compiler erases, without a hash.
+6. **Speed mode now accepts #154** on three runners, as the plan expected.
+7. **Gate time per PR:** STC about 2 minutes, LTC about 4–5 minutes, speed-mode LTC about 6
+   minutes plus 1 minute to pool. Large batches (16–32 jobs) queue against the account's 20
+   concurrent hosted jobs.
+
+## For the owner
+
+- **Row 7 / #151.** The gate rejects #151's hot-loop cost. Options: (a) accept that as
+  correct and make "zero cost when off" a rule for optional solver features; (b) record an
+  exception for #151 as already released. Either way no threshold changes.
+- **Pass SD after the order fix** is about 0.0060 on STC, above the 0.005 floor. The
+  thresholds stay as signed off; tests take somewhat more passes. No action needed unless
+  test length becomes a problem.
+- **The round-two threshold validation ran with the old order rule.** The near-threshold
+  points (±0.5%, ±1%) may carry a batch-level offset of up to about ±0.5%. If you want them
+  re-measured under the fixed rule, that is one batch per point (about 20 hosted jobs each);
+  the verdicts at 0%, 2% and 3% stand.
