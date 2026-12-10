@@ -23,8 +23,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-from .config import CONFIG_DIR  # noqa: E402
-from .gate import SUITES  # noqa: E402
+from .config import CONFIG_DIR, SUITES  # noqa: E402
 
 BUDGETS = (1, 5, 25)  # ms, tabulated
 # the main figure: one line per library at its best setting -> (label, colour slot, native)

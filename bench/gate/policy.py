@@ -1,4 +1,4 @@
-"""The gate's thresholds, loaded from ``policy.toml`` next to this file."""
+"""Gate v2 thresholds, loaded from ``policy.toml`` next to this file."""
 
 import tomllib
 from pathlib import Path

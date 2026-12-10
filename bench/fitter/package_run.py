@@ -35,7 +35,7 @@ def run_suite(suite: str, threads: list[int], out: Path, budget_ms: float | None
 
 
 def main(argv: list[str] | None = None) -> None:
-    from ..gate import SUITES
+    from ..config import SUITES
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("suites", nargs="*", default=SUITES)

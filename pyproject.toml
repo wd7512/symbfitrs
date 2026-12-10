@@ -114,12 +114,16 @@ tests = ["tests/unit", "tests/integration"]
 source_package = "python/symbfitrs"
 unit_tests = "tests/unit"
 tests_dir = "tests"
-# Tier gate tests cover bench/tiers, which has no python/symbfitrs counterpart.
+# Gate v2 tests cover bench/gate, which has no python/symbfitrs counterpart.
 mirror_exceptions = [
     "tests/unit/test_architecture.py",
+    "tests/unit/test_gate_panel.py",
+    "tests/unit/test_gate_quality.py",
+    "tests/unit/test_gate_run.py",
+    "tests/unit/test_gate_sprt.py",
+    "tests/unit/test_gate_wiring.py",
+    "tests/unit/test_gate_workload.py",
     "tests/unit/test_rust_gate.py",
-    "tests/unit/test_tier_contract.py",
-    "tests/unit/test_tier_quality.py",
 ]
 changelog_dir = ".github/changes"
 changelog_exempt = ["docs/", "bench/", "tests/"]

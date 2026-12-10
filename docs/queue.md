@@ -72,9 +72,7 @@ candidate ÷ baseline, so **below 1.0 is faster**. Micro totals are the other wa
    be consistent, not just the best round.
 3. Check loss and status parity before believing a speedup.
 4. Re-run the winner with `--profile release` (or the `quick-package` suite), then on the full
-   suite that the change targets — NIST, MGH, FitBenchmarking or the synthetic sweep. Use
-   `python -m bench gate run --tier quick` only when `data/gate/quick.json` matches the current
-   fixture format; otherwise run the suites directly.
+   suite that the change targets — NIST, MGH, FitBenchmarking or the synthetic sweep.
 
 Same-code calibration on this machine gives a total-time ratio of about 0.995–1.001 at 21
 repetitions; at 101 repetitions repeated same-code rounds were 0.99–1.04 (median 0.997) for

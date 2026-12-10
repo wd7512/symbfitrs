@@ -1,0 +1,116 @@
+"""Gate v2 panel: the selection rule and the pinned panel-v1 membership."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from bench.gate import panel
+from bench.gate.workload import build_workload
+
+ROOT = Path(__file__).resolve().parents[2]
+EXTERNAL = ROOT / "data" / "external"
+requires_data = pytest.mark.skipif(
+    not all(
+        path.exists()
+        for path in (
+            EXTERNAL / "nist" / "Misra1a.dat",
+            EXTERNAL / "fitbenchmarking" / "examples" / "benchmark_problems",
+            EXTERNAL / "stringer2019" / "gratings.npz",
+        )
+    ),
+    reason="the Tier 3 builder needs data/external; run python -m bench.fetch",
+)
+
+
+def _case(case_id, truth=None):
+    return {
+        "id": case_id,
+        "target_loss": 1e-10,
+        "budget_ms": 25.0,
+        "truth": truth,
+        "param_tol": 1e-5,
+        "minimum_norm": None,
+    }
+
+
+def _record(case_id, status="converged", loss=0.0, time_ms=1.0):
+    return {
+        "id": case_id,
+        "status": status,
+        "loss": loss,
+        "finite_params": True,
+        "parameter_error": 0.0,
+        "rank_error": None,
+        "time_ms": time_ms,
+        "nfev": 3,
+        "steps": 2,
+    }
+
+
+def test_select_keeps_comfortable_solves_and_finished_misses():
+    cases = [_case(f"synthetic/exp/{i:04}") for i in range(4)] + [_case("mgh/01/start1")]
+    runs = [
+        [
+            _record("synthetic/exp/0000"),  # comfortable solve
+            _record("synthetic/exp/0001", time_ms=7.0),  # solved but over 25% of 25 ms
+            _record("synthetic/exp/0002", loss=1.0),  # finished, unsolved: frontier
+            _record("synthetic/exp/0003", status="deadline", loss=1.0),  # neither
+            _record("mgh/01/start1"),
+        ]
+    ] * 3
+    chosen = panel.select(cases, runs)
+    assert chosen["panel"] == ["synthetic/exp/0000", "mgh/01/start1"]
+    assert chosen["frontier"] == ["synthetic/exp/0002"]
+    assert chosen["repeats"]["synthetic/exp/0000"] == 4  # 4 ms at 1 ms per fit
+
+
+def test_one_flaky_run_excludes_a_case():
+    cases = [_case("synthetic/exp/0000")]
+    runs = [[_record("synthetic/exp/0000")], [_record("synthetic/exp/0000", loss=1.0)]]
+    chosen = panel.select(cases, runs)
+    assert chosen["panel"] == [] and chosen["frontier"] == []
+
+
+def test_strata_are_capped_and_stc_takes_every_tenth():
+    n = panel.STRATUM_CAP * 2
+    cases = [_case(f"synthetic/exp/{i:04}") for i in range(n)]
+    runs = [[_record(c["id"]) for c in cases]]
+    chosen = panel.select(cases, runs)
+    assert len(chosen["panel"]) == panel.STRATUM_CAP
+    assert chosen["panel"][:2] == ["synthetic/exp/0000", "synthetic/exp/0002"]
+    assert chosen["stc"] == chosen["panel"][:: panel.STC_STEP]
+
+
+def test_whole_groups_are_not_capped():
+    n = panel.STRATUM_CAP + 5
+    cases = [_case(f"mgh/{i:03}/start1") for i in range(n)]
+    chosen = panel.select(cases, [[_record(c["id"]) for c in cases]])
+    assert len(chosen["panel"]) == n
+
+
+def test_panel_file_is_pinned():
+    spec = panel.load()
+    assert spec["version"] == 1
+    assert set(spec["stc"]) <= set(spec["panel"])
+    assert set(spec["frontier_stc"]) <= set(spec["frontier"])
+    assert not set(spec["panel"]) & set(spec["frontier"])
+    assert set(spec["repeats"]) == set(spec["panel"])
+
+
+def test_edited_panel_file_is_rejected(tmp_path):
+    spec = json.loads(panel.PANEL_FILE.read_text())
+    spec["panel"] = spec["panel"][1:]
+    edited = tmp_path / "panel-v1.json"
+    edited.write_text(json.dumps(spec))
+    with pytest.raises(ValueError, match="new panel version"):
+        panel.load(edited)
+
+
+@requires_data
+def test_panel_resolves_to_its_pinned_cases():
+    workload = build_workload()
+    for stage, sizes in (("stc", (147, 75)), ("ltc", (1322, 742))):
+        cases = panel.stage_cases(stage, workload)
+        assert (len(cases["timed"]), len(cases["frontier"])) == sizes
+        assert all(case["repeats"] >= 1 for case in cases["timed"])

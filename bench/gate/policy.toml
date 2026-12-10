@@ -1,0 +1,67 @@
+# Gate v2 thresholds (docs/plans/PLAN_0_3_0.md §6). Every value records where it came from;
+# change one only together with an owner decision in docs/plans/DECISIONS_0_3_0.md.
+
+[quality]
+# Quality-run deadline as a multiple of each case's budget (PLAN §6.2's recommendation).
+# Panel cases finish within 25% of their budget, so this leaves an 80x margin.
+deadline_mult = 20.0
+# A rank-deficient reproducer is solved only at its minimum-norm parameters, to this
+# absolute norm error (the Tier gate's rank_error_slack).
+rank_tol = 1e-8
+
+[timing]
+# Final (owner, signed off 2026-12-10, DECISIONS_0_3_0.md §6.5): the hosted A/A calibration
+# in docs/calibration/gate-v2.md, re-measured with the per-case order rule and checked against
+# planted slowdowns and speed-ups (docs/plans/GATE_V2_VALIDATION.md, fourth round). Changing
+# any value here needs a new calibration and the owner's approval.
+calibrated = true
+alpha = 0.05
+beta = 0.05
+# Hypotheses: non-regression H0 mu = log(1 - delta) vs H1 mu = 0; gainer H0 mu = 0 vs
+# H1 mu = log(1 + gain). Accuracy mode buys solves with time: its non-regression test uses
+# delta_accuracy = 2 delta (PLAN §9 Q2).
+delta = 0.01
+delta_accuracy = 0.02
+gain = 0.01
+# No decision before this many passes: the sample variance needs a few points.
+min_passes = 4
+
+# Floors: the measured A/A pass SD with the per-case order rule (fourth round: STC 0.00602,
+# LTC 0.00484; first calibration 0.00503 and 0.00466). Caps: capped probability <= 1% (STC)
+# and <= 5.7% (LTC, at a true -0.5%, where inconclusive is the right answer; 0.5% at -1%).
+[timing.stc]
+sigma_floor = 0.006
+max_passes = 30
+
+[timing.ltc]
+sigma_floor = 0.0048
+max_passes = 16
+
+# Speed mode's LTC stage (owner, 2026-12-09): a speed-up's size depends on the runner's CPU
+# (#154: +0.85% to +1.4% by CPU model), so one runner's verdict depends on which machine
+# GitHub hands out. The gainer test runs on `runners` hosted runners, each timing base and
+# candidate on itself for `passes` fixed passes, and pools the runner means with a
+# between-runner SD of `sigma_runner` (measured: #154 on 14 runners, job-mean SD 0.31% against
+# 0.15% from pass noise, so about 0.25% between runners; fourth round: about 0.20%). With
+# these values the pooled test passes 1.8% of unchanged builds and 99.9% of 1% speed-ups.
+[timing.speed]
+runners = 3
+passes = 8
+sigma_runner = 0.0025
+
+[prerelease]
+# Full-workload sign test (owner, 2026-12-09: DECISIONS_0_3_0.md §5.3): one-sided, overall
+# test blocks, per-stratum tests are reported only.
+sign_alpha = 0.05
+# Fixed LTC passes against the last release: ±0.25% 95% interval at pass SD 0.0048
+# (1.96 * 0.0048 / sqrt(14)).
+passes = 14
+# Report-only fit_many throughput: paired rounds, and fit_many calls per round (median).
+batch_rounds = 6
+batch_repeats = 3
+
+[automerge]
+# Off until the owner turns it on: a passing PR is labelled gate-v2-would-merge instead.
+enabled = false
+# How long the auto-merge job waits for the PR's other checks to finish.
+wait_minutes = 45

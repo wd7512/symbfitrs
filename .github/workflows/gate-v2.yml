@@ -1,0 +1,219 @@
+# Gate v2 (docs/plans/PLAN_0_3_0.md §6): one STC or LTC decision between two commits built on
+# the same hosted runner. On a pull request the inputs come from the event and the decision is
+# recorded in the ledger. From workflow_dispatch it runs calibration (fixed passes) and replays.
+# Speed mode's LTC stage runs on [timing.speed] runners hosted runners, each timing base and
+# candidate on itself, and the `pool` job decides over all of them (bench/gate/pool.py).
+name: Gate v2
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        type: string
+        required: true
+      base:
+        description: Full base commit SHA (empty on a pull request)
+        type: string
+        default: ""
+      candidate:
+        description: Full candidate commit SHA (empty on a pull request)
+        type: string
+        default: ""
+      mode:
+        type: string
+        default: feature
+      perf:
+        type: boolean
+        default: false
+      passes:
+        description: Calibration only; a fixed number of passes and no decision
+        type: string
+        default: ""
+      runs:
+        description: JSON list of run labels; each runs on its own hosted runner
+        type: string
+        default: '["1"]'
+      experiment:
+        description: Calibration only; measurement variants (bench/gate/run.py Experiment)
+        type: string
+        default: ""
+    outputs:
+      result:
+        value: ${{ jobs.pool.outputs.result || jobs.gate.outputs.result }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    name: Gate v2 ${{ inputs.stage }} plan
+    outputs:
+      base: ${{ steps.inputs.outputs.base }}
+      candidate: ${{ steps.inputs.outputs.candidate }}
+      mode: ${{ steps.inputs.outputs.mode }}
+      perf: ${{ steps.inputs.outputs.perf }}
+      number: ${{ steps.inputs.outputs.number }}
+      active: ${{ steps.inputs.outputs.active }}
+      runs: ${{ steps.inputs.outputs.runs }}
+      pooled: ${{ steps.inputs.outputs.pooled }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Resolve the inputs
+        id: inputs
+        env:
+          BASE: ${{ inputs.base }}
+          CANDIDATE: ${{ inputs.candidate }}
+          MODE: ${{ inputs.mode }}
+          PERF: ${{ inputs.perf }}
+          PASSES: ${{ inputs.passes }}
+          STAGE: ${{ inputs.stage }}
+          RUNS: ${{ inputs.runs }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python3 -m bench.gate.pr inputs
+            mode=$(python3 -c 'import json, os; from bench.gate.pr import options; print(options(json.load(open(os.environ["GITHUB_EVENT_PATH"]))["pull_request"].get("body"))[0])')
+          else
+            printf 'base=%s\ncandidate=%s\nmode=%s\nperf=%s\nnumber=\n' \
+              "$BASE" "$CANDIDATE" "$MODE" "$PERF" >> "$GITHUB_OUTPUT"
+            mode=$MODE
+          fi
+          # Speed mode on LTC: the pooled gainer test over several runners.
+          if [[ "$STAGE" == ltc && "$mode" == speed && -z "$PASSES" ]]; then
+            n=$(python3 -c 'import tomllib; print(tomllib.load(open("bench/gate/policy.toml", "rb"))["timing"]["speed"]["runners"])')
+            echo "runs=$(python3 -c "import json; print(json.dumps([str(i) for i in range(1, $n + 1)]))")" >> "$GITHUB_OUTPUT"
+            echo "pooled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "runs=$RUNS" >> "$GITHUB_OUTPUT"
+            echo "pooled=false" >> "$GITHUB_OUTPUT"
+          fi
+          calibrated=$(python3 -c 'import tomllib; print(str(tomllib.load(open("bench/gate/policy.toml", "rb"))["timing"]["calibrated"]).lower())')
+          if [[ -z "$PASSES" && "$calibrated" != true ]]; then
+            echo "Gate v2 timing is not calibrated yet: skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo "active=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  gate:
+    needs: plan
+    if: needs.plan.outputs.active == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    name: Gate v2 ${{ inputs.stage }} ${{ matrix.run }}
+    outputs:
+      result: ${{ steps.gate.outputs.result }}
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.plan.outputs.runs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
+      - name: Set isolated build directories
+        run: |
+          echo "BENCH_ROOT=$RUNNER_TEMP/symbfitrs-paired" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/symbfitrs-cargo" >> "$GITHUB_ENV"
+      - run: uv sync --locked --no-install-project
+      - name: Install paired builds
+        env:
+          BASE_SHA: ${{ needs.plan.outputs.base }}
+          CAND_SHA: ${{ needs.plan.outputs.candidate }}
+        run: bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
+      - name: Cache the fixed benchmark datasets
+        uses: actions/cache@v4
+        with:
+          path: data/external
+          key: gate-data-${{ hashFiles('bench/fetch.py') }}
+      - run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - if: github.event_name == 'pull_request'
+        name: Check out the gate ledger
+        run: bash .github/gate-ledger.sh checkout "$RUNNER_TEMP/gate-ledger"
+      - name: Run the gate
+        id: gate
+        env:
+          STAGE: ${{ inputs.stage }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          PERF: ${{ needs.plan.outputs.perf }}
+          PASSES: ${{ inputs.passes }}
+          EXPERIMENT: ${{ inputs.experiment }}
+          BASE_SHA: ${{ needs.plan.outputs.base }}
+          CAND_SHA: ${{ needs.plan.outputs.candidate }}
+        run: |
+          extra=()
+          [[ -n "$EXPERIMENT" && "$GITHUB_EVENT_NAME" != pull_request ]] && extra+=(--experiment "$EXPERIMENT")
+          [[ "$PERF" == "true" ]] && extra+=(--perf)
+          [[ -n "$PASSES" ]] && extra+=(--passes "$PASSES")
+          [[ "$GITHUB_EVENT_NAME" == pull_request ]] && extra+=(--ledger "$RUNNER_TEMP/gate-ledger/ledger.jsonl")
+          set +e
+          uv run --no-sync python -m bench.gate run --stage "$STAGE" --mode "$MODE" \
+            --base-sha "$BASE_SHA" --cand-sha "$CAND_SHA" \
+            --base-python "$BENCH_ROOT/base-env/bin/python" \
+            --cand-python "$BENCH_ROOT/candidate-env/bin/python" \
+            "${extra[@]}" --summary-json gate/summary.json --summary-md gate/summary.md
+          status=$?
+          set -e
+          echo "result=$(jq -r .result gate/summary.json 2>/dev/null || echo error)" >> "$GITHUB_OUTPUT"
+          exit $status
+      - if: always() && github.event_name == 'pull_request' && needs.plan.outputs.pooled != 'true' && hashFiles('gate/summary.json') != ''
+        name: Record the decision in the gate ledger
+        env:
+          PR: ${{ needs.plan.outputs.number }}
+          CAND_SHA: ${{ needs.plan.outputs.candidate }}
+        run: bash .github/gate-ledger.sh append "$RUNNER_TEMP/gate-ledger" gate/summary.json "$PR" "$CAND_SHA"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-v2-${{ inputs.stage }}-${{ matrix.run }}
+          path: gate/
+          if-no-files-found: error
+      - if: always()
+        run: |
+          if [[ -f gate/summary.md ]]; then
+            sed '/^<details>/,$d' gate/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  pool:
+    needs: [plan, gate]
+    if: always() && needs.plan.outputs.pooled == 'true'
+    runs-on: ubuntu-latest
+    name: Gate v2 ${{ inputs.stage }} pooled
+    outputs:
+      result: ${{ steps.pool.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --no-install-project
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gate-v2-${{ inputs.stage }}-*
+          path: runners
+      - name: Decide over all runners
+        id: pool
+        run: |
+          set +e
+          uv run --no-sync python -m bench.gate.pool runners/*/summary.json \
+            --summary-json gate/summary.json --summary-md gate/summary.md
+          status=$?
+          set -e
+          echo "result=$(jq -r .result gate/summary.json 2>/dev/null || echo error)" >> "$GITHUB_OUTPUT"
+          cat gate/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          exit $status
+      - if: always() && github.event_name == 'pull_request' && hashFiles('gate/summary.json') != ''
+        name: Record the decision in the gate ledger
+        env:
+          PR: ${{ needs.plan.outputs.number }}
+          CAND_SHA: ${{ needs.plan.outputs.candidate }}
+        run: bash .github/gate-ledger.sh append "$RUNNER_TEMP/gate-ledger" gate/summary.json "$PR" "$CAND_SHA"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-v2-${{ inputs.stage }}-pooled
+          path: gate/
+          if-no-files-found: error

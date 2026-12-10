@@ -1,4 +1,4 @@
-name: Tier 3 release gate
+name: Gate v2 pre-release evidence
 
 on:
   workflow_call:
@@ -11,19 +11,19 @@ on:
         type: string
     outputs:
       baseline:
-        value: ${{ jobs.tier3.outputs.baseline }}
+        value: ${{ jobs.evidence.outputs.baseline }}
       tag:
-        value: ${{ jobs.tier3.outputs.tag }}
+        value: ${{ jobs.evidence.outputs.tag }}
 
 permissions:
   actions: read
   contents: read
 
 jobs:
-  tier3:
-    name: Release Tier 3
+  evidence:
+    name: Release pre-release evidence
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 90
     outputs:
       baseline: ${{ steps.revisions.outputs.baseline }}
       tag: ${{ steps.revisions.outputs.tag }}
@@ -60,7 +60,7 @@ jobs:
               test -z "$(git ls-remote origin "refs/tags/v$version")"
               git merge-base --is-ancestor "$baseline" "$CANDIDATE"
             fi
-            bash .github/release-evidence.sh "$CANDIDATE" gate/tier2
+            bash .github/release-evidence.sh "$CANDIDATE"
           fi
           echo "baseline=$baseline" >> "$GITHUB_OUTPUT"
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
@@ -81,22 +81,19 @@ jobs:
           "$RUNNER_TEMP/wheels/candidate-env/bin/python" -I .github/release-surface.py
       - name: Fetch fixed release datasets
         run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
-      - name: Compare the full suite on this runner
+      - name: Gate v2 pre-release evidence against the last release (PLAN_0_3_0.md §6.9)
         env:
           BASE_SHA: ${{ steps.revisions.outputs.baseline }}
           CAND_SHA: ${{ inputs.candidate_sha }}
-          BASE_BYTES: ${{ steps.wheels.outputs.base_bytes }}
-          CAND_BYTES: ${{ steps.wheels.outputs.cand_bytes }}
           BASE_DIGEST: ${{ steps.wheels.outputs.base_digest }}
           CAND_DIGEST: ${{ steps.wheels.outputs.cand_digest }}
         run: |
           mkdir -p gate
           printf 'base %s\ncandidate %s\n' "$BASE_DIGEST" "$CAND_DIGEST" > gate/wheels.sha256
-          uv run --no-sync python -m bench.tiers run \
-            --tier tier3 --mode speed --base-sha "$BASE_SHA" --cand-sha "$CAND_SHA" \
+          uv run --no-sync python -m bench.gate prerelease \
+            --base-sha "$BASE_SHA" --cand-sha "$CAND_SHA" \
             --base-python "$RUNNER_TEMP/wheels/base-env/bin/python" \
             --cand-python "$RUNNER_TEMP/wheels/candidate-env/bin/python" \
-            --base-bytes "$BASE_BYTES" --cand-bytes "$CAND_BYTES" \
             --summary-md gate/summary.md --summary-json gate/summary.json
       - name: Check native benchmark baselines on this runner
         run: |
@@ -107,7 +104,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tier3-summary
+          name: prerelease-summary
           path: gate/
           if-no-files-found: error
       - if: always()

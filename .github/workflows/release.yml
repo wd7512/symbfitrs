@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Build artifacts, run Tier 3, promote, publish a verified tag, or check crates.io auth
+        description: Build artifacts, run pre-release evidence, promote, publish a verified tag, or check crates.io auth
         type: choice
         options: [build, report, promote, publish, crates-auth]
         default: build
@@ -174,10 +174,9 @@ jobs:
           # A report-only run on the same SHA passes the checks above; require its promotion.
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GATE_RUN/jobs" --paginate \
             --jq '.jobs[] | select(.name == "promote") | .conclusion' | grep -qx success
-          gh run download "$GATE_RUN" --name tier3-summary --dir "$RUNNER_TEMP/evidence"
+          gh run download "$GATE_RUN" --name prerelease-summary --dir "$RUNNER_TEMP/evidence"
           jq -e --arg sha "$CAND_SHA" --arg base "$base" '
-            .tier=="tier3" and .passed==true and .cand_sha==$sha and .base_sha==$base
-            and .calibration==false and .advisory_speed==false
+            .kind=="prerelease" and .passed==true and .cand_sha==$sha and .base_sha==$base
           ' "$RUNNER_TEMP/evidence/summary.json" > /dev/null
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft == false' | grep -qx true; then

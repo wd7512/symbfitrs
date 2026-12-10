@@ -1,0 +1,1 @@
+Gate v2 after validation: thresholds final, the Bench: commit line removed, quality runs on generic CPU code paths so S is the same on every runner, speed mode decided over three runners, accuracy mode at δ = 2%, and per-case timing ratios in the summary. Bench and CI only.
