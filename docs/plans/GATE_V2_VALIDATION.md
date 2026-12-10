@@ -618,6 +618,13 @@ other 0.2.1 changes more than paid for it. Whether to accept such a cost for a f
 owner decision (DECISIONS_0_3_0.md §3.13: a measured slowdown is a blocker unless the owner
 records an exception), not a threshold question.
 
+*Correction (owner, 2026-12-10):* #151 and 0.2.1 were never released. #151 is an open PR
+against `dev`, 0.2.1 did not ship, and the latest release is v0.2.0. Row 4 measures the
+unreleased 0.2.1 branch state (`ec687b8`), not a release. There is no exception and no new
+rule: #151 was reworked and resubmitted through the gate (below), and CONTRIBUTING.md gains
+"optional features should cost nothing when switched off; decide per fit, not per step" as
+advice only.
+
 ## What the replay taught
 
 1. **The gate's verdicts are right; two of the plan's expectations were not.** Row 2's
@@ -644,9 +651,11 @@ records an exception), not a threshold question.
 
 ## For the owner
 
-- **Row 7 / #151.** The gate rejects #151's hot-loop cost. Options: (a) accept that as
-  correct and make "zero cost when off" a rule for optional solver features; (b) record an
-  exception for #151 as already released. Either way no threshold changes.
+- **Row 7 / #151.** The gate rejects #151's hot-loop cost. *(Superseded: option (b) below
+  rested on a mistake, since #151 was never released. The owner's decision is in "#151
+  reworked" below.)* Options: (a) accept that as correct and make "zero cost when off" a
+  rule for optional solver features; (b) record an exception for #151 as already released.
+  Either way no threshold changes.
 - **Pass SD after the order fix** is about 0.0060 on STC, above the 0.005 floor. The
   thresholds stay as signed off; tests take somewhat more passes. No action needed unless
   test length becomes a problem.
@@ -654,3 +663,251 @@ records an exception), not a threshold question.
   points (±0.5%, ±1%) may carry a batch-level offset of up to about ±0.5%. If you want them
   re-measured under the fixed rule, that is one batch per point (about 20 hosted jobs each);
   the verdicts at 0%, 2% and 3% stand.
+
+## Fourth round: thresholds re-measured with the order fix
+
+The owner asked (2026-12-10) for the ±0.5% and ±1% points on STC and LTC to be re-measured
+with the per-case order rule (`timing.py`, #169), plus one A/A batch to re-check the σ
+floors, with every result tagged by runner CPU and AVX-512 support. **No threshold has
+changed. The values below are a recommendation that awaits sign-off.**
+
+Ten batches were dispatched from `dev-3-0` at 86bfe02 in feature mode, recording every pass
+to the cap: STC with 20 jobs × 30 passes, LTC with 16 (A/A) or 12 jobs × 16 passes. The
+tests are replayed offline on the recorded passes. The planted controls are the `rdtsc` spins
+`8b32193` (nominal 0.5%) and `04db3b5` (1%). Slow points time `ec687b8` → control; fast
+points time control → `ec687b8`. Run ids are 48515006377 (STC A/A) to 48515184115 (LTC
+fast 1%), in the order listed in the table.
+
+### Measured M and pass SD by runner
+
+<details>
+<summary>Per runner CPU (Jobs as units for the interval; S is unchanged everywhere)</summary>
+
+| Stage | Point | Runner (CPU, AVX-512) | Jobs | Passes | M [95%, jobs as units] | Within-job pass SD | Job-mean SD | S base/cand |
+|---|---|---|---:|---:|---|---:|---:|---|
+| STC | aa | EPYC 7763 (no AVX-512) | 7 | 210 | 0.9993 [0.9984, 1.0002] | 0.00599 | 0.00119 | (147, 147) |
+| STC | aa | EPYC 9V45, AVX-512 | 4 | 120 | 0.9978 [0.9973, 0.9982] | 0.00516 | 0.00045 | (147, 147) |
+| STC | aa | EPYC 9V74 80-Core, AVX-512 | 3 | 90 | 0.9990 [0.9968, 1.0012] | 0.00519 | 0.00196 | (147, 147) |
+| STC | aa | EPYC 9V74 (no AVX-512) | 1 | 30 | 0.9994 | 0.00494 | nan | (147, 147) |
+| STC | aa | Xeon Platinum 8573C, AVX-512 | 2 | 60 | 0.9979 [0.9959, 1.0000] | 0.00673 | 0.00145 | (147, 147) |
+| STC | aa | Xeon 6973P-C, AVX-512 | 1 | 30 | 0.9993 | 0.00577 | nan | (147, 147) |
+| STC | aa | Xeon 6975P-C, AVX-512 | 1 | 30 | 1.0020 | 0.00644 | nan | (147, 147) |
+| STC | aa | Xeon Platinum 8370C, AVX-512 | 1 | 30 | 0.9998 | 0.00982 | nan | (147, 147) |
+| STC | aa | all | 20 | 600 | 0.9990 [0.9984, 0.9996] | 0.00602 | 0.00140 | (147, 147) |
+| STC | slow05 | EPYC 7763 (no AVX-512) | 5 | 150 | 0.9968 [0.9961, 0.9976] | 0.00521 | 0.00083 | (147, 147) |
+| STC | slow05 | EPYC 9V45, AVX-512 | 5 | 150 | 0.9960 [0.9946, 0.9973] | 0.00420 | 0.00156 | (147, 147) |
+| STC | slow05 | EPYC 9V74 80-Core, AVX-512 | 7 | 210 | 0.9970 [0.9958, 0.9982] | 0.00474 | 0.00165 | (147, 147) |
+| STC | slow05 | Xeon 6975P-C, AVX-512 | 3 | 90 | 0.9888 [0.9874, 0.9902] | 0.00769 | 0.00125 | (147, 147) |
+| STC | slow05 | all | 20 | 600 | 0.9955 [0.9941, 0.9969] | 0.00529 | 0.00320 | (147, 147) |
+| STC | slow1 | EPYC 7763 (no AVX-512) | 5 | 150 | 0.9911 [0.9893, 0.9928] | 0.00790 | 0.00201 | (147, 147) |
+| STC | slow1 | EPYC 9V45, AVX-512 | 7 | 210 | 0.9916 [0.9910, 0.9922] | 0.00527 | 0.00078 | (147, 147) |
+| STC | slow1 | EPYC 9V74 80-Core, AVX-512 | 4 | 120 | 0.9928 [0.9918, 0.9939] | 0.00430 | 0.00108 | (147, 147) |
+| STC | slow1 | EPYC 9V74 (no AVX-512) | 1 | 30 | 0.9904 | 0.00353 | nan | (147, 147) |
+| STC | slow1 | Xeon 6975P-C, AVX-512 | 3 | 90 | 0.9851 [0.9842, 0.9859] | 0.00582 | 0.00075 | (147, 147) |
+| STC | slow1 | all | 20 | 600 | 0.9907 [0.9895, 0.9919] | 0.00589 | 0.00278 | (147, 147) |
+| STC | fast05 | EPYC 7763 (no AVX-512) | 5 | 150 | 1.0033 [1.0024, 1.0042] | 0.00534 | 0.00102 | (147, 147) |
+| STC | fast05 | EPYC 9V45, AVX-512 | 4 | 120 | 1.0025 [1.0005, 1.0045] | 0.00469 | 0.00207 | (147, 147) |
+| STC | fast05 | EPYC 9V74 80-Core, AVX-512 | 4 | 120 | 1.0040 [1.0038, 1.0042] | 0.00478 | 0.00021 | (147, 147) |
+| STC | fast05 | EPYC 9V74 (no AVX-512) | 1 | 30 | 1.0046 | 0.00477 | nan | (147, 147) |
+| STC | fast05 | Xeon Platinum 8573C, AVX-512 | 2 | 60 | 1.0088 [1.0069, 1.0107] | 0.00757 | 0.00136 | (147, 147) |
+| STC | fast05 | Xeon 6973P-C, AVX-512 | 1 | 30 | 1.0113 | 0.00760 | nan | (147, 147) |
+| STC | fast05 | Xeon 6975P-C, AVX-512 | 3 | 90 | 1.0108 [1.0088, 1.0127] | 0.00961 | 0.00170 | (147, 147) |
+| STC | fast05 | all | 20 | 600 | 1.0054 [1.0039, 1.0070] | 0.00630 | 0.00350 | (147, 147) |
+| STC | fast1 | EPYC 7763 (no AVX-512) | 5 | 150 | 1.0072 [1.0062, 1.0082] | 0.00633 | 0.00110 | (147, 147) |
+| STC | fast1 | EPYC 9V45, AVX-512 | 3 | 90 | 1.0080 [1.0069, 1.0090] | 0.00438 | 0.00095 | (147, 147) |
+| STC | fast1 | EPYC 9V74 80-Core, AVX-512 | 6 | 180 | 1.0091 [1.0084, 1.0098] | 0.00502 | 0.00088 | (147, 147) |
+| STC | fast1 | EPYC 9V74 (no AVX-512) | 2 | 60 | 1.0072 [1.0057, 1.0087] | 0.00549 | 0.00107 | (147, 147) |
+| STC | fast1 | Xeon Platinum 8573C, AVX-512 | 1 | 30 | 1.0166 | 0.01850 | nan | (147, 147) |
+| STC | fast1 | Xeon 6975P-C, AVX-512 | 2 | 60 | 1.0141 [1.0096, 1.0185] | 0.00974 | 0.00317 | (147, 147) |
+| STC | fast1 | Xeon Platinum 8370C, AVX-512 | 1 | 30 | 1.0130 | 0.00670 | nan | (147, 147) |
+| STC | fast1 | all | 20 | 600 | 1.0093 [1.0080, 1.0106] | 0.00723 | 0.00296 | (147, 147) |
+| LTC | aa | EPYC 7763 (no AVX-512) | 6 | 96 | 1.0028 [1.0006, 1.0050] | 0.00419 | 0.00271 | (1321, 1321) |
+| LTC | aa | EPYC 9V45, AVX-512 | 5 | 80 | 1.0000 [0.9998, 1.0003] | 0.00279 | 0.00027 | (1321, 1321) |
+| LTC | aa | EPYC 9V74 80-Core, AVX-512 | 2 | 32 | 0.9992 [0.9991, 0.9992] | 0.00410 | 0.00003 | (1321, 1321) |
+| LTC | aa | Xeon Platinum 8573C, AVX-512 | 1 | 16 | 1.0017 | 0.00696 | nan | (1321, 1321) |
+| LTC | aa | Xeon 6973P-C, AVX-512 | 1 | 16 | 1.0037 | 0.01154 | nan | (1321, 1321) |
+| LTC | aa | Xeon 6975P-C, AVX-512 | 1 | 16 | 0.9986 | 0.00383 | nan | (1321, 1321) |
+| LTC | aa | all | 16 | 256 | 1.0012 [1.0001, 1.0023] | 0.00484 | 0.00231 | (1321, 1321) |
+| LTC | slow05 | EPYC 7763 (no AVX-512) | 4 | 64 | 0.9989 [0.9970, 1.0007] | 0.00439 | 0.00191 | (1321, 1321) |
+| LTC | slow05 | EPYC 9V45, AVX-512 | 1 | 16 | 0.9952 | 0.00254 | nan | (1321, 1321) |
+| LTC | slow05 | EPYC 9V74 80-Core, AVX-512 | 3 | 48 | 0.9975 [0.9956, 0.9995] | 0.00353 | 0.00177 | (1321, 1321) |
+| LTC | slow05 | Xeon Platinum 8573C, AVX-512 | 2 | 32 | 0.9886 [0.9865, 0.9907] | 0.00756 | 0.00156 | (1321, 1321) |
+| LTC | slow05 | Xeon 6973P-C, AVX-512 | 1 | 16 | 0.9892 | 0.00486 | nan | (1321, 1321) |
+| LTC | slow05 | Xeon 6975P-C, AVX-512 | 1 | 16 | 0.9865 | 0.00433 | nan | (1321, 1321) |
+| LTC | slow05 | all | 12 | 192 | 0.9947 [0.9918, 0.9976] | 0.00481 | 0.00513 | (1321, 1321) |
+| LTC | slow1 | EPYC 7763 (no AVX-512) | 5 | 80 | 0.9945 [0.9933, 0.9956] | 0.00512 | 0.00131 | (1321, 1321) |
+| LTC | slow1 | EPYC 9V45, AVX-512 | 2 | 32 | 0.9924 [0.9896, 0.9953] | 0.00593 | 0.00205 | (1321, 1321) |
+| LTC | slow1 | EPYC 9V74 80-Core, AVX-512 | 4 | 64 | 0.9912 [0.9904, 0.9920] | 0.00359 | 0.00084 | (1321, 1321) |
+| LTC | slow1 | Xeon 6973P-C, AVX-512 | 1 | 16 | 0.9820 | 0.00673 | nan | (1321, 1321) |
+| LTC | slow1 | all | 12 | 192 | 0.9920 [0.9899, 0.9941] | 0.00499 | 0.00368 | (1321, 1321) |
+| LTC | fast05 | EPYC 7763 (no AVX-512) | 3 | 48 | 1.0015 [0.9991, 1.0038] | 0.00543 | 0.00208 | (1321, 1321) |
+| LTC | fast05 | EPYC 9V45, AVX-512 | 1 | 16 | 1.0070 | 0.00872 | nan | (1321, 1321) |
+| LTC | fast05 | EPYC 9V74 80-Core, AVX-512 | 5 | 80 | 1.0049 [1.0032, 1.0065] | 0.00413 | 0.00190 | (1321, 1321) |
+| LTC | fast05 | EPYC 9V74 (no AVX-512) | 1 | 16 | 1.0047 | 0.00414 | nan | (1321, 1321) |
+| LTC | fast05 | Xeon 6975P-C, AVX-512 | 2 | 32 | 1.0099 [1.0046, 1.0152] | 0.00866 | 0.00379 | (1321, 1321) |
+| LTC | fast05 | all | 12 | 192 | 1.0050 [1.0031, 1.0069] | 0.00589 | 0.00337 | (1321, 1321) |
+| LTC | fast1 | EPYC 7763 (no AVX-512) | 2 | 32 | 1.0092 [1.0092, 1.0093] | 0.00413 | 0.00000 | (1321, 1321) |
+| LTC | fast1 | EPYC 9V45, AVX-512 | 2 | 32 | 1.0086 [1.0080, 1.0093] | 0.00257 | 0.00047 | (1321, 1321) |
+| LTC | fast1 | EPYC 9V74 80-Core, AVX-512 | 6 | 96 | 1.0092 [1.0080, 1.0105] | 0.00390 | 0.00152 | (1321, 1321) |
+| LTC | fast1 | Xeon Platinum 8573C, AVX-512 | 1 | 16 | 1.0168 | 0.01096 | nan | (1321, 1321) |
+| LTC | fast1 | Xeon 6973P-C, AVX-512 | 1 | 16 | 1.0184 | 0.00566 | nan | (1321, 1321) |
+| LTC | fast1 | all | 12 | 192 | 1.0105 [1.0086, 1.0125] | 0.00492 | 0.00344 | (1321, 1321) |
+</details>
+
+The rows marked **all** in that table are the summary:
+
+- **Planted controls read larger on Intel, so they are not one size.** The nominal 0.5%
+  control reads −0.3% on the EPYC models and −1.1% on the Xeon 6975P (STC). The nominal 1%
+  control reads −0.55% on the EPYC 7763 (LTC) and −1.8% on the Xeon 6973P. The control is a
+  CPU-cycle spin, so its share of a fit depends on how fast the rest of the fit runs on that
+  CPU. This is the same finding as round three's lesson 4.
+- **A/A offsets are small and of opposite sign.** STC reads 0.9990 [0.9984, 0.9996] and LTC
+  reads 1.0012 [1.0001, 1.0023], so the old order effect (−0.48% to +0.14%) is gone. What
+  remains is a per-runner-model offset of 0.1–0.3%: the EPYC 9V45 reads −0.22% on STC, and
+  the EPYC 7763 reads +0.28% on LTC across 6 jobs. Its cause is not isolated. It is a tenth
+  of δ, and it is the between-runner term that `sigma_runner` already models. The LTC A/A
+  job-mean SD of 0.0023 against 0.0012 from pass noise implies about 0.0020 between runners.
+- **Pass SD.** The A/A within-job SD is STC 0.00602 (job median 0.0057) and LTC 0.00484 (job
+  median 0.0038). Against the floors of 0.005 and 0.0047, STC sits above its floor.
+
+### Replay on the recorded passes
+
+| Stage | Point | Jobs | Measured M | Test | Observed P(pass) [95%] | By vendor (pass/jobs) | Mean passes | Capped | Sim P(pass) at measured M | at nominal |
+|---|---|---:|---|---|---|---|---:|---:|---:|---:|
+| STC | aa | 20 | 0.9990 | non-reg δ 1% | 20/20 = 1.00 [0.84, 1.00] | AMD 15/15; Intel 5/5 | 5.0 | 0 | 0.96 | 0.99 |
+| STC | aa | 20 | 0.9990 | gainer g 1% | 0/20 = 0.00 [0.00, 0.16] | AMD 0/15; Intel 0/5 | 5.2 | 0 | 0.01 | 0.02 |
+| STC | slow05 | 20 | 0.9955 | non-reg δ 1% | 16/20 = 0.80 [0.58, 0.92] | AMD 16/17; Intel 0/3 | 5.3 | 0 | 0.58 | 0.49 |
+| STC | slow05 | 20 | 0.9955 | gainer g 1% | 0/20 = 0.00 [0.00, 0.16] | AMD 0/17; Intel 0/3 | 4.0 | 0 | 0.00 | 0.00 |
+| STC | slow1 | 20 | 0.9907 | non-reg δ 1% | 2/20 = 0.10 [0.03, 0.30] | AMD 2/17; Intel 0/3 | 4.8 | 0 | 0.03 | 0.02 |
+| STC | slow1 | 20 | 0.9907 | gainer g 1% | 0/20 = 0.00 [0.00, 0.16] | AMD 0/17; Intel 0/3 | 4.0 | 0 | 0.00 | 0.00 |
+| STC | fast05 | 20 | 1.0054 | non-reg δ 1% | 20/20 = 1.00 [0.84, 1.00] | AMD 14/14; Intel 6/6 | 4.0 | 0 | 1.00 | 1.00 |
+| STC | fast05 | 20 | 1.0054 | gainer g 1% | 11/20 = 0.55 [0.34, 0.74] | AMD 5/14; Intel 6/6 | 7.4 | 0 | 0.58 | 0.50 |
+| STC | fast1 | 20 | 1.0093 | non-reg δ 1% | 20/20 = 1.00 [0.84, 1.00] | AMD 16/16; Intel 4/4 | 4.0 | 0 | 1.00 | 1.00 |
+| STC | fast1 | 20 | 1.0093 | gainer g 1% | 19/20 = 0.95 [0.76, 0.99] | AMD 15/16; Intel 4/4 | 4.5 | 0 | 0.97 | 0.99 |
+| LTC | aa | 16 | 1.0012 | non-reg δ 1% | 16/16 = 1.00 [0.81, 1.00] | AMD 13/13; Intel 3/3 | 4.3 | 0 | 1.00 | 0.99 |
+| LTC | aa | 16 | 1.0012 | gainer g 1% | 1/16 = 0.06 [0.01, 0.28] | AMD 1/13; Intel 0/3 | 4.8 | 0 | 0.08 | 0.06 |
+| LTC | slow05 | 12 | 0.9947 | non-reg δ 1% | 8/12 = 0.67 [0.39, 0.86] | AMD 8/8; Intel 0/4 | 5.4 | 0 | 0.33 | 0.39 |
+| LTC | slow05 | 12 | 0.9947 | gainer g 1% | 0/12 = 0.00 [0.00, 0.24] | AMD 0/8; Intel 0/4 | 4.0 | 0 | 0.00 | 0.00 |
+| LTC | slow1 | 12 | 0.9920 | non-reg δ 1% | 4/12 = 0.33 [0.14, 0.61] | AMD 4/11; Intel 0/1 | 5.2 | 0 | 0.09 | 0.06 |
+| LTC | slow1 | 12 | 0.9920 | gainer g 1% | 0/12 = 0.00 [0.00, 0.24] | AMD 0/11; Intel 0/1 | 4.0 | 0 | 0.00 | 0.00 |
+| LTC | fast05 | 12 | 1.0050 | non-reg δ 1% | 12/12 = 1.00 [0.76, 1.00] | AMD 10/10; Intel 2/2 | 4.4 | 0 | 1.00 | 1.00 |
+| LTC | fast05 | 12 | 1.0050 | gainer g 1% | 6/12 = 0.50 [0.25, 0.75] | AMD 4/10; Intel 2/2 | 5.6 | 0 | 0.39 | 0.39 |
+| LTC | fast1 | 12 | 1.0105 | non-reg δ 1% | 12/12 = 1.00 [0.76, 1.00] | AMD 10/10; Intel 2/2 | 4.1 | 0 | 1.00 | 1.00 |
+| LTC | fast1 | 12 | 1.0105 | gainer g 1% | 12/12 = 1.00 [0.76, 1.00] | AMD 10/10; Intel 2/2 | 4.2 | 0 | 0.99 | 0.99 |
+"Sim at nominal" bootstraps the A/A batch at the stated M: for each simulated job, a
+random A/A job's within-job residuals plus a random A/A job offset. It is the test's
+operating characteristic on these runners, free of the controls' CPU dependence.
+
+Observed and simulated rates agree wherever the control reads at its nominal size. Where
+they differ, the vendor split explains it:
+
+- STC slow 0.5%: 16/17 AMD jobs pass, reading −0.3%, and 0/3 Intel jobs pass, reading −1.1%.
+- LTC slow 0.5%: 8/8 AMD pass, 0/4 Intel.
+- LTC slow 1%: all 4 passes are EPYC 7763 jobs, where the control reads −0.55%.
+
+In each case the control's size differs by vendor. The test's rate at a given true M does
+not.
+
+### Pass probability at the nominal points (bootstrap, 6000 trials)
+
+| Stage | Floor | Cap | Test | P(pass) at −1% | −0.5% | 0 | +0.5% | +1% | Capped (worst) | Mean passes at 0 |
+|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| STC | 0.005 | 30 | non-reg | 0.018 | 0.493 | 0.990 | 1.000 | 1.000 | 0.005 | 4.8 |
+| STC | 0.005 | 30 | gainer | 0.000 | 0.000 | 0.018 | 0.494 | 0.988 | 0.004 | 4.8 |
+| STC | 0.006 | 30 | non-reg | 0.016 | 0.488 | 0.992 | 1.000 | 1.000 | 0.009 | 5.0 |
+| STC | 0.006 | 30 | gainer | 0.000 | 0.000 | 0.017 | 0.493 | 0.991 | 0.010 | 5.0 |
+| LTC | 0.0047 | 16 | non-reg | 0.060 | 0.391 | 0.988 | 0.999 | 1.000 | 0.049 | 4.4 |
+| LTC | 0.0047 | 16 | gainer | 0.000 | 0.001 | 0.062 | 0.390 | 0.987 | 0.049 | 4.5 |
+| LTC | 0.005 | 16 | non-reg | 0.061 | 0.388 | 0.989 | 0.999 | 1.000 | 0.057 | 4.5 |
+| LTC | 0.005 | 16 | gainer | 0.000 | 0.000 | 0.060 | 0.391 | 0.988 | 0.057 | 4.5 |
+
+The floor barely matters: sample SD is above both candidate floors after a few passes.
+Capped tests occur only near −0.5% (and +0.5% for the gainer), the indifference point; a capped
+non-regression test is *inconclusive* and goes to the owner. At −1%, capped is 0.5%.
+
+**LTC non-regression passes a true −1% at 6.0%, above the designed 5%.** Without the
+job offsets (residuals only) the rate is 0.2%. So the excess comes entirely from the
+per-runner offsets that one runner's SPRT cannot see. A merge needs both STC and LTC to pass,
+on separate runners. The rate at which a −1% change gets through both is therefore about
+0.018 × 0.060 ≈ 0.1%. This is a known property, not a reason to change δ.
+
+### Speed mode: pooled gainer, 3 runners × 8 passes
+
+All 3-job combinations of the recorded LTC jobs, first 8 passes each, through
+`pool.combine`'s rule:
+
+| Point | Jobs | Combinations | P(pass) | Sim P(pass) at measured M (A/A-bootstrap runners) |
+|---|---:|---:|---:|---:|
+| aa | 16 | 560 | 0.02 | 0.07 |
+| slow05 | 12 | 220 | 0.00 | 0.00 |
+| slow1 | 12 | 220 | 0.00 | 0.00 |
+| fast05 | 12 | 220 | 0.73 | 0.80 |
+| fast1 | 12 | 220 | 1.00 | 1.00 |
+Bootstrap at the nominal points (6000 trials) for two values of `sigma_runner`:
+
+| sigma_runner | P(pass) at 0 | +0.5% | +1% |
+|---:|---:|---:|---:|
+| 0.0025 | 0.018 | 0.900 | 0.999 |
+| 0.003 | 0.015 | 0.845 | 0.999 |
+
+With the policy value 0.0025, the false pass rate at no change is 1.8% (≤ α = 5%) and power
+at +1% is 0.999. At the measured between-runner SD (0.0020), 0.0025 stays conservative.
+
+### Recommendation for sign-off
+
+| Value | Now | Recommended | Evidence |
+| --- | --- | --- | --- |
+| δ | 1% | **1%** | non-reg: P(pass) 0.99 at no change, 0.02 (STC) / 0.06 (LTC) at −1%, about 0.001 for both stages |
+| g | 1% | **1%** | gainer: P(pass) 0.02 (STC) / 0.06 (LTC) at no change, 0.99 at +1%. Speed mode pooled: 0.018 and 0.999 |
+| δ_accuracy | 2% | **2%** | not re-measured (round two); the order fix only removes a bias |
+| STC σ floor | 0.005 | **0.006** | the floor rule (floor = measured A/A pass SD, rounded): 0.00602. Effect on every probability ≤ 0.005 |
+| LTC σ floor | 0.0047 | **0.0048** | same rule: 0.00484. No measurable effect |
+| min passes | 4 | **4** | mean passes 4.0–5.4 at the decision points |
+| STC cap | 30 | **30** | capped ≤ 1% (worst case, at ±0.5%) |
+| LTC cap | 16 | **16** | capped ≤ 5.7% (worst case, at ±0.5%, where inconclusive is the right answer); 0.5% at ±1% |
+| speed runners × passes | 3 × 8 | **3 × 8** | see above |
+| `sigma_runner` | 0.0025 | **0.0025** | measured about 0.0020 |
+| pre-release passes | 14 | **14** | ±0.25% at pass SD 0.0048 |
+
+The only changes are the two floors. They follow the rule the floors were set by, and they
+change no probability measurably, so keeping 0.005 and 0.0047 is equally defensible.
+
+## #151 reworked (owner, 2026-12-10)
+
+#151 was retargeted to `dev-3-0` and reworked:
+
+- **Rust.** The trace and `max_steps` move out of the per-step loop when they are off. They
+  now live in one `Option<Box<Observer>>` in `Tracker`. `solve` picks
+  `run::<F, BOUNDED, OBSERVED>` once per fit, so an unobserved fit runs the dev-3-0 loop
+  plus one `steps` increment.
+- **Python.** Multi-start bookkeeping is slimmed: a single start takes a direct path, and
+  the extra result tuple is `None` when no feature is used.
+
+Head `6ceb555`, Gate: feature.
+
+Local measurement with the gate's engine against the `dev-3-0` build, on an Intel Xeon @
+2.30 GHz with AVX-512:
+
+| Build | Stage, passes | M [95%] |
+| --- | --- | --- |
+| #151 as merged on its branch | STC | 0.9851 |
+| rework v3 | LTC, 8 | 1.0012 [0.9994, 1.0029] |
+| rework v4 (`6ceb555`) | STC, 40 | 0.9994 [0.9972, 1.0015] |
+
+S was unchanged in every run.
+
+**Hosted gate** (run 48521101712, base `ec687b8`, EPYC 9V74 with AVX-512): **FAIL**. STC
+non-regression failed after 5 passes, LLR −4.06, M 0.9906 [0.9842, 0.9971]; S was 147 → 147.
+LTC did not run. Under the rules, this is reported and not re-run.
+
+What the data says about the cause:
+
+- The per-case log ratios of the hosted run do not correlate with the local run's
+  (r = −0.08 over 147 cases), so no single case explains the gap.
+- The hosted losses are largest on short fits: `synthetic/linear` reads 0.971 and
+  `scale/exp_mixture_p2` 0.965. That pattern fits a fixed per-fit cost that is larger on
+  the EPYC 9V74 than on the local Xeon.
+- This is a hypothesis. Confirming it needs a measurement on a 9V74, which would be a
+  re-run, so it was not done.
+
+The owner decides whether to close #151 and #152.

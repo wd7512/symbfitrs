@@ -51,6 +51,17 @@ benchmark gate measured it, not because someone liked it. Priorities, in order: 
 - **Two stages.** A short test on a small panel subset runs on every push (cheap filter); the
   full panel runs on the PR and is the one that counts.
 
+## Advice
+
+This is advice, not a gate rule.
+
+- **Optional features should cost nothing when switched off; decide per fit, not per step.**
+  Check once per fit whether a feature (tracing, a step limit) is on and choose the code path
+  then, for example through a generic parameter as the solver does for bounds
+  (`const BOUNDED: bool`). A check inside the per-step loop is paid by every fit, and the
+  gate measures it: #151's first version cost 1.3–1.9% that way
+  ([`docs/plans/GATE_V2_VALIDATION.md`](docs/plans/GATE_V2_VALIDATION.md), rows 6 and 7).
+
 ## What merges automatically
 
 A PR into `dev` that passes the full-panel test merges by itself (merge commit) when it only
