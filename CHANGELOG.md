@@ -5,6 +5,12 @@ not listed here.
 
 ## Unreleased
 
+## 0.3.1 (2026-12-10)
+
+No changes to the installed package: the code is identical to 0.3.0. This release carries the
+contributor guards: `dev` accepts changes only through pull requests that pass gate v2, and
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has instructions for AI agents.
+
 ## 0.3.0 (2026-12-10)
 
 The main change in 0.3.0 is how contributions are gated, not the package itself. Every change
