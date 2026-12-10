@@ -50,30 +50,24 @@ fn data((x, y, w, starts): RawData) -> PyResult<Data> {
     })
 }
 
-type Stats = (
-    usize,
-    f64,
-    usize,
-    usize,
+/// History, trace and every start's (loss, params), each `None` when absent.
+type Extra = (
     Option<(Vec<f64>, Vec<f64>)>,
     Option<Vec<Vec<f64>>>,
     Option<(Vec<f64>, Vec<Vec<f64>>)>,
 );
+/// The extras are `None` together in the common fit, so it converts the same five fields as a
+/// fit without them.
+type Stats = (usize, f64, usize, usize, Option<Extra>);
 type PyOutcome = (Vec<String>, Vec<f64>, f64, &'static str, String, Stats);
 
 fn out(r: FitResult) -> PyOutcome {
     let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
     // one start is the result itself: Python rebuilds it, so the common case converts nothing
     let starts = (!r.start_losses.is_empty()).then_some((r.start_losses, r.start_params));
-    let stats = (
-        r.nfev,
-        r.time_ms,
-        r.steps,
-        r.n_nonfinite,
-        history,
-        r.trace,
-        starts,
-    );
+    let extra = (history.is_some() || r.trace.is_some() || starts.is_some())
+        .then_some((history, r.trace, starts));
+    let stats = (r.nfev, r.time_ms, r.steps, r.n_nonfinite, extra);
     (r.names, r.params, r.loss, r.status, r.message, stats)
 }
 

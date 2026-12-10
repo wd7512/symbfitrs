@@ -93,7 +93,9 @@ fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
     match solved {
         Ok(Some((theta, sse))) => {
             tr.record(&theta, sse);
-            tr.accepted();
+            if tr.tracing() {
+                tr.trace(theta.clone());
+            }
             if sse.is_finite() {
                 Status::Converged
             } else {

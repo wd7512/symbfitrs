@@ -116,18 +116,18 @@ def _args(variables, x, y, weights, p0):
     m = len(yb) // 8
     xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
-    return xs, yb, w, _starts(p0)
-
-
-def _starts(p0) -> list[float] | list[list[float]] | None:
-    """One start as a flat list, several as a list of rows."""
-    if p0 is None:
-        return None
-    if getattr(p0, "ndim", 1) == 1:
-        try:  # one start, the common case: no array round trip
-            return [float(v) for v in p0]
-        except TypeError:  # nested lists: several starts
+    # One start is the common case: convert it as before multi-start. A list skips the ndim
+    # lookup; a nested list fails float() and goes to _starts.
+    if p0 is not None and (type(p0) is list or getattr(p0, "ndim", 1) == 1):
+        try:
+            return xs, yb, w, [float(v) for v in p0]
+        except TypeError:
             pass
+    return xs, yb, w, None if p0 is None else _starts(p0)
+
+
+def _starts(p0) -> list[float] | list[list[float]]:
+    """Several starts (or an array start) as nested or flat lists; `_args` handles None."""
     a = np.asarray(p0, dtype=np.float64)
     if a.ndim not in (1, 2):
         raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row)")
@@ -141,10 +141,9 @@ def _max_steps(k):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history, trace, st) = raw
-    extra = None if history is None and trace is None and st is None else (history, trace, st)
-    stats = nfev, ms, steps, nonfinite, extra
-    return FitResult(tuple(names), np.asarray(params), loss, status, message, *stats)
+    names, params, loss, status, message, (nfev, ms, steps, nonfinite, extra) = raw
+    names, params = tuple(names), np.asarray(params)
+    return FitResult(names, params, loss, status, message, nfev, ms, steps, nonfinite, extra)
 
 
 class Model:
@@ -191,8 +190,12 @@ class Model:
         """
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        steps = _max_steps(max_steps)
-        return _result(self._core.fit(data, float(budget_ms), False, lower, upper, trace, steps))
+        if trace or max_steps is not None:  # decided per fit: the plain call passes neither
+            steps = _max_steps(max_steps)
+            return _result(
+                self._core.fit(data, float(budget_ms), False, lower, upper, trace, steps)
+            )
+        return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None

@@ -38,21 +38,24 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    let solved = if o.lower.is_none() && o.upper.is_none() {
-        run::<F, false>(f, x0, o)
-    } else {
-        run::<F, true>(f, x0, o)
+    // Tracing and the step limit are decided once per fit, so the default loop carries
+    // neither (CONTRIBUTING.md: optional features cost nothing when off).
+    let bounded = o.lower.is_some() || o.upper.is_some();
+    let solved = match (bounded, f.tracker().observer.is_some()) {
+        (false, false) => run::<F, false, false>(f, x0, o),
+        (true, false) => run::<F, true, false>(f, x0, o),
+        (false, true) => run::<F, false, true>(f, x0, o),
+        (true, true) => run::<F, true, true>(f, x0, o),
     };
-    match solved {
-        Ok(s) => s,
-        Err(Stop::Deadline) => Status::Deadline,
-    }
+    // the only early stop is the deadline
+    solved.unwrap_or(Status::Deadline)
 }
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
 /// original closed-form loop; only the bounded instantiation carries the active-set work.
+/// `OBSERVED` likewise keeps tracing and the step limit out of unobserved fits.
 #[allow(clippy::too_many_lines)]
-fn run<F: Lsq, const BOUNDED: bool>(
+fn run<F: Lsq, const BOUNDED: bool, const OBSERVED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
     o: &Opts,
@@ -70,7 +73,10 @@ fn run<F: Lsq, const BOUNDED: bool>(
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
-    f.tracker().accepted();
+    if OBSERVED && f.tracker().tracing() {
+        let it = f.iterate(&x);
+        f.tracker().trace(it);
+    }
     let floor = o.loss_floor / f.tracker().inv_scale;
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
@@ -85,7 +91,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
         if sse <= floor {
             return Ok(Status::Converged);
         }
-        if f.tracker().steps >= f.tracker().max_steps {
+        if OBSERVED && f.tracker().at_step_limit() {
             return Ok(Status::MaxSteps);
         }
         if !f.jacobian(&x, &mut js)? {
@@ -170,7 +176,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
         f.accept();
-        f.tracker().step();
+        f.tracker().steps += 1;
+        if OBSERVED && f.tracker().tracing() {
+            let it = f.iterate(&x);
+            f.tracker().trace(it);
+        }
         if small_f {
             return Ok(Status::Converged);
         }

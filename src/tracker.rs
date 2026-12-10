@@ -22,11 +22,29 @@ pub struct Tracker {
     pub nfev: usize,
     pub steps: usize,
     pub record_history: bool,
-    /// Accepted iterates (start first) when tracing; `last` holds the latest recorded trial.
-    pub trace: Option<Vec<Vec<f64>>>,
-    last: Vec<f64>,
-    pub max_steps: usize,
+    /// Tracing and the step limit, decided once per fit: `None` (the default) keeps both out
+    /// of every evaluation and step, and costs one pointer in the tracker.
+    pub observer: Option<Box<Observer>>,
     pub n_nonfinite: usize,
+}
+
+/// Optional per-fit observation: the accepted iterates (start first) and a step limit.
+#[derive(Default)]
+pub struct Observer {
+    pub trace: Option<Vec<Vec<f64>>>,
+    pub max_steps: Option<usize>,
+}
+
+impl Observer {
+    /// `None` when neither is asked for: the solvers then run without observation.
+    pub fn new(trace: bool, max_steps: Option<usize>) -> Option<Box<Observer>> {
+        (trace || max_steps.is_some()).then(|| {
+            Box::new(Observer {
+                trace: trace.then(Vec::new),
+                max_steps,
+            })
+        })
+    }
 }
 
 impl Tracker {
@@ -42,9 +60,7 @@ impl Tracker {
             nfev: 0,
             steps: 0,
             record_history: true,
-            trace: None,
-            last: Vec::new(),
-            max_steps: usize::MAX,
+            observer: None,
             n_nonfinite: 0,
         }
     }
@@ -72,17 +88,28 @@ impl Tracker {
         Ok(f())
     }
 
-    /// An accepted update: count it and trace the new iterate.
-    pub fn step(&mut self) {
-        self.steps += 1;
-        self.accepted();
+    /// Whether this fit records its accepted iterates.
+    pub fn tracing(&self) -> bool {
+        self.observer.as_ref().is_some_and(|o| o.trace.is_some())
     }
 
-    /// The last recorded trial became the iterate: trace it.
-    pub fn accepted(&mut self) {
-        if let Some(trace) = &mut self.trace {
-            trace.push(self.last.clone());
+    /// Trace an accepted iterate (full parameters). Only observed fits call this: the
+    /// evaluation path (`record`) never looks at the observer.
+    pub fn trace(&mut self, theta: Vec<f64>) {
+        if let Some(Observer {
+            trace: Some(trace), ..
+        }) = self.observer.as_deref_mut()
+        {
+            trace.push(theta);
         }
+    }
+
+    /// The step limit was reached (observed fits only).
+    pub fn at_step_limit(&self) -> bool {
+        self.observer
+            .as_ref()
+            .and_then(|o| o.max_steps)
+            .is_some_and(|k| self.steps >= k)
     }
 
     /// Record a trial with full parameters `theta` and residual sum of squares `sse`.
@@ -91,10 +118,6 @@ impl Tracker {
         if !loss.is_finite() {
             self.n_nonfinite += 1;
             return loss;
-        }
-        if self.trace.is_some() {
-            self.last.clear();
-            self.last.extend_from_slice(theta);
         }
         if loss < self.best_loss {
             if self.record_history {

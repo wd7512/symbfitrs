@@ -12,7 +12,7 @@ use crate::fit::{fit, fit_with};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tracker::Tracker;
+use crate::tracker::{Observer, Tracker};
 
 /// Data for one fit: one column per variable, targets, optional weights and start.
 #[derive(Clone, Debug, Default)]
@@ -212,8 +212,7 @@ fn fit_start(
 ) -> FitResult {
     let mut tr = Tracker::new(budget_ms, prob.inv_scale);
     tr.record_history = options.record_history;
-    tr.trace = options.trace.then(Vec::new);
-    tr.max_steps = options.max_steps.unwrap_or(usize::MAX);
+    tr.observer = Observer::new(options.trace, options.max_steps);
     let status = catch_unwind(AssertUnwindSafe(|| match opts {
         Some(opts) => fit_with(prob, &theta0, &mut tr, opts),
         None => fit(prob, &theta0, &mut tr),
@@ -243,7 +242,7 @@ fn fit_start(
         n_nonfinite: tr.n_nonfinite,
         history_ms: tr.hist_t_ms,
         history_loss: tr.hist_loss,
-        trace: tr.trace,
+        trace: tr.observer.and_then(|o| o.trace),
         start_losses: Vec::new(),
         start_params: Vec::new(),
     }

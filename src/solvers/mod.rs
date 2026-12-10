@@ -65,6 +65,10 @@ pub trait Lsq {
     fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64>;
     /// The last evaluated trial becomes the current iterate (VarPro keeps its projection).
     fn accept(&mut self) {}
+    /// Full parameters of the iterate just accepted at `x`, for tracing (observed fits only).
+    fn iterate(&self, x: &DVector<f64>) -> Vec<f64> {
+        x.as_slice().to_vec()
+    }
     /// Jacobian at the accepted iterate. The solver checks finiteness during scaling.
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool>;
 }

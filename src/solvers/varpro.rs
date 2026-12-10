@@ -112,6 +112,10 @@ impl Lsq for VarPro<'_> {
             self.current = self.trial.take();
         }
     }
+    fn iterate(&self, _beta: &DVector<f64>) -> Vec<f64> {
+        // the accepted trial was the last residual, so `theta` holds its full parameters
+        self.theta.clone()
+    }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         self.tr.check()?;
         // The normal path reads the stored Φ, so the accepted trial must be the last residual.

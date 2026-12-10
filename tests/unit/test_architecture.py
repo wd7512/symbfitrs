@@ -34,7 +34,7 @@ BUDGETS = {
     "src/driver.rs": 280,  # +10 for multi-start (#11); +10 allocation-free single start
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
-    "src/solvers/mod.rs": 70,
+    "src/solvers/mod.rs": 73,  # +3 for tracing the accepted iterate (#14)
     "src/solvers/full.rs": 90,
     "src/solvers/core.rs": 230,  # +10 for trace and max_steps (#14)
     "src/solvers/varpro.rs": 220,
