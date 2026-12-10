@@ -148,3 +148,32 @@ def test_pooled_summary_is_a_ledger_entry():
     entry = ledger.entry(summary, 9, "f" * 40)
     assert entry["result"] == "pass" and entry["passes"] == 24 and entry["cpu"] == "pooled"
     assert "pooled gainer" in pool.markdown(pool.combine(_pooled(0.0, 0.0, 0.0)))
+
+
+def test_every_case_alternates_abba_and_baab_between_passes(monkeypatch):
+    from bench.gate import timing
+
+    calls = []
+
+    def measure(proc, index, repeats):
+        calls.append((proc, index))
+        # The outer two of four measurements are slower: an order effect.
+        return 105 if sum(1 for _, i in calls if i == index) % 4 in (1, 0) else 100
+
+    monkeypatch.setattr(timing, "_measure", measure)
+    timed = [{"id": f"c{i}", "repeats": 1} for i in range(7)]
+    first = {}
+    for k in range(4):
+        calls.clear()
+        result = timing.one_pass("A", "B", timed, k)
+        order = {i: calls[j][0] for j, (_, i) in enumerate(calls) if j % 4 == 0}
+        assert sum(1 for who in order.values() if who == "A") in (3, 4)
+        for i, who in order.items():
+            if k == 0:
+                first[i] = who
+            assert (who == first[i]) == (k % 2 == 0)
+        assert set(result["cases"]) == {t["id"] for t in timed}
+    # Over two passes the order effect cancels exactly for every case.
+    logs = [timing.one_pass("A", "B", timed, k)["cases"] for k in (0, 1)]
+    for case in logs[0]:
+        assert logs[0][case] + logs[1][case] == pytest.approx(0.0)
