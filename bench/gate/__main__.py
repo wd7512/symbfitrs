@@ -14,7 +14,7 @@ EXIT = {"pass": 0, "fail": 1, "inconclusive": 2, "fixed": 0, "pooled": 0}
 
 
 def _loc_change(base_sha, cand_sha):
-    from bench.tiers.report import loc_at
+    from .loc import loc_at
 
     if not (base_sha and cand_sha):
         return None

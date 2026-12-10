@@ -1,16 +1,16 @@
 """The gate v2 panel (PLAN_0_3_0.md §6.1; membership decided in DECISIONS_0_3_0.md §5.1).
 
-``bench/panel/panel-v1.json`` lists Tier 3 case ids, not the cases themselves: several
+``bench/panel/panel-v1.json`` lists workload case ids, not the cases themselves: several
 suites are third-party data the repository does not redistribute. The ids are resolved
-against the Tier 3 builder and the resolved cases are pinned by ``PANEL_SHA256``, so any
+against the workload builder (``workload.py``) and the resolved cases are pinned by ``PANEL_SHA256``, so any
 change to a case, its data or the membership fails loudly.
 
-Selection, from runs of the v0.2.0 PyPI wheel on the Tier 3 workload (``evidence``):
+Selection, from runs of the v0.2.0 PyPI wheel on the gate workload (``evidence``):
 
 * **panel**: cases solved (finished, at target) in every run using at most
   ``COMFORT`` of the case's budget in every run. Groups of real benchmark problems
   (``WHOLE_GROUPS``) are kept whole; every other stratum keeps at most ``STRATUM_CAP``
-  eligible cases, evenly spaced in Tier 3 order.
+  eligible cases, evenly spaced in workload order.
 * **stc**: every ``STC_STEP``-th panel case of each stratum, at least one per stratum.
 * **frontier**: cases unsolved in every run that still finished on their own within
   ``COMFORT`` of the budget, so their quality-run outcome is code-determined. Counted in S.
@@ -24,9 +24,8 @@ import json
 import math
 from pathlib import Path
 
-from bench.tiers.cases import build_cases, canonical
-
 from .quality import FINISHED, solved
+from .workload import build_workload, canonical
 
 PANEL_DIR = Path(__file__).resolve().parents[1] / "panel"
 PANEL_FILE = PANEL_DIR / "panel-v1.json"
@@ -37,7 +36,7 @@ STC_STEP = 10
 MEASURE_MS = 4.0
 MAX_REPEATS = 200
 
-# Pinned digests of the resolved case lists (bench.tiers.cases.canonical). A change to any of
+# Pinned digests of the resolved case lists (workload.canonical). A change to any of
 # them means a new panel version (panel-v2.json), approved by the owner.
 PANEL_SHA256 = "4c08a04fa9dc550d8a8d0108d43cffc00bada22c9cceb4698f2fe9c2b5c7a4de"
 STC_SHA256 = "14bde7ac404dcaed62370272f8aa2d335d418f45430677aac8ef8a4e1ca69348"
@@ -61,7 +60,7 @@ def select(cases: list[dict], runs: list[list[dict]]) -> dict:
     """Panel, STC subset, frontier and repeats from per-run quality records."""
     for run in runs:
         if [r["id"] for r in run] != [c["id"] for c in cases]:
-            raise ValueError("evidence records do not match the Tier 3 case list")
+            raise ValueError("evidence records do not match the workload case list")
     eligible, frontier, slowest = {}, [], {}
     for i, case in enumerate(cases):
         records = [run[i] for run in runs]
@@ -102,28 +101,28 @@ def load(path: Path = PANEL_FILE, pinned: bool = True) -> dict:
     return json.loads(content)
 
 
-def resolve(ids: list[str], tier3: list[dict] | None = None) -> list[dict]:
-    by_id = {case["id"]: case for case in (tier3 or build_cases("tier3"))}
+def resolve(ids: list[str], workload: list[dict] | None = None) -> list[dict]:
+    by_id = {case["id"]: case for case in (workload or build_workload())}
     missing = [cid for cid in ids if cid not in by_id]
     if missing:
-        raise ValueError(f"panel ids missing from the Tier 3 workload: {missing[:5]}")
+        raise ValueError(f"panel ids missing from the workload: {missing[:5]}")
     return [by_id[cid] for cid in ids]
 
 
-def stage_cases(stage: str, tier3: list[dict] | None = None) -> dict:
+def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
     """Resolved, pin-checked cases for ``stage`` (``stc`` or ``ltc``).
 
     Returns ``timed`` (panel cases, with ``repeats``) and ``frontier``.
     """
     spec = load()
-    tier3 = tier3 or build_cases("tier3")
+    workload = workload or build_workload()
     pins = {"panel": PANEL_SHA256, "stc": STC_SHA256, "frontier": FRONTIER_SHA256}
-    resolved = {name: resolve(spec[name], tier3) for name in pins}
+    resolved = {name: resolve(spec[name], workload) for name in pins}
     for name, pin in pins.items():
         if canonical(resolved[name]) != pin:
             raise ValueError(f"panel-v1 {name} cases changed: a new panel version is required")
     timed = resolved["stc" if stage == "stc" else "panel"]
-    frontier = resolve(spec["frontier_stc"], tier3) if stage == "stc" else resolved["frontier"]
+    frontier = resolve(spec["frontier_stc"], workload) if stage == "stc" else resolved["frontier"]
     repeats = spec["repeats"]
     return {
         "timed": [case | {"repeats": repeats[case["id"]]} for case in timed],
@@ -132,10 +131,10 @@ def stage_cases(stage: str, tier3: list[dict] | None = None) -> dict:
 
 
 def _evidence(args):
-    """Fit the Tier 3 workload with an installed build ``runs`` times (quality records)."""
+    """Fit the workload with an installed build ``runs`` times (quality records)."""
     from .workers import ask, worker, write_cases
 
-    cases = build_cases("tier3")
+    cases = build_workload()
     path = write_cases(cases, args.out.with_suffix(".cases.json"))
     runs = []
     with worker(args.python, path) as proc:
@@ -146,7 +145,7 @@ def _evidence(args):
 
 
 def _build(args):
-    cases = build_cases("tier3")
+    cases = build_workload()
     runs = [run for path in args.evidence for run in json.loads(path.read_text())["runs"]]
     chosen = select(cases, runs)
     digest = hashlib.sha256()
@@ -158,7 +157,7 @@ def _build(args):
             "build": args.source,
             "runs": len(runs),
             "evidence_sha256": digest.hexdigest(),
-            "tier3_canonical_sha256": canonical(cases),
+            "tier3_canonical_sha256": canonical(cases),  # the workload digest; key kept from Tier 3
             "rule": {
                 "comfort": COMFORT,
                 "stratum_cap": STRATUM_CAP,

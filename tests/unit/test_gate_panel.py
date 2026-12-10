@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from bench.gate import panel
-from bench.tiers.cases import build_cases
+from bench.gate.workload import build_workload
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTERNAL = ROOT / "data" / "external"
@@ -109,8 +109,8 @@ def test_edited_panel_file_is_rejected(tmp_path):
 
 @requires_data
 def test_panel_resolves_to_its_pinned_cases():
-    tier3 = build_cases("tier3")
+    workload = build_workload()
     for stage, sizes in (("stc", (147, 75)), ("ltc", (1322, 742))):
-        cases = panel.stage_cases(stage, tier3)
+        cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])

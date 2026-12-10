@@ -5,8 +5,8 @@ Blocking (``passed`` false):
 * any lost panel case in the deterministic quality run;
 * M clearly slower: the upper end of its 95% interval below ``1 - delta`` (once the timing
   thresholds are calibrated);
-* on the full Tier 3 workload, a one-sided sign test at ``sign_alpha`` finding significantly
-  more lost than gained cases (DECISIONS_0_3_0.md §5.3); a raw net loss alone never blocks.
+* on the full workload (``workload.py``), a one-sided sign test at ``sign_alpha`` finding
+  significantly more lost than gained cases (DECISIONS_0_3_0.md §5.3); a raw net loss alone never blocks.
 
 The panel quality run uses PORTABLE_ENV like the PR gate, so S does not depend on the
 runner's CPU. The full workload runs natively: it fits at each case's normal budget, where
@@ -22,13 +22,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from bench.tiers.cases import build_cases
-from bench.tiers.report import solved as tier3_solved
-
 from .panel import stage_cases, stratum
 from .policy import POLICY
 from .run import PORTABLE_ENV, portable_stage_cases, quality_run, timing_run
 from .workers import ask, worker, write_cases
+from .workload import build_workload
+from .workload import solved as case_solved
 
 PRE = POLICY["prerelease"]
 
@@ -43,16 +42,16 @@ def sign_test(lost: int, gained: int) -> float:
 
 def full_workload(base_python, cand_python, log=print) -> dict:
     """Each case once per build at its normal budget, builds alternating case by case."""
-    cases = build_cases("tier3")
+    cases = build_workload()
     solved = {"base": [], "cand": []}
     with tempfile.TemporaryDirectory(prefix="symbfitrs-pre-") as tmp:
-        casefile = write_cases(cases, Path(tmp) / "tier3.json")
+        casefile = write_cases(cases, Path(tmp) / "workload.json")
         with worker(base_python, casefile) as base, worker(cand_python, casefile) as cand:
             sides = (("base", base), ("cand", cand))
             for i, case in enumerate(cases):
                 for side, proc in sides if i % 2 == 0 else sides[::-1]:
                     record = ask(proc, f"fitone {i} 1")
-                    solved[side].append(tier3_solved(case, record))
+                    solved[side].append(case_solved(case, record))
                 if i % 1000 == 999:
                     log(f"full workload: {i + 1} of {len(cases)} cases")
     per_stratum = {}
@@ -84,8 +83,8 @@ def full_workload(base_python, cand_python, log=print) -> dict:
 
 
 def batch(base_python, cand_python) -> dict:
-    """Report-only paired fit_many throughput on the Tier 3 batch jobs (ratio > 1: faster)."""
-    jobs = [case for case in build_cases("tier3") if case["batch"]]
+    """Report-only paired fit_many throughput on the workload's batch jobs (ratio > 1: faster)."""
+    jobs = [case for case in build_workload() if case["batch"]]
     ratios = []
     with tempfile.TemporaryDirectory(prefix="symbfitrs-pre-") as tmp:
         casefile = write_cases(jobs, Path(tmp) / "batch.json")
