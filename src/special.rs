@@ -46,7 +46,13 @@ pub fn erfcx(x: f64) -> f64 {
 /// exp(a)·erfc(b) without overflow.
 pub fn expwerfc(a: f64, b: f64) -> f64 {
     if b >= 0.0 {
-        (a - b * b).exp() * erfcx(b)
+        let exponent = a - b * b;
+        let scaled = erfcx(b);
+        if exponent > 709.782_712_893_384 {
+            (exponent + scaled.ln()).exp()
+        } else {
+            exponent.exp() * scaled
+        }
     } else {
         a.exp() * libm::erfc(b)
     }
