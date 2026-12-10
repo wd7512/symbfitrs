@@ -45,7 +45,7 @@ benchmark gate measured it, not because someone liked it. Priorities, in order: 
   The quality run uses generic CPU code paths in numpy, OpenBLAS and libm, so S is the same
   on every hosted runner type.
 - **Speed.** Base and candidate run side by side on the same runner, warmed up, case by case
-  in A-B-B-A order, each pass from fresh copies of both builds.
+  in A-B-B-A order.
   The score M is the geometric mean of per-case base/candidate time ratios (above 1 means
   faster). A sequential test (SPRT) adds passes until it decides.
 - **Two stages.** A short test on a small panel subset runs on every push (cheap filter); the

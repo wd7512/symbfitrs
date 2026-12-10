@@ -21,8 +21,7 @@ It reads one command per line on stdin and answers with one JSON line:
     user sees; the compile is done once at ``warm``).
 
 Self-contained on purpose: ``-I`` keeps the repository off ``sys.path``, so the build
-under test is the only ``symbfitrs`` it can import (from its venv, or from the fresh copy
-named by an optional second argument).
+under test is the only ``symbfitrs`` it can import.
 """
 
 import hashlib
@@ -36,15 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
-# An optional second argument names a directory holding a fresh copy of the build's package
-# (workers.fresh_copy): import it from there, and nowhere else.
-if len(sys.argv) > 2:
-    sys.path.insert(0, sys.argv[2])
-
-import symbfitrs  # noqa: E402
-
-if len(sys.argv) > 2 and Path(symbfitrs.__file__).parent != Path(sys.argv[2]) / "symbfitrs":
-    raise SystemExit(f"imported {symbfitrs.__file__}, not the copy in {sys.argv[2]}")
+import symbfitrs
 
 
 def _finite(value):

@@ -25,7 +25,7 @@ from pathlib import Path
 from bench.tiers.cases import build_cases
 from bench.tiers.report import solved as tier3_solved
 
-from .panel import stratum
+from .panel import stage_cases, stratum
 from .policy import POLICY
 from .run import PORTABLE_ENV, portable_stage_cases, quality_run, timing_run
 from .workers import ask, worker, write_cases
@@ -117,7 +117,7 @@ def evidence(args, log=print) -> dict:
     timing = timing_run(
         args.base_python,
         args.cand_python,
-        cases["timed"],
+        stage_cases("ltc")["timed"],  # timing on native case data, as in the PR gate
         "non_regression",
         "ltc",
         PRE["passes"],

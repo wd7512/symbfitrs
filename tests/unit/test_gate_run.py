@@ -2,12 +2,10 @@
 
 import json
 import math
-import sys
 
 import pytest
 
 from bench.gate import ledger, pool, run
-from bench.gate.workers import ask, fresh_copy, worker, write_cases
 
 
 def _q(**extra):
@@ -67,12 +65,12 @@ def test_experiment_options_parse_strictly():
     assert run.Experiment.parse(None) == run.Experiment()
     exp = run.Experiment.parse("same-binary order=baab warmup=3 spawn=cand-first")
     assert (exp.same_binary, exp.order, exp.warmup, exp.spawn) == (True, "baab", 3, "cand-first")
-    assert run.Experiment().fresh and not run.Experiment().native
-    exp = run.Experiment.parse("native fresh=off")
-    assert exp.native and not exp.fresh
-    assert exp.describe() == "native=True fresh=False"
+    assert not run.Experiment().native and not run.Experiment().portable_timing
+    exp = run.Experiment.parse("native portable-timing")
+    assert exp.native and exp.portable_timing
+    assert exp.describe() == "native=True portable_timing=True"
     assert run.Experiment.parse("tunables=glibc.cpu.hwcaps=-AVX2,-FMA").tunables
-    for bad in ("order=xyz", "warmup=0", "tunables=a;b", "bogus", "portable", "fresh=on"):
+    for bad in ("order=xyz", "warmup=0", "tunables=a;b", "bogus", "portable", "fresh=off"):
         try:
             run.Experiment.parse(bad)
         except ValueError:
@@ -95,18 +93,6 @@ def test_ledger_rejects_a_build_that_failed_in_the_same_mode_and_stage(tmp_path)
     assert not ledger.failed(entries, "c" * 64, "feature", "ltc")
     assert not ledger.failed(entries, "c" * 64, "speed", "stc")
     assert entries[0]["passes"] == 6
-
-
-def test_a_worker_imports_its_build_from_the_fresh_copy(tmp_path):
-    copy = fresh_copy(sys.executable, tmp_path / "copy")
-    assert (copy / "symbfitrs" / "__init__.py").exists()
-    assert not list(copy.rglob("__pycache__"))
-    casefile = write_cases([], tmp_path / "cases.json")
-    with worker(sys.executable, casefile) as proc:
-        installed = ask(proc, "warm")["runtime_sha256"]
-    with worker(sys.executable, casefile, package_from=copy) as proc:
-        copied = ask(proc, "warm")["runtime_sha256"]
-    assert copied == installed
 
 
 def _runner(logs, result="pooled", model="cpu", failures=()):

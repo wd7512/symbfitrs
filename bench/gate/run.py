@@ -14,20 +14,20 @@ Acceptance (DECISIONS_0_3_0.md §3.6-3.7):
   ``Perf: yes``). The bench hash judges behaviour change only (owner, 2026-12-09: a
   trajectory-preserving speed-up keeps the hash but must still be timed).
 
-Each timing pass starts a fresh pair of workers, each importing its build from a fresh copy
-of the package: a process's code layout (ASLR) and a file's place in memory both shift speed
-for as long as they last, so reusing them would turn that offset into a bias no number of
-passes removes (docs/calibration/gate-v2.md, GATE_V2_VALIDATION.md).
+Each timing pass starts a fresh pair of workers: a process's code layout (ASLR) shifts its
+speed by up to about ±0.8% for its whole life, so reusing one pair would turn that offset into
+a bias no number of passes removes (docs/calibration/gate-v2.md).
 
-Quality runs, and the case data they fit, use PORTABLE_ENV, so that S and the bench hash do
-not depend on which CPU the hosted runner has. Timing stays native.
+The quality run, and the case data it fits, use PORTABLE_ENV, so that S and the bench hash
+do not depend on which CPU the hosted runner has. Timing stays native, on natively generated
+case data: on portable data, identical builds measured 0.4-0.5% apart on hosted runners
+(GATE_V2_VALIDATION.md, "Third round").
 """
 
 import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,7 +40,7 @@ from .panel import stage_cases
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature
 from .timing import ORDERS, one_pass, summarise
-from .workers import ask, fresh_copy, worker, write_cases
+from .workers import ask, worker, write_cases
 
 MODES = ("speed", "accuracy", "feature", "simplify")
 
@@ -50,8 +50,8 @@ class Experiment:
     """Calibration-only measurement variants (workflow_dispatch); a PR always uses the defaults.
 
     ``same-binary`` times the base build against itself (one venv on both sides);
-    ``native`` generates the case data and runs the quality fits without PORTABLE_ENV;
-    ``fresh=off`` imports each build from its venv in every pass instead of a fresh copy;
+    ``native`` generates the quality run's case data and runs its fits without PORTABLE_ENV;
+    ``portable-timing`` also times on the portable case data (diagnosis only);
     ``order=abba|baab`` fixes every case's order instead of alternating; ``warmup=N`` warms
     each worker N times; ``spawn=cand-first`` starts the candidate worker first;
     ``tunables=...`` sets GLIBC_TUNABLES for the quality run's workers only (never for timing).
@@ -59,7 +59,7 @@ class Experiment:
 
     same_binary: bool = False
     native: bool = False
-    fresh: bool = True
+    portable_timing: bool = False
     order: str = "alternate"
     warmup: int = 1
     spawn: str = "base-first"
@@ -74,8 +74,8 @@ class Experiment:
                 values["same_binary"] = True
             elif token == "native":
                 values["native"] = True
-            elif token == "fresh=off":
-                values["fresh"] = False
+            elif token == "portable-timing":
+                values["portable_timing"] = True
             elif key == "order" and value in ORDERS:
                 values["order"] = value
             elif key == "warmup" and value.isdigit() and 1 <= int(value) <= 20:
@@ -210,25 +210,22 @@ def timing_run(
         casefile = write_cases(timed, Path(tmp) / "timed.json")
         while True:
             start = time.perf_counter()
-            copies = [None, None]
-            if exp.fresh:
-                here = Path(tmp) / f"pass-{len(xs)}"
-                copies = [fresh_copy(first, here / "one"), fresh_copy(second, here / "two")]
-            with (
-                worker(first, casefile, package_from=copies[0]) as one,
-                worker(second, casefile, package_from=copies[1]) as two,
-            ):
+            with worker(first, casefile) as one, worker(second, casefile) as two:
                 base, cand = (two, one) if exp.spawn == "cand-first" else (one, two)
                 for _ in range(exp.warmup):
                     ask(one, "warm")
                     ask(two, "warm")
                 result = one_pass(base, cand, timed, len(xs), exp.order)
-            if exp.fresh:
-                shutil.rmtree(here)
             xs.append(result["log_m"])
             outcome, llr = sprt.state(xs, hyp, plan)
             history.append(
-                {"log_m": result["log_m"], "llr": llr, "seconds": time.perf_counter() - start}
+                {
+                    "log_m": result["log_m"],
+                    "llr": llr,
+                    "seconds": time.perf_counter() - start,
+                    # Per-case log ratios, to trace a bias to the cases that carry it.
+                    "cases": {k: round(v, 6) for k, v in result["cases"].items()},
+                }
             )
             log(f"pass {len(xs)}: M {math.exp(result['log_m']):.5f}  LLR {llr:+.3f}  {outcome}")
             if fixed_passes is not None:
@@ -281,7 +278,9 @@ def decide(args, log=print) -> dict:
     exp = Experiment.parse(getattr(args, "experiment", None))
     load = stage_cases if exp.native else portable_stage_cases
     cases = load(args.stage)
-    timed, frontier = cases["timed"], cases["frontier"]
+    frontier = cases["frontier"]
+    native = cases if exp.native else stage_cases(args.stage)
+    timed = cases["timed"] if exp.portable_timing else native["timed"]
     stc = load("stc") if args.stage == "ltc" else cases
     stc_ids = {c["id"] for c in stc["timed"] + stc["frontier"]}
     cand_python = args.base_python if exp.same_binary else args.cand_python
@@ -292,7 +291,9 @@ def decide(args, log=print) -> dict:
     if exp.tunables:
         env["GLIBC_TUNABLES"] = exp.tunables
     start = time.perf_counter()
-    q, _ = quality_run(args.base_python, cand_python, timed, frontier, stc_ids, env or None)
+    q, _ = quality_run(
+        args.base_python, cand_python, cases["timed"], frontier, stc_ids, env or None
+    )
     summary["quality_s"] = time.perf_counter() - start
     summary["quality"] = q
     summary["delta_loc"] = getattr(args, "delta_loc", None)
