@@ -4,11 +4,10 @@ symbfitrs welcomes improvements from people and from AI agents. A change merges 
 benchmark gate measured it, not because someone liked it. Priorities, in order: **quality**
 (fits that solve), **speed**, then **code quality**.
 
-> **Transition.** This page describes gate v2, which is being built on `dev-3-0` for 0.3.0
-> ([`docs/plans/PLAN_0_3_0.md`](docs/plans/PLAN_0_3_0.md)). Until it lands, PRs into `dev`
-> still go through the Tier 1/2 gate:
-> [`docs/how-to/how-to-setup-a-pr.md`](docs/how-to/how-to-setup-a-pr.md). The rules below
-> about one idea per PR, gate modes and reruns apply already.
+> **Transition.** Gate v2 is the only gate on `dev-3-0`, the 0.3.0 branch
+> ([`docs/plans/PLAN_0_3_0.md`](docs/plans/PLAN_0_3_0.md)); the Tier 1/2/3 gate was removed
+> there. `dev` keeps the 0.2.x Tier gate until `dev-3-0` merges into it for the 0.3.0
+> release.
 
 ## The rules
 
@@ -78,5 +77,5 @@ it to the owner.
 
 ## Releases
 
-Releases go from `dev` to `main` after a large paired run against the last release, read by
+Releases go from `dev` to `main` after gate v2's pre-release run against the last release, read by
 the owner: [`docs/how-to/how-to-do-a-release.md`](docs/how-to/how-to-do-a-release.md).

@@ -60,7 +60,7 @@ jobs:
               test -z "$(git ls-remote origin "refs/tags/v$version")"
               git merge-base --is-ancestor "$baseline" "$CANDIDATE"
             fi
-            bash .github/release-evidence.sh "$CANDIDATE" gate/tier2
+            bash .github/release-evidence.sh "$CANDIDATE"
           fi
           echo "baseline=$baseline" >> "$GITHUB_OUTPUT"
           echo "previous=$previous" >> "$GITHUB_OUTPUT"

@@ -127,7 +127,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data/external
-          key: tier-data-${{ hashFiles('bench/fetch.py') }}
+          key: gate-data-${{ hashFiles('bench/fetch.py') }}
       - run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
       - if: github.event_name == 'pull_request'
         name: Check out the gate ledger
