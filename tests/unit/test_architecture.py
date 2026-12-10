@@ -10,6 +10,7 @@ TOP_LEVEL = {
     ".gitignore",
     ".python-version",
     "CHANGELOG.md",
+    "CONTRIBUTING.md",
     "Cargo.lock",
     "Cargo.toml",
     "LICENSE",

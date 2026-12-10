@@ -1,0 +1,155 @@
+# v0.3.0 Decisions
+
+v0.3.0 replaces the paired-tier gate (Tier 1 / 2 / 3, `DECISIONS_0_2_0.md` §9–§14) with a
+Stockfish-style gate built for agent-driven improvement, and ships the deferred features
+(multi-start, trace and `max_steps`, Gaussian priors) through it. The build order, evidence
+and specifications are in [`PLAN_0_3_0.md`](PLAN_0_3_0.md). This file records only what the
+owner decided.
+
+## 1. Why the gate changes
+
+**Date:** 2026-12-09. Decided by the owner in a question-by-question review after 0.2.1's
+Tier 3 report failed.
+
+- Run [48352740922] (0.2.1 `ec687b8` vs v0.2.0 `977f3b5`): wall, rust and batch medians
+  1.0017, 1.0009, 1.0107; 95% lower bounds 0.9997, 0.9996, 0.9745 against §13's required
+  1.00. Solved 3,961 → 3,960: two lost and one gained case, all three `deadline` in both builds.
+- With that run's noise, §13's rule passes a speed-neutral release 5% of the time per metric;
+  wall and rust need a true 0.5% gain to pass reliably, batch_ms ~10% to pass three times in
+  four. It tests "proven faster", not "no slower".
+- The chain is incoherent: per-PR floors allow 1.5–2.1% slowdowns while the release demands a
+  proven gain, so honest non-regressing work cannot produce a passable release.
+- Per-case zero tolerance on deadline-bound cases blocks on timing flips, the same flaw §12
+  fixed for drift.
+
+## 2. Ethos
+
+Quality first, speed second, code quality third. The gate is scaffolding so that an external
+contributor can submit an AI-made improvement that merges almost automatically, and AI agents
+can iterate for hours or days on one goal: speed, and also accuracy.
+
+## 3. Decisions
+
+1. **Panel.** A fixed, versioned panel of problems that must always solve. The owner widens it
+   over time. Agents overfitting a type of equation is acceptable: users of that type benefit.
+2. **Deterministic quality.** "Solved" must not depend on runner speed. Losing any panel case
+   blocks.
+3. **Pairing.** Base and candidate interleave per case, ABBA, after a global warm-up, so CPU
+   effects locally or on the hosted runner fall on both equally.
+4. **Sequential decision.** SPRT with α = β = 5% and a cap. A decided test is final; no reruns.
+5. **Speed score M.** Geometric mean of the per-case base/candidate time ratios.
+6. **Acceptance.** No panel case lost, and either (a) the solved count S rises and M passes
+   non-regression ("slightly slower is acceptable for a real gain"), or (b) S is unchanged and
+   M passes the test for the PR's mode.
+7. **Bounds per mode** (Stockfish's split): `speed` gets gainer bounds; `simplify` and
+   `feature` get non-regression; `accuracy` uses rule 6(a). Margins come from hosted A/A
+   calibration, not hand-picked values.
+8. **Two stages** (Stockfish's STC → LTC): a small stratified panel subset on push, the full
+   panel on the PR.
+9. **Bench signature.** A deterministic hash of solver trajectories, carried as
+   `Bench: <hash>` in commit messages. Unchanged hash = non-functional change. A ledger of
+   failed hashes prevents resubmitting the same code.
+10. **No stricter α for bots.** A false pass in speed mode merges a neutral change, not a
+    slower one; accumulation is caught by the pre-release run. Two stages plus the ledger.
+11. **Auto-merge with guardrails.** A passing PR merges automatically unless it touches the
+    gate, workflows, policy, benchmark data or dependencies, or exceeds a per-file line
+    budget; those wait for the owner.
+12. **Code size is not priced.** Per-file line budgets only route a PR to the owner.
+    Refinement comes later through `simplify` PRs.
+13. **Pre-release (dev → main).** A large paired run against the last release. It is
+    evidence for the owner, but a measured slowdown blocks in practice.
+14. **Staging and validation.** Built on `dev-3-0` (as `dev-2-0` was for 0.2.0). The new gate
+    is validated cold: replay known historical changes with known answers, then merge #151
+    and #152 through it and see how it responds.
+15. **Version.** This is 0.3.0. The unreleased 0.2.1 content on `dev` (`ec687b8`) ships inside
+    0.3.0; 0.2.1 is not released separately. §13 of `DECISIONS_0_2_0.md` stays in force on
+    `dev` until `dev-3-0` lands.
+
+## 4. Open questions for the owner
+
+Recorded in `PLAN_0_3_0.md` §9, each with a recommendation. The implementing session asks the
+owner before deciding any of them. Answers are recorded in §5 as they arrive.
+
+## 5. Answers to the open questions
+
+**Date:** 2026-12-09, asked directly by the implementing session.
+
+1. **Panel membership (§9 Q1).** The recommendation: Tier 3 cases that v0.2.0 solves
+   comfortably (finishing within 25% of the case's time budget in every one of several runs),
+   stratified so every family is represented, sized for about 1–2 minutes per ABBA pass on a
+   hosted runner.
+2. **batch_ms (§9 Q4).** Report-only: not in M and not tested on PRs. The pre-release run
+   reports batch throughput as evidence.
+3. **The full 7,162-case workload (§9 Q6).** A pre-release report. A raw net loss of solved
+   cases never blocks, but a failing one-sided sign test on gained versus lost cases blocks
+   the release unless the owner records an exception here. The sign test is one-sided at
+   α = 0.05, the level of the other tests (owner, 2026-12-09). It is also reported for each
+   problem family, but only the overall test blocks.
+
+Still open: Q2 (δ_acc), Q3 (undecided non-regression at N_max), Q5 (tests in auto-merge),
+Q7 (anchor workflow), Q8 (bench hash rounding).
+
+## 6. Later decisions
+
+**Date:** 2026-12-09, owner.
+
+1. **The legacy gate is removed.** `bench/gate.py` (the pre-tier gate), its `bench/cli.py`
+   subcommand, `tests/integration/test_gate.py` and `docs/baseline/gate.md` were deleted in
+   their own PR (#163), so that `bench/gate/` could hold gate v2 under that name. The
+   roadmap records that gate success matched the pre-tier gate's baseline.
+2. **Timing is skipped only for a byte-identical build.** The bench hash judges behaviour
+   change only. Timing is skipped when `runtime_sha256` (the compiled extension and the
+   Python package) matches the base, not when the bench hash does. `Gate: speed` needs a
+   changed build, not a changed hash. Cause: cold re-run row 2 (#154, a speed-up that keeps
+   every fit's path) was classed as non-functional and could not use speed mode
+   (`GATE_V2_VALIDATION.md`).
+3. **The `Bench:` line is informational until decided.** The hash depends on the runner's
+   CPU, so CI does not fail a mismatch. The owner decides between an exact line under a
+   CPU-independent setting and an informational line recorded in the ledger with the runner
+   CPU, once the validation is reported. *Superseded by 6.4.2.*
+
+### 6.4 After the second validation (GATE_V2_VALIDATION.md, second half)
+
+**Date:** 2026-12-09, owner.
+
+1. **The thresholds are final.** The planted slowdowns and speed-ups agreed with the
+   simulations, so the calibrated values stand: δ = g = 1%, σ floors 0.005 (STC) and
+   0.0047 (LTC), caps 30 and 16 passes, 14 pre-release passes; α = β = 0.05 and 4 minimum
+   passes unchanged. A speed-up below 1% is not rejected: it merges through feature mode
+   if it is not slower. Halving g would need about four times the passes.
+2. **The `Bench:` line is removed.** It compared the author's machine with a CI runner, and
+   the hash depends on the machine (the fits themselves differ, even on stored case data).
+   Nothing in the gate uses it: base and candidate are always compared on the same runner.
+   CI still computes the hash and records it in the ledger.
+3. **Quality runs use generic CPU code paths.** The quality run and its case data use
+   `PORTABLE_ENV` (glibc's libm without AVX2/FMA/AVX-512 variants, numpy at its x86-64-v2
+   baseline, OpenBLAS on Nehalem kernels), on the PR gate and in the pre-release panel run.
+   All 16 hosted jobs gave one bench hash and one S with it. Timing stays native, on natively
+   generated case data, the setup that was calibrated.
+   Runners stay GitHub's free standard `ubuntu-latest` (the repository is public).
+4. **Speed mode is decided over three runners.** A speed-up's size depends on the CPU (#154:
+   +0.85% to +1.4% by model). Speed mode's STC stage is a non-regression screen; its LTC
+   stage runs on 3 hosted runners, each timing base and candidate on itself for 8 passes,
+   and passes when the pooled mean log-ratio exceeds z(0.95) standard errors, with a
+   between-runner SD of 0.25% (measured: #154 on 14 runners). M is reported per runner.
+5. **Fresh copies of both builds per timing pass: tried, dropped.** The owner approved
+   copying both builds' packages afresh for every pass, to remove the 0.05–0.1% per-job
+   offset between two builds of identical code, subject to an A/A check. The check failed:
+   with fresh copies the A/A mean did not improve and the job-to-job SD rose (0.0037
+   against 0.0025 without, 16 jobs each). Timing imports each build from its venv, as
+   before.
+   The bias had another cause: each case's ABBA/BAAB order came from a shuffle shared by
+   every job, so a case could get ABBA in 22 of 30 passes, and the first and last of its
+   four timings read about 0.5% slower than the middle two. Each case now alternates the
+   two orders between passes; two A/A batches then agree within 0.05% and show no per-job
+   offset (GATE_V2_VALIDATION.md, third round).
+6. **Tests in auto-merge stay strict** (PLAN §9 Q5). Changing or deleting an existing test
+   routes to the owner, so that a test cannot be bent to enforce unwanted behaviour.
+7. **No weekly anchor** (PLAN §9 Q7). The pre-release check (dev against the last release,
+   14 LTC passes plus the full workload) is the one large test. It already compares two
+   wheels built the same way; the 3-point wheel-versus-source gap seen in validation only
+   arises when the two are mixed.
+8. **Accuracy mode uses δ_acc = 2δ = 2%** (PLAN §9 Q2). It buys solves with time: a 1%
+   slowdown passes about 70% of the time, a 3% slowdown never.
+
+[48352740922]: https://github.com/wd7512/symbfitrs/actions/runs/48352740922

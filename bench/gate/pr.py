@@ -1,0 +1,50 @@
+"""Gate v2 inputs from a pull request (PLAN_0_3_0.md §6.3).
+
+``python -m bench.gate.pr inputs`` writes base, candidate, mode and perf to
+GITHUB_OUTPUT from the pull_request event. (The ``Bench:`` commit line is gone:
+the bench hash depends on the machine, so an author's value cannot match CI's; owner,
+2026-12-09.)
+"""
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+MODE = re.compile(r"(?im)^Gate: (speed|accuracy|feature|simplify)\b")
+PERF = re.compile(r"(?im)^Perf: yes\s*$")
+
+
+def options(body: str) -> tuple[str, bool]:
+    match = MODE.search(body or "")
+    return (match.group(1) if match else "feature"), bool(PERF.search(body or ""))
+
+
+def _inputs():
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    pr = event["pull_request"]
+    mode, perf = options(pr.get("body"))
+    values = {
+        "base": pr["base"]["sha"],
+        "candidate": pr["head"]["sha"],
+        "mode": mode,
+        "perf": str(perf).lower(),
+        "number": pr["number"],
+    }
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+        for key, value in values.items():
+            print(f"{key}={value}", file=output)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["inputs"]:
+        _inputs()
+        return 0
+    print("usage: python -m bench.gate.pr inputs", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

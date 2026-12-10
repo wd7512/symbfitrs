@@ -1,0 +1,1 @@
+Gate v2 engine: quality run, bench signature (python -m bench.signature), ledger, per-case ABBA timing with a fresh worker pair per pass, Gaussian SPRT, and a dispatchable gate-v2 workflow for calibration. Bench and CI only.

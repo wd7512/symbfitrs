@@ -24,7 +24,7 @@ results = pool.fit_many([(expr, x, y), ...], budget_ms=5)  # same order as the j
 
 1. It installs from PyPI on Linux and macOS without Rust.
 2. `compile`, `fit` and `Pool.fit_many` work.
-3. Gate success matches [`baseline/gate.md`](baseline/gate.md) within the margins in `bench/gate.py`.
+3. Gate success matched the pre-tier gate's recorded baseline (that gate was removed in 0.3.0).
 4. The benchmark calls the installed package, compares string-to-parameters time against SciPy,
    and reports throughput and success at 1, 4 and 8 threads.
 

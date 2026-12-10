@@ -4,7 +4,7 @@ on:
   push:
     branches: ["**"]
   pull_request:
-    branches: [dev-2-0, dev, main]
+    branches: [dev, dev-3-0, main]
   workflow_dispatch:
     inputs:
       calibration_tier:
@@ -27,12 +27,44 @@ on:
         description: Force the 16-block retry path on a calibration A/A run
         type: boolean
         default: false
+      gate_v2_stage:
+        description: Gate v2 run instead of the Tier gate (empty for the Tier gate)
+        type: choice
+        options: ["", stc, ltc]
+        default: ""
+      gate_v2_base:
+        description: Gate v2 base commit (full SHA), or pypi:VERSION for a released wheel
+        type: string
+      gate_v2_candidate:
+        description: Gate v2 candidate commit (full SHA; equal to the base for A/A)
+        type: string
+      gate_v2_passes:
+        description: Gate v2 calibration passes (empty runs the sequential test)
+        type: string
+      gate_v2_mode:
+        description: Gate v2 mode
+        type: choice
+        options: [feature, speed, accuracy, simplify]
+        default: feature
+      gate_v2_perf:
+        description: Gate v2 times a same-hash change (Perf yes)
+        type: boolean
+        default: false
+      gate_v2_runs:
+        description: Gate v2 run labels, one hosted runner each (JSON list)
+        type: string
+        default: '["1"]'
+      gate_v2_experiment:
+        description: Gate v2 calibration-only measurement variants (bench/gate/run.py Experiment)
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   static:
+    if: github.event_name != 'workflow_dispatch' || inputs.gate_v2_stage == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +84,9 @@ jobs:
       - run: uv run python -m bench run quick --fitter --no-plot
 
   paired:
-    if: github.event_name != 'pull_request' || github.base_ref != 'main'
+    if: >-
+      (github.event_name != 'pull_request' || github.base_ref != 'main') &&
+      (github.event_name != 'workflow_dispatch' || inputs.gate_v2_stage == '')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     name: Paired ${{ matrix.tier }}
@@ -61,7 +95,7 @@ jobs:
       matrix:
         tier: ${{ fromJSON(
           github.event_name == 'push' &&
-          (contains(fromJSON('["dev-2-0","dev"]'), github.ref_name) && '["tier1","tier2"]' || '["tier1"]')
+          (contains(fromJSON('["dev","dev-3-0"]'), github.ref_name) && '["tier1","tier2"]' || '["tier1"]')
           || (inputs.calibration_tier == 'tier1' && '["tier1"]' || '["tier2"]')) }}
     env:
       BENCH_TIER: ${{ matrix.tier }}
@@ -135,6 +169,66 @@ jobs:
           if [[ -f gate/summary.md ]]; then
             sed '/^<details>/,$d' gate/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # Gate v2 calibration and replays (docs/plans/PLAN_0_3_0.md §7 steps 5 and 8)
+  gate-v2:
+    if: github.event_name == 'workflow_dispatch' && inputs.gate_v2_stage != ''
+    uses: ./.github/workflows/gate-v2.yml
+    with:
+      stage: ${{ inputs.gate_v2_stage }}
+      base: ${{ inputs.gate_v2_base }}
+      candidate: ${{ inputs.gate_v2_candidate }}
+      mode: ${{ inputs.gate_v2_mode }}
+      perf: ${{ inputs.gate_v2_perf }}
+      passes: ${{ inputs.gate_v2_passes }}
+      runs: ${{ inputs.gate_v2_runs }}
+      experiment: ${{ inputs.gate_v2_experiment }}
+
+  # Gate v2 on pull requests (PLAN_0_3_0.md §6.7-6.8): STC on every push, LTC once STC passes,
+  # then auto-merge (or a label for the owner). Skipped until the timing policy is calibrated.
+  gate-v2-stc:
+    if: github.event_name == 'pull_request' && github.base_ref != 'main'
+    uses: ./.github/workflows/gate-v2.yml
+    permissions:
+      contents: write
+    with:
+      stage: stc
+
+  gate-v2-ltc:
+    needs: gate-v2-stc
+    if: needs.gate-v2-stc.outputs.result == 'pass'
+    uses: ./.github/workflows/gate-v2.yml
+    permissions:
+      contents: write
+    with:
+      stage: ltc
+
+  gate-v2-automerge:
+    needs: gate-v2-ltc
+    if: needs.gate-v2-ltc.outputs.result == 'pass'
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      # The rules come from the base branch, so a PR cannot change what judges it.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OWN_CHECKS: gate-v2-automerge
+        run: |
+          # The PR that introduces the rules has none on its base yet: the owner merges it.
+          if [[ ! -f .github/gate-automerge.py ]]; then
+            echo "No auto-merge rules on the base branch: routed to the owner." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 .github/gate-automerge.py
 
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:
