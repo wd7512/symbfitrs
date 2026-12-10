@@ -182,13 +182,12 @@ impl Factor {
         out.fill(0.0);
         let mut pred = 0.0;
         for i in 0..self.s.len() {
-            let s = self.s[i];
+            let (s, h) = (self.s[i], self.h[i]);
             if s <= self.tol {
                 continue;
             }
-            let (h, denom) = (self.h[i], s * s + lam);
-            out.axpy(-h / denom, &self.v.column(i), 1.0);
-            pred += h * h * (s * s + 2.0 * lam) / (denom * denom);
+            out.axpy(-h / (s * s + lam), &self.v.column(i), 1.0);
+            pred += h * h * (s * s + 2.0 * lam) / ((s * s + lam) * (s * s + lam));
         }
         pred
     }
