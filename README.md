@@ -91,6 +91,11 @@ For iterating on the fitter itself, `python -m bench.jobqueue` is a local queue 
 `quick-micro` / `quick-package` runs: one worker executes timing jobs one at a time, so
 parallel ideas cannot confound each other. See [docs/queue.md](docs/queue.md).
 
+## Contributing
+
+Changes go through a benchmark gate, and AI agents are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence
 
 MIT; downloaded benchmark data keeps its own.
