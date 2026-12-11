@@ -1,0 +1,1 @@
+Benchmark: a smoke test runs every chart baseline (Python, Ceres, GSL, PyTorch, symbfitrs) on a few problems per suite, on PRs touching src/, bench/ or dependencies and weekly, and fails if any baseline cannot run.
