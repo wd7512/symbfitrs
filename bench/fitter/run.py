@@ -67,10 +67,17 @@ def native_solvers(binary: Path) -> list[str]:
 
 
 def local_package():
-    """The ``symbfitrs`` built from this checkout, with its version and git state."""
+    """The ``symbfitrs`` built from this checkout, with its version and git state; or, with
+    ``SYMBFITRS_BENCH_RELEASE=X.Y.Z``, the installed release X.Y.Z (as users get it from PyPI)."""
+    import os
+
     import symbfitrs
 
     path = Path(symbfitrs.__file__).resolve()
+    if release := os.environ.get("SYMBFITRS_BENCH_RELEASE"):
+        if symbfitrs.__version__ != release:
+            raise SystemExit(f"symbfitrs {symbfitrs.__version__} is installed, not {release}")
+        return symbfitrs, {"version": release, "source": f"PyPI symbfitrs=={release}"}
     if not path.is_relative_to(ROOT / "python"):
         raise SystemExit(f"symbfitrs is imported from {path}, not this checkout's python/")
 
