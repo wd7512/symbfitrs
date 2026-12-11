@@ -246,7 +246,10 @@ impl LmFactor {
                 chol.solve_mut(out);
                 if *refine {
                     // Small fits refine through the original A, not the squared system.
-                    let mut r = -a.tr_mul(&(a * &*out)) - g - &*out * lambda;
+                    let mut r = a.tr_mul(&(a * &*out));
+                    for ((entry, &gradient), &step) in r.iter_mut().zip(g.iter()).zip(out.iter()) {
+                        *entry = (-*entry - gradient) - step * lambda;
+                    }
                     chol.solve_mut(&mut r);
                     *out += r;
                 }
@@ -349,7 +352,10 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
     let g = a.tr_mul(b);
     let mut x = chol.solve(&g);
     // Refine with the residual of the original (unsquared) system, as the released fitter does.
-    let mut dr = &g - a.tr_mul(&(a * &x));
+    let mut dr = a.tr_mul(&(a * &x));
+    for (entry, &gradient) in dr.iter_mut().zip(g.iter()) {
+        *entry = gradient - *entry;
+    }
     chol.solve_mut(&mut dr);
     x += dr;
     if !x.iter().all(|v| v.is_finite()) {

@@ -26,8 +26,8 @@ pub struct Opts {
 impl Default for Opts {
     fn default() -> Self {
         Opts {
-            ftol: 1e-15,
-            xtol: 1e-15,
+            ftol: 1e-12,
+            xtol: 1e-12,
             gtol: 1e-15,
             tau: 1e-3,
             loss_floor: 1e-32,
