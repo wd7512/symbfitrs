@@ -117,6 +117,7 @@ tests_dir = "tests"
 # Gate v2 tests cover bench/gate, which has no python/symbfitrs counterpart.
 mirror_exceptions = [
     "tests/unit/test_architecture.py",
+    "tests/unit/test_gate_fingerprint.py",
     "tests/unit/test_gate_panel.py",
     "tests/unit/test_gate_quality.py",
     "tests/unit/test_gate_run.py",

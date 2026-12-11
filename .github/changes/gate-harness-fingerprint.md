@@ -1,0 +1,1 @@
+The gate now fingerprints each build itself instead of trusting the worker: it hashes the installed package before any worker runs, stops if the worker reports a different hash, and counts two builds as identical (timing skipped) only if their whole installed site directories match too.
