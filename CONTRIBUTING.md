@@ -19,7 +19,9 @@ solve), **speed**, then **code quality**.
    | `Gate: simplify` | you removed code | no panel case lost, not slower, fewer production lines |
 
    Timing is skipped when the compiled build is byte-identical to the base. Add `Perf: yes`
-   to time it anyway. A speed-up under 1% can still merge as `Gate: feature`.
+   to time it anyway. A speed-up under 1% can still merge as `Gate: feature`. A `Gate:` line
+   naming any other mode fails the gate at once, so a typo can't fall back to feature. The
+   mode is read when the PR is opened or pushed to, so after editing it push a new commit.
 4. **Read the gate summary on the PR:** S (the solved count) for both builds, any lost case,
    and the timing test's M with its interval. **A failed test is final.** Don't rerun it,
    and don't resubmit the same build: the ledger rejects it. Come back with a different

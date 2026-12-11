@@ -11,6 +11,11 @@ def test_pr_options():
     assert pr.options("Gate: speed rust_ms\n") == ("speed", False)  # old metric suffix
     assert pr.options("nothing declared") == ("feature", False)
     assert pr.options(None) == ("feature", False)
+    assert pr.options("Gate: Speed\n") == ("speed", False)
+    assert pr.options("Gate: feature.\n") == ("feature", False)
+    for typo in ("Gate: speeed\n", "Gate:\n", "gate: fast\n"):
+        with pytest.raises(ValueError, match="unknown gate mode"):
+            pr.options(typo)
 
 
 def _file(name, status="modified", previous=None):
