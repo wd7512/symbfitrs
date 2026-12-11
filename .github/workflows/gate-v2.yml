@@ -63,7 +63,7 @@ jobs:
       runs: ${{ steps.inputs.outputs.runs }}
       pooled: ${{ steps.inputs.outputs.pooled }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/checkout # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
       - name: Resolve the inputs
@@ -119,13 +119,13 @@ jobs:
       matrix:
         run: ${{ fromJSON(needs.plan.outputs.runs) }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/checkout # v4.4.0
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: ./.github/actions/rust-toolchain # stable
+      - uses: ./.github/actions/setup-uv # v6.8.0
       - name: Set isolated build directories
         run: |
           echo "BENCH_ROOT=$RUNNER_TEMP/symbfitrs-paired" >> "$GITHUB_ENV"
@@ -175,7 +175,7 @@ jobs:
           echo "result=$(jq -r .result gate/summary.json 2>/dev/null || echo error)" >> "$GITHUB_OUTPUT"
           exit $status
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: ./.github/actions/upload-artifact # v4.6.2
         with:
           name: gate-v2-${{ inputs.stage }}-${{ matrix.run }}
           path: gate/
@@ -197,14 +197,14 @@ jobs:
     outputs:
       result: ${{ steps.pool.outputs.result }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/checkout # v4.4.0
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: ./.github/actions/setup-uv # v6.8.0
       - run: uv sync --locked --no-install-project
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: ./.github/actions/download-artifact # v4.3.0
         with:
           pattern: gate-v2-${{ inputs.stage }}-*
           path: runners
@@ -220,7 +220,7 @@ jobs:
           cat gate/summary.md >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: ./.github/actions/upload-artifact # v4.6.2
         with:
           name: gate-v2-${{ inputs.stage }}-pooled
           path: gate/
@@ -241,12 +241,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/checkout # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: ./.github/actions/setup-uv # v6.8.0
       - run: uv sync --locked --no-install-project
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: ./.github/actions/download-artifact # v4.3.0
         # No artifact means the gate job failed before deciding; that job already failed.
         continue-on-error: true
         with:

@@ -221,3 +221,10 @@ data/
 
 # Agent tooling lives outside the tracked tree (layout gate allows no .opencode)
 .opencode/
+
+# Vendored GitHub Actions execute from their dist/ dirs; the blanket dist/
+# rule above would otherwise keep them out of the repo entirely (refs #216).
+!.github/actions/
+!.github/actions/**/
+!.github/actions/**/dist/
+!.github/actions/**/dist/**

@@ -29,9 +29,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: ./.github/actions/checkout # v4.4.0
+      - uses: ./.github/actions/rust-toolchain # stable
+      - uses: ./.github/actions/setup-uv # v6.8.0
       - name: Native baselines (Ceres, GSL)
         run: |
           sudo apt-get update
@@ -53,7 +53,7 @@ jobs:
         if: always()
         run: uv run --no-sync python -m bench.smoke_check
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: ./.github/actions/upload-artifact # v4.6.2
         with:
           name: benchmark-smoke
           path: results/smoke_*/
