@@ -19,7 +19,9 @@ solve), **speed**, then **code quality**.
    | `Gate: simplify` | you removed code | no panel case lost, not slower, fewer production lines |
 
    Timing is skipped when the compiled build is byte-identical to the base. Add `Perf: yes`
-   to time it anyway. A speed-up under 1% can still merge as `Gate: feature`.
+   to time it anyway. A speed-up under 1% can still merge as `Gate: feature`. A `Gate:` line
+   naming any other mode fails the gate at once, so a typo can't fall back to feature. The
+   mode is read when the PR is opened or pushed to, so after editing it push a new commit.
 4. **Read the gate summary on the PR:** S (the solved count) for both builds, any lost case,
    and the timing test's M with its interval. **A failed test is final.** Don't rerun it,
    and don't resubmit the same build: the ledger rejects it. Come back with a different
@@ -50,11 +52,18 @@ calibration and the owner's approval ([`docs/calibration/gate-v2.md`](docs/calib
 **Auto-merge is off** (`[automerge] enabled = false` in `bench/gate/policy.toml`). A passing
 PR that qualifies gets the `gate-v2-would-merge` label, and the owner merges it.
 
-A PR qualifies when it changes only `src/`, `python/symbfitrs/`, new files in `tests/`,
-`CHANGELOG.md` or `.github/changes/`, and stays within the line budgets in
-`tests/unit/test_architecture.py`. Anything else gets `needs-owner` and waits for the owner:
-the gate (`bench/`), workflows (`.github/`), data, dependencies, policy files, existing tests,
-or a raised line budget.
+A PR qualifies when it changes only `src/`, new files in `tests/`, `CHANGELOG.md` or
+`.github/changes/`, and stays within the line budgets in `tests/unit/test_architecture.py`.
+Anything else gets `needs-owner` and waits for the owner: the gate (`bench/`), workflows
+(`.github/`), the Python wrapper (`python/symbfitrs/`) and bindings (`src/python.rs`), data,
+dependencies, policy files, existing tests, or a raised line budget.
+
+The gate checks speed and solved counts, not intent, so the added lines are also read
+(`content_reasons` in `bench/gate/automerge.py`). Rust may use only plain computation: no
+`unsafe`, `extern`, I/O, processes, network, environment, `include*!`, `#[path]`, pyo3, and
+only the std modules in `STD_ALLOWED`. New test modules are `test_*.py` (or `tests/*.rs`),
+import only `PY_TEST_ALLOWED`, and don't run code dynamically, write files or add pytest
+hooks. Code that needs more is fine; it goes to the owner.
 
 ## Instructions for AI agents
 
