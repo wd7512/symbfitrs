@@ -14,6 +14,11 @@ pub type Res<T> = Result<T, Stop>;
 pub struct Tracker {
     t0: Instant,
     deadline_ns: u64,
+    /// Clock sampled every this many `check` calls; `None` until a fit sizes it (or a
+    /// caller pins it), and every call is sampled meanwhile.
+    check_every: Option<u32>,
+    /// `check` calls still to skip before the clock is sampled again.
+    checks_to_skip: u32,
     pub(crate) inv_scale: f64,
     pub best_loss: f64,
     pub best_theta: Option<Vec<f64>>,
@@ -30,6 +35,8 @@ impl Tracker {
         Tracker {
             t0: Instant::now(),
             deadline_ns: (deadline_ms * 1e6) as u64,
+            check_every: None,
+            checks_to_skip: 0,
             inv_scale,
             best_loss: f64::INFINITY,
             best_theta: None,
@@ -47,14 +54,38 @@ impl Tracker {
         self.t0.elapsed().as_nanos() as u64
     }
 
-    /// Cooperative deadline check, done before starting any evaluation.
-    #[inline]
-    pub fn check(&self) -> Res<()> {
-        if self.elapsed_ns() >= self.deadline_ns {
-            Err(Stop::Deadline)
-        } else {
-            Ok(())
+    /// Size the deadline sampling interval for a fit over `m` residuals and `p`
+    /// parameters, unless a caller pinned one. Called once at fit entry, so the first
+    /// check of the fit always samples the clock.
+    pub(crate) fn size_check_every(&mut self, m: usize, p: usize) {
+        if self.check_every.is_none() {
+            self.check_every = Some(check_every_for(m, p));
+            self.checks_to_skip = 0;
         }
+    }
+
+    /// Pin the sampling interval explicitly (tests); fit entry will not overwrite it.
+    #[cfg(test)]
+    pub(crate) fn pin_check_every(&mut self, every: u32) {
+        self.check_every = Some(every.max(1));
+        self.checks_to_skip = 0;
+    }
+
+    /// Cooperative deadline check, done before starting any evaluation. The clock is
+    /// sampled only every `check_every`-th call (sized by `check_every_for`); skipped
+    /// calls repeat the last sampled verdict, and a sampled deadline repeats on every
+    /// following call, so behaviour inside the deadline is unchanged.
+    #[inline]
+    pub fn check(&mut self) -> Res<()> {
+        if self.checks_to_skip > 0 {
+            self.checks_to_skip -= 1;
+            return Ok(());
+        }
+        if self.elapsed_ns() >= self.deadline_ns {
+            return Err(Stop::Deadline);
+        }
+        self.checks_to_skip = self.check_every.unwrap_or(1) - 1;
+        Ok(())
     }
 
     /// Count a residual evaluation, after the deadline check.
@@ -84,5 +115,76 @@ impl Tracker {
             }
         }
         loss
+    }
+}
+
+/// Sampling interval for a problem of `m` residuals and `p` parameters. The work
+/// between two checks is at least one residual or Jacobian evaluation, growing with
+/// `m * p`, so the tiers halve the interval as that work grows: at most 7, 3 or 1
+/// unchecked segments slip past the deadline, of roughly constant total proxy work
+/// (~10³ element operations) — a few microseconds on current hardware, far inside
+/// the smallest (1 ms) budgets in use. Large problems keep checking every call.
+fn check_every_for(m: usize, p: usize) -> u32 {
+    match m.saturating_mul(p) {
+        0..=128 => 8,
+        129..=512 => 4,
+        513..=2048 => 2,
+        _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn intervals_shrink_as_problems_grow() {
+        for ((m, p), want) in [
+            ((20, 3), 8),
+            ((128, 1), 8),
+            ((129, 1), 4),
+            ((50, 10), 4),
+            ((513, 1), 2),
+            ((200, 10), 2),
+            ((2049, 1), 1),
+            ((1000, 100), 1),
+        ] {
+            assert_eq!(check_every_for(m, p), want, "m={m} p={p}");
+        }
+    }
+
+    #[test]
+    fn first_check_always_samples_and_a_deadline_sticks() {
+        // A zero deadline is already expired: even the most amortised tracker must
+        // report it on the first call, and on every call after that.
+        let mut tr = Tracker::new(0.0, 1.0);
+        tr.pin_check_every(8);
+        for _ in 0..16 {
+            assert_eq!(tr.check(), Err(Stop::Deadline));
+        }
+    }
+
+    #[test]
+    fn skipped_checks_repeat_the_last_sampled_verdict() {
+        let mut tr = Tracker::new(1000.0, 1.0);
+        tr.pin_check_every(8);
+        // One sample, then 7 skips, then the next sample.
+        assert!(tr.check().is_ok());
+        assert_eq!(tr.checks_to_skip, 7);
+        for _ in 0..7 {
+            assert!(tr.check().is_ok());
+        }
+        assert_eq!(tr.checks_to_skip, 0);
+        assert!(tr.check().is_ok());
+        assert_eq!(tr.checks_to_skip, 7);
+    }
+
+    #[test]
+    fn unsized_tracker_checks_every_call() {
+        let mut tr = Tracker::new(1000.0, 1.0);
+        for _ in 0..4 {
+            assert!(tr.check().is_ok());
+            assert_eq!(tr.checks_to_skip, 0);
+        }
     }
 }
