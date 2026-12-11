@@ -49,14 +49,14 @@ jobs:
     # Pinned: some ubuntu-26.04 images had no Ubuntu apt sources, so libgsl-dev was missing.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - run: sudo apt-get update && sudo apt-get install -y libgsl-dev
       - run: uv sync --locked
       - run: uv run --no-sync python -m bench.fetch nist-pinned
@@ -69,6 +69,10 @@ jobs:
   gate-v2:
     if: github.event_name == 'workflow_dispatch' && inputs.gate_v2_stage != ''
     uses: ./.github/workflows/gate-v2.yml
+    # Only the ledger job asks for write, and it runs on pull requests only; GitHub still needs
+    # the caller to allow it.
+    permissions:
+      contents: write
     with:
       stage: ${{ inputs.gate_v2_stage }}
       base: ${{ inputs.gate_v2_base }}
@@ -109,7 +113,7 @@ jobs:
       pull-requests: write
     steps:
       # The rules come from the base branch, so a PR cannot change what judges it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - env:
@@ -145,7 +149,7 @@ jobs:
     if: github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: version, changelog and tag
         run: |
           python3 .github/version.py --notes > /dev/null
