@@ -4,6 +4,8 @@
 
 use std::time::Instant;
 
+use crate::solvers::Status;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
     Deadline,
@@ -115,6 +117,15 @@ impl Tracker {
             }
         }
         loss
+    }
+
+    pub fn nonfinite_abort(&mut self, progressed: bool) -> Status {
+        self.n_nonfinite += 1;
+        if progressed {
+            Status::Stalled
+        } else {
+            Status::Failure("non-finite Jacobian".into())
+        }
     }
 }
 

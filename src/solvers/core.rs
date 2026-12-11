@@ -58,11 +58,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     o: &Opts,
 ) -> Result<Status, Stop> {
     let (n, m) = f.dims();
-    let bounds = if BOUNDED {
-        Bounds::new(n, &o.lower, &o.upper)
-    } else {
-        None
-    };
+    let bounds = Bounds::new(n, &o.lower, &o.upper);
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let mut r = DVector::zeros(m);
     let mut sse = f.residual(&x, &mut r)?;
@@ -80,16 +76,17 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
     let mut damping = Damping::default();
+    let mut progressed = false;
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
         }
         if !f.jacobian(&x, &mut js)? {
-            return Ok(Status::Failure("non-finite Jacobian".into()));
+            return Ok(f.tracker().nonfinite_abort(progressed));
         }
         let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
         else {
-            return Ok(Status::Failure("non-finite Jacobian".into()));
+            return Ok(f.tracker().nonfinite_abort(progressed));
         };
         let (free, cosine) = if BOUNDED {
             let b = bounds.as_ref().expect("bounded run has bounds");
@@ -167,6 +164,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
         sse = sse_t;
         f.accept();
         f.tracker().steps += 1;
+        progressed = true;
         if small_f {
             return Ok(Status::Converged);
         }
@@ -246,3 +244,143 @@ impl Damping {
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
 use crate::constants::{FTOL, GTOL, LAMBDA_CEIL, LOSS_FLOOR, TAU, XTOL};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tracker::{Res, Tracker};
+
+    // One variable, one residual r(x) = x, so x0 = 2 gives r = 2, J = 1 and SSE = 4.
+    // The scaled Jacobian is 1, its singular value is 1, and the first damping is
+    // lambda = tau * 1^2 = 1e-3, so the damped step is -2 / (1 + 1e-3) and the
+    // accepted iterate is x1 = 2 - 2 / 1.001 = 2 / 1001 with loss x1^2.
+    struct Stub {
+        tr: Tracker,
+        fail_at: Option<usize>,
+        bad_matrix: bool,
+        nonfinite_initial: bool,
+        jac_calls: usize,
+    }
+
+    impl Lsq for Stub {
+        fn dims(&self) -> (usize, usize) {
+            (1, 1)
+        }
+
+        fn tracker(&mut self) -> &mut Tracker {
+            &mut self.tr
+        }
+
+        fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
+            r[0] = x[0];
+            let nonfinite_initial = self.nonfinite_initial;
+            let sse = self.tr.timed(|| {
+                if nonfinite_initial {
+                    f64::INFINITY
+                } else {
+                    x[0] * x[0]
+                }
+            })?;
+            self.tr.record(x.as_slice(), sse);
+            Ok(sse)
+        }
+
+        fn jacobian(&mut self, _x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+            self.tr.check()?;
+            self.jac_calls += 1;
+            if self.fail_at == Some(self.jac_calls) {
+                if self.bad_matrix {
+                    j[(0, 0)] = f64::INFINITY;
+                    return Ok(true);
+                }
+                return Ok(false);
+            }
+            j[(0, 0)] = 1.0;
+            Ok(true)
+        }
+    }
+
+    fn run_stub(
+        fail_at: Option<usize>,
+        bad_matrix: bool,
+        nonfinite_initial: bool,
+    ) -> (Status, Stub) {
+        let mut stub = Stub {
+            tr: Tracker::new(1000.0, 1.0),
+            fail_at,
+            bad_matrix,
+            nonfinite_initial,
+            jac_calls: 0,
+        };
+        let status = solve(&mut stub, &DVector::from_element(1, 2.0), &Opts::default());
+        (status, stub)
+    }
+
+    fn assert_before_progress(status: &Status, stub: &Stub) {
+        assert_eq!(*status, Status::Failure("non-finite Jacobian".into()));
+        assert_eq!(stub.tr.steps, 0);
+        assert_eq!(stub.tr.n_nonfinite, 1);
+        assert_eq!(stub.tr.best_theta, Some(vec![2.0]));
+        assert_eq!(stub.tr.best_loss, 4.0);
+    }
+
+    fn assert_after_progress(status: &Status, stub: &Stub) {
+        assert_eq!(*status, Status::Stalled);
+        assert_eq!(stub.tr.steps, 1);
+        assert_eq!(stub.tr.n_nonfinite, 1);
+        let want = 2.0 / 1001.0;
+        let theta = stub
+            .tr
+            .best_theta
+            .as_ref()
+            .expect("the accepted step recorded a best point");
+        assert_eq!(theta.len(), 1);
+        assert!(
+            (theta[0] - want).abs() < 1e-12,
+            "best theta {} != {want}",
+            theta[0]
+        );
+        assert!(
+            (stub.tr.best_loss - want * want).abs() < 1e-15,
+            "best loss {} != {}",
+            stub.tr.best_loss,
+            want * want
+        );
+    }
+
+    #[test]
+    fn jacobian_false_before_first_step_is_failure() {
+        let (status, stub) = run_stub(Some(1), false, false);
+        assert_before_progress(&status, &stub);
+    }
+
+    #[test]
+    fn jacobian_false_after_first_step_is_stalled() {
+        let (status, stub) = run_stub(Some(2), false, false);
+        assert_after_progress(&status, &stub);
+    }
+
+    #[test]
+    fn nonfinite_jacobian_entries_before_first_step_is_failure() {
+        let (status, stub) = run_stub(Some(1), true, false);
+        assert_before_progress(&status, &stub);
+    }
+
+    #[test]
+    fn nonfinite_jacobian_entries_after_first_step_is_stalled() {
+        let (status, stub) = run_stub(Some(2), true, false);
+        assert_after_progress(&status, &stub);
+    }
+
+    #[test]
+    fn nonfinite_initial_residual_stays_failure() {
+        let (status, stub) = run_stub(None, false, true);
+        assert_eq!(
+            status,
+            Status::Failure("non-finite initial residual".into())
+        );
+        assert_eq!(stub.tr.steps, 0);
+        assert_eq!(stub.tr.n_nonfinite, 1);
+        assert_eq!(stub.tr.best_theta, None);
+    }
+}
