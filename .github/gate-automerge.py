@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bench.gate.automerge import check_reasons, path_reasons  # noqa: E402
+from bench.gate.automerge import check_reasons, content_reasons, path_reasons  # noqa: E402
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 OWN_CHECKS = tuple(os.environ.get("OWN_CHECKS", "").split(","))
@@ -38,7 +38,8 @@ def label(number, name):
 
 def main():
     number, head = os.environ["PR_NUMBER"], os.environ["HEAD_SHA"]
-    reasons = path_reasons(pages(f"pulls/{number}/files"))
+    files = pages(f"pulls/{number}/files")
+    reasons = path_reasons(files) + content_reasons(files)
     deadline = time.time() + 60 * POLICY["wait_minutes"]
     while True:
         checks = check_reasons(pages(f"commits/{head}/check-runs"), OWN_CHECKS)
