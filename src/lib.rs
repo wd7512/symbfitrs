@@ -1,5 +1,6 @@
 //! symbfitrs: a fast CPU fitter for nonlinear least squares with < 100 parameters.
 //!
+//! * [`constants`] every numerical tolerance and threshold the solvers use
 //! * [`tape`]     vectorised expression tapes (model, Jacobian, separable parts)
 //! * [`problem`]  a bound fitting problem (data + tapes + starts)
 //! * [`tracker`]  deadline, best-so-far, checkpoint and counter bookkeeping shared by all solvers
@@ -9,6 +10,7 @@
 //! * [`expr`]     expression strings → tapes (parsing, differentiation, linear detection)
 //! * [`driver`]   single fits and threaded batches of (expression, data) jobs
 
+pub mod constants;
 pub mod driver;
 pub mod expr;
 pub mod fit;

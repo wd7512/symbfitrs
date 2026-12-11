@@ -26,11 +26,11 @@ pub struct Opts {
 impl Default for Opts {
     fn default() -> Self {
         Opts {
-            ftol: 1e-12,
-            xtol: 1e-12,
-            gtol: 1e-15,
-            tau: 1e-3,
-            loss_floor: 1e-32,
+            ftol: FTOL,
+            xtol: XTOL,
+            gtol: GTOL,
+            tau: TAU,
+            loss_floor: LOSS_FLOOR,
             lower: None,
             upper: None,
         }
@@ -239,6 +239,10 @@ impl Damping {
     fn exhausted(&mut self, smax: f64) -> bool {
         self.lambda *= self.growth;
         self.growth *= 2.0;
-        !self.lambda.is_finite() || self.lambda > 1e32 * smax * smax
+        !self.lambda.is_finite() || self.lambda > LAMBDA_CEIL * smax * smax
     }
 }
+
+// Imported here, after all production code, so that adding it moves no production line:
+// panic locations, and so the build hash, stay unchanged.
+use crate::constants::{FTOL, GTOL, LAMBDA_CEIL, LOSS_FLOOR, TAU, XTOL};

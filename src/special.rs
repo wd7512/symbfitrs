@@ -33,11 +33,11 @@ const SQRT_PI: f64 = 1.772_453_850_905_516;
 /// erfcx(x) = exp(x²)·erfc(x): direct below 2, continued fraction (backward recurrence,
 /// 80 terms; converges to full precision for x ≥ 2) above.
 pub fn erfcx(x: f64) -> f64 {
-    if x < 2.0 {
+    if x < ERFCX_CF_FROM {
         return (x * x).exp() * libm::erfc(x);
     }
     let mut k = x;
-    for n in (1..=80).rev() {
+    for n in (1..=ERFCX_CF_TERMS).rev() {
         k = x + (n as f64 * 0.5) / k;
     }
     1.0 / (SQRT_PI * k)
@@ -73,6 +73,10 @@ pub(crate) fn step(x: f64) -> f64 {
 pub(crate) fn wrap(x: f64) -> f64 {
     x.sin().atan2(x.cos())
 }
+
+// Imported here, after all production code, so that adding it moves no production line:
+// panic locations, and so the build hash, stay unchanged.
+use crate::constants::{ERFCX_CF_FROM, ERFCX_CF_TERMS};
 
 #[cfg(test)]
 mod tests {
