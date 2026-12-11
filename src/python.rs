@@ -37,12 +37,30 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
     })
 }
 
-type Stats = (usize, f64, usize, usize, Option<(Vec<f64>, Vec<f64>)>);
+type Stats = (
+    usize,
+    f64,
+    usize,
+    usize,
+    usize,
+    f64,
+    usize,
+    Option<(Vec<f64>, Vec<f64>)>,
+);
 type PyOutcome = (Vec<String>, Vec<f64>, f64, &'static str, String, Stats);
 
 fn out(r: FitResult) -> PyOutcome {
     let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
-    let stats = (r.nfev, r.time_ms, r.steps, r.n_nonfinite, history);
+    let stats = (
+        r.nfev,
+        r.time_ms,
+        r.steps,
+        r.n_nonfinite,
+        r.n_jacobian_abort,
+        r.jacobian_abort_best_loss,
+        r.jacobian_abort_steps,
+        history,
+    );
     (r.names, r.params, r.loss, r.status, r.message, stats)
 }
 

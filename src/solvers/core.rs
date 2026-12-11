@@ -85,10 +85,12 @@ fn run<F: Lsq, const BOUNDED: bool>(
             return Ok(Status::Converged);
         }
         if !f.jacobian(&x, &mut js)? {
+            f.tracker().note_jacobian_abort();
             return Ok(Status::Failure("non-finite Jacobian".into()));
         }
         let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
         else {
+            f.tracker().note_jacobian_abort();
             return Ok(Status::Failure("non-finite Jacobian".into()));
         };
         let (free, cosine) = if BOUNDED {
@@ -240,5 +242,78 @@ impl Damping {
         self.lambda *= self.growth;
         self.growth *= 2.0;
         !self.lambda.is_finite() || self.lambda > 1e32 * smax * smax
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tracker::{Res, Tracker};
+
+    #[derive(Clone, Copy)]
+    enum Jac {
+        Refused,
+        Nan,
+        Zero,
+    }
+
+    struct Fake {
+        tr: Tracker,
+        jac: Jac,
+        sse: f64,
+    }
+
+    impl Lsq for Fake {
+        fn dims(&self) -> (usize, usize) {
+            (2, 3)
+        }
+        fn tracker(&mut self) -> &mut Tracker {
+            &mut self.tr
+        }
+        fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
+            r.fill(0.0);
+            self.tr.record(x.as_slice(), self.sse);
+            Ok(self.sse)
+        }
+        fn jacobian(&mut self, _x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+            match self.jac {
+                Jac::Refused => Ok(false),
+                Jac::Nan => {
+                    j.fill(f64::NAN);
+                    Ok(true)
+                }
+                Jac::Zero => Ok(true),
+            }
+        }
+    }
+
+    fn run(jac: Jac) -> (Status, Tracker) {
+        let mut fake = Fake {
+            tr: Tracker::new(1000.0, 1.0),
+            jac,
+            sse: 2.0,
+        };
+        let status = solve(&mut fake, &DVector::from_element(2, 0.5), &Opts::default());
+        (status, fake.tr)
+    }
+
+    #[test]
+    fn both_non_finite_jacobian_paths_count_one_abort_with_a_snapshot() {
+        for jac in [Jac::Refused, Jac::Nan] {
+            let (status, tr) = run(jac);
+            assert_eq!(status, Status::Failure("non-finite Jacobian".into()));
+            assert_eq!(tr.n_jacobian_abort, 1);
+            assert_eq!(tr.jacobian_abort_best_loss, 2.0);
+            assert_eq!(tr.jacobian_abort_steps, 0);
+            assert_eq!(tr.best_loss, 2.0);
+        }
+    }
+
+    #[test]
+    fn a_fit_that_never_aborts_counts_none() {
+        let (status, tr) = run(Jac::Zero);
+        assert_eq!(status, Status::Converged);
+        assert_eq!(tr.n_jacobian_abort, 0);
+        assert_eq!(tr.jacobian_abort_best_loss, f64::INFINITY);
     }
 }

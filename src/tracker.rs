@@ -23,6 +23,11 @@ pub struct Tracker {
     pub steps: usize,
     pub record_history: bool,
     pub n_nonfinite: usize,
+    /// Non-finite-Jacobian aborts in the LM core; the snapshot fields are from the last one
+    /// (`jacobian_abort_best_loss` is ∞ when no abort has happened).
+    pub n_jacobian_abort: usize,
+    pub jacobian_abort_best_loss: f64,
+    pub jacobian_abort_steps: usize,
 }
 
 impl Tracker {
@@ -39,6 +44,9 @@ impl Tracker {
             steps: 0,
             record_history: true,
             n_nonfinite: 0,
+            n_jacobian_abort: 0,
+            jacobian_abort_best_loss: f64::INFINITY,
+            jacobian_abort_steps: 0,
         }
     }
 
@@ -63,6 +71,14 @@ impl Tracker {
         self.check()?;
         self.nfev += 1;
         Ok(f())
+    }
+
+    /// Record a non-finite-Jacobian abort, snapshotting the best loss and accepted steps so
+    /// far. Called only on that terminal path, so ordinary fits pay nothing for it.
+    pub fn note_jacobian_abort(&mut self) {
+        self.n_jacobian_abort += 1;
+        self.jacobian_abort_best_loss = self.best_loss;
+        self.jacobian_abort_steps = self.steps;
     }
 
     /// Record a trial with full parameters `theta` and residual sum of squares `sse`.

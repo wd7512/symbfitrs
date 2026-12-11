@@ -93,6 +93,12 @@ pub struct FitResult {
     pub time_ms: f64,
     pub steps: usize,
     pub n_nonfinite: usize,
+    /// Non-finite-Jacobian aborts (`failure` / "non-finite Jacobian"); 0 on every other path.
+    pub n_jacobian_abort: usize,
+    /// Best loss reached when the last such abort fired (∞ if none did).
+    pub jacobian_abort_best_loss: f64,
+    /// Accepted steps taken when the last such abort fired.
+    pub jacobian_abort_steps: usize,
     pub history_ms: Vec<f64>,
     pub history_loss: Vec<f64>,
 }
@@ -164,6 +170,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         time_ms: t0.elapsed().as_secs_f64() * 1e3,
         steps: tr.steps,
         n_nonfinite: tr.n_nonfinite,
+        n_jacobian_abort: tr.n_jacobian_abort,
+        jacobian_abort_best_loss: tr.jacobian_abort_best_loss,
+        jacobian_abort_steps: tr.jacobian_abort_steps,
         history_ms: tr.hist_t_ms,
         history_loss: tr.hist_loss,
     })
@@ -263,10 +272,39 @@ mod tests {
             )
             .unwrap();
         assert_eq!(o.status, "converged", "{o:?}");
+        assert_eq!(o.n_jacobian_abort, 0, "{o:?}");
         for (got, want) in o.params.iter().zip([2.0, 0.7, 0.3]) {
             assert!((got - want).abs() < 1e-8, "{o:?}");
         }
         assert!(o.loss < 1e-20);
+    }
+
+    #[test]
+    fn a_non_finite_jacobian_abort_is_counted_with_its_snapshot() {
+        // At b = x0 the residual is finite but db has an infinite entry (sqrt singularity).
+        let c = compile("a*sqrt(x-b)+c", &["x".into()], None).unwrap();
+        let x: Vec<f64> = (0..21).map(|i| i as f64 * 0.1).collect();
+        let y: Vec<f64> = x.iter().map(|t| 1.0 + 0.3 * t).collect();
+        let o = c
+            .fit(
+                Data {
+                    x: vec![x],
+                    y,
+                    p0: Some(vec![1.0, 0.0, 0.0]),
+                    ..Default::default()
+                },
+                &FitOptions {
+                    budget_ms: 200.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "failure", "{o:?}");
+        assert_eq!(o.message, "non-finite Jacobian", "{o:?}");
+        assert_eq!(o.n_jacobian_abort, 1, "{o:?}");
+        assert_eq!(o.jacobian_abort_best_loss, o.loss, "{o:?}");
+        assert_eq!(o.jacobian_abort_steps, 0, "{o:?}");
+        assert_eq!(o.steps, 0, "{o:?}");
     }
 
     fn options(lower: Option<Vec<f64>>, upper: Option<Vec<f64>>) -> FitOptions {

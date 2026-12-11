@@ -29,6 +29,19 @@ def test_fit_recovers_parameters():
     np.testing.assert_allclose(r.params, [2.0, 0.7, 0.3], rtol=1e-10)
     assert r["b"] == pytest.approx(0.7) and set(r.as_dict()) == {"a", "b", "c"}
     assert r.loss < 1e-25 and r.nfev > 0 and 0 < r.time_ms < 50
+    assert r.n_jacobian_abort == 0 and r.jacobian_abort_steps == 0
+    assert np.isinf(r.jacobian_abort_best_loss)
+
+
+def test_a_non_finite_jacobian_abort_is_counted_with_its_snapshot():
+    # At b = x[0] the residual is finite but db has an infinite entry (sqrt singularity),
+    # so the LM core aborts at the first Jacobian with no accepted step.
+    x = np.linspace(0.0, 2.0, 21)
+    r = sf.compile("a*sqrt(x-b)+c").fit(x, 1.0 + 0.3 * x, p0=[1.0, 0.0, 0.0], budget_ms=200)
+    assert r.status == "failure" and r.message == "non-finite Jacobian"
+    assert r.n_jacobian_abort == 1 and r.steps == r.jacobian_abort_steps == 0
+    assert r.jacobian_abort_best_loss == r.loss
+    assert np.all(np.isfinite(r.params))
 
 
 def test_fit_input_forms():

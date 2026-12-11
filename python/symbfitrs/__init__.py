@@ -41,6 +41,11 @@ class FitResult:
     time_ms: float = 0.0
     steps: int = 0
     n_nonfinite: int = 0
+    # Non-finite-Jacobian aborts in the LM core (status "failure", message
+    # "non-finite Jacobian"); the snapshot is from the last one (inf / 0 when none fired).
+    n_jacobian_abort: int = 0
+    jacobian_abort_best_loss: float = float("inf")
+    jacobian_abort_steps: int = 0
     _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
 
     @property
@@ -98,9 +103,13 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
+    names, params, loss, status, message, stats = raw
+    nfev, ms, steps, nonfinite, jac_aborts, jac_loss, jac_steps, history = stats
     names, params = tuple(names), np.asarray(params)
-    return FitResult(names, params, loss, status, message, nfev, ms, steps, nonfinite, history)
+    return FitResult(
+        names, params, loss, status, message, nfev, ms, steps, nonfinite,
+        jac_aborts, jac_loss, jac_steps, history,
+    )
 
 
 class Model:
