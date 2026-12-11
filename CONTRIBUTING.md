@@ -52,11 +52,18 @@ calibration and the owner's approval ([`docs/calibration/gate-v2.md`](docs/calib
 **Auto-merge is on** (`[automerge] enabled = true` in `bench/gate/policy.toml`). A PR that
 passes STC and LTC, whose other checks all passed and that qualifies is merged by the gate.
 
-A PR qualifies when it changes only `src/`, `python/symbfitrs/`, new files in `tests/`,
-`CHANGELOG.md` or `.github/changes/`, and stays within the line budgets in
-`tests/unit/test_architecture.py`. Anything else gets `needs-owner` and waits for the owner:
-the gate (`bench/`), workflows (`.github/`), data, dependencies, policy files, existing tests,
-or a raised line budget.
+A PR qualifies when it changes only `src/`, new files in `tests/`, `CHANGELOG.md` or
+`.github/changes/`, and stays within the line budgets in `tests/unit/test_architecture.py`.
+Anything else gets `needs-owner` and waits for the owner: the gate (`bench/`), workflows
+(`.github/`), the Python wrapper (`python/symbfitrs/`) and bindings (`src/python.rs`), data,
+dependencies, policy files, existing tests, or a raised line budget.
+
+The gate checks speed and solved counts, not intent, so the added lines are also read
+(`content_reasons` in `bench/gate/automerge.py`). Rust may use only plain computation: no
+`unsafe`, `extern`, I/O, processes, network, environment, `include*!`, `#[path]`, pyo3, and
+only the std modules in `STD_ALLOWED`. New test modules are `test_*.py` (or `tests/*.rs`),
+import only `PY_TEST_ALLOWED`, and don't run code dynamically, write files or add pytest
+hooks. Code that needs more is fine; it goes to the owner.
 
 ## Instructions for AI agents
 

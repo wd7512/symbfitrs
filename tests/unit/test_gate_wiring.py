@@ -28,7 +28,6 @@ def _file(name, status="modified", previous=None):
 def test_auto_merge_paths():
     ok = [
         _file("src/fit.rs"),
-        _file("python/symbfitrs/__init__.py"),
         _file("tests/unit/test_new.py", "added"),
         _file("CHANGELOG.md"),
         _file(".github/changes/x.md", "added"),
@@ -42,8 +41,93 @@ def test_auto_merge_paths():
         _file("tests/unit/test_architecture.py"),  # a budget change edits an existing test
         _file("tests/unit/test_x.py", "removed"),
         _file("src/new.rs", "renamed", previous="bench/old.rs"),
+        _file("python/symbfitrs/__init__.py"),  # runs at import, outside the gate's scan
     ]
     assert len(automerge.path_reasons(owner)) == len(owner)
+
+
+def _patch(name, *lines, status="modified"):
+    return {
+        "filename": name,
+        "status": status,
+        "patch": "@@ -1 +1 @@\n" + "".join(f"+{x}\n" for line in lines for x in line.split("\n")),
+    }
+
+
+def test_content_scan_passes_plain_code():
+    files = [
+        _patch(
+            "src/fit.rs",
+            "use std::collections::{HashMap, HashSet};",
+            "use std::{",
+            "    sync::Arc,",
+            "    time::Instant,",
+            "};",
+            "use crate::solvers::core::{solve, Opts};",
+            "/// Aborts in the LM core; see core.rs.",
+            "fn run_all(e: &Expr, x: f64) -> f64 { e.eval(x).mul_add(2.0, 1.0) }",
+        ),
+        _patch(
+            "tests/unit/test_new.py",
+            "import numpy as np, math",
+            "from bench.gate import pr",
+            "import re",
+            "def test_x(monkeypatch):",
+            "    assert re.compile('a').match('a')",
+            status="added",
+        ),
+        _patch("tests/fit_cases.rs", "#[test]", "fn fits() {}", status="added"),
+        {"filename": "src/old.rs", "status": "removed", "patch": None},
+        {"filename": "CHANGELOG.md", "status": "modified", "patch": None},
+    ]
+    assert automerge.content_reasons(files) == []
+
+
+@pytest.mark.parametrize(
+    "name,line",
+    [
+        ("src/a.rs", "unsafe { *p = 1 }"),
+        ("src/a.rs", 'extern "C" { fn system(c: *const u8) -> i32; }'),
+        ("src/a.rs", "use std::fs::write;"),
+        ("src/a.rs", "use std::{fs, io};"),
+        ("src/a.rs", 'let _ = std :: process :: Command::new("sh");'),
+        ("src/a.rs", "use core::ptr;"),
+        ("src/a.rs", 'let k = env!("TOKEN");'),
+        ("src/a.rs", 'const B: &[u8] = include_bytes!("/etc/passwd");'),
+        ("src/a.rs", '#[path = "../../bench/x.rs"] mod x;'),
+        ("src/a.rs", "#[no_mangle] pub fn f() {}"),
+        ("src/a.rs", 'py.import("os")?;'),
+        ("src/a.rs", 'py.run(c"print(1)", None, None)?;'),
+        ("src/a.rs", 'core::arch::asm!("nop");'),
+        ("src/a.rs", "use ::std::fs;"),
+        ("src/a.rs", "use std as s;"),
+        ("src/a.rs", "use core as c;"),
+        ("src/a.rs", "pub use alloc;"),
+        ("src/a.rs", "use {core, std::f64};"),
+        ("src/a.rs", "use std::{collections::{HashMap}, fs};"),
+        ("src/a.rs", "use std::{\n    collections::HashMap,\n    process,\n};"),
+        ("src/a.rs", 'let s = "//"; unsafe { f() }'),
+        ("src/a.rs", "fn f(py: Python<'_>) {}"),
+        ("src/a.rs", "use pyo3::types::PyModule;"),
+        ("src/python.rs", "// a harmless comment"),
+        ("tests/unit/test_new.py", "import os"),
+        ("tests/unit/test_new.py", "import json, subprocess"),
+        ("tests/unit/test_new.py", "from socket import socket"),
+        ("tests/unit/test_new.py", "__import__('os')"),
+        ("tests/unit/test_new.py", "x = getattr(np, 'lib')"),
+        ("tests/unit/test_new.py", "Path('~/.bashrc').write_text('x')"),
+        ("tests/conftest.py", "import os"),
+        ("tests/unit/test_new.py", "def pytest_sessionstart(session): pass"),
+        ("tests/unit/helper.py", "x = 1"),
+    ],
+)
+def test_content_scan_sends_risky_code_to_owner(name, line):
+    assert automerge.content_reasons([_patch(name, line, status="added")])
+
+
+def test_content_scan_needs_the_patch():
+    # GitHub omits the patch for large or binary diffs; then nothing was read, so the owner reads it.
+    assert automerge.content_reasons([{"filename": "src/big.rs", "status": "modified"}])
 
 
 def test_auto_merge_waits_for_every_other_check():
