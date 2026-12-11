@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Released version to chart, e.g. 0.3.1 (default: the newest v* tag)
+        description: "Released version to chart, e.g. 0.3.1 (default: the newest v* tag)"
         type: string
         default: ""
       ref:
