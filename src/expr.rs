@@ -123,7 +123,7 @@ impl Graph {
             Bin::Div if kb == Some(1.0) => return a,
             Bin::Div if kb == Some(-1.0) => return self.neg(a),
             Bin::Pow => match kb {
-                Some(e) if e == e.trunc() && e.abs() <= 64.0 => return self.powi(a, e as i32),
+                Some(e) if e == e.trunc() && e.abs() <= POWI_MAX => return self.powi(a, e as i32),
                 Some(0.5) => return self.un(Un::Sqrt, a),
                 _ => {}
             },
@@ -690,6 +690,10 @@ pub fn compile(
         linear,
     })
 }
+
+// Imported here, after all production code, so that adding it moves no production line:
+// panic locations, and so the build hash, stay unchanged.
+use crate::constants::POWI_MAX;
 
 #[cfg(test)]
 mod tests {
