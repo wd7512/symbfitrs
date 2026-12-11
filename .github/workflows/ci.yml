@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    # Pull requests get their own run; a push run on a PR branch only duplicated `static`.
+    branches: [dev, main]
   pull_request:
     branches: [dev, main]
   workflow_dispatch:
@@ -45,7 +46,8 @@ permissions:
 jobs:
   static:
     if: github.event_name != 'workflow_dispatch' || inputs.gate_v2_stage == ''
-    runs-on: ubuntu-latest
+    # Pinned: some ubuntu-26.04 images had no Ubuntu apt sources, so libgsl-dev was missing.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1,0 +1,1 @@
+CI: the gate job that builds and runs a PR's code has read-only access and keeps no git credentials; a separate job appends the decision to the ledger and skips fork PRs. Gate runners are pinned to ubuntu-26.04 (the calibrated image), `static` to ubuntu-24.04, and push CI runs only on dev and main.

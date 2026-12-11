@@ -22,7 +22,8 @@ permissions:
 jobs:
   evidence:
     name: Release pre-release evidence
-    runs-on: ubuntu-latest
+    # The image the pre-release timing was calibrated on (see gate-v2.yml).
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
     outputs:
       baseline: ${{ steps.revisions.outputs.baseline }}

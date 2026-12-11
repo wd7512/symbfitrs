@@ -3,6 +3,10 @@
 # recorded in the ledger. From workflow_dispatch it runs calibration (fixed passes) and replays.
 # On a pull request the gate code, panel and policy come from the base commit, so a PR can't
 # change what judges it; only the two solver builds come from the PR.
+# The jobs that build and run the PR's code (`gate`) have read-only access and keep no git
+# credentials; only `ledger`, which runs the base commit's code on the decision, can push.
+# Runners are pinned to ubuntu-26.04, the image the timing thresholds were calibrated on
+# (docs/plans/GATE_V2_VALIDATION.md): moving the image needs a new calibration.
 # Speed mode's LTC stage runs on [timing.speed] runners hosted runners, each timing base and
 # candidate on itself, and the `pool` job decides over all of them (bench/gate/pool.py).
 name: Gate v2
@@ -45,8 +49,10 @@ on:
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     name: Gate v2 ${{ inputs.stage }} plan
+    permissions:
+      contents: read
     outputs:
       base: ${{ steps.inputs.outputs.base }}
       candidate: ${{ steps.inputs.outputs.candidate }}
@@ -99,9 +105,13 @@ jobs:
   gate:
     needs: plan
     if: needs.plan.outputs.active == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 100
     name: Gate v2 ${{ inputs.stage }} ${{ matrix.run }}
+    # This job builds and runs the PR's code: no write access, and no token left in .git/config.
+    # Its git fetches are anonymous, which works because the repository is public.
+    permissions:
+      contents: read
     outputs:
       result: ${{ steps.gate.outputs.result }}
     strategy:
@@ -113,6 +123,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: astral-sh/setup-uv@v6
       - name: Set isolated build directories
@@ -163,12 +174,6 @@ jobs:
           set -e
           echo "result=$(jq -r .result gate/summary.json 2>/dev/null || echo error)" >> "$GITHUB_OUTPUT"
           exit $status
-      - if: always() && github.event_name == 'pull_request' && needs.plan.outputs.pooled != 'true' && hashFiles('gate/summary.json') != ''
-        name: Record the decision in the gate ledger
-        env:
-          PR: ${{ needs.plan.outputs.number }}
-          CAND_SHA: ${{ needs.plan.outputs.candidate }}
-        run: bash .github/gate-ledger.sh append "$RUNNER_TEMP/gate-ledger" gate/summary.json "$PR" "$CAND_SHA"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -184,8 +189,10 @@ jobs:
   pool:
     needs: [plan, gate]
     if: always() && needs.plan.outputs.pooled == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     name: Gate v2 ${{ inputs.stage }} pooled
+    permissions:
+      contents: read
     outputs:
       result: ${{ steps.pool.outputs.result }}
     steps:
@@ -193,6 +200,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --no-install-project
       - uses: actions/download-artifact@v4
@@ -210,15 +218,41 @@ jobs:
           echo "result=$(jq -r .result gate/summary.json 2>/dev/null || echo error)" >> "$GITHUB_OUTPUT"
           cat gate/summary.md >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
-      - if: always() && github.event_name == 'pull_request' && hashFiles('gate/summary.json') != ''
-        name: Record the decision in the gate ledger
-        env:
-          PR: ${{ needs.plan.outputs.number }}
-          CAND_SHA: ${{ needs.plan.outputs.candidate }}
-        run: bash .github/gate-ledger.sh append "$RUNNER_TEMP/gate-ledger" gate/summary.json "$PR" "$CAND_SHA"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: gate-v2-${{ inputs.stage }}-pooled
           path: gate/
           if-no-files-found: error
+
+  # The only job that can push: it appends the decision (the pooled one in speed mode) to the
+  # ledger, running the base commit's code on the summary artifact and never the PR's code.
+  # A fork PR's token is read-only, so fork PRs are not recorded rather than failing here.
+  # If the append fails, this stage fails, so a same-repository PR can't pass unrecorded.
+  ledger:
+    needs: [plan, gate, pool]
+    if: >-
+      always() && github.event_name == 'pull_request'
+      && needs.plan.outputs.active == 'true'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --no-install-project
+      - uses: actions/download-artifact@v4
+        # No artifact means the gate job failed before deciding; that job already failed.
+        continue-on-error: true
+        with:
+          name: gate-v2-${{ inputs.stage }}-${{ needs.plan.outputs.pooled == 'true' && 'pooled' || '1' }}
+          path: decision
+      - if: hashFiles('decision/summary.json') != ''
+        name: Record the decision in the gate ledger
+        env:
+          PR: ${{ needs.plan.outputs.number }}
+          CAND_SHA: ${{ needs.plan.outputs.candidate }}
+        run: bash .github/gate-ledger.sh append "$RUNNER_TEMP/gate-ledger" decision/summary.json "$PR" "$CAND_SHA"
