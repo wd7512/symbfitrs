@@ -1,0 +1,1 @@
+The hostile-agents plan now records the owner's decisions: agents stay on the owner's account with no forks and the admin bypass kept, `dev` requires up-to-date branches, and `gate-ledger` is append-only.
