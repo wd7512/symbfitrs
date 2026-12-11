@@ -80,16 +80,27 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
     let mut damping = Damping::default();
+    let mut progressed = false;
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
         }
         if !f.jacobian(&x, &mut js)? {
-            return Ok(Status::Failure("non-finite Jacobian".into()));
+            f.tracker().n_nonfinite += 1;
+            return Ok(if progressed {
+                Status::Stalled
+            } else {
+                Status::Failure("non-finite Jacobian".into())
+            });
         }
         let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
         else {
-            return Ok(Status::Failure("non-finite Jacobian".into()));
+            f.tracker().n_nonfinite += 1;
+            return Ok(if progressed {
+                Status::Stalled
+            } else {
+                Status::Failure("non-finite Jacobian".into())
+            });
         };
         let (free, cosine) = if BOUNDED {
             let b = bounds.as_ref().expect("bounded run has bounds");
@@ -167,6 +178,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
         sse = sse_t;
         f.accept();
         f.tracker().steps += 1;
+        progressed = true;
         if small_f {
             return Ok(Status::Converged);
         }
@@ -240,5 +252,152 @@ impl Damping {
         self.lambda *= self.growth;
         self.growth *= 2.0;
         !self.lambda.is_finite() || self.lambda > 1e32 * smax * smax
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::{DMatrix, DVector};
+
+    use super::{solve, Opts, Status};
+    use crate::solvers::Lsq;
+    use crate::tracker::{Res, Tracker};
+
+    struct Stub {
+        tr: Tracker,
+        jac_calls: usize,
+        fail_at: Option<usize>,
+        bad_at: Option<usize>,
+        nonfinite_initial: bool,
+    }
+
+    impl Stub {
+        fn new(fail_at: Option<usize>, bad_at: Option<usize>, nonfinite_initial: bool) -> Self {
+            Stub {
+                tr: Tracker::new(60_000.0, 1.0),
+                jac_calls: 0,
+                fail_at,
+                bad_at,
+                nonfinite_initial,
+            }
+        }
+    }
+
+    impl Lsq for Stub {
+        fn dims(&self) -> (usize, usize) {
+            (1, 1)
+        }
+        fn tracker(&mut self) -> &mut Tracker {
+            &mut self.tr
+        }
+        fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
+            self.tr.check()?;
+            self.tr.nfev += 1;
+            if self.nonfinite_initial {
+                r[0] = f64::INFINITY;
+                let sse = f64::INFINITY;
+                self.tr.record(x.as_slice(), sse);
+                return Ok(sse);
+            }
+            r[0] = x[0] - 2.0;
+            let sse = r[0] * r[0];
+            self.tr.record(x.as_slice(), sse);
+            Ok(sse)
+        }
+        fn jacobian(&mut self, _x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+            self.tr.check()?;
+            self.jac_calls += 1;
+            if self.fail_at == Some(self.jac_calls) {
+                return Ok(false);
+            }
+            if self.bad_at == Some(self.jac_calls) {
+                j.fill(f64::INFINITY);
+                return Ok(true);
+            }
+            j.fill(1.0);
+            Ok(true)
+        }
+    }
+
+    fn run_case(
+        fail_at: Option<usize>,
+        bad_at: Option<usize>,
+        nonfinite_initial: bool,
+    ) -> (Status, Stub) {
+        let mut stub = Stub::new(fail_at, bad_at, nonfinite_initial);
+        let status = solve(&mut stub, &DVector::from_vec(vec![0.0]), &Opts::default());
+        (status, stub)
+    }
+
+    // Best-so-far values baked in from the pre-change build (same scripted stub, fault
+    // injected but status logic untouched): the fix may only relabel, never move numbers.
+    const THETA_START: f64 = 0.0;
+    const LOSS_START: f64 = 4.0;
+    const THETA_AFTER_STEP: f64 = 1.9980019980019983;
+    const LOSS_AFTER_STEP: f64 = 3.992011984018818e-6;
+
+    #[test]
+    fn jacobian_false_on_first_call_is_failure() {
+        let (status, stub) = run_case(Some(1), None, false);
+        assert_eq!(status, Status::Failure("non-finite Jacobian".into()));
+        assert_eq!(stub.tr.steps, 0);
+        assert_eq!(stub.tr.n_nonfinite, 1);
+        assert_eq!(
+            stub.tr.best_theta.as_deref(),
+            Some([THETA_START].as_slice())
+        );
+        assert_eq!(stub.tr.best_loss, LOSS_START);
+    }
+
+    #[test]
+    fn nonfinite_jacobian_entry_on_first_call_is_failure() {
+        let (status, stub) = run_case(None, Some(1), false);
+        assert_eq!(status, Status::Failure("non-finite Jacobian".into()));
+        assert_eq!(stub.tr.steps, 0);
+        assert_eq!(stub.tr.n_nonfinite, 1);
+        assert_eq!(
+            stub.tr.best_theta.as_deref(),
+            Some([THETA_START].as_slice())
+        );
+        assert_eq!(stub.tr.best_loss, LOSS_START);
+    }
+
+    #[test]
+    fn jacobian_false_after_accepted_step_is_stalled() {
+        let (status, stub) = run_case(Some(2), None, false);
+        assert_eq!(status, Status::Stalled);
+        assert_eq!(stub.tr.steps, 1);
+        assert_eq!(stub.tr.n_nonfinite, 1);
+        assert_eq!(
+            stub.tr.best_theta.as_deref(),
+            Some([THETA_AFTER_STEP].as_slice())
+        );
+        assert_eq!(stub.tr.best_loss, LOSS_AFTER_STEP);
+    }
+
+    #[test]
+    fn nonfinite_jacobian_entry_after_accepted_step_is_stalled() {
+        let (status, stub) = run_case(None, Some(2), false);
+        assert_eq!(status, Status::Stalled);
+        assert_eq!(stub.tr.steps, 1);
+        assert_eq!(stub.tr.n_nonfinite, 1);
+        assert_eq!(
+            stub.tr.best_theta.as_deref(),
+            Some([THETA_AFTER_STEP].as_slice())
+        );
+        assert_eq!(stub.tr.best_loss, LOSS_AFTER_STEP);
+    }
+
+    #[test]
+    fn nonfinite_initial_residual_is_failure() {
+        let (status, stub) = run_case(None, None, true);
+        assert_eq!(
+            status,
+            Status::Failure("non-finite initial residual".into())
+        );
+        assert_eq!(stub.tr.steps, 0);
+        assert_eq!(stub.tr.n_nonfinite, 1);
+        assert_eq!(stub.tr.best_theta, None);
+        assert_eq!(stub.tr.best_loss, f64::INFINITY);
     }
 }
