@@ -62,7 +62,7 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
         return None;
     }
     let smax = s.iter().cloned().fold(0.0, f64::max);
-    let tol = smax * (m.max(n) as f64) * f64::EPSILON;
+    let tol = smax * (m.max(n) as f64) * RANK_RTOL;
     Some(Factor {
         s,
         v,
@@ -76,7 +76,7 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
 fn plain_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
     let svd = a
         .clone()
-        .try_svd_unordered(true, true, f64::EPSILON, 10_000)?;
+        .try_svd_unordered(true, true, SVD_EPS, SVD_MAX_ITERS)?;
     Some((svd.u?, svd.singular_values, svd.v_t?.transpose()))
 }
 
@@ -84,7 +84,7 @@ type ThinSvd = (DMatrix<f64>, DVector<f64>, DMatrix<f64>);
 
 fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
     if let Some((u, s, v)) = plain_svd(a) {
-        let bound = 32.0 * f64::EPSILON * a.nrows().max(a.ncols()) as f64 * a.amax();
+        let bound = SVD_CHECK_EPS * f64::EPSILON * a.nrows().max(a.ncols()) as f64 * a.amax();
         let product = a * &v;
         let verified = product.column_iter().zip(u.column_iter()).zip(&s).all(
             |((calculated, left), &sigma)| {
@@ -111,14 +111,14 @@ fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
     let mut w = a / scale;
     let mut v = DMatrix::identity(n, n);
     let negligible = m as f64 * f64::EPSILON.powi(2);
-    for _ in 0..60 {
+    for _ in 0..JACOBI_MAX_SWEEPS {
         let mut rotated = false;
         for p in 0..n {
             for q in p + 1..n {
                 let (x, y) = (w.column(p), w.column(q));
                 let (norm_x, norm_y, dot) = (x.norm_squared(), y.norm_squared(), x.dot(&y));
                 if norm_x.min(norm_y) <= negligible
-                    || dot.abs() <= 8.0 * f64::EPSILON * norm_x.sqrt() * norm_y.sqrt()
+                    || dot.abs() <= JACOBI_ORTHO_EPS * f64::EPSILON * norm_x.sqrt() * norm_y.sqrt()
                 {
                     continue;
                 }
@@ -210,7 +210,7 @@ impl LmFactor {
             if let Some(chol) = ata.clone().cholesky() {
                 let pivots = chol.l_dirty().diagonal();
                 let (lo, hi) = (pivots.min(), pivots.max());
-                if hi.is_finite() && lo > 1e-2 * hi {
+                if hi.is_finite() && lo > FAST_PATH_PIVOT_RATIO * hi {
                     let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
                     let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
                         m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
@@ -246,7 +246,10 @@ impl LmFactor {
                 chol.solve_mut(out);
                 if *refine {
                     // Small fits refine through the original A, not the squared system.
-                    let mut r = -a.tr_mul(&(a * &*out)) - g - &*out * lambda;
+                    let mut r = a.tr_mul(&(a * &*out));
+                    for ((entry, &gradient), &step) in r.iter_mut().zip(g.iter()).zip(out.iter()) {
+                        *entry = (-*entry - gradient) - step * lambda;
+                    }
                     chol.solve_mut(&mut r);
                     *out += r;
                 }
@@ -343,13 +346,16 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
     }
     let chol = gram(a).cholesky()?;
     let pivots = chol.l_dirty().diagonal();
-    if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= 1e-5 * pivots.max() {
+    if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= NORMAL_PIVOT_RATIO * pivots.max() {
         return None;
     }
     let g = a.tr_mul(b);
     let mut x = chol.solve(&g);
     // Refine with the residual of the original (unsquared) system, as the released fitter does.
-    let mut dr = &g - a.tr_mul(&(a * &x));
+    let mut dr = a.tr_mul(&(a * &x));
+    for (entry, &gradient) in dr.iter_mut().zip(g.iter()) {
+        *entry = gradient - *entry;
+    }
     chol.solve_mut(&mut dr);
     x += dr;
     if !x.iter().all(|v| v.is_finite()) {
@@ -357,6 +363,13 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
     }
     Some((x, chol))
 }
+
+// Imported here, after all production code, so that adding it moves no production line:
+// panic locations, and so the build hash, stay unchanged.
+use crate::constants::{
+    FAST_PATH_PIVOT_RATIO, JACOBI_MAX_SWEEPS, JACOBI_ORTHO_EPS, NORMAL_PIVOT_RATIO, RANK_RTOL,
+    SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
+};
 
 #[cfg(test)]
 mod tests {

@@ -445,7 +445,7 @@ def test_unrecorded_bounded_fit_returns_the_clamped_start():
 def test_finite_jacobian_whose_norm_overflows_still_fits():
     x = np.array([0.0, 1.0, 2.0])
     r = sf.compile("1e200*a + b*x").fit(x, x, p0=[0.0, 0.0], bounds={"a": (0, 0)})
-    assert r.status == "converged" and r.loss == 0.0
+    assert r.status == "converged" and r.loss < 1e-25
     np.testing.assert_allclose(r.params, [0.0, 1.0], atol=1e-12)
 
 

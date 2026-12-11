@@ -55,6 +55,7 @@ pub(crate) fn fit_with(
     tr: &mut Tracker,
     opts: &Opts,
 ) -> Status {
+    tr.size_check_every(prob.m, prob.p);
     let linear_bounded = prob.lin.iter().any(|&i| {
         opts.lower
             .as_ref()
@@ -145,6 +146,20 @@ mod tests {
         (prob, tr, status)
     }
 
+    fn run_pinned(
+        expr: &str,
+        x: Vec<f64>,
+        y: Vec<f64>,
+        p0: &[f64],
+        every: u32,
+    ) -> (Tracker, Status) {
+        let mut prob = problem(expr, x, y);
+        let mut tr = Tracker::new(1000.0, prob.inv_scale);
+        tr.pin_check_every(every);
+        let status = fit(&mut prob, p0, &mut tr);
+        (tr, status)
+    }
+
     #[test]
     fn classification_separates_the_three_bins() {
         let data = || ((0..8).map(|i| i as f64).collect(), vec![1.0; 8]);
@@ -187,6 +202,51 @@ mod tests {
             assert!((got - want).abs() < 1e-12, "{theta:?}");
         }
         assert!(tr.best_loss < 1e-28, "{}", tr.best_loss);
+    }
+
+    /// Amortising the deadline clock must not move a fit that converges well inside
+    /// its budget: checking every call, every 8th call, and the auto-sized interval
+    /// all give exactly the same trajectory on both the separable and full routes.
+    #[test]
+    fn amortised_clock_checks_keep_the_trajectory() {
+        let sep: Vec<f64> = (0..20).map(|i| i as f64 * 0.1).collect();
+        let sep_y: Vec<f64> = sep.iter().map(|t| 2.0 * (-0.7 * t).exp() + 0.3).collect();
+        let full: Vec<f64> = (0..30).map(|i| i as f64 * 0.1).collect();
+        let full_y: Vec<f64> = full
+            .iter()
+            .map(|t| (-0.8 * t).exp() * (2.3 * t).sin() + 0.4)
+            .collect();
+        for (expr, x, y, p0) in [
+            (
+                "a*exp(-b*x)+c",
+                sep.clone(),
+                sep_y.clone(),
+                vec![1.0, 0.5, 0.0],
+            ),
+            (
+                "exp(-a*x)*sin(b*x)+c",
+                full.clone(),
+                full_y.clone(),
+                vec![0.5, 1.5, 0.0],
+            ),
+        ] {
+            let (base_tr, base_status) = run_pinned(expr, x.clone(), y.clone(), &p0, 1);
+            assert_eq!(base_status, Status::Converged, "{expr}");
+            assert!(base_tr.steps > 0, "{expr}");
+            for (label, (tr, status)) in [
+                ("every-8th", run_pinned(expr, x.clone(), y.clone(), &p0, 8)),
+                ("auto", {
+                    let (_prob, tr, status) = run(expr, x.clone(), y.clone(), &p0);
+                    (tr, status)
+                }),
+            ] {
+                assert_eq!(status, base_status, "{expr} {label}");
+                assert_eq!(tr.steps, base_tr.steps, "{expr} {label}");
+                assert_eq!(tr.nfev, base_tr.nfev, "{expr} {label}");
+                assert_eq!(tr.best_loss, base_tr.best_loss, "{expr} {label}");
+                assert_eq!(tr.best_theta, base_tr.best_theta, "{expr} {label}");
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,1 @@
+The auto-merge job now leaves only its latest verdict label on a PR: it removes a `needs-owner` or `gate-v2-would-merge` left by an earlier run, and both before it merges. #189 merged correctly on a fresh green gate but still carried the `needs-owner` of an older run whose `static` had failed.

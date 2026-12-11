@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bench.gate.automerge import check_reasons, path_reasons  # noqa: E402
+from bench.gate.automerge import check_reasons, content_reasons, path_reasons  # noqa: E402
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 OWN_CHECKS = tuple(os.environ.get("OWN_CHECKS", "").split(","))
@@ -32,13 +32,23 @@ def pages(path):
         page += 1
 
 
-def label(number, name):
-    api(f"issues/{number}/labels", "-X", "POST", "-f", f"labels[]={name}")
+LABELS = ("needs-owner", "gate-v2-would-merge")
+
+
+def label(number, name=None):
+    """Leave only this run's verdict label: an earlier run's label is stale (#189 merged
+    still carrying the needs-owner of a run whose checks had since gone green)."""
+    current = {entry["name"] for entry in api(f"issues/{number}/labels")}
+    for stale in sorted(current & set(LABELS) - {name}):
+        api(f"issues/{number}/labels/{stale}", "-X", "DELETE")
+    if name and name not in current:
+        api(f"issues/{number}/labels", "-X", "POST", "-f", f"labels[]={name}")
 
 
 def main():
     number, head = os.environ["PR_NUMBER"], os.environ["HEAD_SHA"]
-    reasons = path_reasons(pages(f"pulls/{number}/files"))
+    files = pages(f"pulls/{number}/files")
+    reasons = path_reasons(files) + content_reasons(files)
     deadline = time.time() + 60 * POLICY["wait_minutes"]
     while True:
         checks = check_reasons(pages(f"commits/{head}/check-runs"), OWN_CHECKS)
@@ -55,6 +65,7 @@ def main():
         print("would merge (auto-merge is disabled in bench/gate/policy.toml)")
         label(number, "gate-v2-would-merge")
         return 0
+    label(number)
     api(f"pulls/{number}/merge", "-X", "PUT", "-f", "merge_method=merge", "-f", f"sha={head}")
     print(f"merged PR {number} at {head}")
     return 0
