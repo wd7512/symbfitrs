@@ -61,7 +61,7 @@ batch_rounds = 6
 batch_repeats = 3
 
 [automerge]
-# On (owner, 2026-12-11): a PR that passes STC and LTC, whose other checks all passed and
+# When on, a PR that passes STC and LTC, whose other checks all passed and
 # whose paths qualify (bench/gate/automerge.py), is merged by the gate-v2-automerge job.
 enabled = true
 # How long the auto-merge job waits for the PR's other checks to finish.
