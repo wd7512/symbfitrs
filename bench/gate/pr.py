@@ -23,7 +23,9 @@ def options(body: str) -> tuple[str, bool]:
     match = MODE.search(body or "")
     mode = match.group(1).lower() if match else "feature"
     if mode not in MODES:
-        raise ValueError(f"unknown gate mode {match.group(0).strip()!r}: use one of {', '.join(MODES)}")
+        raise ValueError(
+            f"unknown gate mode {match.group(0).strip()!r}: use one of {', '.join(MODES)}"
+        )
     return mode, bool(PERF.search(body or ""))
 
 
