@@ -190,7 +190,8 @@ jobs:
     needs: [plan, gate]
     if: always() && needs.plan.outputs.pooled == 'true'
     runs-on: ubuntu-26.04
-    name: Gate v2 ${{ inputs.stage }} pooled
+    # Pooling happens only at LTC; a skipped job shows its name unexpanded, so keep it literal.
+    name: Gate v2 ltc pooled
     permissions:
       contents: read
     outputs:
