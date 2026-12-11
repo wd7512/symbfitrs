@@ -7,14 +7,18 @@ name: Rebuild benchmark charts
 # because its data is code the benchmark executes).
 
 on:
-  # Push a branch named benchmark-charts/<anything> to sweep that commit; dispatch works once
-  # this file is on the default branch.
+  # Push a branch named benchmark-charts/<anything> to sweep the newest release; dispatch works
+  # once this file is on the default branch.
   push:
     branches: ["benchmark-charts/**"]
   workflow_dispatch:
     inputs:
+      release:
+        description: "Released version to chart, e.g. 0.3.1 (default: the newest v* tag)"
+        type: string
+        default: ""
       ref:
-        description: Commit, branch or tag to benchmark
+        description: Commit, branch or tag to take the benchmark code (bench/) from
         type: string
         default: dev
 
@@ -40,14 +44,31 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      # The charts show a released version, as users install it: symbfitrs comes from PyPI, and
+      # the native baselines (which evaluate models with symbfitrs' tape) build against that
+      # release's src/. Only the benchmark code comes from `ref`.
+      - name: Pick the release
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          RELEASE=${RELEASE:-$(git tag -l 'v*' --sort=-v:refname | head -1 | sed 's/^v//')}
+          git checkout "v$RELEASE" -- src Cargo.toml
+          echo "SYMBFITRS_BENCH_RELEASE=$RELEASE" >> "$GITHUB_ENV"
+          echo "Charting symbfitrs $RELEASE (benchmark code from $(git rev-parse --short HEAD))" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Native baselines (Ceres, GSL)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libceres-dev libgoogle-glog-dev libgsl-dev
-      - run: uv sync --locked --group bench --group baselines
+          sudo apt-get install -y libceres-dev libgoogle-glog-dev libgsl-dev fonts-inter
+      - run: uv sync --locked --no-install-project --group bench --group baselines
+      - name: symbfitrs from PyPI
+        run: |
+          uv pip install "symbfitrs==$SYMBFITRS_BENCH_RELEASE"
+          uv run --no-sync python -c "import symbfitrs, sys; print(symbfitrs.__version__, symbfitrs.__file__); sys.exit(symbfitrs.__version__ != '$SYMBFITRS_BENCH_RELEASE')"
       - name: PyTorch (CPU), for the torch_adam baseline; not in the lock file
         # Pinned, so a sweep can be reproduced from its manifest; bump it on purpose.
         run: uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Chart font (Inter); fail now rather than after the sweep
+        run: uv run --no-sync python -c "from matplotlib import font_manager as f; print(f.findfont('Inter', fallback_to_default=False))"
       - name: Fetch datasets
         run: uv run --no-sync python -m bench.fetch nist fitbenchmarking stringer2019
       - name: Suites, one core (native and through the package)
@@ -95,8 +116,10 @@ jobs:
               "runner": "GitHub-hosted ubuntu-24.04 (workflow benchmark-charts.yml)",
               "run": f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
               "ref": os.environ["REF"],
-              "commit": run("git", "rev-parse", "HEAD"),
-              "git_describe": run("git", "describe", "--tags", "--always"),
+              "symbfitrs_release": os.environ["SYMBFITRS_BENCH_RELEASE"],
+              "symbfitrs_source": "PyPI wheel; native baselines built against the release's src/",
+              "bench_commit": run("git", "rev-parse", "HEAD"),
+              "bench_git_describe": run("git", "describe", "--tags", "--always"),
               "symbfitrs_version": pkg("symbfitrs"),
               "cpu": cpu,
               "n_cpus": str(os.cpu_count()),
@@ -120,5 +143,5 @@ jobs:
           path: |
             docs/benchmark-*.png
             docs/benchmark-manifest.json
-            results/*/summary.md
+            results/
           if-no-files-found: warn
