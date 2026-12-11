@@ -38,7 +38,15 @@ jobs:
           sudo apt-get install -y libceres-dev libgoogle-glog-dev libgsl-dev
       - run: uv sync --locked --group bench --group baselines
       - name: PyTorch (CPU), for the torch_adam baseline; not in the lock file
-        run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+        # Pinned, so a PR's result can't change with nothing changed in the repo; bump it on
+        # purpose. Auto-merge waits for this check on every PR touching src/.
+        run: uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+      # The Stringer recording is 860 MB from figshare; bench.fetch skips the download when the
+      # file is present (and still verifies its SHA-256), so a cache hit costs no network.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: data/external/stringer2019
+          key: stringer2019-${{ hashFiles('bench/fetch.py') }}
       - name: Fetch datasets
         run: uv run --no-sync python -m bench.fetch nist fitbenchmarking stringer2019
       - name: Suites (native and through the package)
