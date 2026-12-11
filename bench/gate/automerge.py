@@ -96,6 +96,7 @@ STD_ALLOWED = {
 }
 STD_ROOT = re.compile(r"(?<![\w:])(?:::\s*)?\b(std|core|alloc)\b")
 SEGMENT = re.compile(r"\w\s*::\s*$")
+USE_TREE = re.compile(r"(?:\buse\s+(?:::\s*)?|[{,]\s*)$")
 RUST_DENY = re.compile(
     r"\bunsafe\b|\bextern\b|\b(?:global_)?asm!|\binclude(?:_bytes|_str)?!|\b(?:option_)?env!"
     r"|#!?\[\s*(?:path|link|link_section|no_mangle|export_name|used|link_name)\b"
@@ -152,7 +153,10 @@ def _std_reasons(name: str, text: str) -> list[str]:
             continue  # a segment of another path, e.g. crate::solvers::core
         rest = text[match.end() :].lstrip()
         if not rest.startswith("::"):
-            reasons.append(f"{name}: names {match.group(1)} outside a path")
+            # An alias or re-export (`use core as c`, `pub use std;`) would let a later path
+            # (`c::fs`, `crate::std::fs`) slip past; prose such as "the LM core;" is fine.
+            if USE_TREE.search(text[: match.start()]) or re.match(r"as\b", rest):
+                reasons.append(f"{name}: names {match.group(1)} outside a path")
             continue
         rest = rest[2:].lstrip()
         if rest.startswith("{"):

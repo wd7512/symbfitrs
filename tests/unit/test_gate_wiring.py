@@ -59,6 +59,7 @@ def test_content_scan_passes_plain_code():
             "    time::Instant,",
             "};",
             "use crate::solvers::core::{solve, Opts};",
+            "/// Aborts in the LM core; see core.rs.",
             "fn run_all(e: &Expr, x: f64) -> f64 { e.eval(x).mul_add(2.0, 1.0) }",
         ),
         _patch(
@@ -95,6 +96,9 @@ def test_content_scan_passes_plain_code():
         ("src/a.rs", 'core::arch::asm!("nop");'),
         ("src/a.rs", "use ::std::fs;"),
         ("src/a.rs", "use std as s;"),
+        ("src/a.rs", "use core as c;"),
+        ("src/a.rs", "pub use alloc;"),
+        ("src/a.rs", "use {core, std::f64};"),
         ("src/a.rs", "use std::{collections::{HashMap}, fs};"),
         ("src/a.rs", "use std::{\n    collections::HashMap,\n    process,\n};"),
         ("src/a.rs", 'let s = "//"; unsafe { f() }'),
