@@ -31,13 +31,14 @@ pub(crate) const FUNCS: &[(&str, Un)] = &[
 const SQRT_PI: f64 = 1.772_453_850_905_516;
 
 /// erfcx(x) = exp(x²)·erfc(x): direct below 2, continued fraction (backward recurrence,
-/// 80 terms; converges to full precision for x ≥ 2) above.
+/// 80 terms for x ≥ 2, or 12 for x ≥ 8) above.
 pub fn erfcx(x: f64) -> f64 {
     if x < 2.0 {
         return (x * x).exp() * libm::erfc(x);
     }
     let mut k = x;
-    for n in (1..=80).rev() {
+    let terms = if x >= 8.0 { 12 } else { 80 };
+    for n in (1..=terms).rev() {
         k = x + (n as f64 * 0.5) / k;
     }
     1.0 / (SQRT_PI * k)
