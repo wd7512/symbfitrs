@@ -49,8 +49,8 @@ calibration and the owner's approval ([`docs/calibration/gate-v2.md`](docs/calib
 
 ## Merging
 
-**Auto-merge is off** (`[automerge] enabled = false` in `bench/gate/policy.toml`). A passing
-PR that qualifies gets the `gate-v2-would-merge` label, and the owner merges it.
+**Auto-merge is on** (`[automerge] enabled = true` in `bench/gate/policy.toml`). A PR that
+passes STC and LTC, whose other checks all passed and that qualifies is merged by the gate.
 
 A PR qualifies when it changes only `src/`, new files in `tests/`, `CHANGELOG.md` or
 `.github/changes/`, and stays within the line budgets in `tests/unit/test_architecture.py`.
