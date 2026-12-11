@@ -71,6 +71,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
     let mut grad = DVector::zeros(n);
+    let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
@@ -81,11 +82,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
             return Ok(Status::Converged);
         }
         if !f.jacobian(&x, &mut js)? {
-            return Ok(nonfinite_exit(f, progressed));
+            return Ok(f.tracker().nonfinite_abort(progressed));
         }
         let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
         else {
-            return Ok(nonfinite_exit(f, progressed));
+            return Ok(f.tracker().nonfinite_abort(progressed));
         };
         let (free, cosine) = if BOUNDED {
             let b = bounds.as_ref().expect("bounded run has bounds");
@@ -110,7 +111,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
         let xs_norm = x.component_mul(&d).norm();
         damping.initialize(o.tau, scale);
         let (pred, sse_t) = loop {
-            let mut pred = fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step);
+            let mut pred = if BOUNDED {
+                fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
+            } else {
+                fac.step(jsr, damping.lambda, &mut step)
+            };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
@@ -133,7 +138,8 @@ fn run<F: Lsq, const BOUNDED: bool>(
             };
             if clipped {
                 // the step was clipped into the box: predict from the step actually taken
-                step.copy_from(&(&xt - &x).component_mul(&d));
+                delta.copy_from(&(&xt - &x));
+                step.copy_from(&delta.component_mul(&d));
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
@@ -162,15 +168,6 @@ fn run<F: Lsq, const BOUNDED: bool>(
         if small_f {
             return Ok(Status::Converged);
         }
-    }
-}
-
-fn nonfinite_exit<F: Lsq>(f: &mut F, progressed: bool) -> Status {
-    f.tracker().n_nonfinite += 1;
-    if progressed {
-        Status::Stalled
-    } else {
-        Status::Failure("non-finite Jacobian".into())
     }
 }
 
