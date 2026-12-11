@@ -46,7 +46,8 @@ jobs:
           sudo apt-get install -y libceres-dev libgoogle-glog-dev libgsl-dev
       - run: uv sync --locked --group bench --group baselines
       - name: PyTorch (CPU), for the torch_adam baseline; not in the lock file
-        run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+        # Pinned, so a sweep can be reproduced from its manifest; bump it on purpose.
+        run: uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
       - name: Fetch datasets
         run: uv run --no-sync python -m bench.fetch nist fitbenchmarking stringer2019
       - name: Suites, one core (native and through the package)
@@ -104,7 +105,7 @@ jobs:
               "rustc": run("rustc", "--version"),
               "ceres": run("dpkg-query", "-W", "-f=${Version}", "libceres-dev"),
               "gsl": run("gsl-config", "--version"),
-              "packages": {n: pkg(n) for n in ("numpy", "scipy", "lmfit", "iminuit", "jax", "optimistix", "pyceres", "sympy")},
+              "packages": {n: pkg(n) for n in ("numpy", "scipy", "lmfit", "iminuit", "jax", "optimistix", "pyceres", "sympy", "torch")},
               "suites": os.environ["SUITES"].split(),
               "thread_suites": os.environ["THREAD_SUITES"].split(),
           }
