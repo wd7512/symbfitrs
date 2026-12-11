@@ -1,0 +1,12 @@
+name = "smoke_mgh"
+solvers = ["scipy_trf", "scipy_lm", "scipy_dogbox", "optx_gauss_newton", "optx_lm", "optx_indirect_lm", "optx_dogleg", "ceres_lm", "varpropy", "iminuit_migrad", "iminuit_tight", "lmfit_leastsq", "gsl_lm", "torch_adam"]
+budgets_ms = [5, 25]
+targets = [1e-3, 1e-7]
+success = "reduction"
+worker_deadline_s = 120
+watchdog_s = 150
+
+[[datasets]]
+kind = "mgh"
+problems = ["01_rosenbrock", "05_beale"]
+scales = [1.0]
