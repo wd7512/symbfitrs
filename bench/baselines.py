@@ -465,6 +465,9 @@ def _torch_residual(problem):
                 return f"{name}({', '.join(self._print(a) for a in expr.args)})"
             return super()._print_Function(expr)
 
+        def _print_Pow(self, expr):  # a constant such as sqrt(2): torch.sqrt needs a tensor
+            return repr(float(expr)) if expr.is_number else super()._print_Pow(expr)
+
     def lambdify(args, expr):
         return sp.lambdify(args, expr, modules=[funcs, torch], printer=Printer)
 
