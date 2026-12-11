@@ -454,13 +454,30 @@ def _torch_residual(problem):
         "erf": torch.erf, "erfc": torch.erfc, "Abs": torch.abs, "sign": torch.sign,
         "Max": torch.maximum, "Min": torch.minimum, "atan2": torch.atan2,
     }  # fmt: skip
+    # SymPy's TorchPrinter refuses functions it has no torch op for; print the benchmark's own
+    # SymPy functions (wrap, expwerfc, step) by name so `funcs` above supplies them.
+    from sympy.printing.pytorch import TorchPrinter
+
+    class Printer(TorchPrinter):
+        def _print_Function(self, expr):
+            name = type(expr).__name__
+            if name in funcs and type(expr) not in self.mapping:
+                return f"{name}({', '.join(self._print(a) for a in expr.args)})"
+            return super()._print_Function(expr)
+
+        def _print_Pow(self, expr):  # a constant such as sqrt(2): torch.sqrt needs a tensor
+            return repr(float(expr)) if expr.is_number else super()._print_Pow(expr)
+
+    def lambdify(args, expr):
+        return sp.lambdify(args, expr, modules=[funcs, torch], printer=Printer)
+
     model = problem.model
     y = torch.tensor(problem.y, dtype=torch.float64)
     w = None if problem.weights is None else torch.tensor(problem.weights, dtype=torch.float64)
     if isinstance(model, SymbolicModel):
         psyms = [sp.Symbol(n, real=True) for n in model.param_names]
         vsyms = [sp.Symbol(n, real=True) for n in model.variables]
-        f = sp.lambdify([*vsyms, *psyms], model.compiled.expr, modules=[funcs, torch])
+        f = lambdify([*vsyms, *psyms], model.compiled.expr)
         cols = [torch.tensor(c, dtype=torch.float64) for c in model._cols]
 
         def predict(theta):
@@ -469,14 +486,14 @@ def _torch_residual(problem):
     elif isinstance(model, ExpMixture | SinMixture | CoupledTanh):  # the synthetic families
         expr = _family_expr(model)
         psyms = [sp.Symbol(n, real=True) for n in model.param_names]
-        f = sp.lambdify([sp.Symbol("x", real=True), *psyms], expr, modules=[funcs, torch])
+        f = lambdify([sp.Symbol("x", real=True), *psyms], expr)
         xcol = torch.tensor(np.ravel(model.x), dtype=torch.float64)
 
         def predict(theta):
             return f(xcol, *theta.unbind()) * torch.ones_like(y)
 
     elif isinstance(model, VectorResidualModel):
-        f = sp.lambdify(model.psyms, model.residuals, modules=[funcs, torch])
+        f = lambdify(model.psyms, model.residuals)
 
         def predict(theta):
             return torch.stack([torch.as_tensor(v, dtype=torch.float64) * torch.ones(())
