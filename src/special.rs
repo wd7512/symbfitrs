@@ -31,13 +31,18 @@ pub(crate) const FUNCS: &[(&str, Un)] = &[
 const SQRT_PI: f64 = 1.772_453_850_905_516;
 
 /// erfcx(x) = exp(x²)·erfc(x): direct below 2, continued fraction (backward recurrence,
-/// 80 terms; converges to full precision for x ≥ 2) above.
+/// 80 terms for x ≥ 2, or 12 for x ≥ 8) above.
 pub fn erfcx(x: f64) -> f64 {
     if x < ERFCX_CF_FROM {
         return (x * x).exp() * libm::erfc(x);
     }
     let mut k = x;
-    for n in (1..=ERFCX_CF_TERMS).rev() {
+    let terms = if x >= ERFCX_CF_SHORT_FROM {
+        ERFCX_CF_SHORT_TERMS
+    } else {
+        ERFCX_CF_TERMS
+    };
+    for n in (1..=terms).rev() {
         k = x + (n as f64 * 0.5) / k;
     }
     1.0 / (SQRT_PI * k)
@@ -76,7 +81,7 @@ pub(crate) fn wrap(x: f64) -> f64 {
 
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
-use crate::constants::{ERFCX_CF_FROM, ERFCX_CF_TERMS};
+use crate::constants::{ERFCX_CF_FROM, ERFCX_CF_SHORT_FROM, ERFCX_CF_SHORT_TERMS, ERFCX_CF_TERMS};
 
 #[cfg(test)]
 mod tests {

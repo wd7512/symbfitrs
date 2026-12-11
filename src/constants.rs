@@ -43,3 +43,7 @@ pub const POWI_MAX: f64 = 64.0;
 pub const ERFCX_CF_FROM: f64 = 2.0;
 /// Terms of the erfcx continued fraction (full precision for x ≥ `ERFCX_CF_FROM`).
 pub const ERFCX_CF_TERMS: i32 = 80;
+/// From this x the erfcx continued fraction converges in `ERFCX_CF_SHORT_TERMS` terms.
+pub const ERFCX_CF_SHORT_FROM: f64 = 8.0;
+/// Terms of the erfcx continued fraction for x ≥ `ERFCX_CF_SHORT_FROM`.
+pub const ERFCX_CF_SHORT_TERMS: i32 = 12;
