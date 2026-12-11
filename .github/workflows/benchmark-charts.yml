@@ -43,7 +43,7 @@ jobs:
       - name: Native baselines (Ceres, GSL)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libceres-dev libgoogle-glog-dev libgsl-dev
+          sudo apt-get install -y libceres-dev libgoogle-glog-dev libgsl-dev fonts-inter
       - run: uv sync --locked --group bench --group baselines
       - name: PyTorch (CPU), for the torch_adam baseline; not in the lock file
         run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
@@ -63,6 +63,8 @@ jobs:
           --threads 1 2 3 4 5 --budget-ms 100 --kind throughput
       - name: Charts
         run: |
+          # The charts are set in Inter: fail rather than silently fall back to another font.
+          uv run --no-sync python -c "from matplotlib import font_manager as f; print(f.findfont('Inter', fallback_to_default=False))"
           uv run --no-sync python -m bench.figure
           uv run --no-sync python -m bench.figure --threads
           uv run --no-sync python -m bench.throughput
@@ -119,5 +121,5 @@ jobs:
           path: |
             docs/benchmark-*.png
             docs/benchmark-manifest.json
-            results/*/summary.md
+            results/
           if-no-files-found: warn

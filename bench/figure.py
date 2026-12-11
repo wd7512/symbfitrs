@@ -20,6 +20,8 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
+# The README charts are set in Inter (apt: fonts-inter); DejaVu Sans where it is missing.
+matplotlib.rcParams["font.family"] = ["Inter", "Inter Variable", "DejaVu Sans"]
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
