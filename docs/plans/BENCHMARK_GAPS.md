@@ -269,8 +269,9 @@ is per-residual independent. It requires the problem posed in F(u)+G(u)·v form 
 block identified to the inner-iteration ordering — our one-block autodiff tape exposes neither
 split — is labelled "without any warranty", and has no maintained release. Its RW2 mode is
 Alg II with the trust-region radius update corrected for the separable case (the patch notes
-the stock update miscalculates expected reduction for SNLS problems, hence compulsory
-`TRADITIONAL_UPDATE`) — aimed at many-small-block problems (BA points), where per-block
+its own `TRUST_REGION_UPDATE` expected-reduction calculation is not properly calculated for
+SNLS problems, hence compulsory `TRADITIONAL_UPDATE` for RW2) — aimed at many-small-block
+problems (BA points), where per-block
 elimination is embarrassingly parallel, rather than one dense amplitudes block.
 **Verdict: do not vendor it**
 as a baseline; cite it when users ask. A fair in-repo "Ceres VarPro" would instead wrap stock
@@ -296,7 +297,9 @@ at 1 ms symbfitrs 86% vs pyceres-FD `ceres_lm` 46% vs `varpro_rs` 16% vs `varpro
 VarPro baselines score **0% on coupled-tanh** by ineligibility, dragging their pooled numbers.
 (That table's `ceres_lm` is the pyceres baseline with FD Jacobians, `bench/baselines.py:200`;
 the native autodiff `ceres_rs` is a separate runner and is not in these summary tables.)
-The k+1-Jacobian cost and no-best-so-far harvesting, not the mathematics, is most of that gap.
+That gap is consistent with harness costs rather than the elimination mathematics: the
+k+1-Jacobian evaluations per iterate and the absence of best-so-far harvesting at the deadline
+(table above) tax both VarPro baselines before convergence quality enters into it.
 Ceres's *Schur complement* solvers (DENSE/SPARSE_SCHUR) deserve one line: they eliminate a block
 from the **linear** step's normal equations while still iterating all parameters with damping —
 algebraically adjacent to VarPro, different trajectory, and the machinery Hong's patch builds on.
