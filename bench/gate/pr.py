@@ -12,13 +12,19 @@ import re
 import sys
 from pathlib import Path
 
-MODE = re.compile(r"(?im)^Gate: (speed|accuracy|feature|simplify)\b")
+MODES = ("speed", "accuracy", "feature", "simplify")
+MODE = re.compile(r"(?im)^Gate:[ \t]*([a-z_]*)")
 PERF = re.compile(r"(?im)^Perf: yes\s*$")
 
 
 def options(body: str) -> tuple[str, bool]:
+    """The PR's gate mode and perf flag. No ``Gate:`` line means feature; a ``Gate:`` line
+    whose mode isn't known is an error, so a typo can't fall back to feature unnoticed."""
     match = MODE.search(body or "")
-    return (match.group(1) if match else "feature"), bool(PERF.search(body or ""))
+    mode = match.group(1).lower() if match else "feature"
+    if mode not in MODES:
+        raise ValueError(f"unknown gate mode {match.group(0).strip()!r}: use one of {', '.join(MODES)}")
+    return mode, bool(PERF.search(body or ""))
 
 
 def _inputs():
