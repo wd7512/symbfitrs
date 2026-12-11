@@ -50,7 +50,8 @@ solution. In that case the returned parameters may be the starting values.
 Use `Model.fit_with_history` or pass `record_history=True` to `Pool.fit_many`
 in Python. In Rust, set `FitOptions::record_history`. History records elapsed
 times and strictly improving losses. History is empty by default. Accepted steps and nonfinite
-evaluation counts are available in either mode.
+evaluation counts are available in either mode. A mid-solve non-finite Jacobian also increments
+the nonfinite count.
 
 ## Benchmarks
 
