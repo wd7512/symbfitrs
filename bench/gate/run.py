@@ -9,7 +9,8 @@ Acceptance (DECISIONS_0_3_0.md §3.6-3.7):
   the runner's CPU). Other modes: non-regression, with ``delta_accuracy`` in accuracy mode;
 * ``accuracy`` additionally requires S to rise; ``speed`` requires a changed build;
   ``simplify`` requires production lines to fall;
-* a byte-identical build (``runtime_sha256``: the compiled extension and the Python package)
+* a byte-identical build (``runtime_sha256``: the compiled extension and the Python package,
+  hashed by the harness, plus the whole installed environment: ``fingerprint.py``)
   has nothing to time: quality is reported, timing is skipped unless ``--perf`` (the PR's
   ``Perf: yes``). The bench hash judges behaviour change only (owner, 2026-12-09: a
   trajectory-preserving speed-up keeps the hash but must still be timed).
@@ -35,7 +36,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import ledger, sprt
+from . import fingerprint, ledger, sprt
 from .panel import PANEL_SHA256, stage_cases
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature
@@ -159,12 +160,20 @@ def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
         casefile = write_cases(rows, Path(tmp) / "cases.json")
         sides = {}
         for side, python in (("base", base_python), ("cand", cand_python)):
+            # Hashed by the harness before the build runs; the worker's own report must agree.
+            build = fingerprint.build(python)
             with worker(python, casefile, env) as proc:
-                fingerprint = ask(proc, "warm")["runtime_sha256"]
+                reported = ask(proc, "warm")["runtime_sha256"]
                 records = ask(proc, f"fit {DEADLINE_MULT}")["records"]
+            if reported != build["runtime"]:
+                raise RuntimeError(
+                    f"{side} worker reported build {reported[:12]}, "
+                    f"but its installed package hashes to {build['runtime'][:12]}"
+                )
             signed = [r for r in records if r["id"] in stc_ids]
             sides[side] = {
-                "runtime_sha256": fingerprint,
+                "runtime_sha256": build["runtime"],
+                "env_sha256": build["env"],
                 "bench": signature(signed),
                 "solved": outcomes(rows, records),
                 "records": records,
@@ -180,6 +189,8 @@ def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
         "bench_cand": sides["cand"]["bench"],
         "runtime_base": sides["base"]["runtime_sha256"],
         "runtime_cand": sides["cand"]["runtime_sha256"],
+        "env_base": sides["base"]["env_sha256"],
+        "env_cand": sides["cand"]["env_sha256"],
     }
     return result, sides
 
@@ -314,7 +325,8 @@ def decide(args, log=print) -> dict:
                 f"(PR {earlier.get('pr')}, {earlier.get('head_sha')}): a decided test is final"
             )
     summary["failures"] = failures
-    identical = q["runtime_base"] == q["runtime_cand"]
+    # Identical only if the whole installed environment matches too (fingerprint.py).
+    identical = q["runtime_base"] == q["runtime_cand"] and q.get("env_base") == q.get("env_cand")
     if failures:
         summary["result"] = "fail"
         return summary
