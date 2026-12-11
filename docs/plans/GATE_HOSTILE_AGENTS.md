@@ -1,6 +1,7 @@
 # Gate v2 against hostile agents
 
-Status: phase 1 is in this PR. The owner settings and phase 2 are proposals.
+Status: phase 1 is merged (#196), and auto-merge is on (#195). The owner has decided the
+settings below (2026-12-11). Phase 2 is a proposal.
 
 Auto-merge (#195) lets an agent's PR reach `dev` with nobody reading it. This plan covers a
 hostile agent: one that has been prompt-injected, compromised or misaligned, and tries to
@@ -10,17 +11,19 @@ land code it shouldn't, or to make the gate lie.
 
 | # | Attack | Why it works | Fixed by |
 |---|---|---|---|
-| 1 | Merge directly, or skip the rules | Agents act as the owner's account, an admin. The `dev` ruleset lets admins bypass it (`current_user_can_bypass: pull_requests_only`). | Owner settings 1–2 |
-| 2 | Fake the required checks | On `pull_request`, GitHub runs the workflow YAML from the PR. A same-repo PR can rewrite `ci.yml` so that jobs named `static` and `gate verdict` simply pass, and can ask for a write token. | Owner settings 1, 3 |
-| 3 | Write to the ledger | `gate-ledger` is unprotected, and a PR's YAML can request `contents: write`. | Owner setting 4; #193 removes write from jobs that run PR code |
+| 1 | Merge directly, or skip the rules | Agents act as the owner's account, an admin. The `dev` ruleset lets admins bypass it (`current_user_can_bypass: pull_requests_only`). | Accepted (owner setting 1) |
+| 2 | Fake the required checks | On `pull_request`, GitHub runs the workflow YAML from the PR. A same-repo PR can rewrite `ci.yml` so that jobs named `static` and `gate verdict` simply pass, and can ask for a write token. | Owner setting 3 narrows it; phase 2 item 4 |
+| 3 | Write to the ledger | `gate-ledger` is unprotected, and a PR's YAML can request `contents: write`. | Owner setting 4 (done); #193 removes write from jobs that run PR code |
 | 4 | Make the gate lie | The PR's own build runs the worker, and the worker reports its own loss, status, timings and `runtime_sha256`. It can claim to be identical to base and skip timing. | Phase 2 |
 | 5 | Pass legitimately with hostile code | The gate measures speed and solved counts, not intent. A backdoor that fits well and runs fast passes. | **This PR** |
-| 6 | Read secrets or poison caches | PR code runs on the runner. Fork PRs get read-only tokens and no secrets; same-repo PRs get more. | Owner setting 1 |
+| 6 | Read secrets or poison caches | PR code runs on the runner. Same-repo PRs, which agents use, get more than fork PRs. | Phase 2 item 4 |
 
-Rows 1 and 2 matter most: while an agent can bypass the ruleset, nothing in CI protects
-`dev`. Every other fix assumes the owner settings below are in place.
+Rows 1 and 2 matter most. Agents share the owner's admin account by the owner's decision,
+so an agent can still bypass the ruleset: the rulesets guard against mistakes, not against a
+hostile agent. Phase 1 and the agents' own rules (never merge without the owner, stay inside
+the auto-merge paths) carry the rest.
 
-## Phase 1: read the diff before auto-merge (this PR)
+## Phase 1: read the diff before auto-merge (#196)
 
 `content_reasons` in `bench/gate/automerge.py` runs in the base checkout, after the path
 check. It sends to the owner:
@@ -45,21 +48,18 @@ can't read plainly goes to the owner.
 
 ## Owner settings (GitHub, outside the repo)
 
-1. **Give agents their own GitHub identity: no admin, no write, working from forks.** A
-   machine user, or a GitHub App with `pull_requests: write` and `contents: read`. Fork PRs
-   run with a read-only token and no secrets, which closes rows 2, 3 and 6 for agents.
-   #193 already handles fork PRs.
-2. **Remove the bypass or narrow it.** Keep admin bypass only for the owner's own account
-   once agents no longer share it. Until then, any agent can merge.
-3. **Require the required checks from the right app, and require branches to be up to date
-   before merging.** `static` and `gate verdict` are already bound to GitHub Actions
-   (integration 15368). Up-to-date means each gate ran against the `dev` it merges into.
-   Optionally require one approving review for PRs that touch `.github/` or `bench/`
-   (CODEOWNERS), so a changed workflow never runs unreviewed.
-4. **Protect `gate-ledger`**: no force-push, no deletion. Restrict pushes to the Actions bot
-   if the plan allows it.
-5. **Turn on "Require approval for all outside collaborators"** for fork workflow runs, so a
-   new agent identity's first runs wait for the owner.
+Decided by the owner on 2026-12-11.
+
+1. **Accounts: agents stay on the owner's account.** No separate agent identity, no forks,
+   and the admin bypass stays. If a separate account is ever added, it gets Write access
+   and works from in-repo branches, not forks, because #193 skips the ledger for fork PRs.
+2. **Bypass:** unchanged, as part of setting 1.
+3. **Done: `dev` requires branches to be up to date before merging.** Each gate ran against
+   the `dev` it merges into. `static` and `gate verdict` are bound to GitHub Actions
+   (integration 15368).
+4. **Done: `gate-ledger` is append-only.** Ruleset 29270138 forbids deletion and
+   force-push.
+5. **Fork approval:** not needed while there are no fork PRs.
 
 ## Phase 2: make the gate's numbers trustworthy (later PRs)
 
@@ -80,5 +80,5 @@ Row 4. The fixes, in order of value:
 
 ## Order
 
-Merge #193 (permissions and ledger split), then this PR, apply owner settings 1–4, and only
-then #195 (auto-merge on).
+Done: #193 (permissions and ledger split), #196 (phase 1), owner settings 3–4, then #195
+(auto-merge on). Phase 2 is next.
