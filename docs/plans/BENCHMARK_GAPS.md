@@ -35,11 +35,12 @@ library grammar — both are noted where they differ.
    laws (Feynman-style), deep compositions, ODE-trajectory fits. Several are also outside the
    expression grammar (`src/special.rs:6`).
 5. **"Ceres VarPro" is not in this repo and barely exists upstream.** Stock Ceres has no true
-   variable projection — only Ruhe–Wedin "inner iterations" (Algorithm II), which structurally
-   cannot eliminate the amplitudes of a curve-fit sum (they co-occur in every residual block).
-   The thing people mean by *Ceres VarPro* is Hong, Zach & Fitzgibbon's 2017 research patch
-   (RW2/EPI inside a Ceres fork, built for bundle adjustment). It is unmaintained and not a
-   practical baseline to vendor; §4 compares all four variants honestly.
+   (Algorithm I) variable projection — only Ruhe–Wedin "inner iterations" (Algorithm II: full
+   step first, then re-optimise the linear block). Alg II *does* apply to curve-fit sums when the
+   amplitudes are grouped as a single parameter block, but it keeps full-size step algebra and
+   switches itself off once its relative gain drops (§4b). The thing people mean by *Ceres VarPro*
+   is Hong, Zach & Fitzgibbon's 2017 research patch (RW2/EPI inside a Ceres fork, built for bundle
+   adjustment). It is unmaintained and not a practical baseline to vendor; §4 compares all variants.
 
 ## 1. What the benchmark actually contains
 
@@ -164,8 +165,9 @@ The library has no hard p cap in code (the "< 100 parameters" line is documentat
 `src/lib.rs:1`); the harness does: `MAX_THETA_P = 128` drops reference parameters above it
 (`bench/config.py:21`, `bench/fitter/export.py:128`). To see where a p→1000 suite would stress
 things, I compiled and fitted the three existing family shapes at p = 128…999 with m = 4p
-(near starts, truth·1.05+0.01; installed 0.2.0 wheel = 0.3.0 sources per `CHANGELOG.md:10`;
-Apple Silicon, indicative only):
+(near starts, truth·1.05+0.01; installed **0.2.0** wheel — note 0.3.0 changed LM internals after
+0.2.0 (gradient reuse, no VarPro target copy; `CHANGELOG.md:22`), so absolute times may differ
+slightly from current sources; Apple Silicon, indicative orders of magnitude only):
 
 | family (route) | p | compile | fit to converge | notes |
 |---|---|---|---|---|
@@ -237,13 +239,25 @@ SPARSE_NORMAL_CHOLESKY/SCHUR/DENSE_SCHUR with all threads.
 
 **(b) Stock Ceres "inner iterations"** (`Solver::Options::use_inner_iterations`) — the docs'
 own VarPro discussion. It is Ruhe–Wedin **Algorithm II generalised**: take the full trust-region
-step, *then* re-optimise a chosen subset (for linear subsets, one exact linear solve). Hard
-constraint from the Ceres docs: the eliminated parameters must sit in different blocks that **do
-not co-occur in any residual block**. For curve fitting that fails structurally: every amplitude
-aₖ co-occurs with every rate bⱼ in every observation's residual, so there is no legal subset to
-eliminate in the one-block (or per-observation-block) formulation. It also cannot be combined
-with an `EvaluationCallback` (the usual deadline/guard hook) and "highly recommends"
-max threads. Golub–Pereyra VarPro (Algorithm I) is explicitly described upstream as
+step over *all* parameters, *then* re-optimise a chosen subset (for a linear subset, one exact
+linear solve). The constraint is on block *groups*: each group in `inner_iteration_ordering`
+must be an independent set — no two blocks in the group co-occur in any residual block
+(upstream `Program::IsParameterBlockSetIndependent` counts group members per residual block and
+rejects >1). Two consequences for curve fitting, often conflated:
+
+- *Per-term blocks fail:* if each amplitude aₖ is its own block, every residual contains all of
+  them, so they cannot share a group — no legal elimination.
+- *One amplitudes block works:* a group containing the single α block (rates in another block)
+  is trivially independent, and the inner step then re-solves α exactly — precisely the docs'
+  own exp-sum example. So Alg II is available for sums, it just does not shrink the step:
+  the full-size Jacobian factorisation happens every iteration anyway, the polishing solve is
+  extra work on top, and Ceres auto-disables inner iterations once their relative gain falls
+  below `inner_iteration_tolerance` (default 1e-3) — early iterations only, by design. It also
+  cannot be combined with an `EvaluationCallback` (the usual deadline/guard hook) and
+  "highly recommends" max threads. And with a *single* total parameter block — as wired in
+  this repo's harness — Ceres reports `inner_iterations_used = false`: nothing to coordinate.
+
+Golub–Pereyra VarPro (Algorithm I, the reduced problem) is explicitly described upstream as
 "tedious and expensive" to implement — i.e., not provided.
 
 **(c) Hong–Zach–Fitzgibbon's Ceres VarPro patch** (CVPR 2017, "Revisiting the Variable Projection
@@ -253,7 +267,12 @@ Method…"): a fork of Ceres adding RW2 and Embedded Point Iteration inner loops
 factorisation, where each residual touches one camera block and one point block, so elimination
 is per-residual independent. It requires the problem posed in F(u)+G(u)·v form with the linear
 block identified to the inner-iteration ordering — our one-block autodiff tape exposes neither
-split — is labelled "without any warranty", and has no maintained release. **Verdict: do not vendor it**
+split — is labelled "without any warranty", and has no maintained release. Its RW2 mode is
+Alg II with the trust-region radius update corrected for the separable case (the patch notes
+the stock update miscalculates expected reduction for SNLS problems, hence compulsory
+`TRADITIONAL_UPDATE`) — aimed at many-small-block problems (BA points), where per-block
+elimination is embarrassingly parallel, rather than one dense amplitudes block.
+**Verdict: do not vendor it**
 as a baseline; cite it when users ask. A fair in-repo "Ceres VarPro" would instead wrap stock
 Ceres around the reduced problem: β-only parameter block, custom cost function returning
 r(β) = (I−UUᵀ)(y−c(β)) with a hand-supplied Kaufman Jacobian — ~100 lines on top of
@@ -265,7 +284,7 @@ problem. That is the comparison worth having; nobody has measured it.
 | | symbfitrs VarPro (`src/solvers/varpro.rs`) | `varpro_rs` (Rust `varpro` crate) | `varpropy` |
 |---|---|---|---|
 | Elimination | α re-solved exactly at **every** trial β; LM over β only | α eliminated (Kaufman LM in crate) | α eliminated |
-| Jacobian | Kaufman J = (I−UUᵀ)·∂f/∂β (`varpro.rs:5`); **not** full Golub–Pereyra (the second GP term is dropped — the `src/solvers/mod.rs:5` comment overclaims slightly) | Kaufman, but ∂Φ/∂β obtained from **k+1 Jacobian evaluations** per iterate (`bench/native/src/varpro_crate.rs:112`) | Kaufman/GP options exist upstream, but our wrapper supplies basis only (no ∂Φ/∂β), so its solver falls back to finite differences |
+| Jacobian | Kaufman J = (I−UUᵀ)·∂f/∂β (`varpro.rs:5`) — the Kaufman simplification of Golub–Pereyra (second GP term dropped) | Kaufman, but ∂Φ/∂β obtained from **k+1 Jacobian evaluations** per iterate (`bench/native/src/varpro_crate.rs:112`) | Kaufman/GP options exist upstream, but our wrapper supplies basis only (no ∂Φ/∂β), so its solver falls back to finite differences |
 | Offset c(β) | supported (separable tape carries c) | **rejected** if c depends on β (`varpro_crate.rs:103`) | **rejected** the same way (`bench/baselines.py:280`) |
 | Rank-deficient Φ | normal-Cholesky fast path (pivot test 1e-5) else QR→SVD truncated basis; VarPro stopping converged/stalled at a zero-rank Φ ⇒ restart as Full LM from the start (`src/fit.rs:122`) | crate SVD; non-finite Φ aborts (nalgebra SVD doesn't terminate on NaN) | — |
 | Bounds | on β pass through; on α ⇒ VarPro off, Full route (`src/fit.rs:58`) | none | none set by our wrapper (the library supports parameter bounds) |
@@ -282,20 +301,25 @@ Ceres's *Schur complement* solvers (DENSE/SPARSE_SCHUR) deserve one line: they e
 from the **linear** step's normal equations while still iterating all parameters with damping —
 algebraically adjacent to VarPro, different trajectory, and the machinery Hong's patch builds on.
 
-At p → 1000 the honest summary is: true VarPro halves the LM dimension whichever host implements
-it; symbfitrs's edge is automatic separable detection from the expression string, tape-vectorised
-evaluation, and deadline harvesting; stock Ceres's edge is everything around the reduced problem
-(sparse algebra, bounds, loss functions, threads, Dogleg) — none of which the current
-single-block harness switches on. Both share the dense-algebra wall in §3 for unstructured
-problems; both would need block structure (multi-curve, splines, BA-like) to go past it.
+At p → 1000 the honest summary is: Algorithm-I VarPro halves the LM dimension whichever host
+implements it (Alg II does not — §4b); symbfitrs's edge is automatic separable detection from
+the expression string, tape-vectorised evaluation, and deadline harvesting; stock Ceres's edge
+is everything around the step (sparse algebra, bounds, loss functions, threads, Dogleg, Schur)
+— none of which the current single-block harness switches on. Both share the dense-algebra
+wall in §3 for unstructured problems; both would need block structure (multi-curve, splines,
+BA-like) to go past it.
 
 ## 5. Recommended additions, in order
 
 1. **Weighted FitBenchmarking variant** (config-only: `use_errors` plumbing exists end-to-end,
-   `bench/experiment.py:71`). Cheapest coverage of a shipped feature.
+   `bench/experiment.py:71`). Cheapest coverage of a shipped feature — and gate hardening, not
+   just coverage: today a gate pass says nothing about the weighted path, so a weighted-arithmetic
+   change rests on unit tests alone.
 2. **Bounded variants** of NIST/FitB/synthetic peak problems (widths/rates ≥ 0, amplitudes ≥ 0).
    Needs a `bounds` field through `Case`/exporter and `SetParameterLowerBound` in the Ceres
-   harness — small, and it exercises the VarPro-on/off switch at `src/fit.rs:58`.
+   harness — small, and it exercises the VarPro-on/off switch at `src/fit.rs:58`. Same gate
+   argument as (1): the bounded code path is currently unmeasured by the panel. (Adding either
+   means a new panel version and recalibration — the owner's call, per the gate policy.)
 3. **Scaling suite** (§3 families A–C, E, G; budgets log-spaced per p tier; raise or stream
    `MAX_THETA_P`). F/H need the compile-adversarial and vector-output work noted there.
 4. **Lorentzian/pseudo-Voigt/EMG peak family** (expressible today; EMG via `expwerfc`) at
@@ -306,18 +330,25 @@ problems; both would need block structure (multi-curve, splines, BA-like) to go 
    vector-output tape API replacing the indicator trick.
 7. **Multivariate/Feynman-style suite** (monomials, products, ridge nets d ≥ 3) — grammar already
    allows the variables; only fixtures are missing.
-8. **"Ceres VarPro" reduced-problem baseline** (§4c) instead of vendoring the 2017 fork.
+8. **Honest "Ceres VarPro" baselines** instead of vendoring the 2017 fork (§4b–c): (i) the cheap
+   one — two-block Alg II (`use_inner_iterations` with the amplitudes as one block) reusing the
+   existing tape functor split in two; (ii) the fair Alg-I comparison — a β-only reduced-residual
+   cost function with hand-supplied Kaufman Jacobian on stock Ceres LM/Dogleg.
 9. Later, needs library features first: robust losses, priors/regularisation at p ≈ m,
    ODE-trajectory model type, Bessel/Faddeeva ops. Until then these are bench-only gaps and
    should be labelled as such rather than silently absent.
 
 ## 6. Caveats
 
-- The §3 numbers are one machine (Apple Silicon), one start per size, near-truth starts, and
-  sum-structured expressions chosen to be favourable to hash-consing. They establish orders of
-  magnitude and the budget-granularity problem, not publications-grade timings.
+- The §3 numbers are one machine (Apple Silicon), one start per size, near-truth starts, the
+  0.2.0 wheel (§3), and sum-structured expressions chosen to be favourable to hash-consing. They
+  establish orders of magnitude and the budget-granularity problem, not publications-grade timings.
 - Suite counts were taken from exported `problems.json` files, which reflect the Rust-exportable
   subsets (§1); Python-side suites (SAGE-Fit FD candidates, MGH vector form) are larger.
 - §2's "commonly found" rests on the benchmark ecosystems this repo already draws from
   (Mantid/FitBenchmarking function catalogue, NIST StRD, MGH, SRBench/Feynman & Strogatz,
-  Stringer) plus standard curve-fitting practice; no new external data was fetched.
+  Stringer) plus standard curve-fitting practice. §4's upstream claims were checked against
+  Ceres's docs/`solver.h` and the Hong et al. patch README (accessed 2026-12-11):
+  <https://ceres-solver.org/nnls_solving.html> (Inner Iterations),
+  <https://github.com/ceres-solver/ceres-solver/blob/master/include/ceres/solver.h>,
+  <https://github.com/jhh37/ceres-solver> (CVPR 2017 patch, RW2/EPI options).
