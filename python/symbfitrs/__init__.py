@@ -107,8 +107,19 @@ def _result(raw) -> FitResult:
     nfev, ms, steps, nonfinite, jac_aborts, jac_loss, jac_steps, history = stats
     names, params = tuple(names), np.asarray(params)
     return FitResult(
-        names, params, loss, status, message, nfev, ms, steps, nonfinite,
-        jac_aborts, jac_loss, jac_steps, history,
+        names,
+        params,
+        loss,
+        status,
+        message,
+        nfev,
+        ms,
+        steps,
+        nonfinite,
+        jac_aborts,
+        jac_loss,
+        jac_steps,
+        history,
     )
 
 

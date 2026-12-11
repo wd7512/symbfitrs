@@ -44,7 +44,11 @@ import numpy as np
 from bench.gate.quality import DEADLINE_MULT, RANK_TOL, solved
 
 PANEL_FILE = Path(__file__).resolve().parent / "panel" / "panel-v1.json"
-ABORT_BUCKETS = ("abort_at_target", "abort_before_any_progress", "abort_after_progress_not_at_target")
+ABORT_BUCKETS = (
+    "abort_at_target",
+    "abort_before_any_progress",
+    "abort_after_progress_not_at_target",
+)
 
 
 def _finite(value):
@@ -81,9 +85,7 @@ def make_record(case, result, effective_budget_ms):
     n_abort = int(getattr(result, "n_jacobian_abort", 0))
     abort_loss = _finite(float(getattr(result, "jacobian_abort_best_loss", float("inf"))))
     parameter_ok = _tolerance_ok(case.get("truth") is not None, parameter_error, case["param_tol"])
-    rank_ok = _tolerance_ok(
-        case.get("minimum_norm") is not None, rank_error, RANK_TOL
-    )
+    rank_ok = _tolerance_ok(case.get("minimum_norm") is not None, rank_error, RANK_TOL)
     record = {
         "id": case["id"],
         "status": result.status,
@@ -267,9 +269,7 @@ def run_cases(cases, deadline_mult):
         try:
             key = (case["expr"], tuple(case["variables"]), tuple(case["names"] or ()))
             if key not in models:
-                models[key] = symbfitrs.compile(
-                    case["expr"], case["variables"], case["names"]
-                )
+                models[key] = symbfitrs.compile(case["expr"], case["variables"], case["names"])
             result = models[key].fit(
                 np.asarray(case["x"], dtype=float),
                 np.asarray(case["y"], dtype=float),
@@ -296,8 +296,16 @@ def _fmt(value):
 def format_table(rows):
     """The per-case table: status, losses, errors, abort count and budget left."""
     columns = (
-        "id", "status", "loss", "target_loss", "parameter_error", "rank_error",
-        "n_jacobian_abort", "jacobian_abort_steps", "bucket", "budget_left_ms",
+        "id",
+        "status",
+        "loss",
+        "target_loss",
+        "parameter_error",
+        "rank_error",
+        "n_jacobian_abort",
+        "jacobian_abort_steps",
+        "bucket",
+        "budget_left_ms",
     )
     lines = [" ".join(columns), " ".join("-" * len(name) for name in columns)]
     for row in rows:
