@@ -94,3 +94,27 @@ results from the same weighting and reference set. The original run establishes
 data provenance and eligibility, not weighted solver performance. See
 [PR #229](https://github.com/wd7512/symbfitrs/pull/229) for weighted validation evidence.
 The pilot is not part of the calibrated panel or default release sweep.
+
+## Longo et al. HAXPES spectra (optional empirical pilot)
+
+F. Longo, M. Nikolic and A. Borgschulte, [deep core level hard X-ray
+photoelectron spectroscopy for catalyst characterization](https://doi.org/10.1002/sia.7267);
+data at [10.5281/zenodo.10003052](https://doi.org/10.5281/zenodo.10003052),
+**CC BY 4.0** per the Zenodo record's rights metadata. No data are
+redistributed by this repository.
+
+```bash
+uv run python -m bench.fetch_xps
+uv run python -m bench run xps_spectra
+uv run python -m bench run xps_spectra --fitter
+```
+
+The fetcher downloads the 34 pinned source CSVs, verifies each SHA-256
+fail-closed, splits the concatenated region blocks, and writes prepared
+`energy_ev,intensity` CSVs plus a checksum manifest into
+`data/external/xps_spectra/` (47 narrow core-level spectra, 20,347 points;
+surveys and Auger blocks excluded — see `bench/XPS.md`). The pilot samples
+4 spectra (seed 42) and fits competing Gaussian/Lorentzian/pseudo-Voigt
+peak counts (1, 2, 3, 4, 6, 8; 5–34 parameters) with two starts each —
+72 problems, 144 fits per solver. References are best-found losses. This
+is not a calibrated gate or release chart suite.

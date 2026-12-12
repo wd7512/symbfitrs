@@ -1,9 +1,72 @@
-# Optional experimental XPS spectral decomposition (draft)
+# Optional experimental XPS spectral decomposition
 
-Candidate data: [Longo et al., deep core level hard X-ray photoelectron spectroscopy for catalyst characterization](https://doi.org/10.1002/sia.7267), [Zenodo data](https://doi.org/10.5281/zenodo.10003052). Source-specific licence, raw measurement columns, hashes and actual spectrum lengths are pending hosted inspection. Do not use simulated or fitted traces. Alternative: [experimental transition-metal oxide spectra](https://doi.org/10.5281/zenodo.10780606), after independent inspection.
+Measured spectra: Longo, Nikolic & Borgschulte, [deep core level hard X-ray
+photoelectron spectroscopy for catalyst characterization](https://doi.org/10.1002/sia.7267)
+(data: [Zenodo 10.5281/zenodo.10003052](https://doi.org/10.5281/zenodo.10003052)).
+The dataset licence is **CC BY 4.0** per the Zenodo record's rights metadata
+(verified 2026-12-12; this is the data licence, independent of the article's).
+The 34 source CSVs are SHA-256-pinned in `bench/fetch_xps.py` and verified
+fail-closed before parsing; run `uv run python -m bench.fetch_xps` to prepare
+`data/external/xps_spectra/` (gitignored, nothing redistributed). Each source
+file concatenates region blocks (index, sample, region, replicate, then
+`energy,intensity` rows); each block becomes one prepared spectrum.
 
-Model basis: Shinotsuka et al. (2020), [spectral decomposition and BIC model selection](https://pmc.ncbi.nlm.nih.gov/articles/PMC7476551/), equations 1–4. We compare Gaussian, Lorentzian and pseudo-Voigt sums with 1, 2, 3, 4, 6 and 8 peaks. Unlike the paper, use an affine background and unconstrained independent Gaussian/Lorentzian coefficients with shared centre and log-HWHM for each pseudo-Voigt peak. The latter has the same four degrees of freedom per peak but allows signed coefficients; it is not a physically constrained fit or a reproduction of the paper's Shirley background. Parameter counts 5–26 (single-component peaks), 6–34 (pseudo-Voigt); respectively 2+K and 2+2K conditionally linear coefficients. Normalize energy by fixed affine scaling; keep raw intensity, relative targets versus best-found reference, not certified minima. Model count and spectrum selection must be justified by observed spectral regions, not solver outcomes.
+## Selection and eligibility
 
-Prepared manifest schema 1: source_doi, verified license (CC-BY-4.0 or CC0-1.0), spectra array with id, file, source_member, sha256. CSV columns energy_ev,intensity; no bundled data. The source-specific fetcher and evidence must be added before merge. Initial tests use synthetic data only.
+Only narrow core-level regions are kept: Al1s, Si1s, Al2p, Si2p, O1s, Ni2p
+(the 2p spin-orbit doublet plus satellites — genuinely overlapping peaks) and
+the Ni2p3 sub-region. Wide surveys (Su1s, 0–5000 eV) and Auger KLL blocks are
+excluded: peak decomposition with an affine background applies per narrow
+region, not across a 5000 eV survey. The prepared corpus is 47 spectra /
+20,347 points (Al1s 7, Si1s 7, Al2p 7, Si2p 7, O1s 11, Ni2p 7, Ni2p3 1;
+201–941 points each). The loader drops non-finite rows, averages duplicate
+energies (never double-weighting them), keeps spectra with at least 64
+distinct energies and non-constant intensity, and sorts stably by energy.
+Energy is affinely normalised per spectrum to [-1, 1]; raw intensities and
+the best-found reference convention (not certified minima) are preserved.
 
-No production solver or calibrated gate changes. Run both baseline and fitter via `uv run python -m bench run xps_spectra --no-plot` and `uv run python -m bench run xps_spectra --fitter --no-plot` after the measured source has been prepared.
+## Models
+
+Basis: Shinotsuka et al. (2020), [spectral decomposition and BIC model
+selection](https://pmc.ncbi.nlm.nih.gov/articles/PMC7476551/), equations 1–4.
+Competing peak counts 1, 2, 3, 4, 6, 8 (the paper's BIC candidate set) crossed
+with Gaussian, Lorentzian and sum-type pseudo-Voigt
+`h·(r·L + (1−r)·G)` peaks sharing centre/HWHM per peak. Counts above the
+peaks observed in a region are deliberate redundancy controls: their
+near-collinearity is diagnosed, not hidden (below). Unlike the paper, the
+background is affine (not the integral Shirley background) and `r` is
+unbounded (the paper bounds it in [0, 1] via its prior); heights are
+unconstrained. This is a numerical benchmark, not a physically constrained
+chemical-state analysis. Parameter counts are 5–26 (single-shape, 2+3K) and
+6–34 (pseudo-Voigt, 2+4K); conditionally linear coefficients are the
+background (2) plus one height per peak. The default sample is 4 spectra
+(seed 42, sorted IDs, one `rng.choice`) → 72 problems, 144 fits per solver.
+
+Starts are identical across solvers and data-driven: background from outer-5%
+medians, centres from prominence-filtered peaks of the smoothed detrended
+spectrum (grid-filled between detected peaks), widths measured at half
+prominence. The far start perturbs only the nonlinear parameters (centres by
+~1 HWHM, log-widths, `r`) — the meaningful perturbation under variable
+projection, which eliminates the linear coefficients exactly.
+
+## Identifiability
+
+`jacobian_diagnostics` reports analytic-Jacobian rank and condition number.
+At the estimate starts of the shipped 72 problems all are full-rank; median
+condition ≈ 5.6×10³, 90th percentile ≈ 7.5×10⁵, max ≈ 3.3×10⁸ — the tail
+quantifies the redundant-peak starts the 6/8-peak models induce. Coincident-
+centre starts are flagged rank-deficient by test. Variable projection here
+never faces duplicate Gaussian+Lorentzian columns (the pseudo-Voigt is one
+combined column per peak); near-collinearity instead appears through
+overlapping peaks, which the conditioning report tracks.
+
+## Objective and validation
+
+Unweighted mean-square loss relative to best-found references, raw intensity,
+no smoothing of the fitted data (smoothing is used only inside start
+detection). Validation: fetcher + loader counts above, then
+`uv run python -m bench run xps_spectra --no-plot` and `--fitter --no-plot`
+at the merged head (see PR #231 for tables). Budgets [1, 10, 100, 500, 1000] ms
+keep short checkpoints for the 5–18 parameter models while giving the
+26–34 parameter pseudo-Voigt models an empirically used upper rung; no
+gate, smoke, chart or production-solver changes.
