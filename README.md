@@ -74,9 +74,9 @@ growth, kinetics, modulated signals and three-variable models. That gives 500 sy
 and 1,226 starts across five suites per solver and cap. The parallel runs omit MGH, leaving a 1,123-start queue.
 Regenerate both baseline and fitter records together.
 For the earlier sample sizes pass an explicit path such as
-`bench/configs/synthetic_scale.toml`. The [gate panel](docs/calibration/panel-v2.md) selects from 2,768 pinned
-pre-release cases. STC times 118 cases and checks 21 additional frontier cases. LTC
-times 1,065 and checks 201 more. Both time all ten new shapes.
+`bench/configs/synthetic_scale.toml`. The [gate panel](bench/panel/panel-v3.json) selects from 2,769 pinned
+pre-release cases. STC times 119 cases and checks 21 additional frontier cases. LTC
+times 1,066 and checks 201 more. Both time all ten new shapes.
 
 The separate `bench run synthetic_scale --fitter` command also writes `results/synthetic_scale_rust/scale.jsonl`.
 This separate package-only diagnostic fits one near start for coupled tanh and exponential
