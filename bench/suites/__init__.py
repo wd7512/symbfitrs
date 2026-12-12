@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..experiment import (
+    EcoliGrowthDataset,
     ExperimentConfig,
     FitBenchmarkingDataset,
     MghDataset,
@@ -16,11 +17,22 @@ from ..experiment import (
     SyntheticDataset,
 )
 from ..problem import Problem
-from . import fitbenchmarking, mgh, nist, sagefit, shapes, soil_retention, stringer2019, synthetic
+from . import (
+    ecoli_growth,
+    fitbenchmarking,
+    mgh,
+    nist,
+    sagefit,
+    shapes,
+    soil_retention,
+    stringer2019,
+    synthetic,
+)
 
 
 def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Problem]:
     builders = {
+        EcoliGrowthDataset: ecoli_growth.build,
         SyntheticDataset: synthetic.build,
         ShapesDataset: shapes.build,
         NistDataset: nist.build,

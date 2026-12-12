@@ -108,6 +108,16 @@ class SoilRetentionDataset(_Strict):
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
 
 
+class EcoliGrowthDataset(_Strict):
+    """Measured E. coli growth trajectories, grouped by experimental condition."""
+
+    kind: Literal["ecoli_growth"]
+    name: str = "ecoli_growth"
+    path: Path
+    max_conditions: int = Field(default=20, ge=1)
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
+
+
 Dataset = Annotated[
     SyntheticDataset
     | ShapesDataset
@@ -116,7 +126,8 @@ Dataset = Annotated[
     | SageFitDataset
     | FitBenchmarkingDataset
     | Stringer2019Dataset
-    | SoilRetentionDataset,
+    | SoilRetentionDataset
+    | EcoliGrowthDataset,
     Field(discriminator="kind"),
 ]
 PATH_DATASETS = (
@@ -125,6 +136,7 @@ PATH_DATASETS = (
     FitBenchmarkingDataset,
     Stringer2019Dataset,
     SoilRetentionDataset,
+    EcoliGrowthDataset,
 )
 
 
