@@ -1,0 +1,83 @@
+"""Exercise the runner's offline inputs and its artifact retry boundary."""
+
+import os
+import shutil
+import socket
+import subprocess
+from pathlib import Path
+from textwrap import dedent
+
+import numpy as np
+import pytest
+
+from bench import prepare
+
+
+def test_offline_inputs(tmp_path, monkeypatch):
+    monkeypatch.setattr(prepare, "OUT", tmp_path)
+    monkeypatch.setattr(subprocess, "run", lambda *_: pytest.fail("unexpected clone"))
+    monkeypatch.setattr(socket, "socket", lambda *_: pytest.fail("unexpected network"))
+    prepare.main([])
+    with np.load(tmp_path / "stringer2019/gratings.npz") as data:
+        assert data["x"].shape == data["y"].shape
+        assert len(data["cell_ids"]) == len(data["x"]) >= 300
+        np.testing.assert_allclose(np.linalg.norm(data["y"], axis=1), 100)
+    assert len(list((tmp_path / "nist").glob("*.dat"))) == 27
+    problems = tmp_path / "fitbenchmarking/examples/benchmark_problems"
+    assert {p.name for p in problems.iterdir()} == {
+        "Neutron",
+        "Muon",
+        "simple_tests",
+        "Mantid_System_Test_Data",
+    }
+
+
+@pytest.mark.parametrize("key", ["nist", "fitbenchmarking", "stringer2019"])
+def test_corrupt_fixture_is_never_published(key, tmp_path, monkeypatch):
+    monkeypatch.setattr(prepare, "OUT", tmp_path)
+    monkeypatch.setitem(prepare.DIGESTS, key, "wrong")
+    with pytest.raises(SystemExit, match="checksum"):
+        prepare.main([key])
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(
+    not shutil.which("jq") or not shutil.which("bash"), reason="requires runner shell"
+)
+@pytest.mark.parametrize(
+    ("labels", "failure", "success"),
+    [
+        ('["1","2"]', "once", True),
+        ('["pooled"]', "none", True),
+        ('["1","2"]', "missing", False),
+        ('["1"]', "empty", False),
+        ("[]", "none", False),
+    ],
+)
+def test_gate_download(tmp_path, labels, failure, success):
+    workflow = Path(".github/workflows/gate-v2.yml").read_text()
+    script = dedent(workflow.split("run: &summaries |\n")[1].split("      - name:")[0])
+    # Execute the deployed shell with a local stand-in for the hosted runner CLI.
+    fake = """
+    sleep() { :; }
+    gh() {
+        [[ "$*" == "run download 123 --name gate-v2-ltc-"*" --dir "* ]] || return 1
+        if [[ "$FAIL" == once && ! -f attempted ]]; then touch attempted; return 1; fi
+        if [[ "$FAIL" == missing && "$5" == gate-v2-ltc-2 ]]; then return 1; fi
+        if [[ "$FAIL" == empty ]]; then return 0; fi
+        echo '{}' > "$7/summary.json"
+    }
+    """
+    result = subprocess.run(
+        ["bash", "-c", fake + script],
+        cwd=tmp_path,
+        env=dict(
+            os.environ,
+            STAGE="ltc",
+            LABELS=labels,
+            GITHUB_RUN_ID="123",
+            FAIL=failure,
+            TMPDIR=str(tmp_path),
+        ),
+    )
+    assert (result.returncode == 0) == success
