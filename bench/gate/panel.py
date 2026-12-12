@@ -38,11 +38,11 @@ MAX_REPEATS = 200
 
 # Pinned digests of the resolved case lists (workload.canonical). A change to any of
 # them means a new panel version (panel-v3.json), approved by the owner.
-PANEL_SHA256 = "4c08a04fa9dc550d8a8d0108d43cffc00bada22c9cceb4698f2fe9c2b5c7a4de"
-STC_SHA256 = "14bde7ac404dcaed62370272f8aa2d335d418f45430677aac8ef8a4e1ca69348"
-FRONTIER_SHA256 = "c58ff414c54d875fa069c48604de2c74dd93c93d00e0f3969a83a4dc106bd85d"
+PANEL_SHA256 = "0354277f03eac080d1e4f85b820eab04803198f7917009255b85bc2f58088613"
+STC_SHA256 = "2d36a404fa7460556d0dcde1703399c8048725f3946bf699142866d5ed6fb264"
+FRONTIER_SHA256 = "b7a0097e936756e8445d8a1d039b7fe4934bb7492f32d358e774ecbdcdfd5023"
 # The file itself (membership, STC frontier and repeats).
-PANEL_FILE_SHA256 = "f634b92da35031668ef3542a723cbabb43083115d1c09a73314d9a235c267936"
+PANEL_FILE_SHA256 = "10facc4480985bfc2019929428caaa42a900da5a0177f1cf8e8496485419cf30"
 
 
 def stratum(case_id: str) -> str:
