@@ -1,6 +1,6 @@
 # FitBenchmarking real-world Mantid problems (neutron & muon instruments,
 # NIST-style simple tests), unweighted NLLS (FitBenchmarking's default cost), given starts.
-# Data: uv run python -m bench.fetch fitbenchmarking
+# Data: uv run -m bench.prepare fitbenchmarking
 name = "fitbenchmarking"
 budgets_ms = [1, 5, 10, 25, 100]
 targets = [1e-3, 1e-8]

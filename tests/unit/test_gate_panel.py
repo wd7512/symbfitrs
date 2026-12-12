@@ -19,7 +19,7 @@ requires_data = pytest.mark.skipif(
             EXTERNAL / "stringer2019" / "gratings.npz",
         )
     ),
-    reason="the Tier 3 builder needs data/external; run python -m bench.fetch",
+    reason="the Tier 3 builder needs data/external; uv run -m bench.prepare",
 )
 
 
