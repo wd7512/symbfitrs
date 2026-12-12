@@ -16,10 +16,10 @@ pub type Res<T> = Result<T, Stop>;
 pub struct Tracker {
     t0: Instant,
     deadline_ns: u64,
-    /// Clock sampled every this many `check` calls; `None` until a fit sizes it (or a
+    /// Clock sampled every this many `sampled_check` calls; `None` until a fit sizes it (or a
     /// caller pins it), and every call is sampled meanwhile.
     check_every: Option<u32>,
-    /// `check` calls still to skip before the clock is sampled again.
+    /// `sampled_check` calls still to skip before the clock is sampled again.
     checks_to_skip: u32,
     pub(crate) inv_scale: f64,
     pub best_loss: f64,
@@ -73,19 +73,27 @@ impl Tracker {
         self.checks_to_skip = 0;
     }
 
+    /// Check the deadline immediately, even between solver samples.
+    #[inline]
+    pub fn check(&self) -> Res<()> {
+        if self.elapsed_ns() >= self.deadline_ns {
+            Err(Stop::Deadline)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Cooperative deadline check, done before starting any evaluation. The clock is
     /// sampled only every `check_every`-th call (sized by `check_every_for`); skipped
     /// calls repeat the last sampled verdict, and a sampled deadline repeats on every
     /// following call, so behaviour inside the deadline is unchanged.
     #[inline]
-    pub fn check(&mut self) -> Res<()> {
+    pub(crate) fn sampled_check(&mut self) -> Res<()> {
         if self.checks_to_skip > 0 {
             self.checks_to_skip -= 1;
             return Ok(());
         }
-        if self.elapsed_ns() >= self.deadline_ns {
-            return Err(Stop::Deadline);
-        }
+        self.check()?;
         self.checks_to_skip = self.check_every.unwrap_or(1) - 1;
         Ok(())
     }
@@ -93,7 +101,7 @@ impl Tracker {
     /// Count a residual evaluation, after the deadline check.
     #[inline]
     pub fn timed<T>(&mut self, f: impl FnOnce() -> T) -> Res<T> {
-        self.check()?;
+        self.sampled_check()?;
         self.nfev += 1;
         Ok(f())
     }
@@ -165,13 +173,21 @@ mod tests {
     }
 
     #[test]
+    fn shared_check_reads_the_clock_even_between_samples() {
+        let mut tr = Tracker::new(0.0, 1.0);
+        tr.checks_to_skip = 2;
+        let shared = &tr;
+        assert_eq!(shared.check(), Err(Stop::Deadline));
+    }
+
+    #[test]
     fn first_check_always_samples_and_a_deadline_sticks() {
         // A zero deadline is already expired: even the most amortised tracker must
         // report it on the first call, and on every call after that.
         let mut tr = Tracker::new(0.0, 1.0);
         tr.pin_check_every(8);
         for _ in 0..16 {
-            assert_eq!(tr.check(), Err(Stop::Deadline));
+            assert_eq!(tr.sampled_check(), Err(Stop::Deadline));
         }
     }
 
@@ -180,13 +196,13 @@ mod tests {
         let mut tr = Tracker::new(1000.0, 1.0);
         tr.pin_check_every(8);
         // One sample, then 7 skips, then the next sample.
-        assert!(tr.check().is_ok());
+        assert!(tr.sampled_check().is_ok());
         assert_eq!(tr.checks_to_skip, 7);
         for _ in 0..7 {
-            assert!(tr.check().is_ok());
+            assert!(tr.sampled_check().is_ok());
         }
         assert_eq!(tr.checks_to_skip, 0);
-        assert!(tr.check().is_ok());
+        assert!(tr.sampled_check().is_ok());
         assert_eq!(tr.checks_to_skip, 7);
     }
 
@@ -194,7 +210,7 @@ mod tests {
     fn unsized_tracker_checks_every_call() {
         let mut tr = Tracker::new(1000.0, 1.0);
         for _ in 0..4 {
-            assert!(tr.check().is_ok());
+            assert!(tr.sampled_check().is_ok());
             assert_eq!(tr.checks_to_skip, 0);
         }
     }

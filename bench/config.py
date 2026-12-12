@@ -54,3 +54,9 @@ SINGLE_THREAD_ENV = {
     "NUMEXPR_NUM_THREADS": "1",
     "BLIS_NUM_THREADS": "1",
 }
+
+
+def benchmark_config(suite: str) -> Path:
+    """Public sweep defaults. The calibrated gate reads the original TOMLs directly."""
+    compact = CONFIG_DIR / "compact" / f"{suite}.toml"
+    return compact if compact.is_file() else CONFIG_DIR / f"{suite}.toml"

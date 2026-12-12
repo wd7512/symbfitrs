@@ -124,6 +124,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           OWN_CHECKS: gate-v2-automerge
+          GATE_MODE: ${{ needs.gate-v2-ltc.outputs.mode }}
         run: |
           # The PR that introduces the rules has none on its base yet: the owner merges it.
           if [[ ! -f .github/gate-automerge.py ]]; then

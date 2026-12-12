@@ -1,0 +1,17 @@
+# Hohenbrink et al. 2023: measured retention, not model predictions.
+# Optional external data; see bench/fixtures/README.md.
+name = "soil_retention"
+seed = 42
+budgets_ms = [1, 5, 10, 25, 100]
+targets = [1e-2, 1e-6]
+success = "relative"
+relative_floor = 1e-12
+worker_deadline_s = 900
+watchdog_s = 1000
+
+[[datasets]]
+kind = "soil_retention"
+path = "data/external/soil_retention/RetMeas.csv"
+max_samples = 100
+wp4_weight = 10.0  # term weight of WP4 dewpoint points (HyProp points weigh 1)
+sha256 = "f1a9e6a577c6f9705ae25353ce002b3026ab4b10a3eaf038ef2fce0ffc2efa06"

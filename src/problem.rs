@@ -24,6 +24,17 @@ fn weighted_difference(a: f64, b: f64, w: f64) -> f64 {
 pub struct Tape(Arc<Program>, Option<Bound>);
 
 impl Tape {
+    // Lazy binding cannot return a layout error to the caller. Bind eagerly only
+    // when the worst case (every op holds a full column) could exceed the limit.
+    fn new(prog: &Arc<Program>, x: &[Vec<f64>], m: usize, p: usize) -> Result<Self, String> {
+        let bound = if prog.ops.len().saturating_mul(m) > crate::tape::MAX_SLOTS {
+            Some(Bound::new(prog.clone(), x, m, p)?)
+        } else {
+            None
+        };
+        Ok(Self(prog.clone(), bound))
+    }
+
     fn get(&mut self, x: &[Vec<f64>], m: usize, p: usize) -> &mut Bound {
         self.1.get_or_insert_with(|| {
             Bound::new(self.0.clone(), x, m, p).expect("validated compiled model")
@@ -77,6 +88,7 @@ impl Problem {
             None => (y, None),
         };
         let lin = c.linear.clone();
+        let tape = |prog| Tape::new(prog, &x, m, p);
         Ok(Problem {
             p,
             m,
@@ -86,10 +98,10 @@ impl Problem {
             inv_scale: 1.0 / m as f64,
             nonlin: (0..p).filter(|i| !lin.contains(i)).collect(),
             lin,
-            f: Tape(c.f.clone(), None),
-            fj: Tape(c.fj.clone(), None),
-            fj_nonlin: c.fj_nonlin.clone().map(|p| Tape(p, None)),
-            sep: c.sep.clone().map(|p| Tape(p, None)),
+            f: tape(&c.f)?,
+            fj: tape(&c.fj)?,
+            fj_nonlin: c.fj_nonlin.as_ref().map(tape).transpose()?,
+            sep: c.sep.as_ref().map(tape).transpose()?,
             x,
         })
     }

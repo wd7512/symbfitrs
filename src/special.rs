@@ -66,18 +66,19 @@ pub(crate) fn sign(x: f64) -> f64 {
 }
 
 pub(crate) fn step(x: f64) -> f64 {
-    if x >= 0.0 {
-        1.0
-    } else if x < 0.0 {
-        0.0
-    } else {
-        f64::NAN
-    }
+    x.partial_cmp(&0.0)
+        .map_or(f64::NAN, |order| f64::from(order.is_ge()))
 }
 
 pub(crate) fn wrap(x: f64) -> f64 {
-    let two_pi = 2.0 * std::f64::consts::PI;
-    x - two_pi * ((x + std::f64::consts::PI) / two_pi).floor()
+    use std::f64::consts::{PI, TAU};
+    let y = x - TAU * ((x + PI) / TAU).floor();
+    // Large quotients lose the phase. At the cut, rounding can also put y outside the interval.
+    if x.abs() <= 1e6 && (-PI..PI).contains(&y) {
+        y
+    } else {
+        x.sin().atan2(x.cos())
+    }
 }
 
 // Imported here, after all production code, so that adding it moves no production line:
@@ -124,6 +125,9 @@ mod tests {
         assert!((wrap(PI + 1e-12) - (-PI + 1e-12)).abs() < 1e-10);
         assert!((wrap(-PI - 1e-12) - (PI - 1e-12)).abs() < 1e-10);
         assert!((wrap(-PI + 1e-12) - (-PI + 1e-12)).abs() < 1e-10);
+        for angle in [PI.next_down(), 1e16, -1e20, f64::MAX] {
+            assert_eq!(wrap(angle), angle.sin().atan2(angle.cos()));
+        }
         let big = 1e6;
         let got = wrap(big);
         assert!((-PI..PI).contains(&got), "got={got}");
