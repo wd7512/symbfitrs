@@ -112,3 +112,27 @@ The fetcher verifies the pinned archive SHA-256 and converts `invest.txt`
 (565 firms x 15 years) locally; the loader builds the 1974-1987 lagged panel
 (16 slopes, 8 firm folds, linear vs smooth-transition models). Observational
 data, opt-in pilot only.
+
+## Longo et al. HAXPES spectra (optional empirical pilot)
+
+F. Longo, M. Nikolic and A. Borgschulte, [deep core level hard X-ray
+photoelectron spectroscopy for catalyst characterization](https://doi.org/10.1002/sia.7267);
+data at [10.5281/zenodo.10003052](https://doi.org/10.5281/zenodo.10003052),
+**CC BY 4.0** per the Zenodo record's rights metadata. No data are
+redistributed by this repository.
+
+```bash
+uv run python -m bench.fetch_xps
+uv run python -m bench run xps_spectra
+uv run python -m bench run xps_spectra --fitter
+```
+
+The fetcher downloads the 34 pinned source CSVs, verifies each SHA-256
+fail-closed, splits the concatenated region blocks, and writes prepared
+`energy_ev,intensity` CSVs plus a checksum manifest into
+`data/external/xps_spectra/` (47 narrow core-level spectra, 20,347 points;
+surveys and Auger blocks excluded — see `bench/XPS.md`). The pilot samples
+7 spectra (seed 42, region-stratified) and fits competing Gaussian/Lorentzian/pseudo-Voigt
+peak counts (1, 2, 3, 4, 6, 8; 5–34 parameters) with two starts each —
+126 problems, 252 fits per solver. References are best-found losses. This
+is not a calibrated gate or release chart suite.
