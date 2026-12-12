@@ -5,6 +5,8 @@ RawBounds = tuple[list[float], list[float]]
 Stats = tuple[int, float, int, int, tuple[list[float], list[float]] | None]
 RawResult = tuple[list[str], list[float], float, str, str, Stats]
 
+RANK_RTOL: float  # rank cut-off: singular values below RANK_RTOL·σ_max·max(m, n) are zero
+
 class Model:
     @property
     def params(self) -> list[str]: ...

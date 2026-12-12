@@ -1,0 +1,1 @@
+`diagnose()` now takes its rank cut-off from the solver (`symbfitrs._core.RANK_RTOL`, defined in `src/constants.rs`) instead of repeating `np.finfo(float).eps`, so diagnostics and fits can't drift apart. The value is unchanged.
