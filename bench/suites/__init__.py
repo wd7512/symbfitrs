@@ -15,6 +15,7 @@ from ..experiment import (
     SoilRetentionDataset,
     Stringer2019Dataset,
     SyntheticDataset,
+    XpsDataset,
 )
 from ..problem import Problem
 from . import (
@@ -27,6 +28,7 @@ from . import (
     soil_retention,
     stringer2019,
     synthetic,
+    xps_spectra,
 )
 
 
@@ -41,6 +43,7 @@ def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Prob
         FitBenchmarkingDataset: fitbenchmarking.build,
         Stringer2019Dataset: stringer2019.build,
         SoilRetentionDataset: soil_retention.build,
+        XpsDataset: xps_spectra.build,
     }
     problems: list[Problem] = []
     for ds in cfg.datasets:
