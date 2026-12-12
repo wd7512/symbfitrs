@@ -1,7 +1,7 @@
 """Transcription checks for the external benchmark suites.
 
 MGH and the model kernels need no downloads. NIST, SAGE-Fit and FitBenchmarking tests
-are skipped unless ``python -m bench.fetch`` has populated ``data/external``.
+are skipped unless ``uv run -m bench.prepare`` has populated ``data/external``.
 """
 
 from pathlib import Path
@@ -24,7 +24,8 @@ EXT = Path(__file__).resolve().parents[2] / "data" / "external"
 
 
 def needs(d):
-    return pytest.mark.skipif(not (EXT / d).exists(), reason=f"run python -m bench.fetch ({d})")
+    module = "fetch_sagefit" if d == "sagefit" else f"prepare {d}"
+    return pytest.mark.skipif(not (EXT / d).exists(), reason=f"uv run -m bench.{module}")
 
 
 def fd(f, theta, h=1e-6):

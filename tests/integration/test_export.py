@@ -76,7 +76,7 @@ def test_mgh_indicator_encoding(mp):
     check(model, x0 * 1.1, rtol=1e-11)
 
 
-@pytest.mark.skipif(not NIST.exists(), reason="run python -m bench.fetch (nist)")
+@pytest.mark.skipif(not NIST.exists(), reason="uv run -m bench.prepare nist")
 def test_nist_exports_every_problem():
     cfg = load_config(CONFIG_DIR / "nist_strd.toml")
     for pb in build_problems(cfg, np.random.default_rng(cfg.seed)):

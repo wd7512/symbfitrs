@@ -1,0 +1,14 @@
+name = "smoke_stringer2019_gratings"
+solvers = ["scipy_trf", "scipy_lm", "scipy_dogbox", "optx_gauss_newton", "optx_lm", "optx_indirect_lm", "optx_dogleg", "ceres_lm", "varpropy", "iminuit_migrad", "iminuit_tight", "lmfit_leastsq", "gsl_lm", "torch_adam"]
+budgets_ms = [5, 25]
+targets = [1e-2, 1e-6]
+success = "relative"
+relative_floor = 1e-12
+worker_deadline_s = 600
+watchdog_s = 700
+
+[[datasets]]
+kind = "stringer2019_gratings"
+path = "data/external/stringer2019/gratings.npz"
+max_cells = 3
+n_perturbed = 0

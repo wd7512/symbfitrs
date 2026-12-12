@@ -1,0 +1,15 @@
+# Smoke test: every baseline on two NIST problems (seconds, not hours).
+name = "smoke_nist_strd"
+solvers = ["scipy_trf", "scipy_lm", "scipy_dogbox", "optx_gauss_newton", "optx_lm", "optx_indirect_lm", "optx_dogleg", "ceres_lm", "varpropy", "iminuit_migrad", "iminuit_tight", "lmfit_leastsq", "gsl_lm", "torch_adam"]
+budgets_ms = [5, 25]
+targets = [1e-6, 1e-10]
+success = "relative"
+relative_floor = 1e-16
+worker_deadline_s = 60
+watchdog_s = 90
+
+[[datasets]]
+kind = "nist"
+path = "data/external/nist"
+problems = ["Misra1a", "Thurber"]
+reference = "certified"

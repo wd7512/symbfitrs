@@ -32,8 +32,17 @@ def pages(path):
         page += 1
 
 
-def label(number, name):
-    api(f"issues/{number}/labels", "-X", "POST", "-f", f"labels[]={name}")
+LABELS = ("needs-owner", "gate-v2-would-merge")
+
+
+def label(number, name=None):
+    """Leave only this run's verdict label: an earlier run's label is stale (#189 merged
+    still carrying the needs-owner of a run whose checks had since gone green)."""
+    current = {entry["name"] for entry in api(f"issues/{number}/labels")}
+    for stale in sorted(current & set(LABELS) - {name}):
+        api(f"issues/{number}/labels/{stale}", "-X", "DELETE")
+    if name and name not in current:
+        api(f"issues/{number}/labels", "-X", "POST", "-f", f"labels[]={name}")
 
 
 def main():
@@ -56,6 +65,7 @@ def main():
         print("would merge (auto-merge is disabled in bench/gate/policy.toml)")
         label(number, "gate-v2-would-merge")
         return 0
+    label(number)
     api(f"pulls/{number}/merge", "-X", "PUT", "-f", "merge_method=merge", "-f", f"sha={head}")
     print(f"merged PR {number} at {head}")
     return 0

@@ -1,0 +1,14 @@
+name = "smoke_fitbenchmarking"
+solvers = ["scipy_trf", "scipy_lm", "scipy_dogbox", "optx_gauss_newton", "optx_lm", "optx_indirect_lm", "optx_dogleg", "ceres_lm", "varpropy", "iminuit_migrad", "iminuit_tight", "lmfit_leastsq", "gsl_lm", "torch_adam"]
+budgets_ms = [5, 25]
+targets = [1e-3, 1e-8]
+success = "relative"
+relative_floor = 1e-12
+worker_deadline_s = 300
+watchdog_s = 400
+
+[[datasets]]
+kind = "fitbenchmarking"
+path = "data/external/fitbenchmarking/examples/benchmark_problems"
+sets = ["simple_tests"]
+use_errors = false

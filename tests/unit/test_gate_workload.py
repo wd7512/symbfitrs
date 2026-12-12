@@ -20,7 +20,7 @@ REQUIRED = (
 )
 requires_data = pytest.mark.skipif(
     not all(path.exists() for path in REQUIRED),
-    reason="the workload builder needs data/external; run python -m bench.fetch",
+    reason="the workload builder needs data/external; uv run -m bench.prepare",
 )
 
 
