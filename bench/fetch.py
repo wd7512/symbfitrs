@@ -1,6 +1,6 @@
-"""Download external benchmark data into data/external/ (git-ignored).
+"""Prepare external benchmark data into data/external/ (git-ignored).
 
-  nist             27 NIST StRD .dat files from itl.nist.gov (public domain)
+  nist             27 NIST StRD .dat files from the bundled Ceres snapshot (public domain)
   fitbenchmarking  FitBenchmarking problem files (BSD-3), pinned commit
   sagefit          SAGE-Fit code & Structure-Progress Bank data, pinned commit
   stringer2019     Stringer et al. (2019) V1 drifting-gratings recording (figshare, CC BY-NC 4.0,
@@ -15,22 +15,15 @@ import hashlib
 import subprocess
 import sys
 import urllib.request
+import zipfile
 from pathlib import Path
-from shutil import copyfile
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data" / "external"
 REPOS = {
-    "nist-source": (
-        "https://github.com/ceres-solver/ceres-solver.git",
-        "85331393dc0dff09f6fb9903ab0c4bfa3e134b01",
-    ),
-    "fitbenchmarking": (
-        "https://github.com/fitbenchmarking/fitbenchmarking.git",
-        "c894cdafc67581c11877f45ebb62182dd833889e",
-    ),
     "sagefit": (
         "https://github.com/CAS-CLab/SAGE-Fit.git",
         "870237c423e9310a5e90b37677f49e464423cbf4",
@@ -38,31 +31,21 @@ REPOS = {
 }
 
 
-def fetch_nist() -> None:
-    from .suites.nist import NAMES, URL
-
-    dest = OUT / "nist"
-    dest.mkdir(parents=True, exist_ok=True)
-    for name in NAMES:
-        target = dest / f"{name}.dat"
-        if target.exists():
-            continue
-        req = urllib.request.Request(URL.format(name=name), headers={"User-Agent": "symbfitrs"})
-        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 - fixed https URL
-            target.write_bytes(r.read())
-        print(f"  {target.relative_to(ROOT)}")
+# See fixtures/README.md for upstream revisions and reproduction commands.
+FIXTURES = Path(__file__).with_name("fixtures")
+DIGESTS = {
+    "nist": "4f58d6d58bd6a28c93ec22eed196a495faba951681a981da536e6c58132ef4ef",
+    "fitbenchmarking": "cc76de83d0cbbc730f3625161c0893662262ee1da39b045c8d8eac64620515ff",
+}
 
 
-def fetch_pinned_nist() -> None:
-    """Copy the public-domain NIST files from the pinned Ceres 2.2.0 source snapshot."""
-    from .suites.nist import NAMES
-
-    fetch_repo("nist-source")
-    source = OUT / "nist-source" / "data" / "nist"
-    dest = OUT / "nist"
-    dest.mkdir(parents=True, exist_ok=True)
-    for name in NAMES:
-        copyfile(source / f"{name}.dat", dest / f"{name}.dat")
+def unpack(key: str) -> None:
+    """Restore the exact configured problems, without a repository clone."""
+    archive = FIXTURES / f"{key}.zip"
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGESTS[key]:
+        raise SystemExit(f"{archive}: fixture checksum mismatch")
+    with zipfile.ZipFile(archive) as bundle:
+        bundle.extractall(OUT / key)
 
 
 def fetch_repo(key: str) -> None:
@@ -82,6 +65,15 @@ STRINGER_SHA256 = "dbfbb9cd7764bd15feddf8c0d79a8e17a51d956a978c01f87e54b472b42e1
 ACTIVE_SHARE, CONCENTRATION = 0.4, 0.55  # cell eligibility, as in the EDGAR study
 
 
+def verify_recording(rec: Path) -> None:
+    sha = hashlib.sha256()
+    with rec.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            sha.update(block)
+    if sha.hexdigest() != STRINGER_SHA256:
+        raise SystemExit(f"{rec}: checksum differs from the pinned figshare file")
+
+
 def fetch_stringer2019(dest: Path = OUT / "stringer2019") -> None:
     """Orientation-tuned cells: active (> 0) on more than 40% of trials with orientation
     concentration > 0.55; each keeps its first 40%-of-trials active trials; responses scaled to
@@ -90,13 +82,17 @@ def fetch_stringer2019(dest: Path = OUT / "stringer2019") -> None:
     rec = dest / STRINGER_FILE
     if not rec.exists():
         print(f"  downloading {STRINGER_URL} (860 MB)")
-        urllib.request.urlretrieve(STRINGER_URL, rec)
-    sha = hashlib.sha256()
-    with rec.open("rb") as fh:
-        for block in iter(lambda: fh.read(1 << 20), b""):
-            sha.update(block)
-    if sha.hexdigest() != STRINGER_SHA256:
-        raise SystemExit(f"{rec}: checksum differs from the pinned figshare file")
+        # A failed transfer must not leave a partial file at the cache path.
+        with NamedTemporaryFile(dir=dest, delete=False) as tmp:
+            pending = Path(tmp.name)
+        try:
+            urllib.request.urlretrieve(STRINGER_URL, pending)
+            verify_recording(pending)
+            pending.replace(rec)
+        finally:
+            pending.unlink(missing_ok=True)
+    else:
+        verify_recording(rec)
     d = np.load(rec, allow_pickle=True).item()
     resp, angles = np.asarray(d["sresp"]), np.asarray(d["istim"])
     active = resp > 0
@@ -117,9 +113,9 @@ def main(argv: list[str]) -> None:
     for key in which:
         print(f"fetching {key}")
         if key == "nist-pinned":
-            fetch_pinned_nist()
-        elif key == "nist":
-            fetch_nist()
+            unpack("nist")
+        elif key in DIGESTS:
+            unpack(key)
         elif key == "stringer2019":
             fetch_stringer2019()
         else:

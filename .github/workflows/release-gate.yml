@@ -80,6 +80,11 @@ jobs:
         name: Check required Python release surface on the candidate wheel
         run: |
           "$RUNNER_TEMP/wheels/candidate-env/bin/python" -I .github/release-surface.py
+      # Share only the raw recording. bench.fetch verifies it before loading.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: data/external/stringer2019/*.npy
+          key: stringer2019-${{ hashFiles('bench/fetch.py') }}
       - name: Fetch fixed release datasets
         run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
       - name: Gate v2 pre-release evidence against the last release (PLAN_0_3_0.md §6.9)

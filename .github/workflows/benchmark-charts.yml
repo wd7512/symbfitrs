@@ -65,11 +65,17 @@ jobs:
           uv pip install "symbfitrs==$SYMBFITRS_BENCH_RELEASE"
           uv run --no-sync python -c "import symbfitrs, sys; print(symbfitrs.__version__, symbfitrs.__file__); sys.exit(symbfitrs.__version__ != '$SYMBFITRS_BENCH_RELEASE')"
       - name: PyTorch (CPU), for the torch_adam baseline; not in the lock file
-        run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+        # Pinned, so a sweep can be reproduced from its manifest; bump it on purpose.
+        run: uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
       - name: Chart font (Inter); fail now rather than after the sweep
         run: uv run --no-sync python -c "from matplotlib import font_manager as f; print(f.findfont('Inter', fallback_to_default=False))"
+      # Share only the raw recording. bench.fetch verifies it before loading.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: data/external/stringer2019/*.npy
+          key: stringer2019-${{ hashFiles('bench/fetch.py') }}
       - name: Fetch datasets
-        run: uv run --no-sync python -m bench.fetch nist fitbenchmarking stringer2019
+        run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
       - name: Suites, one core (native and through the package)
         run: |
           for s in $SUITES; do
@@ -127,7 +133,7 @@ jobs:
               "rustc": run("rustc", "--version"),
               "ceres": run("dpkg-query", "-W", "-f=${Version}", "libceres-dev"),
               "gsl": run("gsl-config", "--version"),
-              "packages": {n: pkg(n) for n in ("numpy", "scipy", "lmfit", "iminuit", "jax", "optimistix", "pyceres", "sympy")},
+              "packages": {n: pkg(n) for n in ("numpy", "scipy", "lmfit", "iminuit", "jax", "optimistix", "pyceres", "sympy", "torch")},
               "suites": os.environ["SUITES"].split(),
               "thread_suites": os.environ["THREAD_SUITES"].split(),
           }
