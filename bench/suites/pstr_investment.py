@@ -256,9 +256,18 @@ def build(spec, rng: np.random.Generator):
             )
         )
         sm_model, sm_target = contrast_model(xf, yf, gf, qf, cols, nonlinear=True)
-        padding = np.zeros(len(cols))
-        est = np.concatenate([beta, padding, [s_est, c_est]])
-        far = np.concatenate([beta, padding, [s_far, c_far]])
+        # Conditional OLS at each gate: with regime coefficients at zero the
+        # Jacobian columns for (s, c) vanish (rank-deficient start that only
+        # VarPro escapes for free), so both starts solve all linear
+        # coefficients given their (s, c) -- identical for every solver.
+        est_lin, *_ = np.linalg.lstsq(
+            design(xf, gf, qf, cols, [s_est, c_est]), within(yf, gf), rcond=None
+        )
+        far_lin, *_ = np.linalg.lstsq(
+            design(xf, gf, qf, cols, [s_far, c_far]), within(yf, gf), rcond=None
+        )
+        est = np.concatenate([est_lin, [s_est, c_est]])
+        far = np.concatenate([far_lin, [s_far, c_far]])
         out.append(
             Problem(
                 pid=f"{spec.name}/pstr/fold{j}",

@@ -197,3 +197,12 @@ def test_build_folds_deterministic(tmp_path):
     assert all(p.m == 2 * 13 for p in first)
     for p in first:
         assert all(np.isfinite(p.loss_at(s)) for s in p.starts.values())
+        if p.model_name == "pstr":
+            # Conditional-OLS starts: regime coefficients are generally
+            # nonzero and the (s, c) Jacobian columns do not vanish.
+            names = p.model.param_names
+            for start in p.starts.values():
+                assert np.any(np.abs(start[[names.index(f"d{j}") for j in range(3)]]) > 1e-12)
+                jac = p.model.jacobian(start)
+                assert np.linalg.norm(jac[:, names.index("s")]) > 0
+                assert np.linalg.norm(jac[:, names.index("c")]) > 0

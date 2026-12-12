@@ -44,9 +44,11 @@ and MSE equivalence are tested synthetically.
 Firms are partitioned into 8 deterministic folds (one seeded permutation over
 sorted firm IDs): 16 problems (linear + smooth per fold), m ≈ 923 contrast
 residuals each, 2 starts → 32 fits per solver. Shared starts across solvers:
-linear coefficients from within-OLS; smooth estimate `s = log(1/IQR(q))`,
-`c = median(q)`,
-far start a 4× smoother gate at the first quartile. Unweighted MSE in raw units,
+linear coefficients from within-OLS; smooth starts solve *all* linear
+coefficients by conditional OLS at their gate (zero regime coefficients
+would make the (s, c) Jacobian columns vanish), with estimate
+`s = log(1/IQR(q))`, `c = median(q)` and far start a 4× smoother gate at
+the first quartile. Unweighted MSE in raw units,
 best-found references, not certified estimates. Run
 `uv run python -m bench run pstr_investment --no-plot` and `--fitter` after
 fetching; see PR #233 for validation tables. No solver, gate, smoke or chart
