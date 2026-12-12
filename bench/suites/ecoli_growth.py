@@ -17,7 +17,7 @@ EQUATIONS = {
 
 def load_curves(path):
     if not path.is_file():
-        raise FileNotFoundError(f"{path}: run bench.fetch_ecoli (see bench/fixtures/README.md)")
+        raise FileNotFoundError(f"{path}: run bench.fetch_ecoli (see bench/ECOLI.md)")
     with np.load(path, allow_pickle=False) as data:
         labels, conditions, rounds = (data[k] for k in ("labels", "conditions", "rounds"))
         offsets, times, od = (data[k] for k in ("offsets", "times", "od"))
@@ -53,7 +53,9 @@ def build(spec, rng: np.random.Generator):
     for label, (condition, _, _, _) in sorted(curves.items()):
         groups[condition].append(label)
     conditions = sorted(groups)
-    indices = np.sort(rng.choice(len(conditions), min(len(conditions), spec.max_conditions), replace=False))
+    indices = np.sort(
+        rng.choice(len(conditions), min(len(conditions), spec.max_conditions), replace=False)
+    )
     out = []
     for i in indices:
         condition = conditions[i]
