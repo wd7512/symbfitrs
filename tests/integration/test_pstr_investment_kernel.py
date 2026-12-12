@@ -1,6 +1,7 @@
 """Reference kernel tests using synthetic arrays, not empirical evidence."""
 
 import numpy as np
+import pytest
 
 from bench.suites.pstr_investment import design, within
 
@@ -197,6 +198,13 @@ def test_build_folds_deterministic(tmp_path):
     assert all(p.m == 2 * 13 for p in first)
     for p in first:
         assert all(np.isfinite(p.loss_at(s)) for s in p.starts.values())
+        if p.model_name == "fixed_effects":
+            # Reference optimisation: OLS start is the exact given reference.
+            assert p.ref_mode == "given"
+            np.testing.assert_allclose(p.ref_params, p.starts["estimate"])
+            assert p.ref_loss == pytest.approx(p.loss_at(p.starts["estimate"]))
+        else:
+            assert p.ref_mode == "best_found"
         if p.model_name == "pstr":
             # Conditional-OLS starts: regime coefficients are generally
             # nonzero and the (s, c) Jacobian columns do not vanish.

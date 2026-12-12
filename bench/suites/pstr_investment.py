@@ -241,20 +241,25 @@ def build(spec, rng: np.random.Generator):
         c_far = float(np.percentile(qf, 25))
         lin_model, lin_target = contrast_model(xf, yf, gf, qf, cols, nonlinear=False)
         far_lin = beta + rng.normal(0.0, 0.25 * np.maximum(np.abs(beta), 0.1))
-        out.append(
-            Problem(
-                pid=f"{spec.name}/fixed_effects/fold{j}",
-                dataset=spec.name,
-                model_name="fixed_effects",
-                curve=f"fold{j}",
-                model=lin_model,
-                y=lin_target,
-                starts={"estimate": beta, "perturbed": far_lin},
-                ref_mode="best_found",
-                loss_norm=spec.loss_norm,
-                tags={"fold": j, "firms": int(len(fold)), "model": "linear"},
-            )
+        linear_problem = Problem(
+            pid=f"{spec.name}/fixed_effects/fold{j}",
+            dataset=spec.name,
+            model_name="fixed_effects",
+            curve=f"fold{j}",
+            model=lin_model,
+            y=lin_target,
+            starts={"estimate": beta, "perturbed": far_lin},
+            # Reference optimisation (#235 category 2): the within-OLS solution
+            # is the independently computable exact minimum of this linear
+            # problem, so it is the fixed reference -- not a competitive
+            # best-found loss. The smooth problems below stay best_found.
+            ref_mode="given",
+            ref_params=beta,
+            loss_norm=spec.loss_norm,
+            tags={"fold": j, "firms": int(len(fold)), "model": "linear"},
         )
+        linear_problem.ref_loss = linear_problem.loss_at(beta)
+        out.append(linear_problem)
         sm_model, sm_target = contrast_model(xf, yf, gf, qf, cols, nonlinear=True)
         # Conditional OLS at each gate: with regime coefficients at zero the
         # Jacobian columns for (s, c) vanish (rank-deficient start that only

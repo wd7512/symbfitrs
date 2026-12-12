@@ -52,8 +52,12 @@ linear coefficients from within-OLS; smooth starts solve *all* linear
 coefficients by conditional OLS at their gate (zero regime coefficients
 would make the (s, c) Jacobian columns vanish), with estimate
 `s = log(1/IQR(q))`, `c = median(q)` and far start a 4× smoother gate at
-the first quartile. Unweighted MSE in raw units,
-best-found references, not certified estimates. Run
+the first quartile. Unweighted MSE in raw units. References follow the
+#235 classification: the eight linear problems are *reference optimisation*
+(the within-OLS solution is their exact computable minimum, supplied as a
+fixed `given` reference), while the eight smooth problems are *competitive
+optimisation* against a best-found reference -- validation tables report
+the two groups separately and never pooled. Run
 `uv run python -m bench run pstr_investment --no-plot` and `--fitter` after
 fetching; see PR #233 for validation tables. No solver, gate, smoke or chart
 changes; the PSTR paper's two-threshold sharp specification of Hansen (1999)
