@@ -1,6 +1,6 @@
 # NIST StRD nonlinear regression (27 problems x 2 official starts).
 # Certified numerical accuracy: relative success on the loss plus parameter LRE.
-# Data: uv run python -m bench.fetch nist
+# Data: uv run -m bench.prepare nist
 name = "nist_strd"
 budgets_ms = [1, 5, 10, 25]
 targets = [1e-6, 1e-10]

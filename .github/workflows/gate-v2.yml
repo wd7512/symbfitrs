@@ -114,6 +114,7 @@ jobs:
       contents: read
     outputs:
       result: ${{ steps.gate.outputs.result }}
+      uploaded: ${{ steps.upload.outputs.artifact-id != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -139,12 +140,8 @@ jobs:
           # The workspace is the base commit; make sure the PR's commit is present too.
           git cat-file -e "$CAND_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$CAND_SHA"
           bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
-      - name: Cache the fixed benchmark datasets
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: data/external
-          key: gate-data-${{ hashFiles('bench/fetch.py') }}
-      - run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - name: Prepare benchmark inputs from the trusted checkout
+        run: uv run --offline --no-sync -m bench.prepare
       - if: github.event_name == 'pull_request'
         name: Check out the gate ledger
         run: bash .github/gate-ledger.sh checkout "$RUNNER_TEMP/gate-ledger"
@@ -175,6 +172,7 @@ jobs:
           echo "result=$(jq -r .result gate/summary.json 2>/dev/null || echo error)" >> "$GITHUB_OUTPUT"
           exit $status
       - if: always()
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gate-v2-${{ inputs.stage }}-${{ matrix.run }}
@@ -193,26 +191,51 @@ jobs:
     # Pooling happens only at LTC; a skipped job shows its name unexpanded, so keep it literal.
     name: Gate v2 ltc pooled
     permissions:
+      actions: read
       contents: read
     outputs:
       result: ${{ steps.pool.outputs.result }}
+      uploaded: ${{ steps.upload.outputs.artifact-id != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-      - run: uv sync --locked --no-install-project
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: gate-v2-${{ inputs.stage }}-*
-          path: runners
+      # A failed matrix can be missing individual uploads. Check each name once.
+      - name: Retrieve every planned runner summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ inputs.stage }}
+          RETRY: ${{ needs.gate.result == 'success' }}
+          LABELS: ${{ needs.plan.outputs.runs }}
+        shell: bash
+        run: &summaries |
+          set -euo pipefail
+          labels=$(jq -er '.[]' <<< "$LABELS")
+          delays=(0)
+          if [[ "$RETRY" == true ]]; then delays+=(5 15 30); fi
+          mkdir runners
+          while IFS= read -r label; do
+            [[ "$label" =~ ^([0-9]+|pooled)$ ]] || exit 1
+            name="gate-v2-$STAGE-$label"
+            for delay in "${delays[@]}"; do
+              sleep "$delay"
+              dest=$(mktemp -d)
+              if gh run download "$GITHUB_RUN_ID" --name "$name" --dir "$dest" &&
+                  [[ -s "$dest/summary.json" && ! -L "$dest/summary.json" ]]; then
+                mkdir "runners/$label"
+                cp "$dest/summary.json" "runners/$label/summary.json"
+                break
+              fi
+              echo "::warning::Could not retrieve $name"
+            done
+            test -s "runners/$label/summary.json" || exit 1
+          done <<< "$labels"
       - name: Decide over all runners
         id: pool
         run: |
           set +e
-          uv run --no-sync python -m bench.gate.pool runners/*/summary.json \
+          python3 -m bench.gate.pool runners/*/summary.json \
             --summary-json gate/summary.json --summary-md gate/summary.md
           status=$?
           set -e
@@ -220,6 +243,7 @@ jobs:
           cat gate/summary.md >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
       - if: always()
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gate-v2-${{ inputs.stage }}-pooled
@@ -239,6 +263,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -246,14 +271,18 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - run: uv sync --locked --no-install-project
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        # No artifact means the gate job failed before deciding; that job already failed.
-        continue-on-error: true
-        with:
-          name: gate-v2-${{ inputs.stage }}-${{ needs.plan.outputs.pooled == 'true' && 'pooled' || '1' }}
-          path: decision
-      - if: hashFiles('decision/summary.json') != ''
-        name: Record the decision in the gate ledger
+      - name: Retrieve the decision for this stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ inputs.stage }}
+          # Fail and inconclusive decisions also need recording. Retry if their upload succeeded.
+          RETRY: >-
+            ${{ (needs.plan.outputs.pooled == 'true' && needs.pool.outputs.uploaded == 'true')
+             || (needs.plan.outputs.pooled != 'true' && needs.gate.outputs.uploaded == 'true') }}
+          LABELS: ${{ needs.plan.outputs.pooled == 'true' && '["pooled"]' || '["1"]' }}
+        shell: bash
+        run: *summaries
+      - name: Record the decision in the gate ledger
         env:
           PR: ${{ needs.plan.outputs.number }}
           BASE_SHA: ${{ needs.plan.outputs.base }}
@@ -261,10 +290,12 @@ jobs:
           STAGE: ${{ inputs.stage }}
           MODE: ${{ needs.plan.outputs.mode }}
         run: |
+          summary=(runners/*/summary.json)
+          test "${#summary[@]}" = 1
           # The summary was written next to the PR's code: record it only if it is about this
           # PR's own commits, stage and mode.
           jq -e --arg b "$BASE_SHA" --arg c "$CAND_SHA" --arg s "$STAGE" --arg m "$MODE" \
             '.base_sha == $b and .cand_sha == $c and .stage == $s and .mode == $m
-             and (.result | IN("pass", "fail", "inconclusive"))' decision/summary.json > /dev/null \
+             and (.result | IN("pass", "fail", "inconclusive"))' "${summary[0]}" > /dev/null \
             || { echo "::error::the decision does not match this PR's commits, stage or mode"; exit 1; }
-          bash .github/gate-ledger.sh append "$RUNNER_TEMP/gate-ledger" decision/summary.json "$PR" "$CAND_SHA"
+          bash .github/gate-ledger.sh append "$RUNNER_TEMP/gate-ledger" "${summary[0]}" "$PR" "$CAND_SHA"

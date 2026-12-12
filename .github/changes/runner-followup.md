@@ -1,0 +1,1 @@
+The gate now prepares bundled datasets offline and avoids repeated downloads after missing uploads. Fixture verification uses bounded memory, and the optional SAGE-Fit installer checks existing clones before checkout.
