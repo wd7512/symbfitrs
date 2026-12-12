@@ -1,0 +1,1 @@
+Form weighted residuals as `w * (f - y)` to reduce cancellation, and reuse the residual buffer for projected targets. Adds a deterministic weighted reproducer (`weighted/linear-cancellation`) to the gate workload as panel v3 (v2 membership retained verbatim), plus a regression test that the reported weighted loss matches `w * (f - y)` at 1e16 scale.

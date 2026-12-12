@@ -49,6 +49,20 @@ def test_fit_input_forms():
         m.fit([x, t[:-1]], y)
 
 
+def test_weighted_loss_subtracts_before_scaling():
+    # Residuals are w*(f-y), not w*f - w*y. At 1e16 scale each product below is
+    # ~1e15, where the float spacing is 0.125, so the old arithmetic rounds the
+    # ~0.4 residuals to 0.5 and misreports the loss by tens of percent; the
+    # reported loss must match the Python-computed w*(f-y) loss at the params.
+    m = sf.compile("x + a")
+    x = np.array([1e16, 1e16])
+    y = np.array([1e16 - 2.0, 1e16 + 6.0])
+    w = np.array([0.1, 0.1])
+    r = m.fit(x, y, p0=[0.0], weights=w, budget_ms=50)
+    expected = float(np.mean((w * (m.predict(x, r.params) - y)) ** 2))
+    assert r.loss == pytest.approx(expected, rel=1e-9)
+
+
 def test_deadline_returns_best_so_far():
     m = sf.compile(" + ".join(f"a{k}*exp(-b{k}*x)" for k in range(12)))
     r = m.fit(X, Y, p0=np.linspace(0.1, 3, 24), budget_ms=0.01)
