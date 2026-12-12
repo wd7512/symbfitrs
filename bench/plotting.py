@@ -73,7 +73,10 @@ def charts(group, out, budgets, incomplete):
         fig, axes = plt.subplots(1, 2, figsize=(width, height), sharey=True)
         fig.subplots_adjust(left=0.065, right=0.98, top=0.80, bottom=1 - 4.45 / height, wspace=0.09)
         fig.suptitle(
-            f"{TITLES[obj]}   /   {cap:g} ms per start", fontsize=16, fontweight="bold", y=0.96
+            f"{TITLES[obj]}   /   {'up to ' if kind == 'time' else ''}{cap:g} ms per start",
+            fontsize=16,
+            fontweight="bold",
+            y=0.96,
         )
         dist = kind == "error"
         if not dist:
@@ -137,6 +140,7 @@ def charts(group, out, budgets, incomplete):
                         edgecolors=color(solver),
                         s=40 + 12 * (i % 5),
                         clip_on=False,
+                        label=solver,
                     )
             else:
                 for i, solver in enumerate(solvers):
@@ -153,7 +157,7 @@ def charts(group, out, budgets, incomplete):
                 ax.set_xticks(x, labels, rotation=15 if kind == "dataset" else 0)
                 ax.set_xlabel(label)
         if dist:
-            base_footer = (
+            footer = (
                 ("Zero includes improvements. " if obj != "recovery" else "")
                 + "Missing mass represents failures or unavailable errors. Legend shows pass rates.\n"
                 + footer
@@ -168,7 +172,9 @@ def charts(group, out, budgets, incomplete):
                 )
         else:
             fig.legend(
-                handles=[Patch(color=color(s), label=s) for s in solvers],
+                handles=axes[0].get_legend_handles_labels()[0]
+                if kind == "time"
+                else [Patch(color=color(s), label=s) for s in solvers],
                 ncol=5,
                 loc="upper center",
                 bbox_to_anchor=(0.5, 1 - 5.15 / height),

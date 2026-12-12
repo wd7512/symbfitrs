@@ -63,7 +63,8 @@ def main():
         int(
             r.status in ("converged", "stalled")
             and np.isfinite(r.params).all()
-            and any(reaches(loss / denom, ref, a, t) for loss in r.history_loss[r.history_ms <= 25])
+            and 0 <= r.time_ms <= 25
+            and reaches(r.loss / denom, ref, a, t)
         )
         for r, (denom, ref, a, t) in zip(fits, thresholds, strict=True)
     )

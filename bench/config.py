@@ -37,8 +37,8 @@ WATCHDOG_S = 9.0
 # Near starts: theta_true + NEAR_SCALE * box_width * N(0, 1)
 NEAR_SCALE = 0.05
 
-# Mixtures with p >= this are reported as the "high-order mixture" (poorly
-# identifiable) regime, separately from the well-posed cases.
+# Conservative ceiling for recovery. Smaller mixtures also need a local
+# conditioning margin above one (see docs/benchmarks.md).
 HIGH_ORDER_MIXTURE_P = 32
 
 # Threading environment applied to the worker before numpy is imported

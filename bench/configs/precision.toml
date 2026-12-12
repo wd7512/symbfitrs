@@ -1,0 +1,29 @@
+name = "precision"
+solvers = ["scipy_lm", "scipy_trf"]
+budgets_ms = [1, 5, 25]
+worker_deadline_s = 120
+watchdog_s = 140
+
+[[datasets]]
+kind = "synthetic"
+families = ["exp_mixture", "sin_mixture", "coupled_tanh"]
+param_counts = [2, 8, 32]
+
+[[datasets]]
+kind = "shapes"
+
+[[datasets]]
+kind = "nist"
+path = "data/external/nist"
+problems = ["Misra1a", "Thurber"]
+
+[[datasets]]
+kind = "mgh"
+problems = ["01_rosenbrock", "05_beale"]
+scales = [1.0]
+
+[[datasets]]
+kind = "stringer2019_gratings"
+path = "data/external/stringer2019/gratings.npz"
+max_cells = 1
+n_perturbed = 0
