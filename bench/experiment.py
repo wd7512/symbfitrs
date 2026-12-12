@@ -118,6 +118,17 @@ class EcoliGrowthDataset(_Strict):
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
 
 
+class PstrDataset(_Strict):
+    """Hansen (1999) investment panel, PSTR specification (observational)."""
+
+    kind: Literal["pstr_investment"]
+    name: str = "pstr_investment"
+    path: Path
+    sha256: str | None = None  # optional digest of the prepared panel CSV
+    n_folds: int = Field(default=8, ge=1)
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
+
+
 Dataset = Annotated[
     SyntheticDataset
     | ShapesDataset
@@ -127,7 +138,8 @@ Dataset = Annotated[
     | FitBenchmarkingDataset
     | Stringer2019Dataset
     | SoilRetentionDataset
-    | EcoliGrowthDataset,
+    | EcoliGrowthDataset
+    | PstrDataset,
     Field(discriminator="kind"),
 ]
 PATH_DATASETS = (
@@ -137,6 +149,7 @@ PATH_DATASETS = (
     Stringer2019Dataset,
     SoilRetentionDataset,
     EcoliGrowthDataset,
+    PstrDataset,
 )
 
 

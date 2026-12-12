@@ -1,13 +1,54 @@
-# Corporate investment panel smooth-transition regression (draft)
+# Corporate investment panel smooth-transition regression (observational pilot)
 
-Source: Hansen (1999) Threshold effects in non-dynamic panels, original replication data https://users.ssc.wisc.edu/~behansen/progs/joe_99.html ; PSTR package 2.0.0 vignette https://cran.r-project.org/web/packages/PSTR/vignettes/pstr-vignette.html and Hansen99 data documentation. Vignette specifies a 14-year x 560-firm balanced panel, N=7840, investment/assets response, 17 predictors (13 year dummies and four financial covariates), four transition-dependent slopes, transition variable Tobin's Q. This is historical observational economic data, not a controlled experiment. Exact data rights are not verified: the R package GPL licence is not proof of rights to original firm data. Do not redistribute or claim permissive data rights without verification.
+Historical **observational** economic panel data, not a controlled experiment
+(labelled as such per #228). Source: Hansen (1999), *Threshold effects in
+non-dynamic panels*, replication archive
+<https://users.ssc.wisc.edu/~behansen/progs/joe_99.html> (`joe_99m.zip`,
+SHA-256-pinned in `bench/fetch_pstr.py`); the file derives from Hall & Hall's
+pstar.dat investment data. **Rights caveat:** the archive states no data
+licence, so no permissive reuse right is claimed and nothing is redistributed
+by this repository — `uv run python -m bench.fetch_pstr` downloads the pinned
+archive to the caller's machine and converts `invest.txt` locally into
+`data/external/pstr_investment/panel.csv` (gitignored). Treat this pilot like
+the noncommercial Stringer suite: opt-in, fetched, never bundled. The PSTR
+R-package (GPL) Hansen99 dataset is *not* used.
 
-Two model specifications: 17 linear fixed-effects slopes versus 17 base slopes + 4 regime slopes + log-positive transition steepness and threshold = 23 adjustable coefficients (21 conditionally linear). The firm intercepts are profiled out via the within transformation; they are not counted in p. d=17 regressors (four continuous, 13 year dummies), plus firm grouping metadata. For a fixed nonlinear state, design is [X, X_selected * logistic(exp(s)*(q-c))]. Demean the ENTIRE design by firm after multiplication, and separately demean y. Demeaning x first and then multiplying by transition is NOT equivalent. Reference kernel implements the correct order. Report raw measured units; normalize or weight only with documented fixed transforms shared by every solver. Candidate models taken from published PSTR model specification, not an unrestricted symbolic regression discovery.
+## Panel construction (deterministic, in the loader)
 
-Before merge: verify exact source version, rights and bytes, deterministic data conversion, 560 x 14 balance, actual row/group counts, data types and missingness, choose shared threshold/rate starts without solver selection bias. Integrate within-transformed design/residual/Jacobian with both native fitter and baseline runner (no silent pooled-regression approximation); test against explicit firm-dummy least squares and finite differences; benchmark hosted with native Ceres/GSL and symbfitrs at identical starts/objective, report best-found references, per-model loss and timing, full artifacts and all required CI. No solver or default/gate changes. Keep draft until rights and numerical compatibility verified; seek a permissively licensed real panel alternative if required. Initial commit is a reference kernel with synthetic tests, not a runnable empirical suite.
-
+565 firms × 15 years (1973–1987) complete cases in the source; analysis years
+1974–1987 (one lag): 7,910 rows. Response `inva` (investment/assets);
+regressors are 13 year dummies (1975–1987) plus one-year-lagged Tobin's Q,
+long-term debt/assets and cash-flow/assets (16 linear slopes); transition
+variable is lagged Tobin's Q with the three lagged financials carrying
+regime slopes. This follows the PSTR vignette specification
+(González, Teräsvirta & van Dijk 2005) except that the vignette's fourth
+financial covariate (`sales`, from the packaged Hansen99 data) is absent from
+the original archive and is omitted — documented deviation, parameter counts
+are 16 (linear) / 21 (one-transition smooth, 19 conditionally linear), not
+the vignette's 17/23. Firm intercepts are profiled out by the within
+transformation and are not counted in p.
 
 ## Exact native-compatible objective
 
-For a balanced T-period panel, use Helmert contrast rows H with H^T H = I - 11^T/T.
-Scale H by sqrt((T-1)/T); then the MSE over n_firms*(T-1) contrasts equals the MSE over the original n_firms*T demeaned residuals at every parameter vector. The full design is contrasted after applying the logistic gate. A row-wise symbolic model can represent this exactly using original q values and preweighted covariates in each contrast row, without new solver primitives. For the 14-period, 560-firm source this would be 7,280 contrast residuals, 7,840 original observations and 87 symbolic input columns (17 base contrasts, 14 transition inputs, 56 preweighted covariates) in the nonlinear model. These are representation columns, not 87 independent economic variables. The 17/23 parameter counts are unchanged. Native prediction/Jacobian parity and original MSE equivalence are tested on synthetic arrays; empirical integration still requires the source audit.
+For a balanced T-period panel, Helmert contrast rows `H` scaled by
+sqrt((T-1)/T) make the contrast MSE equal the original within-transformed
+MSE at every parameter vector, including the logistic gate applied *after*
+within transformation of the multiplied design (demeaning first, then
+multiplying, would be a different model). `contrast_model` encodes this
+row-wise with preweighted covariates, so both runners (baselines and native
+fitter) evaluate the identical objective; native prediction/Jacobian parity
+and MSE equivalence are tested synthetically.
+
+## Sampling, starts, validation
+
+Firms are partitioned into 8 deterministic folds (one seeded permutation over
+sorted firm IDs): 16 problems (linear + smooth per fold), m ≈ 923 contrast
+residuals each, 2 starts → 32 fits per solver. Shared starts across solvers:
+linear coefficients from within-OLS; smooth estimate `s = log(1/IQR(q))`,
+`c = median(q)`,
+far start a 4× smoother gate at the first quartile. Unweighted MSE in raw units,
+best-found references, not certified estimates. Run
+`uv run python -m bench run pstr_investment --no-plot` and `--fitter` after
+fetching; see PR #233 for validation tables. No solver, gate, smoke or chart
+changes; the PSTR paper's two-threshold sharp specification of Hansen (1999)
+is not reproduced.
