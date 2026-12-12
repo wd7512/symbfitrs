@@ -9,10 +9,18 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bench.gate.automerge import check_reasons, content_reasons, path_reasons  # noqa: E402
+from bench.gate.automerge import (  # noqa: E402
+    check_reasons,
+    content_reasons,
+    mode_reasons,
+    path_reasons,
+)
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 OWN_CHECKS = tuple(os.environ.get("OWN_CHECKS", "").split(","))
+# The mode the gate judged the PR in (its plan job's output), not the PR body now: a body
+# edited after the gate ran must not change how the PR merges. Missing means the owner.
+MODE = os.environ.get("GATE_MODE", "")
 POLICY = tomllib.loads(Path("bench/gate/policy.toml").read_text())["automerge"]
 
 
@@ -48,7 +56,7 @@ def label(number, name=None):
 def main():
     number, head = os.environ["PR_NUMBER"], os.environ["HEAD_SHA"]
     files = pages(f"pulls/{number}/files")
-    reasons = path_reasons(files) + content_reasons(files)
+    reasons = mode_reasons(MODE) + path_reasons(files) + content_reasons(files)
     deadline = time.time() + 60 * POLICY["wait_minutes"]
     while True:
         checks = check_reasons(pages(f"commits/{head}/check-runs"), OWN_CHECKS)

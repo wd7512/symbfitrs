@@ -54,8 +54,11 @@ calibration and the owner's approval ([`docs/calibration/gate-v2.md`](docs/calib
 **Auto-merge is on** (`[automerge] enabled = true` in `bench/gate/policy.toml`). A PR that
 passes STC and LTC, whose other checks all passed and that qualifies is merged by the gate.
 
-A PR qualifies when it changes only `src/`, new files in `tests/`, `CHANGELOG.md` or
-`.github/changes/`, and stays within the line budgets in `tests/unit/test_architecture.py`.
+A PR qualifies only in a mode where the gate proves a gain: `Gate: speed`, `Gate: accuracy`
+or `Gate: simplify`. `Gate: feature` proves only that nothing got worse, so a feature PR
+always waits for the owner. It also has to change only `src/`, new files in `tests/`,
+`CHANGELOG.md` or `.github/changes/`, and stay within the line budgets in
+`tests/unit/test_architecture.py`.
 Anything else gets `needs-owner` and waits for the owner: the gate (`bench/`), workflows
 (`.github/`), the Python wrapper (`python/symbfitrs/`) and bindings (`src/python.rs`), data,
 dependencies, policy files, existing tests, or a raised line budget.
