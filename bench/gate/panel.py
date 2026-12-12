@@ -1,6 +1,6 @@
 """The gate v2 panel (PLAN_0_3_0.md §6.1; membership decided in DECISIONS_0_3_0.md §5.1).
 
-``bench/panel/panel-v2.json`` lists workload case ids, not the cases themselves: several
+``bench/panel/panel-v3.json`` lists workload case ids, not the cases themselves: several
 suites are third-party data the repository does not redistribute. The ids are resolved
 against the workload builder (``workload.py``) and the resolved cases are pinned by ``PANEL_SHA256``, so any
 change to a case, its data or the membership fails loudly.
@@ -16,6 +16,11 @@ Selection, from runs of the v0.3.2 PyPI wheel on the gate workload (``evidence``
   ``COMFORT`` of the budget, so their quality-run outcome is code-determined. Counted in S.
 * **repeats**: per panel case, fits per timing measurement so one measurement lasts at
   least ``MEASURE_MS`` at v0.3.2's speed (capped at ``MAX_REPEATS``).
+
+Panel v3 retains the v2 membership verbatim and adds one deterministic weighted
+reproducer (`weighted/linear-cancellation`), admitted by the same eligibility rule on
+evidence from the corrected build; see ``source.addition`` in the panel file. The v2
+file is kept for history.
 """
 
 import argparse
@@ -28,7 +33,7 @@ from .quality import FINISHED, solved
 from .workload import build_compact_workload, canonical
 
 PANEL_DIR = Path(__file__).resolve().parents[1] / "panel"
-PANEL_FILE = PANEL_DIR / "panel-v2.json"
+PANEL_FILE = PANEL_DIR / "panel-v3.json"
 COMFORT = 0.25
 WHOLE_GROUPS = ("mgh", "nist", "fitbenchmarking", "reproducer")
 STRATUM_CAP = 64
@@ -37,12 +42,12 @@ MEASURE_MS = 4.0
 MAX_REPEATS = 200
 
 # Pinned digests of the resolved case lists (workload.canonical). A change to any of
-# them means a new panel version (panel-v3.json), approved by the owner.
-PANEL_SHA256 = "0354277f03eac080d1e4f85b820eab04803198f7917009255b85bc2f58088613"
-STC_SHA256 = "2d36a404fa7460556d0dcde1703399c8048725f3946bf699142866d5ed6fb264"
+# them means a new panel version, approved by the owner.
+PANEL_SHA256 = "bff4a9d078b115b1eaf603bf96fb0bc98dc8879df23810ea3420cf9efd335356"
+STC_SHA256 = "f27bffdc6d575539964d09d1f304654f5d56282ed4dba350887481c26beda8e2"
 FRONTIER_SHA256 = "b7a0097e936756e8445d8a1d039b7fe4934bb7492f32d358e774ecbdcdfd5023"
 # The file itself (membership, STC frontier and repeats).
-PANEL_FILE_SHA256 = "10facc4480985bfc2019929428caaa42a900da5a0177f1cf8e8496485419cf30"
+PANEL_FILE_SHA256 = "5e1da8abded1d092a9d3b42be158032df8efc89a9a707730a0e2dd975a61aade"
 
 
 def stratum(case_id: str) -> str:
@@ -120,7 +125,7 @@ def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
     resolved = {name: resolve(spec[name], workload) for name in pins}
     for name, pin in pins.items():
         if canonical(resolved[name]) != pin:
-            raise ValueError(f"panel-v2 {name} cases changed: a new panel version is required")
+            raise ValueError(f"panel-v3 {name} cases changed: a new panel version is required")
     timed = resolved["stc" if stage == "stc" else "panel"]
     frontier = resolve(spec["frontier_stc"], workload) if stage == "stc" else resolved["frontier"]
     repeats = spec["repeats"]
@@ -152,7 +157,7 @@ def _build(args):
     for path in sorted(args.evidence):
         digest.update(path.read_bytes())
     spec = {
-        "version": 2,
+        "version": 3,
         "source": {
             "build": args.source,
             "runs": len(runs),
@@ -183,7 +188,7 @@ def main(argv=None):
     ev.add_argument("--runs", type=int, default=3)
     ev.add_argument("--mult", type=float, default=1.0, help="deadline multiple of the budget")
     ev.add_argument("--out", type=Path, required=True)
-    bd = sub.add_parser("build", help="write panel-v2.json from evidence files")
+    bd = sub.add_parser("build", help="write panel-v3.json from evidence files")
     bd.add_argument("evidence", type=Path, nargs="+")
     bd.add_argument("--source", required=True, help="the build the evidence came from")
     cs = sub.add_parser("cases", help="write one stage's resolved cases as JSON")
