@@ -80,8 +80,8 @@ jobs:
         name: Check required Python release surface on the candidate wheel
         run: |
           "$RUNNER_TEMP/wheels/candidate-env/bin/python" -I .github/release-surface.py
-      - name: Fetch fixed release datasets
-        run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - name: Prepare bundled release datasets
+        run: uv run --offline --no-sync -m bench.prepare
       - name: Gate v2 pre-release evidence against the last release (PLAN_0_3_0.md §6.9)
         env:
           BASE_SHA: ${{ steps.revisions.outputs.baseline }}

@@ -145,7 +145,7 @@ def load(directory: Path, names: list[str] | None = None) -> list[NistProblem]:
     missing = [n for n in names if not (directory / f"{n}.dat").exists()]
     if missing:
         raise FileNotFoundError(
-            f"NIST files missing in {directory}: {missing}; run python -m bench.fetch"
+            f"NIST files missing in {directory}: {missing}; uv run -m bench.prepare"
         )
     return [parse_dat(directory / f"{n}.dat") for n in names]
 
