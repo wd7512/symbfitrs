@@ -21,17 +21,21 @@ def load_curves(path):
     with np.load(path, allow_pickle=False) as data:
         labels, conditions, rounds = (data[k] for k in ("labels", "conditions", "rounds"))
         offsets, times, od = (data[k] for k in ("offsets", "times", "od"))
-    if (
-        len(labels) != len(conditions)
-        or len(labels) != len(rounds)
-        or len(labels) != len(set(labels))
-        or len(offsets) != len(labels) + 1
-        or offsets[0] != 0
-        or offsets[-1] != len(times)
-        or len(times) != len(od)
-        or np.any(np.diff(offsets) < 0)
-    ):
-        raise ValueError("Invalid growth archive")
+    problems = []
+    if len(labels) != len(conditions) or len(labels) != len(rounds):
+        problems.append("label/condition/round length mismatch")
+    if len(labels) != len(set(labels)):
+        problems.append("duplicate curve labels")
+    if len(offsets) != len(labels) + 1:
+        problems.append("offsets length mismatch")
+    elif offsets[0] != 0 or offsets[-1] != len(times):
+        problems.append("offsets do not span the points")
+    if len(times) != len(od):
+        problems.append("times/od length mismatch")
+    if len(offsets) > 1 and np.any(np.diff(offsets) < 0):
+        problems.append("offsets decrease")
+    if problems:
+        raise ValueError(f"Invalid growth archive: {'; '.join(problems)}")
     curves = {}
     for i, label in enumerate(labels):
         x = times[offsets[i] : offsets[i + 1]]

@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-ROOT = Path("data/external/ecoli_growth")
+ROOT = Path(__file__).resolve().parents[1] / "data" / "external" / "ecoli_growth"
 SOURCES = (
     (53453711, "d81c738fdf7885195203de9b8b28bc221cf81992dffe1288c42b81aa6876d921"),
     (53453714, "ea786d6bd4dda4edb34ba66abeb08c265c69139e596711966c344f5fb5be33a3"),
@@ -38,15 +38,17 @@ def workbook(source):
     return pd.read_excel(io.BytesIO(raw), engine="openpyxl")
 
 
-def main():
-    meta = workbook(MEDIUM)[["Label", "Assay ID", "Condition ID"]].dropna()
+def build_archive(meta_frame, frames):
+    """Convert metadata and per-round growth frames to the loader's archive arrays."""
+    meta = meta_frame[["Label", "Assay ID", "Condition ID"]].dropna()
     if meta["Label"].duplicated().any():
         raise ValueError("Duplicate metadata curve labels")
     meta = meta.set_index("Label")
     labels, conditions, rounds, times, od, offsets = [], [], [], [], [], [0]
     seen = set()
-    for round_index, source in enumerate(SOURCES, 1):
-        frame = workbook(source)
+    for round_index, frame in enumerate(frames, 1):
+        if "Time (h)" not in frame.columns:
+            raise ValueError(f"Round {round_index} workbook has no 'Time (h)' column")
         x = pd.to_numeric(frame["Time (h)"], errors="coerce").to_numpy(float)
         for label in frame.columns:
             if not re.fullmatch(r"Curve\d+", str(label)):
@@ -68,19 +70,29 @@ def main():
             offsets.append(len(times))
     if not labels:
         raise ValueError("No measured curve columns")
+    archive = {
+        "labels": np.asarray(labels, dtype=str),
+        "conditions": np.asarray(conditions, dtype=str),
+        "rounds": np.asarray(rounds, dtype=str),
+        "times": np.asarray(times, dtype=float),
+        "od": np.asarray(od, dtype=float),
+        "offsets": np.asarray(offsets, dtype=np.int64),
+    }
+    return archive, len(set(meta.index) - seen)
+
+
+def main():
+    meta = workbook(MEDIUM)
+    frames = [workbook(source) for source in SOURCES]
+    archive, unmatched = build_archive(meta, frames)
     ROOT.mkdir(parents=True, exist_ok=True)
     path = ROOT / "growth.npz"
-    np.savez_compressed(
-        path,
-        labels=np.asarray(labels, dtype=str),
-        conditions=np.asarray(conditions, dtype=str),
-        rounds=np.asarray(rounds, dtype=str),
-        times=np.asarray(times, dtype=float),
-        od=np.asarray(od, dtype=float),
-        offsets=np.asarray(offsets, dtype=np.int64),
+    np.savez_compressed(path, **archive)
+    print(
+        f"{path}: {len(archive['labels'])} raw curve labels, "
+        f"{len(archive['times'])} finite measured points"
     )
-    print(f"{path}: {len(labels)} raw curve labels, {len(times)} finite measured points")
-    print(f"Metadata labels not present in growth sheets: {len(set(meta.index) - seen)}")
+    print(f"Metadata labels not present in growth sheets: {unmatched}")
     print(f"Prepared SHA-256: {hashlib.sha256(path.read_bytes()).hexdigest()}")
 
 
