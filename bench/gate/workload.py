@@ -2,9 +2,8 @@
 
 Synthetic families, rank-deficient reproducers and the mgh, nist, synthetic-scale,
 fitbenchmarking and stringer2019 suites, each case with its starting point, target loss and
-budget. The list is deterministic and pinned by ``WORKLOAD_SHA256``. It is the former Tier 3
-workload (``bench/tiers/cases.py``, removed at the gate v2 cutover) unchanged, so the pin
-and the panel's digests in ``panel.py`` carry over.
+budget. Panel v2 and pre-release use the compact workload. An independent pin keeps
+the original panel-v1 workload reproducible.
 """
 
 import hashlib
@@ -39,6 +38,7 @@ STATUSES = {"converged", "stalled", "deadline", "failure"}
 # 7f6b54e8b46884e0cb672674013b15936a44f1fd is
 # 35757b02634bc33663087ea7aba286f8752b4dcd660dc9fd1479b90766bc98ff.
 WORKLOAD_SHA256 = "817bed872cf14ef99b0c13bcda4e5353cafb904d818764f3cbfc8590a885aecf"
+COMPACT_SHA256 = "04339e70959aff0e5b8a28fb2b2a7e05f7b5fd0ac83489a7e13e8b5dea13ffcd"
 
 
 @dataclass
@@ -174,8 +174,8 @@ def _exchanged_truth(model, truth):
     return alternatives
 
 
-def _suite(name, budget_ms):
-    cfg = load_config(CONFIG_DIR / f"{name}.toml")
+def _suite(name, budget_ms, config_dir=CONFIG_DIR):
+    cfg = load_config(config_dir / f"{name}.toml")
     problems = build_problems(cfg, np.random.default_rng(cfg.seed))
     expected = {"mgh": len(mgh.load()), "nist_strd": len(nist.NAMES)}
     if not problems or (name in expected and len(problems) != expected[name]):
@@ -210,13 +210,14 @@ def _suite(name, budget_ms):
             )
 
 
-def _cases():
+def _cases(*, compact=False):
     cases, _ = _synthetic_panel(SYNTHETIC_CASES)
     cases.extend(_reproducers())
     cases.extend(_suite("mgh", 25.0))
     cases.extend(_suite("nist_strd", 25.0))
     for suite in ("synthetic_scale", "fitbenchmarking", "stringer2019_gratings"):
-        cases.extend(_suite(suite, 25.0))
+        directory = CONFIG_DIR / "compact" if compact and suite != "fitbenchmarking" else CONFIG_DIR
+        cases.extend(_suite(suite, 25.0, directory))
     return cases
 
 
@@ -247,6 +248,16 @@ def build_workload() -> list[dict]:
     rows = [asdict(case) for case in _cases()]
     if canonical(rows) != WORKLOAD_SHA256:
         raise ValueError("the gate workload changed: re-pin WORKLOAD_SHA256 and the panel digests")
+    return rows
+
+
+def build_compact_workload() -> list[dict]:
+    """The shared panel-v2 and pre-release workload."""
+    rows = [asdict(case) for case in _cases(compact=True)]
+    if len({r["id"] for r in rows}) != len(rows):
+        raise ValueError("duplicate compact workload case id")
+    if canonical(rows) != COMPACT_SHA256:
+        raise ValueError("the compact workload changed: verify its inputs before re-pinning")
     return rows
 
 

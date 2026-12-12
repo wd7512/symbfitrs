@@ -25,7 +25,7 @@ matplotlib.rcParams["font.family"] = ["Inter", "Inter Variable", "DejaVu Sans"]
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-from .config import CONFIG_DIR, SUITES  # noqa: E402
+from .config import SUITES, benchmark_config  # noqa: E402
 
 BUDGETS = (1, 5, 25)  # ms, tabulated
 # the main figure: one line per library at its best setting -> (label, colour slot, native)
@@ -67,7 +67,7 @@ def suite_curves(
     from .report import load_records
     from .scoring import best_so_far_curve, fill_reference, tolerance
 
-    cfg = load_config(CONFIG_DIR / f"{suite}.toml")
+    cfg = load_config(benchmark_config(suite))
     _, fits, _ = load_records(results / f"{suite}_{kind}" / "records.jsonl")
     df = fill_reference(fits)
     df["tol"] = tolerance(df, cfg.targets[target], cfg.success, cfg.relative_floor)
@@ -154,14 +154,14 @@ def main_threads(results: Path = Path("results"), out: Path = Path("docs")) -> N
 def suite_grid(suite: str) -> np.ndarray:
     from .experiment import load_config
 
-    top = max(load_config(CONFIG_DIR / f"{suite}.toml").budgets_ms)
+    top = max(load_config(benchmark_config(suite)).budgets_ms)
     return np.logspace(-2, np.log10(top), 300)
 
 
 def target_label(suite: str, k: int) -> str:
     from .experiment import load_config
 
-    cfg = load_config(CONFIG_DIR / f"{suite}.toml")
+    cfg = load_config(benchmark_config(suite))
     t = f"{cfg.targets[k]:.0e}".replace("e-0", "e-")
     return {"relative": f"loss − ref ≤ {t}·ref", "reduction": f"reduction to {t}·(L0 − ref)"}.get(
         cfg.success, f"loss − ref ≤ {t}"

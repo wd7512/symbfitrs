@@ -1,0 +1,1 @@
+Reduce the four-suite chart queue from 5,133 to 1,123 fits, add ten synthetic families and record separate package scaling diagnostics through 999 parameters. Stop the Python GSL baseline when its residual callback reports a deadline.

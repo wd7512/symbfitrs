@@ -1,4 +1,4 @@
-"""Gate v2 panel: the selection rule and the pinned panel-v1 membership."""
+"""Gate v2 panel: the selection rule and the pinned panel-v2 membership."""
 
 import json
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from bench.gate import panel
-from bench.gate.workload import build_workload
+from bench.gate.workload import COMPACT_SHA256, build_compact_workload
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTERNAL = ROOT / "data" / "external"
@@ -91,7 +91,10 @@ def test_whole_groups_are_not_capped():
 
 def test_panel_file_is_pinned():
     spec = panel.load()
-    assert spec["version"] == 1
+    assert spec["version"] == 2
+    assert spec["source"]["tier3_canonical_sha256"] == COMPACT_SHA256
+    for key in ("stc", "panel"):
+        assert len({panel.stratum(i) for i in spec[key] if i.startswith("shapes/")}) == 10
     assert set(spec["stc"]) <= set(spec["panel"])
     assert set(spec["frontier_stc"]) <= set(spec["frontier"])
     assert not set(spec["panel"]) & set(spec["frontier"])
@@ -101,7 +104,7 @@ def test_panel_file_is_pinned():
 def test_edited_panel_file_is_rejected(tmp_path):
     spec = json.loads(panel.PANEL_FILE.read_text())
     spec["panel"] = spec["panel"][1:]
-    edited = tmp_path / "panel-v1.json"
+    edited = tmp_path / "panel-v2.json"
     edited.write_text(json.dumps(spec))
     with pytest.raises(ValueError, match="new panel version"):
         panel.load(edited)
@@ -109,8 +112,8 @@ def test_edited_panel_file_is_rejected(tmp_path):
 
 @requires_data
 def test_panel_resolves_to_its_pinned_cases():
-    workload = build_workload()
-    for stage, sizes in (("stc", (147, 75)), ("ltc", (1322, 742))):
+    workload = build_compact_workload()
+    for stage, sizes in (("stc", (118, 21)), ("ltc", (1065, 201))):
         cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])

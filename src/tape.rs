@@ -131,6 +131,7 @@ struct Instr {
 /// Otherwise its width is `m`; widths are only 1 or `m`, by propagation
 /// in [`Bound::new`], so one bit recovers the width exactly.
 const SCALAR: u32 = 1 << 31;
+pub(crate) const MAX_SLOTS: usize = SCALAR as usize;
 
 fn encode_loc(abs: usize, width: usize) -> u32 {
     debug_assert!(abs < SCALAR as usize);
@@ -213,17 +214,24 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
         last[r as usize] = usize::MAX;
     }
     let pool = |i| usize::from(width[i] != 1);
-    let mut free = [Vec::new(), Vec::new()];
+    // Each pool is a stack of dead registers. After the final use, last[r]
+    // is available to store the next link. No separate free vectors are needed.
+    let mut free = [usize::MAX; 2];
     let mut off = Vec::with_capacity(width.len());
-    let mut total = 0;
+    let mut total = 0usize;
     for (i, op) in prog.ops.iter().enumerate() {
-        let reused = dynamic[i].then(|| free[pool(i)].pop()).flatten();
-        off.push(reused.unwrap_or_else(|| {
-            total += width[i];
-            total - width[i]
-        }));
-        for r in args(op).filter(|&r| dynamic[r] && last[r] == i) {
-            free[pool(r)].push(off[r]);
+        let head = &mut free[pool(i)];
+        if dynamic[i] && *head != usize::MAX {
+            off.push(off[*head]);
+            *head = last[*head];
+        } else {
+            off.push(total);
+            total = total.saturating_add(width[i]);
+        }
+        for r in args(op) {
+            if dynamic[r] && last[r] == i {
+                last[r] = std::mem::replace(&mut free[pool(r)], r);
+            }
         }
     }
     (off, total)
@@ -259,14 +267,6 @@ fn decode(op: &Op, i: usize, off: &[usize], width: &[usize]) -> Instr {
         }
     }
     ins
-}
-
-/// Pre-decode every parameter-dependent op, in program order.
-fn decode_stream(prog: &Program, is_dyn: &[bool], off: &[usize], width: &[usize]) -> Vec<Instr> {
-    (0..prog.ops.len())
-        .filter(|&i| is_dyn[i])
-        .map(|i| decode(&prog.ops[i], i, off, width))
-        .collect()
 }
 
 /// Execute one pre-decoded instruction. Each arm applies exactly the
@@ -356,18 +356,25 @@ impl Bound {
             }
         }
         let (off, total) = offsets(&prog, &width, &is_dyn);
-        let instrs = decode_stream(&prog, &is_dyn, &off, &width);
+        // Operand offsets use 31 bits. Reject oversized layouts before narrowing or allocating.
+        if total > MAX_SLOTS {
+            return Err("expression tape exceeds the 31-bit buffer limit".into());
+        }
         let mut bound = Bound {
             program: prog,
             off,
             width,
-            instrs,
+            instrs: Vec::with_capacity(n),
             buf: vec![0.0; total],
             m,
         };
         for (i, &dynamic) in is_dyn.iter().enumerate() {
-            if !dynamic {
-                match bound.program.ops[i] {
+            // Decode in the same traversal that evaluates static registers.
+            let op = &bound.program.ops[i];
+            if dynamic {
+                bound.instrs.push(decode(op, i, &bound.off, &bound.width));
+            } else {
+                match *op {
                     Op::Var(j) => {
                         let o = bound.off[i];
                         bound.buf[o..o + m].copy_from_slice(&vars[j as usize][..m]);
@@ -437,6 +444,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn oversized_layout_is_rejected_before_allocation() {
+        let p = Arc::new(Program {
+            ops: vec![Op::Var(0), Op::Param(0), Op::Bin(Bin::Add, 0, 1)],
+            outputs: vec![vec![2]],
+        });
+        for rows in [SCALAR as usize, usize::MAX] {
+            let result = Bound::new(p.clone(), &[vec![]], rows, 1);
+            assert!(matches!(result, Err(message) if message.contains("31-bit")));
+        }
+    }
+
+    #[test]
     fn exp_decay_and_static_hoisting() {
         // f = b1 * exp(-b2 * x)
         let p = Program {
@@ -467,6 +486,22 @@ mod tests {
         b.output_into(2, &mut out); // scalar broadcast
         assert_eq!(out, vec![2.0; 3]);
         assert_eq!(b.n_dynamic_ops(), 6);
+    }
+
+    #[test]
+    fn repeated_operand_releases_its_slot_only_once() {
+        // After a*a the slot for a can hold b or c, never both.
+        let program = Program {
+            ops: vec![
+                Op::Param(0),
+                Op::Bin(Bin::Mul, 0, 0),
+                Op::Param(1),
+                Op::Param(2),
+                Op::Bin(Bin::Sub, 2, 3),
+            ],
+            outputs: vec![vec![1], vec![4]],
+        };
+        assert_bit_identical(Arc::new(program), &[vec![0.0; 2]], &[&[2.0, 7.0, 3.0]]);
     }
 
     #[test]
