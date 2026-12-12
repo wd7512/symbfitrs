@@ -131,6 +131,7 @@ struct Instr {
 /// Otherwise its width is `m`; widths are only 1 or `m`, by propagation
 /// in [`Bound::new`], so one bit recovers the width exactly.
 const SCALAR: u32 = 1 << 31;
+pub(crate) const MAX_SLOTS: usize = SCALAR as usize;
 
 fn encode_loc(abs: usize, width: usize) -> u32 {
     debug_assert!(abs < SCALAR as usize);
@@ -215,12 +216,13 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
     let pool = |i| usize::from(width[i] != 1);
     let mut free = [Vec::new(), Vec::new()];
     let mut off = Vec::with_capacity(width.len());
-    let mut total = 0;
+    let mut total = 0usize;
     for (i, op) in prog.ops.iter().enumerate() {
         let reused = dynamic[i].then(|| free[pool(i)].pop()).flatten();
         off.push(reused.unwrap_or_else(|| {
-            total += width[i];
-            total - width[i]
+            let start = total;
+            total = total.saturating_add(width[i]);
+            start
         }));
         for r in args(op).filter(|&r| dynamic[r] && last[r] == i) {
             free[pool(r)].push(off[r]);
@@ -356,6 +358,10 @@ impl Bound {
             }
         }
         let (off, total) = offsets(&prog, &width, &is_dyn);
+        // Operand offsets use 31 bits. Reject oversized layouts before narrowing or allocating.
+        if total > MAX_SLOTS {
+            return Err("expression tape exceeds the 31-bit buffer limit".into());
+        }
         let instrs = decode_stream(&prog, &is_dyn, &off, &width);
         let mut bound = Bound {
             program: prog,
@@ -435,6 +441,18 @@ impl Bound {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_layout_is_rejected_before_allocation() {
+        let p = Arc::new(Program {
+            ops: vec![Op::Var(0), Op::Param(0), Op::Bin(Bin::Add, 0, 1)],
+            outputs: vec![vec![2]],
+        });
+        for rows in [SCALAR as usize, usize::MAX] {
+            let result = Bound::new(p.clone(), &[vec![]], rows, 1);
+            assert!(matches!(result, Err(message) if message.contains("31-bit")));
+        }
+    }
 
     #[test]
     fn exp_decay_and_static_hoisting() {
