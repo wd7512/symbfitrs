@@ -21,10 +21,10 @@ SOLVER = "symbfitrs_t{n}"
 
 
 def run_suite(suite: str, threads: list[int], out: Path, budget_ms: float | None = None) -> dict:
-    from ..config import CONFIG_DIR
+    from ..config import benchmark_config
     from ..experiment import load_config
 
-    cfg = load_config(CONFIG_DIR / f"{suite}.toml")
+    cfg = load_config(benchmark_config(suite))
     deadline = max(CPU_BUDGET_MS, *cfg.budgets_ms) if budget_ms is None else budget_ms
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:

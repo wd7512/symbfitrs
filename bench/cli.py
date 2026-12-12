@@ -15,13 +15,13 @@ import sys
 import time
 from pathlib import Path
 
-from .config import CONFIG_DIR
+from .config import CONFIG_DIR, benchmark_config
 
 T_INVOCATION = time.perf_counter()
 
 
 def resolve_config(name: str) -> Path:
-    for path in (Path(name), CONFIG_DIR / f"{name}.toml"):
+    for path in (Path(name), benchmark_config(name)):
         if path.is_file():
             return path
     sys.exit(f"no config {name!r} (a path, or a name in {CONFIG_DIR})")
@@ -70,6 +70,10 @@ def main(argv: list[str] | None = None) -> None:
             if not python_records.exists():
                 print(f"no baseline records at {python_records}; reporting the fitter alone")
             run(cfg, out, python_records, plot, T_INVOCATION, args.jobs)
+            if cfg.scale_probe:
+                from . import scale
+
+                scale.run(out / "scale.jsonl", cfg.seed)
         else:
             merged = out / "records.jsonl"
             records = merged if merged.exists() else out / "records_rust.jsonl"

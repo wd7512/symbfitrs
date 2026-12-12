@@ -36,8 +36,17 @@ int gsl_lm_fit(size_t n, size_t p, double *x, resid_cb cb, size_t maxiter,
     fdf.params = (void *)cb;
     gsl_vector_view x0 = gsl_vector_view_array(x, p);
     int info, status = gsl_multifit_nlinear_init(&x0.vector, &fdf, w);
-    if (status == GSL_SUCCESS)
-        status = gsl_multifit_nlinear_driver(maxiter, xtol, gtol, ftol, NULL, NULL, &info, w);
+    /* The stock driver can keep iterating after f_wrap returns GSL_EBADFUNC
+     * on a Python deadline. Check each step before testing convergence. */
+    if (status == GSL_SUCCESS) {
+        status = GSL_CONTINUE;
+        for (size_t i = 0; i < maxiter && status == GSL_CONTINUE; ++i) {
+            status = gsl_multifit_nlinear_iterate(w);
+            if (status != GSL_SUCCESS) break;
+            status = gsl_multifit_nlinear_test(xtol, gtol, ftol, &info, w);
+        }
+        if (status == GSL_CONTINUE) status = GSL_EMAXITER;
+    }
     gsl_vector *sol = gsl_multifit_nlinear_position(w);
     for (size_t i = 0; i < p; i++) x[i] = gsl_vector_get(sol, i);
     gsl_multifit_nlinear_free(w);

@@ -29,6 +29,13 @@ class SyntheticDataset(_Strict):
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
 
 
+class ShapesDataset(_Strict):
+    """Fixed-size equations with seeded parameter and start draws."""
+
+    kind: Literal["shapes"]
+    n_curves: int = Field(default=1, ge=1)
+
+
 class NistDataset(_Strict):
     """NIST StRD nonlinear regression (.dat files with certified values)."""
 
@@ -89,6 +96,7 @@ class Stringer2019Dataset(_Strict):
 
 Dataset = Annotated[
     SyntheticDataset
+    | ShapesDataset
     | NistDataset
     | MghDataset
     | SageFitDataset
@@ -105,6 +113,7 @@ PATH_DATASETS = (
 
 
 class ExperimentConfig(_Strict):
+    scale_probe: bool = False
     name: str
     seed: int = defaults.SEED
     # registered baselines whose optional libraries are installed (name any to require it)
