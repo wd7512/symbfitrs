@@ -108,6 +108,24 @@ class SoilRetentionDataset(_Strict):
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
 
 
+class XpsDataset(_Strict):
+    """Measured XPS spectra with competing peak-decomposition models."""
+
+    kind: Literal["xps_spectra"]
+    name: str = "xps_spectra"
+    path: Path
+    peak_counts: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 6, 8])
+    max_spectra: int = Field(default=4, ge=1)
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
+
+    @field_validator("peak_counts")
+    @classmethod
+    def _valid_counts(cls, v):
+        if not v or len(set(v)) != len(v) or any(k < 1 or k > 12 for k in v):
+            raise ValueError("peak_counts must be distinct integers in [1, 12]")
+        return v
+
+
 Dataset = Annotated[
     SyntheticDataset
     | ShapesDataset
@@ -116,7 +134,8 @@ Dataset = Annotated[
     | SageFitDataset
     | FitBenchmarkingDataset
     | Stringer2019Dataset
-    | SoilRetentionDataset,
+    | SoilRetentionDataset
+    | XpsDataset,
     Field(discriminator="kind"),
 ]
 PATH_DATASETS = (
@@ -125,6 +144,7 @@ PATH_DATASETS = (
     FitBenchmarkingDataset,
     Stringer2019Dataset,
     SoilRetentionDataset,
+    XpsDataset,
 )
 
 
