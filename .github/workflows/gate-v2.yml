@@ -46,6 +46,9 @@ on:
     outputs:
       result:
         value: ${{ jobs.pool.outputs.result || jobs.gate.outputs.result }}
+      mode:
+        description: The gate mode the PR was judged in
+        value: ${{ jobs.plan.outputs.mode }}
 
 jobs:
   plan:
