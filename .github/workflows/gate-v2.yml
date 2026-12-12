@@ -139,11 +139,6 @@ jobs:
           # The workspace is the base commit; make sure the PR's commit is present too.
           git cat-file -e "$CAND_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$CAND_SHA"
           bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
-      # Share only the raw recording. bench.fetch verifies it before loading.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: data/external/stringer2019/*.npy
-          key: stringer2019-${{ hashFiles('bench/fetch.py') }}
       - run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
       - if: github.event_name == 'pull_request'
         name: Check out the gate ledger

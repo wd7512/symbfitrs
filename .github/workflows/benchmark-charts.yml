@@ -69,11 +69,6 @@ jobs:
         run: uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
       - name: Chart font (Inter); fail now rather than after the sweep
         run: uv run --no-sync python -c "from matplotlib import font_manager as f; print(f.findfont('Inter', fallback_to_default=False))"
-      # Share only the raw recording. bench.fetch verifies it before loading.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: data/external/stringer2019/*.npy
-          key: stringer2019-${{ hashFiles('bench/fetch.py') }}
       - name: Fetch datasets
         run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
       - name: Suites, one core (native and through the package)

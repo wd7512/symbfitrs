@@ -2,10 +2,12 @@
 
 import os
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 from textwrap import dedent
 
+import numpy as np
 import pytest
 
 from bench import fetch
@@ -14,8 +16,12 @@ from bench import fetch
 def test_offline_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(fetch, "OUT", tmp_path)
     monkeypatch.setattr(fetch, "fetch_repo", lambda *_: pytest.fail("unexpected clone"))
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda *_: pytest.fail("unexpected URL"))
-    fetch.main(["nist-pinned", "fitbenchmarking"])
+    monkeypatch.setattr(socket, "socket", lambda *_: pytest.fail("unexpected network"))
+    fetch.main([])
+    with np.load(tmp_path / "stringer2019/gratings.npz") as data:
+        assert data["x"].shape == data["y"].shape
+        assert len(data["cell_ids"]) == len(data["x"]) >= 300
+        np.testing.assert_allclose(np.linalg.norm(data["y"], axis=1), 100)
     assert len(list((tmp_path / "nist").glob("*.dat"))) == 27
     problems = tmp_path / "fitbenchmarking/examples/benchmark_problems"
     assert {p.name for p in problems.iterdir()} == {
@@ -24,17 +30,14 @@ def test_offline_inputs(tmp_path, monkeypatch):
         "simple_tests",
         "Mantid_System_Test_Data",
     }
-    monkeypatch.setitem(fetch.DIGESTS, "nist", "wrong")
-    with pytest.raises(SystemExit, match="checksum"):
-        fetch.main(["nist"])
 
 
-def test_corrupt_recording_is_never_published(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        fetch.urllib.request, "urlretrieve", lambda _, path: path.write_bytes(b"partial")
-    )
+@pytest.mark.parametrize("key", ["nist", "fitbenchmarking", "stringer2019"])
+def test_corrupt_fixture_is_never_published(key, tmp_path, monkeypatch):
+    monkeypatch.setattr(fetch, "OUT", tmp_path)
+    monkeypatch.setitem(fetch.DIGESTS, key, "wrong")
     with pytest.raises(SystemExit, match="checksum"):
-        fetch.fetch_stringer2019(tmp_path)
+        fetch.main([key])
     assert not list(tmp_path.iterdir())
 
 

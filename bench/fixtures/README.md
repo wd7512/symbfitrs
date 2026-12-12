@@ -1,7 +1,7 @@
 # Fixed runner inputs
 
-From a checkout, run `python -m bench.fetch nist-pinned fitbenchmarking` with the
-benchmark dependencies installed. This verifies both archives and extracts them
+From a checkout, run `python -m bench.fetch` with the
+benchmark dependencies installed. This verifies all three archives and extracts them
 into the ignored `data/external` directory without network access. The `nist`
 alias uses the same snapshot. FitBenchmarking includes the four sets selected by
 `bench/configs/fitbenchmarking.toml`. Use a separate upstream clone for other sets.
@@ -20,7 +20,28 @@ sha256sum *.zip
 Check the extracted files against the pinned sources before updating DIGESTS in
 `bench/fetch.py`. ZIP metadata and compression may vary by Git version.
 
-Stringer (CC BY-NC 4.0) stays on Figshare. The smoke workflow warms the default
-branch cache after a fetcher change or manual dispatch on dev. Gate, charts,
-release evidence and smoke share the raw recording and verify its SHA-256 before
-deserializing it. A cold cache still needs Figshare. SAGE-Fit is opt-in for CI.
+## Stringer research data
+
+The compressed arrays in `stringer2019.npz` are adapted from Marius Pachitariu,
+Michalis Michaelos and Carsen Stringer, [Recordings of ~20,000 neurons from V1 in
+response to oriented stimuli](https://doi.org/10.25378/janelia.8279387.v3),
+[Figshare file 15479246](https://ndownloader.figshare.com/files/15479246).
+These data retain the [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
+licence and are for noncommercial use only. The repository software licence
+does not cover these data.
+
+The existing preprocessing selects 2,110 orientation-tuned cells, keeps the
+first 1,712 active trials per cell, and scales each response vector to norm 100.
+The archive preserves the original cell IDs, row order and float64 angles and
+responses. Sampling still happens in the suite. To rebuild from a local copy
+of the original, run from the repository root with the locked NumPy version.
+
+```bash
+python -m bench.rebuild_stringer "$RECORDING" /tmp/gratings.npz
+sha256sum /tmp/gratings.npz
+```
+
+The rebuild checks the recording digest before unpickling. Normal preparation
+only copies the verified compressed arrays. No raw recording or network is needed.
+The separate `python -m bench.fetch sagefit` command explicitly clones an optional
+external codebase outside the default benchmark suite.

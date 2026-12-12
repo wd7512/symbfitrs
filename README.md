@@ -78,14 +78,20 @@ More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/b
 
 ### Reproduce
 
-Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). SAGE-Fit data is Python code the benchmark executes, so fetch only data you trust.
+Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). The [benchmark inputs](bench/fixtures/README.md) ship with the Git checkout.
+Once the dependencies are installed, preparation works offline. The Stringer
+fixture is for noncommercial use only (CC BY-NC 4.0).
 
 ```bash
-uv sync && uv run python -m bench.fetch nist fitbenchmarking sagefit stringer2019  # 860 MB
-for s in nist_strd mgh fitbenchmarking synthetic_scale sagefit_spb stringer2019_gratings; do
+uv sync --locked
+uv run --offline --no-sync python -m bench.fetch
+for s in nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings; do
   uv run python -m bench run $s && uv run python -m bench run $s --fitter; done
 uv run python -m bench.figure
 ```
+
+The optional SAGE-Fit experiment is separate. Running `python -m bench.fetch sagefit`
+clones external Python code that the experiment executes. Only use trusted sources.
 
 The charts above come from `.github/workflows/benchmark-charts.yml`, which runs the same sweep for the newest release on a hosted runner.
 
