@@ -53,14 +53,21 @@ T. L. Hohenbrink, C. Jackisch, W. Durner, K. Germer, S. C. Iden,
 J. Kreiselmeier, F. Leuther, J. C. Metzger, M. Naseri and A. Peters (2023),
 [Soil hydraulic characteristics in a wide range of saturation and soil properties](https://doi.org/10.5880/fidgeo.2023.012),
 GFZ Data Services. Associated [paper](https://doi.org/10.5194/essd-15-4417-2023).
-Catalogue licence: CC BY 4.0; confirm on the exact download before redistribution.
+Dataset documentation specifies [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 No data are redistributed by this PR.
 
-Download and extract the original `RetMeas.csv` from the dataset landing page
-into `data/external/soil_retention/RetMeas.csv`. Do not substitute `HydCurves.csv`
-(which contains model predictions). Record its SHA-256 (e.g.
-`shasum -a 256 data/external/soil_retention/RetMeas.csv`) and set the optional
-`sha256` in a local copy of the config to verify subsequent runs.
+Download the [original 7z archive](https://datapub.gfz-potsdam.de/download/10.5880.FIDGEO.2023.012-Necwzbu/2023-012_Hohenbrink-et-al_DataFiles.7z)
+and extract `RetMeas.csv` into `data/external/soil_retention/RetMeas.csv`.
+Do not substitute `HydCurves.csv` (which contains model predictions). The default
+config verifies the CSV against SHA-256
+`f1a9e6a577c6f9705ae25353ce002b3026ab4b10a3eaf038ef2fce0ffc2efa06`.
+The archive can be extracted with 7-Zip, for example:
+
+```bash
+mkdir -p data/external/soil_retention
+curl -fL 'https://datapub.gfz-potsdam.de/download/10.5880.FIDGEO.2023.012-Necwzbu/2023-012_Hohenbrink-et-al_DataFiles.7z' -o /tmp/soil.7z
+7z e /tmp/soil.7z -r -o"$PWD/data/external/soil_retention" RetMeas.csv
+```
 
 ```bash
 uv run python -m bench run soil_retention
@@ -76,6 +83,8 @@ workload is up to 400 fits. References are best-found losses, not certified
 parameters. All solvers use unweighted retention-only MSE, not the original
 paper's joint weighted objective. Shape parameters are log-transformed;
 offset and amplitude remain unconstrained. This is not a calibrated gate or
-release chart suite. The source CSV, its hash, actual eligible sample count and
-end-to-end numerical performance have not yet been validated in this PR's
-authoring environment. Do that before promotion or bundling fixtures.
+release chart suite. The [2026-12-12 validation run](https://github.com/wd7512/symbfitrs/actions/runs/49015141349)
+confirmed 572 eligible samples and 111,734 measured points across them, 200
+sample/model problems and 400 fits per solver, and passed the loader test and
+both runners. [Full results and manifest](https://github.com/wd7512/symbfitrs/actions/runs/49015141349/artifacts/16634033676).
+The pilot is not part of the calibrated panel or default release sweep.

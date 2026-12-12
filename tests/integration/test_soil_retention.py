@@ -21,10 +21,10 @@ def test_soil_retention(tmp_path):
     config = tmp_path / "soil.toml"
     config.write_text(
         'name = "soil_test"\n'
-        '[[datasets]]\n'
+        "[[datasets]]\n"
         'kind = "soil_retention"\n'
         'path = "RetMeas.csv"\n'
-        'max_samples = 2\n'
+        "max_samples = 2\n"
         f'sha256 = "{digest}"\n'
     )
     cfg = load_config(config)

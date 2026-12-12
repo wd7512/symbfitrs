@@ -13,4 +13,4 @@ watchdog_s = 1000
 kind = "soil_retention"
 path = "data/external/soil_retention/RetMeas.csv"
 max_samples = 100
-# sha256 = "..."  # set to verified digest for a pinned local reproduction
+sha256 = "f1a9e6a577c6f9705ae25353ce002b3026ab4b10a3eaf038ef2fce0ffc2efa06"
