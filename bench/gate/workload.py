@@ -38,8 +38,10 @@ STATUSES = {"converged", "stalled", "deadline", "failure"}
 # Repinned for the Roszman1 atan2 fix (#134). The unrounded (full-repr) digest at base
 # 7f6b54e8b46884e0cb672674013b15936a44f1fd is
 # 35757b02634bc33663087ea7aba286f8752b4dcd660dc9fd1479b90766bc98ff.
-WORKLOAD_SHA256 = "817bed872cf14ef99b0c13bcda4e5353cafb904d818764f3cbfc8590a885aecf"
-COMPACT_SHA256 = "04339e70959aff0e5b8a28fb2b2a7e05f7b5fd0ac83489a7e13e8b5dea13ffcd"
+# Repinned for the weighted reproducer (panel v3, #191): both digests now include
+# weighted/linear-cancellation.
+WORKLOAD_SHA256 = "da7f0dda8afc24267e00f0cf6f36dce9b4ef6a0feaf4b3012d42666ba7128a57"
+COMPACT_SHA256 = "b7ae027ae40328549406041e4bce4da91718375db642f37efaeba44ea1caa892"
 
 
 @dataclass
@@ -213,9 +215,34 @@ def _suite(name, budget_ms, config_dir=CONFIG_DIR):
             )
 
 
+def _weighted_reproducers():
+    """Weighted residuals at a scale where w*f and w*y round before subtracting.
+
+    x ~ 1e16 with w = 0.1 makes each weighted term ~1e15 (float spacing 0.125), so
+    residuals formed as w*f - w*y quantise and the fit lands at a = 2.5 instead of
+    the exact optimum a = 2; formed as w*(f-y) params, optimum and reported loss
+    are exact. Panel v3's only addition over v2 (see bench/panel/panel-v3.json).
+    """
+    offsets = np.array([-2.0, 6.0])
+    target = float(np.mean((0.1 * (2.0 - offsets)) ** 2))
+    yield Case(
+        "weighted/linear-cancellation",
+        "x + a",
+        [1e16, 1e16],
+        (1e16 + offsets).tolist(),
+        [0.0],
+        target + 1e-12,
+        25.0,
+        names=["a"],
+        weights=[0.1, 0.1],
+        truth=[2.0],
+    )
+
+
 def _cases(*, compact=False):
     cases, _ = _synthetic_panel(SYNTHETIC_CASES)
     cases.extend(_reproducers())
+    cases.extend(_weighted_reproducers())
     cases.extend(_suite("mgh", 25.0))
     cases.extend(_suite("nist_strd", 25.0))
     for suite in ("synthetic_scale", "fitbenchmarking", "stringer2019_gratings"):
@@ -255,7 +282,7 @@ def build_workload() -> list[dict]:
 
 
 def build_compact_workload() -> list[dict]:
-    """The shared panel-v2 and pre-release workload."""
+    """The shared panel-v3 and pre-release workload."""
     rows = [asdict(case) for case in _cases(compact=True)]
     if len({r["id"] for r in rows}) != len(rows):
         raise ValueError("duplicate compact workload case id")

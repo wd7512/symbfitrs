@@ -58,3 +58,16 @@ note.
 - **The pre-release check uses the new panel for both sides.** It runs base and candidate
   on the current panel, so a release made right after a panel change still compares like
   with like.
+
+## Panel v3 note (#191)
+
+Panel v3 was created in the same PR as the workload change it pins, deviating from the
+two-step sequence above for a single-case addition: it retains the v2 membership verbatim
+plus one deterministic weighted reproducer (`weighted/linear-cancellation`, added for the
+weighted-residual correctness fix). Regenerating the whole membership from fresh evidence
+would have churned unrelated strata through machine-dependent timing, so only the new
+case's eligibility (solved and within `COMFORT` in 3 worker runs on the corrected build)
+and its `repeats` (200, the cap, at a slowest fit of ~0.01 ms) come from evidence; the
+provenance is recorded in `source.addition` in `panel-v3.json`. Frontier lists and all
+calibrated thresholds are unchanged. As step 6 describes, the gate on the #191 PR itself
+runs from the base commit and therefore on panel v2; v3 takes effect after merge.
