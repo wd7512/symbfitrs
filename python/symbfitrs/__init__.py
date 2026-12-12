@@ -57,6 +57,12 @@ class FitResult:
 
     @property
     def success(self) -> bool:
+        """True for a finite loss after convergence or a stall.
+
+        An improving step followed by a non-finite Jacobian can leave a fit
+        stalled. Check ``converged`` for convergence and compare ``loss`` with
+        your application’s tolerance. ``n_nonfinite`` counts numerical incidents.
+        """
         return self.status in ("converged", "stalled") and bool(np.isfinite(self.loss))
 
     def __getitem__(self, name: str) -> float:
