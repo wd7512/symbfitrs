@@ -1,8 +1,8 @@
 # How to Change the Panel
 
 The panel is the gate's benchmark: the cases every change must keep solving and the cases
-it is timed on. It changes only as a new version (`panel-v2`, `panel-v3`, …) that the owner
-approves. Never edit `panel-v1.json` in place: its digests are pinned, and the gate fails
+it is timed on. It changes only as a new version (`panel-v3`, `panel-v4`, …) that the owner
+approves. Never edit a published panel in place: its digests are pinned, and the gate fails
 loudly if they move.
 
 Reasons to make a new version:
@@ -14,7 +14,7 @@ Reasons to make a new version:
 
 ## Membership rules
 
-These are the rules `panel-v1` used (`bench/gate/panel.py`, DECISIONS_0_3_0.md §5.1). Keep
+These are the rules [panel v2](../calibration/panel-v2.md) used (`bench/gate/panel.py`, DECISIONS_0_3_0.md §5.1). Keep
 them unless the owner decides otherwise, and record any change in the version's decision
 note.
 
@@ -28,12 +28,13 @@ note.
 ## Steps
 
 1. **Add new cases to the workload** (`bench/gate/workload.py`) if you're widening, and
-   update `WORKLOAD_SHA256`. Do this in its own PR. A workload change doesn't change the
-   panel on its own.
-2. **Record evidence from the last release's wheel** on a hosted runner, using the same
-   wheel and runner type as before:
+   pin the new workload separately. Keep the active panel builder and its pin
+   (`COMPACT_SHA256` for v2) intact in this first PR. Preserve `WORKLOAD_SHA256` for v1.
+2. **Record evidence from the last release's wheel** on a hosted runner. Use the
+   proposed workload in the evidence command and the same runner image as the gate.
    `python -m bench.gate.panel evidence --python <release venv python> --runs 3 --out ev-N.json`.
-3. **Build the new version:** point `PANEL_FILE` at `panel-vN.json`, run
+3. **Build the new version:** switch the panel builder to the new workload, update the
+   output version and point `PANEL_FILE` at `panel-vN.json`. Run
    `python -m bench.gate.panel build ev-*.json --source <release version>`, and pin the new
    `PANEL_SHA256`, `STC_SHA256`, `FRONTIER_SHA256` and `PANEL_FILE_SHA256`.
 4. **Recalibrate if the panel changed materially**, meaning many more cases or a different
