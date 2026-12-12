@@ -79,11 +79,12 @@ More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/b
 ### Reproduce
 
 The charts above record the 0.3.1 sweep. The current [compact configs](bench/configs/compact)
-sample 10 Stringer cells across all ten equations (100 fits). The synthetic comparison
-uses five curves per family and size, each with near and far starts. It retains the three
+sample 50 Stringer cells across all ten equations (500 fits). The synthetic comparison
+uses ten curves per family and size, each with near and far starts. It retains the three
 scalable families through p=99 and adds [ten shapes](bench/suites/shapes.py) covering peaks,
-growth, kinetics, modulated signals and three-variable models. That gives 250 synthetic fits
-and a 473-fit four-suite queue. Regenerate both baseline and fitter records together.
+growth, kinetics, modulated signals and three-variable models. That gives 500 synthetic fits
+and 1,226 fits across five suites. The parallel runs omit MGH, leaving a 1,123-fit queue.
+Regenerate both baseline and fitter records together.
 For the earlier sample sizes pass an explicit path such as
 `bench/configs/synthetic_scale.toml`. The calibrated STC and LTC inputs stay pinned.
 

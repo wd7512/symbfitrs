@@ -24,11 +24,12 @@ def test_sweep_sizes_and_export():
         assert not load_config(pinned).scale_probe
 
     cells = load_config(benchmark_config("stringer2019_gratings")).datasets[0]
-    assert cells.max_cells == 10 and cells.equations == "all" and cells.n_perturbed == 0
+    assert cells.max_cells == 50 and cells.equations == "all" and cells.n_perturbed == 0
     cfg = load_config(benchmark_config("synthetic_scale"))
     problems = build_problems(cfg, np.random.default_rng(cfg.seed))
     assert cfg.scale_probe
-    assert sum(len(pb.starts) for pb in problems) == 250
+    assert all(ds.n_curves == 10 for ds in cfg.datasets)
+    assert sum(len(pb.starts) for pb in problems) == 500
     assert len({pb.model_name for pb in problems}) == 13
     for pb in problems:
         if pb.dataset == "shapes":

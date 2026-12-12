@@ -1,4 +1,4 @@
-# Five draws per shape and size, each with a near and far start.
+# Ten draws per shape and size, each with a near and far start.
 name = "synthetic_scale"
 scale_probe = true
 budgets_ms = [1, 5, 10, 25]
@@ -11,8 +11,8 @@ kind = "synthetic"
 name = "compact_scale"
 families = ["exp_mixture", "sin_mixture", "coupled_tanh"]
 param_counts = [2, 8, 32, 64, 99]
-n_curves = 5
+n_curves = 10
 
 [[datasets]]
 kind = "shapes"
-n_curves = 5
+n_curves = 10
