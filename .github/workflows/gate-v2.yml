@@ -114,6 +114,7 @@ jobs:
       contents: read
     outputs:
       result: ${{ steps.gate.outputs.result }}
+      uploaded: ${{ steps.upload.outputs.artifact-id != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -140,13 +141,7 @@ jobs:
           git cat-file -e "$CAND_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$CAND_SHA"
           bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
       - name: Prepare benchmark inputs from the trusted checkout
-        run: |
-          # This PR runs against a base that predates the bundled datasets.
-          if [[ -f bench/prepare.py ]]; then
-            uv run --offline --no-sync -m bench.prepare
-          else
-            uv run --no-sync -m bench.fetch nist-pinned fitbenchmarking stringer2019
-          fi
+        run: uv run --offline --no-sync -m bench.prepare
       - if: github.event_name == 'pull_request'
         name: Check out the gate ledger
         run: bash .github/gate-ledger.sh checkout "$RUNNER_TEMP/gate-ledger"
@@ -177,6 +172,7 @@ jobs:
           echo "result=$(jq -r .result gate/summary.json 2>/dev/null || echo error)" >> "$GITHUB_OUTPUT"
           exit $status
       - if: always()
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gate-v2-${{ inputs.stage }}-${{ matrix.run }}
@@ -199,26 +195,30 @@ jobs:
       contents: read
     outputs:
       result: ${{ steps.pool.outputs.result }}
+      uploaded: ${{ steps.upload.outputs.artifact-id != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
-      # Keep this in the workflow so the base checkout needs no new helper on rollout.
+      # A failed matrix can be missing individual uploads. Check each name once.
       - name: Retrieve every planned runner summary
         env:
           GH_TOKEN: ${{ github.token }}
           STAGE: ${{ inputs.stage }}
+          RETRY: ${{ needs.gate.result == 'success' }}
           LABELS: ${{ needs.plan.outputs.runs }}
         shell: bash
         run: &summaries |
           set -euo pipefail
           labels=$(jq -er '.[]' <<< "$LABELS")
+          delays=(0)
+          if [[ "$RETRY" == true ]]; then delays+=(5 15 30); fi
           mkdir runners
           while IFS= read -r label; do
             [[ "$label" =~ ^([0-9]+|pooled)$ ]] || exit 1
             name="gate-v2-$STAGE-$label"
-            for delay in 0 5 15 30; do
+            for delay in "${delays[@]}"; do
               sleep "$delay"
               dest=$(mktemp -d)
               if gh run download "$GITHUB_RUN_ID" --name "$name" --dir "$dest" &&
@@ -243,6 +243,7 @@ jobs:
           cat gate/summary.md >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
       - if: always()
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gate-v2-${{ inputs.stage }}-pooled
@@ -274,6 +275,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           STAGE: ${{ inputs.stage }}
+          # Fail and inconclusive decisions also need recording. Retry if their upload succeeded.
+          RETRY: >-
+            ${{ (needs.plan.outputs.pooled == 'true' && needs.pool.outputs.uploaded == 'true')
+             || (needs.plan.outputs.pooled != 'true' && needs.gate.outputs.uploaded == 'true') }}
           LABELS: ${{ needs.plan.outputs.pooled == 'true' && '["pooled"]' || '["1"]' }}
         shell: bash
         run: *summaries
