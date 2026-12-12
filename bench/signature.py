@@ -6,8 +6,7 @@ case's status, nfev, steps and loss (10 significant digits). Commit messages car
 first 12 hex digits as ``Bench: <hash>``. An unchanged hash means unchanged behaviour (not
 necessarily unchanged speed). The hash depends on the CPU and glibc, so the CI value is the
 reference (docs/plans/GATE_V2_VALIDATION.md).
-Needs the benchmark data: ``uv run python -m bench.fetch nist-pinned fitbenchmarking
-stringer2019``.
+Needs the benchmark data: ``uv run -m bench.prepare``.
 """
 
 import argparse

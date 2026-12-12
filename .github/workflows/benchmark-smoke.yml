@@ -41,8 +41,8 @@ jobs:
         # Pinned, so a PR's result can't change with nothing changed in the repo; bump it on
         # purpose. Auto-merge waits for this check on every PR touching src/.
         run: uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
-      - name: Fetch datasets
-        run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - name: Prepare bundled datasets
+        run: uv run --offline --no-sync -m bench.prepare
       - name: Suites (native and through the package)
         env:
           SYMBFITRS_CERES: "1"

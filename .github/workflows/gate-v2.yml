@@ -139,7 +139,14 @@ jobs:
           # The workspace is the base commit; make sure the PR's commit is present too.
           git cat-file -e "$CAND_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$CAND_SHA"
           bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
-      - run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - name: Prepare benchmark inputs from the trusted checkout
+        run: |
+          # This PR runs against a base that predates the bundled datasets.
+          if [[ -f bench/prepare.py ]]; then
+            uv run --offline --no-sync -m bench.prepare
+          else
+            uv run --no-sync -m bench.fetch nist-pinned fitbenchmarking stringer2019
+          fi
       - if: github.event_name == 'pull_request'
         name: Check out the gate ledger
         run: bash .github/gate-ledger.sh checkout "$RUNNER_TEMP/gate-ledger"

@@ -69,8 +69,8 @@ jobs:
         run: uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
       - name: Chart font (Inter); fail now rather than after the sweep
         run: uv run --no-sync python -c "from matplotlib import font_manager as f; print(f.findfont('Inter', fallback_to_default=False))"
-      - name: Fetch datasets
-        run: uv run --no-sync python -m bench.fetch nist-pinned fitbenchmarking stringer2019
+      - name: Prepare bundled datasets
+        run: uv run --offline --no-sync -m bench.prepare
       - name: Suites, one core (native and through the package)
         run: |
           for s in $SUITES; do

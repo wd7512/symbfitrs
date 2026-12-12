@@ -1,6 +1,6 @@
 # Fixed runner inputs
 
-From a checkout, run `python -m bench.fetch` with the
+From a checkout, run `uv run -m bench.prepare` with the
 benchmark dependencies installed. This verifies all three archives and extracts them
 into the ignored `data/external` directory without network access. The `nist`
 alias uses the same snapshot. FitBenchmarking includes the four sets selected by
@@ -18,7 +18,7 @@ sha256sum *.zip
 ```
 
 Check the extracted files against the pinned sources before updating DIGESTS in
-`bench/fetch.py`. ZIP metadata and compression may vary by Git version.
+`bench/prepare.py`. ZIP metadata and compression may vary by Git version.
 
 ## Stringer research data
 
@@ -37,11 +37,11 @@ responses. Sampling still happens in the suite. To rebuild from a local copy
 of the original, run from the repository root with the locked NumPy version.
 
 ```bash
-python -m bench.rebuild_stringer "$RECORDING" /tmp/gratings.npz
+uv run -m bench.rebuild_stringer "$RECORDING" /tmp/gratings.npz
 sha256sum /tmp/gratings.npz
 ```
 
 The rebuild checks the recording digest before unpickling. Normal preparation
 only copies the verified compressed arrays. No raw recording or network is needed.
-The separate `python -m bench.fetch sagefit` command explicitly clones an optional
+The separate `uv run -m bench.fetch_sagefit` command explicitly clones an optional
 external codebase outside the default benchmark suite.

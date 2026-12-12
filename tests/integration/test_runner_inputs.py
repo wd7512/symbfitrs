@@ -10,14 +10,14 @@ from textwrap import dedent
 import numpy as np
 import pytest
 
-from bench import fetch
+from bench import prepare
 
 
 def test_offline_inputs(tmp_path, monkeypatch):
-    monkeypatch.setattr(fetch, "OUT", tmp_path)
-    monkeypatch.setattr(fetch, "fetch_repo", lambda *_: pytest.fail("unexpected clone"))
+    monkeypatch.setattr(prepare, "OUT", tmp_path)
+    monkeypatch.setattr(subprocess, "run", lambda *_: pytest.fail("unexpected clone"))
     monkeypatch.setattr(socket, "socket", lambda *_: pytest.fail("unexpected network"))
-    fetch.main([])
+    prepare.main([])
     with np.load(tmp_path / "stringer2019/gratings.npz") as data:
         assert data["x"].shape == data["y"].shape
         assert len(data["cell_ids"]) == len(data["x"]) >= 300
@@ -34,10 +34,10 @@ def test_offline_inputs(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("key", ["nist", "fitbenchmarking", "stringer2019"])
 def test_corrupt_fixture_is_never_published(key, tmp_path, monkeypatch):
-    monkeypatch.setattr(fetch, "OUT", tmp_path)
-    monkeypatch.setitem(fetch.DIGESTS, key, "wrong")
+    monkeypatch.setattr(prepare, "OUT", tmp_path)
+    monkeypatch.setitem(prepare.DIGESTS, key, "wrong")
     with pytest.raises(SystemExit, match="checksum"):
-        fetch.main([key])
+        prepare.main([key])
     assert not list(tmp_path.iterdir())
 
 
