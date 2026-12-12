@@ -95,6 +95,24 @@ data provenance and eligibility, not weighted solver performance. See
 [PR #229](https://github.com/wd7512/symbfitrs/pull/229) for weighted validation evidence.
 The pilot is not part of the calibrated panel or default release sweep.
 
+## Hansen (1999) investment panel (optional observational pilot)
+
+B. E. Hansen (1999), *Threshold effects in non-dynamic panels*, replication
+archive `joe_99m.zip` from https://users.ssc.wisc.edu/~behansen/progs/joe_99.html
+(deriving from Hall & Hall pstar data). The archive states **no data licence**;
+nothing is redistributed by this repository (see `bench/PSTR.md`).
+
+```bash
+uv run python -m bench.fetch_pstr
+uv run python -m bench run pstr_investment
+uv run python -m bench run pstr_investment --fitter
+```
+
+The fetcher verifies the pinned archive SHA-256 and converts `invest.txt`
+(565 firms x 15 years) locally; the loader builds the 1974-1987 lagged panel
+(16 slopes, 8 firm folds, linear vs smooth-transition models). Observational
+data, opt-in pilot only.
+
 ## Longo et al. HAXPES spectra (optional empirical pilot)
 
 F. Longo, M. Nikolic and A. Borgschulte, [deep core level hard X-ray

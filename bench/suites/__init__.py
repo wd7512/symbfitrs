@@ -10,6 +10,7 @@ from ..experiment import (
     FitBenchmarkingDataset,
     MghDataset,
     NistDataset,
+    PstrDataset,
     SageFitDataset,
     ShapesDataset,
     SoilRetentionDataset,
@@ -23,6 +24,7 @@ from . import (
     fitbenchmarking,
     mgh,
     nist,
+    pstr_investment,
     sagefit,
     shapes,
     soil_retention,
@@ -43,6 +45,7 @@ def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Prob
         FitBenchmarkingDataset: fitbenchmarking.build,
         Stringer2019Dataset: stringer2019.build,
         SoilRetentionDataset: soil_retention.build,
+        PstrDataset: pstr_investment.build,
         XpsDataset: xps_spectra.build,
     }
     problems: list[Problem] = []
