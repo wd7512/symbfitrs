@@ -114,7 +114,7 @@ class EcoliGrowthDataset(_Strict):
     kind: Literal["ecoli_growth"]
     name: str = "ecoli_growth"
     path: Path
-    max_conditions: int = Field(default=100, ge=1)
+    max_conditions: int = Field(default=20, ge=1)
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
 
 

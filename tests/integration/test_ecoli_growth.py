@@ -139,6 +139,7 @@ def test_ecoli_cap_one_condition(tmp_path):
             ("b", "two", "Round01", np.arange(10.0), np.linspace(0.1, 0.8, 10)),
         ],
     )
+    assert EcoliGrowthDataset(kind="ecoli_growth", path=path).max_conditions == 20
     spec = EcoliGrowthDataset(kind="ecoli_growth", path=path, max_conditions=1)
     cfg = ExperimentConfig(name="growth", datasets=[spec])
     problems = build_problems(cfg, np.random.default_rng(42))

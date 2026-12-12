@@ -10,4 +10,4 @@ watchdog_s = 1000
 [[datasets]]
 kind = "ecoli_growth"
 path = "data/external/ecoli_growth/growth.npz"
-max_conditions = 100
+max_conditions = 20
