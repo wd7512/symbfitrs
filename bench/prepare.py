@@ -33,7 +33,11 @@ def unpack(key: str) -> None:
     """Restore the exact configured problems, without a repository clone."""
     suffix = "npz" if key == "stringer2019" else "zip"
     archive = FIXTURES / f"{key}.{suffix}"
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGESTS[key]:
+    digest = hashlib.sha256()
+    with archive.open("rb") as source:
+        for block in iter(lambda: source.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != DIGESTS[key]:
         raise SystemExit(f"{archive}: fixture checksum mismatch")
     if key == "stringer2019":
         (OUT / key).mkdir(parents=True, exist_ok=True)

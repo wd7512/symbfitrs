@@ -10,7 +10,7 @@ from textwrap import dedent
 import numpy as np
 import pytest
 
-from bench import prepare
+from bench import fetch_sagefit, prepare
 
 
 def test_offline_inputs(tmp_path, monkeypatch):
@@ -52,6 +52,8 @@ def test_corrupt_fixture_is_never_published(key, tmp_path, monkeypatch):
         ('["1","2"]', "missing", False),
         ('["1"]', "empty", False),
         ("[]", "none", False),
+        ('["1"]', "no-upload", False),
+        ('["pooled"]', "no-upload", False),
     ],
 )
 def test_gate_download(tmp_path, labels, failure, success):
@@ -62,6 +64,8 @@ def test_gate_download(tmp_path, labels, failure, success):
     sleep() { :; }
     gh() {
         [[ "$*" == "run download 123 --name gate-v2-ltc-"*" --dir "* ]] || return 1
+        echo "$5" >> attempts
+        if [[ "$FAIL" == no-upload ]]; then return 1; fi
         if [[ "$FAIL" == once && ! -f attempted ]]; then touch attempted; return 1; fi
         if [[ "$FAIL" == missing && "$5" == gate-v2-ltc-2 ]]; then return 1; fi
         if [[ "$FAIL" == empty ]]; then return 0; fi
@@ -77,7 +81,47 @@ def test_gate_download(tmp_path, labels, failure, success):
             LABELS=labels,
             GITHUB_RUN_ID="123",
             FAIL=failure,
+            RETRY="false" if failure == "no-upload" else "true",
             TMPDIR=str(tmp_path),
         ),
     )
     assert (result.returncode == 0) == success
+    if failure == "no-upload":
+        assert len((tmp_path / "attempts").read_text().splitlines()) == 1
+    elif failure == "missing":
+        assert (tmp_path / "attempts").read_text().count("gate-v2-ltc-2") == 4
+
+
+def test_sagefit_rejects_unrelated_directory(tmp_path):
+    with pytest.raises(SystemExit, match="not a SAGE-Fit clone"):
+        fetch_sagefit.checkout(tmp_path)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    with pytest.raises(SystemExit, match="must have origin"):
+        fetch_sagefit.checkout(tmp_path)
+
+
+def test_sagefit_reuses_expected_clone(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(source),
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "fixture",
+        ],
+        check=True,
+    )
+    commit = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True)
+    monkeypatch.setattr(fetch_sagefit, "URL", str(source))
+    monkeypatch.setattr(fetch_sagefit, "COMMIT", commit.strip())
+    dest = tmp_path / "sagefit"
+    fetch_sagefit.checkout(dest)
+    fetch_sagefit.checkout(dest)
