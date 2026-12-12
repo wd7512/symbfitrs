@@ -1,0 +1,1 @@
+Add an opt-in Hohenbrink soil-retention benchmark over measured retention curves (seed-42 sample of 100 samples, van Genuchten and logistic fits); external data is downloaded separately and checksum-pinned, and the suite is in no default, smoke, chart or panel run.
