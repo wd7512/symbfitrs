@@ -45,3 +45,37 @@ The rebuild checks the recording digest before unpickling. Normal preparation
 only copies the verified compressed arrays. No raw recording or network is needed.
 The separate `uv run -m bench.fetch_sagefit` command explicitly clones an optional
 external codebase outside the default benchmark suite.
+
+
+## Hohenbrink 2023 soil retention (optional empirical pilot)
+
+T. L. Hohenbrink, C. Jackisch, W. Durner, K. Germer, S. C. Iden,
+J. Kreiselmeier, F. Leuther, J. C. Metzger, M. Naseri and A. Peters (2023),
+[Soil hydraulic characteristics in a wide range of saturation and soil properties](https://doi.org/10.5880/fidgeo.2023.012),
+GFZ Data Services. Associated [paper](https://doi.org/10.5194/essd-15-4417-2023).
+Catalogue licence: CC BY 4.0; confirm on the exact download before redistribution.
+No data are redistributed by this PR.
+
+Download and extract the original `RetMeas.csv` from the dataset landing page
+into `data/external/soil_retention/RetMeas.csv`. Do not substitute `HydCurves.csv`
+(which contains model predictions). Record its SHA-256 (e.g.
+`shasum -a 256 data/external/soil_retention/RetMeas.csv`) and set the optional
+`sha256` in a local copy of the config to verify subsequent runs.
+
+```bash
+uv run python -m bench run soil_retention
+uv run python -m bench run soil_retention --fitter
+```
+
+This opt-in pilot samples up to 100 eligible sample IDs with seed 42. It keeps
+finite HyProp and WP4 measured rows, excludes AirEntry derived points and
+requires at least eight distinct pF values and nonconstant theta. It uses the
+observed pF and theta without rescaling or averaging. It fits two retention
+models (van Genuchten and logistic) with two fixed starts each; the proposed
+workload is up to 400 fits. References are best-found losses, not certified
+parameters. All solvers use unweighted retention-only MSE, not the original
+paper's joint weighted objective. Shape parameters are log-transformed;
+offset and amplitude remain unconstrained. This is not a calibrated gate or
+release chart suite. The source CSV, its hash, actual eligible sample count and
+end-to-end numerical performance have not yet been validated in this PR's
+authoring environment. Do that before promotion or bundling fixtures.
