@@ -7,6 +7,7 @@ one of its fits errored. Prints a solver x outcome table either way.
 """
 
 import json
+import math
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -32,7 +33,7 @@ def main() -> int:
             if r.get("error") or r.get("status") == "error":
                 c["errors"] += 1
                 c.setdefault("first_error", r.get("error"))  # type: ignore[arg-type]
-            elif r.get("best_loss") is not None:
+            elif r.get("best_loss") is not None and math.isfinite(r["best_loss"]):
                 c["finite"] += 1
     print(f"{'solver':24} {'fits':>6} {'finite':>7} {'errors':>7}  first error")
     for name in sorted(set(expected) | set(seen)):

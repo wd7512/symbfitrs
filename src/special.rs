@@ -76,7 +76,8 @@ pub(crate) fn step(x: f64) -> f64 {
 }
 
 pub(crate) fn wrap(x: f64) -> f64 {
-    x.sin().atan2(x.cos())
+    let two_pi = 2.0 * std::f64::consts::PI;
+    x - two_pi * ((x + std::f64::consts::PI) / two_pi).floor()
 }
 
 // Imported here, after all production code, so that adding it moves no production line:
@@ -96,5 +97,40 @@ mod tests {
         assert!(((lo - erfcx(2.0)) / lo).abs() < 1e-11);
         assert!((erfcx(1e6) * 1e6 * SQRT_PI - 1.0).abs() < 1e-11);
         assert!((expwerfc(0.5, 0.3) - 0.5f64.exp() * libm::erfc(0.3)).abs() < 1e-15);
+    }
+    #[test]
+    fn wrap_matches_the_trigonometric_definition() {
+        use std::f64::consts::PI;
+        // The modulo form pins [-PI, PI); sin/atan2 pins (-PI, PI]. Away from
+        // the cut they agree to rounding; at the cut they differ by 2*PI.
+        for i in -200..=200 {
+            let x = f64::from(i) * 0.37;
+            let expected = x.sin().atan2(x.cos());
+            let got = wrap(x);
+            assert!((-PI..PI).contains(&got), "x={x} got={got}");
+            if (expected.abs() - PI).abs() > 1e-9 {
+                assert!(
+                    (got - expected).abs() < 1e-10,
+                    "x={x} got={got} expected={expected}"
+                );
+            }
+        }
+        assert_eq!(wrap(0.0), 0.0);
+        assert_eq!(wrap(PI), -PI);
+        assert_eq!(wrap(-PI), -PI);
+        assert_eq!(wrap(2.0 * PI), 0.0);
+        assert_eq!(wrap(-2.0 * PI), 0.0);
+        assert!((wrap(PI - 1e-12) - (PI - 1e-12)).abs() < 1e-10);
+        assert!((wrap(PI + 1e-12) - (-PI + 1e-12)).abs() < 1e-10);
+        assert!((wrap(-PI - 1e-12) - (PI - 1e-12)).abs() < 1e-10);
+        assert!((wrap(-PI + 1e-12) - (-PI + 1e-12)).abs() < 1e-10);
+        let big = 1e6;
+        let got = wrap(big);
+        assert!((-PI..PI).contains(&got), "got={got}");
+        // Rounding in the reduction grows with |x|, hence the looser bound.
+        assert!((got - big.sin().atan2(big.cos())).abs() < 1e-9, "got={got}");
+        assert!(wrap(f64::NAN).is_nan());
+        assert!(wrap(f64::INFINITY).is_nan());
+        assert!(wrap(f64::NEG_INFINITY).is_nan());
     }
 }

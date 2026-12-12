@@ -34,7 +34,7 @@ class NistDataset(_Strict):
 
     kind: Literal["nist"]
     name: str = "nist"
-    path: Path  # directory with the 27 .dat files (python -m bench.fetch)
+    path: Path  # directory with the 27 .dat files (uv run -m bench.prepare)
     problems: list[str] | Literal["all"] = "all"
     reference: Literal["certified", "best_found"] = "certified"
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
@@ -78,7 +78,7 @@ class Stringer2019Dataset(_Strict):
 
     kind: Literal["stringer2019_gratings"]
     name: str = "stringer2019"
-    path: Path  # gratings.npz from python -m bench.fetch
+    path: Path  # gratings.npz from uv run -m bench.prepare
     max_cells: int | None = None  # None = all cells
     cell_sample: Literal["first", "random"] = "random"
     equations: list[str] | Literal["all"] = "all"

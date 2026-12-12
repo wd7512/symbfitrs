@@ -33,7 +33,9 @@ from typing import Any
 
 import numpy as np
 
-SAGEFIT = Path(__file__).resolve().parents[1] / "data/external/sagefit"  # `bench.fetch sagefit`
+SAGEFIT = (
+    Path(__file__).resolve().parents[1] / "data/external/sagefit"
+)  # `uv run -m bench.fetch_sagefit`
 
 
 @dataclass(frozen=True)
@@ -82,7 +84,7 @@ def missing(name: str) -> list[str]:
         elif importlib.util.find_spec(req) is None:
             out.append(req)
     if name == "sagefit" and not SAGEFIT.is_dir():
-        out.append("bench.fetch sagefit")
+        out.append("uv run -m bench.fetch_sagefit")
     return out
 
 
@@ -227,7 +229,7 @@ def ceres_lm(job):
     return theta
 
 
-# ---- SAGE-Fit (research code, fetched with `bench.fetch sagefit`) -----------------------
+# ---- SAGE-Fit (research code, fetched with `uv run -m bench.fetch_sagefit`) -----------------------
 
 
 @baseline
@@ -235,7 +237,7 @@ def sagefit(job):
     """Fits the residual to zero, so weights and data need no special handling."""
     evaluation = str(SAGEFIT / "Structure_Progress_Bank/evaluation")
     if not Path(evaluation).is_dir():
-        raise FileNotFoundError("SAGE-Fit code missing: uv run python -m bench.fetch sagefit")
+        raise FileNotFoundError("SAGE-Fit code missing: uv run -m bench.fetch_sagefit")
     if evaluation not in sys.path:
         sys.path.insert(0, evaluation)
     from optimizers.opt_fsfps import fit_SAGE_Fit
