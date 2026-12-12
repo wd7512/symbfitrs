@@ -187,7 +187,9 @@ def test_cap_determinism_and_validator(tmp_path):
     second = build_problems(cfg, np.random.default_rng(7))
     assert [p.pid for p in first] == [p.pid for p in second]
     assert len(first) == 6  # 2 spectra x 1 count x 3 families
-    assert XpsDataset(kind="xps_spectra", path=path).max_spectra == 4
+    assert XpsDataset(kind="xps_spectra", path=path).max_spectra == 7
+    # Stratified: a 2-spectrum sample draws from two distinct regions.
+    assert len({p.tags["region"] for p in first}) == 2
     for bad_counts in ([], [1, 1], [0], [13]):
         with pytest.raises(ValidationError):
             XpsDataset(kind="xps_spectra", path=path, peak_counts=bad_counts)
@@ -202,7 +204,8 @@ def test_fetcher_parse_blocks():
     assert [b["region"] for b in blocks] == ["Al1s", "Su1s"]
     csv_bytes = prepared_csv(blocks[0]).decode()
     assert csv_bytes.splitlines()[0] == "energy_ev,intensity"
-    assert csv_bytes.splitlines()[1].startswith("1569.0000")  # ascending energy
+    first_row = csv_bytes.splitlines()[1].split(",")
+    assert float(first_row[0]) == 1569.0  # ascending energy, exact round-trip formatting
     with pytest.raises(ValueError, match="malformed"):
         parse_blocks("1\nS\nAl1s\n1\n1,2,3\n")
     with pytest.raises(ValueError, match="truncated"):

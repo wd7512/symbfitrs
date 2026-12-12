@@ -11,4 +11,4 @@ watchdog_s = 1000
 kind = "xps_spectra"
 path = "data/external/xps_spectra/manifest.json"
 peak_counts = [1, 2, 3, 4, 6, 8]
-max_spectra = 4
+max_spectra = 7

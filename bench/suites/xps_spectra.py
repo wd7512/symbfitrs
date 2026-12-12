@@ -230,18 +230,43 @@ def jacobian_diagnostics(problem, theta):
     return {"rank": rank, "p": problem.p, "condition": condition}
 
 
+def _sample_ids(ids, max_spectra, rng):
+    """Region-stratified sample: round-robin over regions (suffix after '__').
+
+    Guarantees doublet regions (Ni2p, Al2p, Si2p) enter the sample whenever
+    the cap reaches them. RNG order: per round, one ``rng.permutation`` of
+    the sorted region list, then one ``rng.choice`` per region in that
+    order (choice over the region's remaining sorted IDs).
+    """
+    by_region = {}
+    for sid in ids:
+        by_region.setdefault(sid.split("__", 1)[-1], []).append(sid)
+    regions = sorted(by_region)
+    selected = []
+    remaining = {r: list(v) for r, v in by_region.items()}
+    while len(selected) < min(max_spectra, len(ids)):
+        for region in rng.permutation(regions):
+            if len(selected) >= max_spectra:
+                break
+            pool = remaining[str(region)]
+            if not pool:
+                continue
+            pick = pool.pop(int(rng.choice(len(pool))))
+            selected.append(pick)
+    return sorted(selected)
+
+
 def build(spec, rng: np.random.Generator):
     """Sample spectra deterministically, then expand competing models.
 
-    RNG order: one ``rng.choice`` over sorted spectrum IDs when the cap
-    binds, then per problem (spectrum, peak count, family order) the
-    far-start uniforms documented in ``_perturbed``.
+    RNG order: the stratified rounds in ``_sample_ids``, then per problem
+    (spectrum, peak count, family order) the far-start uniforms documented
+    in ``_perturbed``.
     """
     curves = load_curves(spec.path)
     ids = sorted(curves)
     if len(ids) > spec.max_spectra:
-        indices = np.sort(rng.choice(len(ids), spec.max_spectra, replace=False))
-        ids = [ids[i] for i in indices]
+        ids = _sample_ids(ids, spec.max_spectra, rng)
     out = []
     for sid in ids:
         energy, y = curves[sid]

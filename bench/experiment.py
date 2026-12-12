@@ -115,7 +115,7 @@ class XpsDataset(_Strict):
     name: str = "xps_spectra"
     path: Path
     peak_counts: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 6, 8])
-    max_spectra: int = Field(default=4, ge=1)
+    max_spectra: int = Field(default=7, ge=1)  # one per core region by default (stratified)
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
 
     @field_validator("peak_counts")

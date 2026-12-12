@@ -39,8 +39,12 @@ unbounded (the paper bounds it in [0, 1] via its prior); heights are
 unconstrained. This is a numerical benchmark, not a physically constrained
 chemical-state analysis. Parameter counts are 5–26 (single-shape, 2+3K) and
 6–34 (pseudo-Voigt, 2+4K); conditionally linear coefficients are the
-background (2) plus one height per peak. The default sample is 4 spectra
-(seed 42, sorted IDs, one `rng.choice`) → 72 problems, 144 fits per solver.
+background (2) plus one height per peak. The default sample is region-stratified
+(seed 42: permuted region order, one spectrum per region round-robin), so the
+7-spectrum default covers every core region — including the overlapping
+Ni2p/Al2p/Si2p doublets — → 126 problems, 252 fits per solver. Prepared
+measurements are written with shortest-round-trip float formatting (the
+source carries 4 decimals; parsing at any precision is lossless).
 
 Starts are identical across solvers and data-driven: background from outer-5%
 medians, centres from prominence-filtered peaks of the smoothed detrended
@@ -52,8 +56,8 @@ projection, which eliminates the linear coefficients exactly.
 ## Identifiability
 
 `jacobian_diagnostics` reports analytic-Jacobian rank and condition number.
-At the estimate starts of the shipped 72 problems all are full-rank; median
-condition ≈ 5.6×10³, 90th percentile ≈ 7.5×10⁵, max ≈ 3.3×10⁸ — the tail
+At the estimate starts of the shipped 126 problems all are full-rank; median
+condition ≈ 2.2×10³, 90th percentile ≈ 7.2×10⁴, max ≈ 1.8×10¹² — the tail
 quantifies the redundant-peak starts the 6/8-peak models induce. Coincident-
 centre starts are flagged rank-deficient by test. Variable projection here
 never faces duplicate Gaussian+Lorentzian columns (the pseudo-Voigt is one

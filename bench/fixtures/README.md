@@ -114,7 +114,7 @@ fail-closed, splits the concatenated region blocks, and writes prepared
 `energy_ev,intensity` CSVs plus a checksum manifest into
 `data/external/xps_spectra/` (47 narrow core-level spectra, 20,347 points;
 surveys and Auger blocks excluded — see `bench/XPS.md`). The pilot samples
-4 spectra (seed 42) and fits competing Gaussian/Lorentzian/pseudo-Voigt
+7 spectra (seed 42, region-stratified) and fits competing Gaussian/Lorentzian/pseudo-Voigt
 peak counts (1, 2, 3, 4, 6, 8; 5–34 parameters) with two starts each —
-72 problems, 144 fits per solver. References are best-found losses. This
+126 problems, 252 fits per solver. References are best-found losses. This
 is not a calibrated gate or release chart suite.

@@ -162,7 +162,10 @@ def prepared_csv(block: dict) -> bytes:
     out = io.StringIO()
     out.write("energy_ev,intensity\n")
     for j in order:
-        out.write(f"{block['energy_ev'][j]:.4f},{block['intensity'][j]:.4f}\n")
+        # repr() is the shortest string that round-trips the float exactly:
+        # prepared values are bit-identical to parsed source values at any
+        # source precision (the Zenodo files carry 4 decimals).
+        out.write(f"{block['energy_ev'][j]!r},{block['intensity'][j]!r}\n")
     return out.getvalue().encode()
 
 
