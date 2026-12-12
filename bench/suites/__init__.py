@@ -11,11 +11,12 @@ from ..experiment import (
     NistDataset,
     SageFitDataset,
     ShapesDataset,
+    SoilRetentionDataset,
     Stringer2019Dataset,
     SyntheticDataset,
 )
 from ..problem import Problem
-from . import fitbenchmarking, mgh, nist, sagefit, shapes, stringer2019, synthetic
+from . import fitbenchmarking, mgh, nist, sagefit, shapes, soil_retention, stringer2019, synthetic
 
 
 def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Problem]:
@@ -27,6 +28,7 @@ def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Prob
         SageFitDataset: sagefit.build,
         FitBenchmarkingDataset: fitbenchmarking.build,
         Stringer2019Dataset: stringer2019.build,
+        SoilRetentionDataset: soil_retention.build,
     }
     problems: list[Problem] = []
     for ds in cfg.datasets:
