@@ -30,3 +30,37 @@ def test_pstr_design():
     assert b.shape[1] + 2 == 23
     for group in range(3):
         np.testing.assert_allclose(b[groups == group].mean(axis=0), 0, atol=1e-14)
+
+
+def test_exact_contrast_export():
+    import symbfitrs
+
+    from bench.fitter.export import symbolic_form
+    from bench.suites.pstr_investment import contrast_model
+
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(42, 17))
+    groups = np.tile(np.arange(3), 14)
+    q = x[:, 13]
+    y = rng.normal(size=42)
+    cols = [13, 14, 15, 16]
+    for nonlinear in (False, True):
+        model, target = contrast_model(x, y, groups, q, cols, nonlinear)
+        assert model.m == 39
+        assert model.p == (23 if nonlinear else 17)
+        assert model.n_linear == (21 if nonlinear else 17)
+        expr, variables, names, data = symbolic_form(model)
+        native = symbfitrs.compile(expr, variables, names)
+        for _ in range(3):
+            theta = rng.normal(size=model.p)
+            z = theta[-2:] if nonlinear else []
+            beta = theta[:-2] if nonlinear else theta
+            ref = design(x, groups, q, cols, z) @ beta - within(y, groups)
+            pred = model.predict(theta)
+            np.testing.assert_allclose(
+                np.mean((pred - target) ** 2), np.mean(ref**2), rtol=2e-13
+            )
+            np.testing.assert_allclose(native.predict(data, theta), pred, rtol=1e-10, atol=1e-11)
+            np.testing.assert_allclose(
+                native.jacobian(data, theta), model.jacobian(theta), rtol=1e-9, atol=1e-10
+            )
