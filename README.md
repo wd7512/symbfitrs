@@ -86,7 +86,9 @@ growth, kinetics, modulated signals and three-variable models. That gives 500 sy
 and 1,226 fits across five suites. The parallel runs omit MGH, leaving a 1,123-fit queue.
 Regenerate both baseline and fitter records together.
 For the earlier sample sizes pass an explicit path such as
-`bench/configs/synthetic_scale.toml`. The calibrated STC and LTC inputs stay pinned.
+`bench/configs/synthetic_scale.toml`. The [gate panel](docs/calibration/panel-v2.md) selects from 2,768 pinned
+pre-release cases. STC times 118 cases and checks 21 additional frontier cases. LTC
+times 1,065 and checks 201 more. Both time all ten new shapes.
 
 The synthetic `--fitter` run also writes `results/synthetic_scale_rust/scale.jsonl`.
 This separate package-only diagnostic fits one near start for coupled tanh and exponential

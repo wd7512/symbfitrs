@@ -2,8 +2,8 @@
 
 Synthetic families, rank-deficient reproducers and the mgh, nist, synthetic-scale,
 fitbenchmarking and stringer2019 suites, each case with its starting point, target loss and
-budget. Keep the original panel-v1 workload reproducible during the transition to the
-compact pre-release workload. Each list is pinned independently.
+budget. Panel v2 and pre-release use the compact workload. An independent pin keeps
+the original panel-v1 workload reproducible.
 """
 
 import hashlib
@@ -252,7 +252,7 @@ def build_workload() -> list[dict]:
 
 
 def build_compact_workload() -> list[dict]:
-    """The pre-release workload, also used to collect evidence for panel-v2."""
+    """The shared panel-v2 and pre-release workload."""
     rows = [asdict(case) for case in _cases(compact=True)]
     if len({r["id"] for r in rows}) != len(rows):
         raise ValueError("duplicate compact workload case id")
