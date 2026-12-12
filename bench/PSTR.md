@@ -10,8 +10,12 @@ licence, so no permissive reuse right is claimed and nothing is redistributed
 by this repository — `uv run python -m bench.fetch_pstr` downloads the pinned
 archive to the caller's machine and converts `invest.txt` locally into
 `data/external/pstr_investment/panel.csv` (gitignored). Treat this pilot like
-the noncommercial Stringer suite: opt-in, fetched, never bundled. The PSTR
-R-package (GPL) Hansen99 dataset is *not* used.
+the noncommercial Stringer suite: opt-in, fetched, never bundled. The authors
+provide the data for replication, but that is not a permissive licence:
+written permission will be sought before this suite is promoted into any
+publicly distributed benchmark, and until then the implementation is retained
+as a segregated research pilot only. The PSTR R-package (GPL) Hansen99 dataset
+is *not* used.
 
 ## Panel construction (deterministic, in the loader)
 
