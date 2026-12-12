@@ -55,9 +55,11 @@ projection, which eliminates the linear coefficients exactly.
 
 ## Identifiability
 
-`jacobian_diagnostics` reports analytic-Jacobian rank and condition number.
+`jacobian_diagnostics` reports analytic-Jacobian rank and *unscaled*
+condition number (raw parameter units, no column scaling — sensitive to
+parameterisation scales, a within-suite diagnostic only).
 At the estimate starts of the shipped 126 problems all are full-rank; median
-condition ≈ 2.2×10³, 90th percentile ≈ 7.2×10⁴, max ≈ 1.8×10¹² — the tail
+unscaled condition ≈ 2.2×10³, 90th percentile ≈ 7.2×10⁴, max ≈ 1.8×10¹² — the tail
 quantifies the redundant-peak starts the 6/8-peak models induce. Coincident-
 centre starts are flagged rank-deficient by test. Variable projection here
 never faces duplicate Gaussian+Lorentzian columns (the pseudo-Voigt is one
@@ -66,9 +68,14 @@ overlapping peaks, which the conditioning report tracks.
 
 ## Objective and validation
 
-Unweighted mean-square loss relative to best-found references, raw intensity,
-no smoothing of the fitted data (smoothing is used only inside start
-detection). Validation: fetcher + loader counts above, then
+Loss is normalised mean-square error in raw intensity units (unweighted):
+
+`L(θ) = [ (1/m) Σᵢ (fθ(xᵢ) − yᵢ)² ] / max( (1/m) Σᵢ yᵢ², 1e-12 )`
+
+with success at relative target `t` meaning `L − R ≤ t · max(R, 1e-12)`
+against the best-found reference `R` (#235 competitive optimisation; no
+certified minima). No smoothing of the fitted data (smoothing is used only
+inside start detection). Validation: fetcher + loader counts above, then
 `uv run python -m bench run xps_spectra --no-plot` and `--fitter --no-plot`
 at the merged head (see PR #231 for tables). Budgets [1, 10, 100, 500, 1000] ms
 keep short checkpoints for the 5–18 parameter models while giving the

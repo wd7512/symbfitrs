@@ -100,6 +100,7 @@ def load_curves(path):
     if not isinstance(spectra, list) or not spectra:
         raise ValueError("XPS manifest spectra must be a non-empty list")
     curves = {}
+    seen_ids = set()  # all encountered IDs, including ineligible spectra
     for entry in spectra:
         if not isinstance(entry, dict):
             raise ValueError(f"XPS manifest spectrum entry must be an object, got {entry!r}")
@@ -107,8 +108,9 @@ def load_curves(path):
             if not isinstance(entry.get(key), str) or not entry[key]:
                 raise ValueError(f"XPS manifest spectrum missing {key!r}: {entry!r}")
         name = entry["id"]
-        if name in curves:
+        if name in seen_ids:
             raise ValueError(f"duplicate spectrum ID: {name}")
+        seen_ids.add(name)
         csv = (path.parent / entry["file"]).resolve()
         if not csv.is_relative_to(path.parent.resolve()):
             raise ValueError(f"{name}: spectrum path escapes the manifest directory")
@@ -214,9 +216,12 @@ def _perturbed(names, near, rng):
 
 
 def jacobian_diagnostics(problem, theta):
-    """Rank and condition number of the analytic Jacobian at ``theta``.
+    """Rank and unscaled condition number of the analytic Jacobian at ``theta``.
 
-    Flags redundant or poorly identifiable peaks (e.g. coincident peaks or
+    The condition number is computed in raw parameter units (no column
+    scaling), so it is sensitive to the parameterisation's scales; treat it
+    as a within-suite diagnostic, not a cross-suite invariant. Flags
+    redundant or poorly identifiable peaks (e.g. coincident peaks or
     near-collinear components) that loss values alone would hide.
     """
     jac = np.asarray(problem.model.jacobian(np.asarray(theta, float)), float)

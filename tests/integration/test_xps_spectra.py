@@ -172,6 +172,32 @@ def test_eligibility_duplicates_and_nonfinite(tmp_path):
     only_flat = write_manifest(tmp_path, [("flat", constant)])
     with pytest.raises(ValueError, match="no eligible"):
         load_curves(only_flat)
+    # Duplicate IDs are caught even when the first occurrence was ineligible.
+    entries = []
+    for fname, df in (("same1.csv", constant), ("same2.csv", frame())):
+        target = tmp_path / fname
+        df.to_csv(target, index=False)
+        entries.append(
+            {
+                "id": "same",
+                "file": fname,
+                "source_member": "synthetic/same",
+                "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+            }
+        )
+    dup_after_skip = tmp_path / "dup_after_skip.json"
+    dup_after_skip.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "source_doi": "10.5281/zenodo.10003052",
+                "license": "CC-BY-4.0",
+                "spectra": entries,
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="duplicate"):
+        load_curves(dup_after_skip)
 
 
 def test_cap_determinism_and_validator(tmp_path):
