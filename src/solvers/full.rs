@@ -28,7 +28,7 @@ impl Lsq for FullLsq<'_> {
     }
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         let prob = &mut *self.prob;
-        self.tr.check()?;
+        self.tr.sampled_check()?;
         prob.jacobian(x.as_slice(), j);
         Ok(true)
     }

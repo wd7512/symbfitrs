@@ -95,7 +95,7 @@ impl Lsq for VarPro<'_> {
         self.tr
     }
     fn residual(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
-        self.tr.check()?;
+        self.tr.sampled_check()?;
         let sse = self.project(beta, r);
         self.tr.nfev += 1;
         if self.trial.is_some() {
@@ -113,7 +113,7 @@ impl Lsq for VarPro<'_> {
         }
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
-        self.tr.check()?;
+        self.tr.sampled_check()?;
         // The normal path reads the stored Φ, so the accepted trial must be the last residual.
         debug_assert!(self.trial.is_none(), "residual evaluated after accept");
         let cur = self
