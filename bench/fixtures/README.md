@@ -80,8 +80,10 @@ requires at least eight distinct pF values and nonconstant theta. It uses the
 observed pF and theta without rescaling or averaging. It fits two retention
 models (van Genuchten and logistic) with two fixed starts each; the proposed
 workload is up to 400 fits. References are best-found losses, not certified
-parameters. All solvers use unweighted retention-only MSE, not the original
-paper's joint weighted objective. Shape parameters are log-transformed;
+parameters. Solvers use retention-only MSE with WP4 dewpoint points carrying
+10× term weight (residual multiplier √10; HyProp points weigh 1), the paper's
+factor for countering the ~1% share of dewpoint rows — still not the paper's
+joint retention/conductivity objective. Shape parameters are log-transformed;
 offset and amplitude remain unconstrained. This is not a calibrated gate or
 release chart suite. The [2026-12-12 validation run](https://github.com/wd7512/symbfitrs/actions/runs/49015141349)
 confirmed 572 eligible samples and 111,734 measured points across them, 200

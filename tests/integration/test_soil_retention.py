@@ -65,9 +65,10 @@ def test_soil_retention_eligibility(tmp_path):
 
     curves = load_curves(csv)
     assert set(curves) == {"good"}
-    x, y = curves["good"]
+    x, y, w = curves["good"]
     np.testing.assert_allclose(x, [i / 2 for i in range(10)])
     np.testing.assert_allclose(y, [0.5 - i * 0.03 for i in range(10)])
+    np.testing.assert_allclose(w, np.ones(10))  # HyProp points weigh 1
 
 
 def test_soil_retention_build_without_sample_cap(tmp_path):
@@ -80,6 +81,8 @@ def test_soil_retention_build_without_sample_cap(tmp_path):
     cfg = ExperimentConfig(name="soil_test", datasets=[spec])
     problems = build_problems(cfg, np.random.default_rng(42))
     assert [p.curve for p in problems] == ["only", "only"]
+    for p in problems:
+        np.testing.assert_allclose(p.weights, np.ones(p.m))
 
 
 def test_soil_retention_comma_decimal_semicolon(tmp_path):
@@ -93,9 +96,11 @@ def test_soil_retention_comma_decimal_semicolon(tmp_path):
 
     curves = load_curves(csv)
     assert set(curves) == {"001"}  # leading zeros kept, WP4 rows kept
-    x, y = curves["001"]
+    x, y, w = curves["001"]
     np.testing.assert_allclose(x, [i / 2 for i in range(10)])
     np.testing.assert_allclose(y, [round(0.5 - i * 0.03, 2) for i in range(10)])
+    # WP4 term weight 10 means residual multiplier sqrt(10).
+    np.testing.assert_allclose(w, np.full(10, np.sqrt(10.0)))
 
 
 def test_soil_retention_loader_errors(tmp_path):
@@ -112,6 +117,33 @@ def test_soil_retention_loader_errors(tmp_path):
     csv.write_text("\n".join(lines) + "\n")
     with pytest.raises(ValueError, match="no eligible"):
         load_curves(csv)
+
+
+def test_soil_retention_wp4_weighting(tmp_path):
+    csv = tmp_path / "RetMeas.csv"
+    lines = ["Sample_ID,MeasType,pF,theta"]
+    lines += [f"mix,HyProp,{i / 2},{0.5 - i * 0.03}" for i in range(8)]
+    lines += [f"mix,WP4,{4 + i / 2},{0.10 - i * 0.02}" for i in range(4)]
+    csv.write_text("\n".join(lines) + "\n")
+
+    def build(wp4_weight):
+        spec = SoilRetentionDataset(kind="soil_retention", path=csv, wp4_weight=wp4_weight)
+        cfg = ExperimentConfig(name="soil_test", datasets=[spec])
+        return build_problems(cfg, np.random.default_rng(42))
+
+    weighted = build(10.0)[0]
+    # Rows are sorted by pF: the first 8 weights are HyProp (1), the last 4 WP4 (sqrt(10)).
+    np.testing.assert_allclose(weighted.weights[:8], np.ones(8))
+    np.testing.assert_allclose(weighted.weights[8:], np.full(4, np.sqrt(10.0)))
+    start = weighted.starts["estimate"]
+    expected = float(
+        np.sum(weighted.weights**2 * (weighted.model.predict(start) - weighted.y) ** 2) / weighted.m
+    )
+    assert weighted.loss_at(start) == pytest.approx(expected)
+
+    unweighted = build(1.0)[0]
+    np.testing.assert_allclose(unweighted.weights, np.ones(unweighted.m))
+    assert unweighted.loss_at(start) != pytest.approx(weighted.loss_at(start))
 
 
 def test_soil_retention_equations_match_textbook():

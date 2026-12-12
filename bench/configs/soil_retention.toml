@@ -13,4 +13,5 @@ watchdog_s = 1000
 kind = "soil_retention"
 path = "data/external/soil_retention/RetMeas.csv"
 max_samples = 100
+wp4_weight = 10.0  # term weight of WP4 dewpoint points (HyProp points weigh 1)
 sha256 = "f1a9e6a577c6f9705ae25353ce002b3026ab4b10a3eaf038ef2fce0ffc2efa06"

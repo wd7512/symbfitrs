@@ -1,9 +1,10 @@
 """Measured water-retention curves from Hohenbrink et al. (2023).
 
 Only RetMeas.csv, not the published fitted curves or parameters. pF is log10
-of suction in cm; theta is volumetric water content. This is an unweighted,
-retention-only optimisation experiment, not a reproduction of the paper's
-joint weighted retention/conductivity fit.
+of suction in cm; theta is volumetric water content. This is a weighted
+retention-only optimisation experiment (WP4 dewpoint points carry the larger
+term weight, as in the paper), not a reproduction of the paper's joint
+retention/conductivity fit.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ EQUATIONS = {
 }
 
 
-def load_curves(path, sha256=None):
+def load_curves(path, sha256=None, wp4_weight=10.0):
     if not path.is_file():
         raise FileNotFoundError(f"{path}: download RetMeas.csv from doi:10.5880/fidgeo.2023.012")
     if sha256 is not None and hashlib.sha256(path.read_bytes()).hexdigest() != sha256.lower():
@@ -45,27 +46,31 @@ def load_curves(path, sha256=None):
                 data[col].astype("string").str.replace(",", ".", regex=False), errors="raise"
             )
     data = data.dropna(subset=["Sample_ID", "pF", "theta"])
-    data = data[np.isfinite(data["pF"]) & np.isfinite(data["theta"])]
+    data = data[np.isfinite(data["pF"]) & np.isfinite(data["theta"])].copy()
+    # Term weights: WP4 dewpoint points weigh `wp4_weight`, HyProp points 1.
+    # Problem weights multiply residuals, so store the square root.
+    data["residual_weight"] = np.sqrt(np.where(data["MeasType"] == "WP4", wp4_weight, 1.0))
     curves = {}
     for sample, rows in data.groupby("Sample_ID", sort=True):
         rows = rows.sort_values("pF", kind="stable")
         x, y = rows["pF"].to_numpy(float), rows["theta"].to_numpy(float)
+        w = rows["residual_weight"].to_numpy(float)
         if np.unique(x).size >= 8 and np.ptp(y) > 0:
-            curves[str(sample)] = (x, y)
+            curves[str(sample)] = (x, y, w)
     if not curves:
         raise ValueError(f"{path}: no eligible measured curves")
     return curves
 
 
 def build(spec, rng: np.random.Generator):
-    curves = load_curves(spec.path, spec.sha256)
+    curves = load_curves(spec.path, spec.sha256, spec.wp4_weight)
     ids = sorted(curves)
     if spec.max_samples is not None and len(ids) > spec.max_samples:
         indices = np.sort(rng.choice(len(ids), spec.max_samples, replace=False))
         ids = [ids[i] for i in indices]
     out = []
     for sample in ids:
-        x, y = curves[sample]
+        x, y, w = curves[sample]
         r = float(np.min(y))
         a = float(np.ptp(y))
         c = float(x[np.argmin(np.abs(y - (r + 0.5 * a)))])
@@ -82,6 +87,7 @@ def build(spec, rng: np.random.Generator):
                     curve=sample,
                     model=model,
                     y=y,
+                    weights=w,
                     starts={"estimate": near, "displaced": far},
                     ref_mode="best_found",
                     loss_norm=spec.loss_norm,

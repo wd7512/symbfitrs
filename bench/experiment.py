@@ -101,6 +101,9 @@ class SoilRetentionDataset(_Strict):
     name: str = "soil_retention"
     path: Path  # original RetMeas.csv, see bench/fixtures/README.md
     max_samples: int | None = Field(default=100, ge=1)
+    # Term weight of WP4 (dewpoint) points in the squared loss; HyProp points weigh 1.
+    # The paper weights dewpoint retention points 10x because they are ~1% of rows.
+    wp4_weight: float = Field(default=10.0, gt=0)
     sha256: str | None = None  # optional digest of the downloaded source file
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
 
