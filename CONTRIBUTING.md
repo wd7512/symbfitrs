@@ -31,6 +31,8 @@ solve), **speed**, then **code quality**.
 
 ## What the gate measures
 
+What a fit's `status` and `success` promise, and what counts as solved: [`docs/definitions.md`](docs/definitions.md).
+
 - **Panel:** a fixed, versioned set of problems the last release solves comfortably. Losing
   any of them blocks the PR in every mode. Quality runs with a deadline far above what each
   case needs, on generic CPU code paths, so "solved" depends on the code, not the runner.
