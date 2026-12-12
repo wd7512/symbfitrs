@@ -1,0 +1,1 @@
+CI now unpacks the pinned NIST and FitBenchmarking inputs from the checkout and shares a verified Stringer recording cache. Gate jobs retry artifact retrieval and require a complete decision. Smoke and charts pin CPU PyTorch 2.15.0, and smoke requires a finite loss per solver.

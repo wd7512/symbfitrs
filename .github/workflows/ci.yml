@@ -72,6 +72,7 @@ jobs:
     # Only the ledger job asks for write, and it runs on pull requests only; GitHub still needs
     # the caller to allow it.
     permissions:
+      actions: read
       contents: write
     with:
       stage: ${{ inputs.gate_v2_stage }}
@@ -89,6 +90,7 @@ jobs:
     if: github.event_name == 'pull_request' && github.base_ref != 'main'
     uses: ./.github/workflows/gate-v2.yml
     permissions:
+      actions: read
       contents: write
     with:
       stage: stc
@@ -98,6 +100,7 @@ jobs:
     if: needs.gate-v2-stc.outputs.result == 'pass'
     uses: ./.github/workflows/gate-v2.yml
     permissions:
+      actions: read
       contents: write
     with:
       stage: ltc
@@ -138,11 +141,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - env:
+          STC_JOB: ${{ needs.gate-v2-stc.result }}
+          LTC_JOB: ${{ needs.gate-v2-ltc.result }}
           STC: ${{ needs.gate-v2-stc.outputs.result }}
           LTC: ${{ needs.gate-v2-ltc.outputs.result }}
         run: |
           echo "Gate v2: STC ${STC:-not run}, LTC ${LTC:-not run}" | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$STC" = pass && test "$LTC" = pass
+          echo "Stage jobs (including ledger): STC $STC_JOB / LTC $LTC_JOB" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$STC_JOB" == success && "$LTC_JOB" == success && "$STC" == pass && "$LTC" == pass ]]
 
   # release PRs (dev -> main, or a hotfix): changelog section, versions agree, tag is new
   release:
