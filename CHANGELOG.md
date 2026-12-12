@@ -3,7 +3,25 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## Unreleased
+## 0.3.2 (2026-12-12)
+
+- The default relative loss and step tolerances (`ftol` and `xtol`) changed
+  from 1e-15 to 1e-12. The gradient tolerance is
+  unchanged. Fits can stop earlier and return slightly different parameters.
+- If a Jacobian becomes non-finite after an accepted improvement, the solver
+  keeps the best point and reports `stalled`. With finite loss this means
+  `success=True` and `converged=False` in Python. Check `loss` against your
+  tolerance and inspect `n_nonfinite`. Before any improvement the same event
+  still reports failure.
+- Expression evaluation decodes instructions once at binding. Oversized tape
+  layouts are rejected before packed offsets can overflow. Angle wrapping
+  uses modulo reduction for ordinary inputs, mapping π to −π, with a
+  trigonometric fallback for large angles and rounding at the cut.
+- Least-squares refinement reuses temporary storage, large positive arguments
+  of the scaled complementary error function use a shorter continued fraction,
+  and fits sample the deadline clock at intervals based on problem size.
+- Python diagnostics share the solver’s rank threshold. Rust exposes numerical
+  constants through `symbfitrs::constants`.
 
 ## 0.3.1 (2026-12-10)
 
