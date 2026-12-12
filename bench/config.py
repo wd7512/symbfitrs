@@ -18,7 +18,6 @@ SUITES = [
     "synthetic_scale",
     "stringer2019_gratings",
 ]
-MAX_THETA_P = 128  # store parameters in records only for models up to this size
 
 SEED = 42
 
@@ -29,9 +28,6 @@ PARAM_COUNTS = (2, 8, 32, 96)
 # Time budget (milliseconds)
 BUDGETS_MS = (1, 5, 10, 25)
 RUN_DEADLINE_MS = 25.0
-
-# Success targets on normalised MSE
-TARGETS = (1e-6, 1e-10)
 
 # Global limits (seconds). The worker stops launching jobs cooperatively at
 # WORKER_DEADLINE_S; the parent kills it unconditionally at WATCHDOG_S.

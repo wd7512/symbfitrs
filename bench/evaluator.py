@@ -59,7 +59,7 @@ class TimedEvaluator:
     def record(self, theta: np.ndarray, r: np.ndarray, t: int) -> None:
         """Record a trial whose residual ``r`` became available at ``t`` ns after the start."""
         loss = self.loss_of(r)
-        if not np.isfinite(loss):
+        if not np.isfinite(loss) or not np.isfinite(theta).all():
             self.n_nonfinite += 1
             return
         self.n_trials += 1

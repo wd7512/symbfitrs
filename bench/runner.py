@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from . import config
@@ -21,10 +23,19 @@ def run_job(
     t_job = clock_ns()  # includes per-fit setup, for end-to-end throughput
     fn = BASELINES[solver_name]
     theta0 = problem.starts[start].copy()
+    # Pass only the current start and objective data to the baseline.
+    inputs = replace(
+        problem,
+        starts={start: theta0.copy()},
+        ref_loss=None,
+        fitted_params=None,
+        generating_params=None,
+        tags={},
+    )
     if prepare := getattr(fn, "prepare", None):
         prepare(problem.y.size, problem.p)  # untimed one-off setup per shape (JIT compile)
     if prepare_problem := getattr(fn, "prepare_problem", None):
-        prepare_problem(problem)  # untimed setup per problem (a model built for the solver)
+        prepare_problem(inputs)  # untimed setup per problem (a model built for the solver)
     ev = TimedEvaluator(problem, deadline_ms, budgets_ms, full_history)
     job = Job(
         residual=ev.residual,
@@ -32,7 +43,7 @@ def run_job(
         budget_ms=deadline_ms,
         linear_idx=tuple(int(i) for i in problem.model.linear_idx),
         separable=ev.separable,
-        problem=problem,
+        problem=inputs,
     )
     status, error, theta = "returned", None, None
     with np.errstate(all="ignore"):
@@ -50,30 +61,19 @@ def run_job(
         elapsed_ns = ev.elapsed_ns()  # the solver's time; the checks below are not charged to it
         if theta is not None:
             r = ev.weighted_residual(theta) if theta.shape == (problem.p,) else None
-            if r is None or not np.isfinite(ev.loss_of(r)):
+            if r is None or not np.isfinite(theta).all() or not np.isfinite(ev.loss_of(r)):
                 status, error = "failure", "non-finite or misshapen result"
             elif elapsed_ns < ev.deadline_ns:
                 ev.record(theta, r, elapsed_ns)
-    small = problem.p <= config.MAX_THETA_P
 
     def _lst(th):
         return None if th is None else th.tolist()
 
     return {
         "type": "fit",
-        "problem": problem.pid,
-        "dataset": problem.dataset,
-        "model": problem.model_name,
-        "curve": problem.curve,
-        "p": problem.p,
-        "m": problem.m,
+        **problem.metadata(),
         "n_linear": problem.model.n_linear,
-        "loss0": loss0 if np.isfinite(loss0) else None,  # loss at the start point
-        "loss_norm": problem.loss_norm,
-        "ref_loss": problem.ref_loss,
-        "ref_mode": problem.ref_mode,
-        "ref_params": _lst(problem.ref_params) if small else None,
-        **{f"tag_{k}": v for k, v in problem.tags.items()},
+        "loss0": loss0 if np.isfinite(loss0) else None,
         "start": start,
         "solver": solver_name,
         "solver_label": solver_name,
@@ -81,9 +81,9 @@ def run_job(
         "error": error,
         "elapsed_ms": elapsed_ns / 1e6,
         "job_wall_ms": (clock_ns() - t_job) / 1e6,
-        "best_loss": ev.best_loss,
-        "best_theta": _lst(ev.best_theta) if small else None,
-        "theta_at": [_lst(t) for t in ev.snapshot_thetas()] if small and budgets_ms else None,
+        "best_loss": ev.best_loss if np.isfinite(ev.best_loss) else None,
+        "best_theta": _lst(ev.best_theta),
+        "theta_at": [_lst(t) for t in ev.snapshot_thetas()] if budgets_ms else None,
         "nfev": ev.nfev,
         "fev_ms": ev.fev_ns / 1e6,
         "n_nonfinite": ev.n_nonfinite,

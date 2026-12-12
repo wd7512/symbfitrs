@@ -1,114 +1,229 @@
-"""Turn raw per-run histories into checkpoint scores.
+"""Post-process exactly one completed experiment against its pre-fit schedule."""
 
-Success at a checkpoint compares the best loss so far L with a reference R:
-
-  absolute   L - R <= target
-  relative   L - R <= target * max(R, floor)
-  reduction  L - R <= target * (L0 - R)   (More & Wild 2009; L0 = loss at the start)
-
-R is the known minimum: 0 for noise-free synthetic data, a certified/given value,
-the best loss any solver/start found (``best_found``), or the smaller of a published
-value and the best found (``given_or_best``, for local-minimum-prone problems).
-A loss is credited at checkpoint B only if it became available at t <= B, so late
-results (including native-call overruns) are never credited at earlier checkpoints.
-"""
-
-from __future__ import annotations
+import math
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import linear_sum_assignment
+
+from .metrics import reaches
+from .reference import LEVELS, Target
 
 
-def best_at(t: np.ndarray, loss: np.ndarray, budget_ms: float) -> float:
-    mask = t <= budget_ms
-    return float(loss[mask].min()) if mask.any() else np.inf
+def _bottleneck(cost):
+    """Minimum worst component error under one bijection of whole terms."""
+    values = np.unique(cost)
+    lo, hi = 0, len(values) - 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        forbidden = cost > values[mid]
+        if forbidden[linear_sum_assignment(forbidden)].any():
+            lo = mid + 1
+        else:
+            hi = mid
+    return values[lo]
 
 
-def time_to_target(t: np.ndarray, loss: np.ndarray, threshold: float, cap_ms: float) -> float:
-    hit = np.flatnonzero((loss <= threshold) & (t <= cap_ms))
-    return float(t[hit[0]]) if hit.size else np.nan
+def parameter_error(theta, target, atol, rtol):
+    """Worst aligned coordinate error in units of the allowed error (pass <= 1)."""
+    truth = np.asarray(target.truth)
+    x = np.array(theta, float)
+    if x.shape != truth.shape or not np.isfinite(x).all():
+        return math.inf
+    tol = np.maximum(atol, rtol * abs(truth))
+
+    def scaled(diff, limit):
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            return np.where(diff == 0, 0.0, abs(diff) / limit)
+
+    symmetry = target.symmetry
+    if symmetry in ("exp_mixture", "sin_mixture"):
+        k = len(x) // 2
+        a, b = x[:k], x[k : 2 * k]
+        if symmetry == "sin_mixture":
+            a[b < 0] *= -1
+            b[:] = abs(b)
+        cost = np.maximum(
+            scaled(a[:, None] - truth[:k], tol[:k]),
+            scaled(b[:, None] - truth[k : 2 * k], tol[k : 2 * k]),
+        )
+        return max(
+            _bottleneck(cost), scaled(x[2 * k :] - truth[2 * k :], tol[2 * k :]).max(initial=0)
+        )
+    if symmetry == "width":
+        x[2] = abs(x[2])
+    elif symmetry == "ridge" and x[0] < 0:
+        x[:5] *= -1
+    elif symmetry == "hill" and x[1] < 0:
+        x[3] += x[0]
+        x[:2] *= -1
+    elif symmetry == "interaction" and x[3] < 0:
+        x[2:] *= -1
+    elif symmetry == "carrier":
+        x[2] = abs(x[2])
+        if x[3] < 0:
+            x[[0, 3]] *= -1
+    elif symmetry == "chirp":
+        if x[1] < 0:
+            x *= -1
+        if x[0] < 0:
+            x[0] *= -1
+            x[3] += np.pi
+        x[3] = truth[3] + math.remainder(x[3] - truth[3], 2 * np.pi)
+    return scaled(x - truth, tol).max()
 
 
-def best_so_far_curve(t: np.ndarray, loss: np.ndarray, grid_ms: np.ndarray) -> np.ndarray:
-    """Best loss available by each grid time (inf before the first evaluation)."""
-    if t.size == 0:
-        return np.full(grid_ms.size, np.inf)
-    running = np.minimum.accumulate(loss)
-    idx = np.searchsorted(t, grid_ms, side="right") - 1
-    return np.where(idx >= 0, running[np.clip(idx, 0, None)], np.inf)
+def _attempt(fit, budgets, p):
+    status = fit.get("status", "missing")
+    times = np.asarray(fit.get("hist_t_ms", []), float)
+    losses = np.asarray(fit.get("hist_loss", []), float)
+    if times.ndim != 1 or times.shape != losses.shape:
+        return "invalid history", [math.inf] * len(budgets)
+    valid = (times >= 0) & np.isfinite(times) & np.isfinite(losses) & (losses >= 0)
+    best = [losses[valid & (times <= b)].min(initial=np.inf) for b in budgets]
+    if status in ("returned", "converged", "stalled"):
+        theta = np.asarray(fit.get("best_theta"), float)
+        if theta.shape != (p,) or not np.isfinite(theta).all():
+            status = "invalid parameters"
+        elif not np.isfinite(best[-1]):
+            status = "late" if valid.any() else "no finite loss"
+        elif fit.get("best_loss", best[-1]) is None or not math.isfinite(
+            fit.get("best_loss", best[-1])
+        ):
+            status = "invalid loss"
+        else:
+            status = "completed"
+    return status, best
 
 
-def ok_col(target: float, budget: float) -> str:
-    return f"ok_{target:.0e}_{budget:g}ms"
+def score(meta, fits):
+    """One row per scheduled attempt. Only complete rosters define a competitive R."""
+    budgets, solvers = (meta["config"][k] for k in ("budgets_ms", "solvers"))
+    if (
+        not budgets
+        or sorted(set(budgets)) != budgets
+        or not 0 < budgets[0] <= budgets[-1] < math.inf
+    ):
+        raise ValueError("invalid grid")
+    if len({f"{b:g}" for b in budgets}) != len(budgets):
+        raise ValueError("indistinguishable checkpoint labels")
+    if (
+        not solvers
+        or len(set(solvers)) != len(solvers)
+        or not meta["run_id"]
+        or meta.get("roster", solvers) != solvers
+    ):
+        raise ValueError("invalid roster")
+    records = {}
+    for fit in fits:
+        key = fit["problem"], fit["solver"], fit["start"]
+        if key in records:
+            raise ValueError(f"duplicate attempt {key}")
+        records[key] = fit
+    rows = []
+    seen = set()
+    for pb in meta["schedule"]:
+        pid = pb["problem"]
+        if (
+            pb["loss_norm"] not in ("mean_square", "variance", "mse", "sum_of_squares")
+            or not 0 < pb["denom"] < math.inf
+        ):
+            raise ValueError("invalid normalisation")
+        if pid in seen or not pb["starts"] or len(set(pb["starts"])) != len(pb["starts"]):
+            raise ValueError(f"invalid schedule for {pid}")
+        seen.add(pid)
+        target = Target.model_validate(pb["target"])
+        tolerances = target.effective()
+        if pb["tolerances"] != tolerances or target.truth and len(target.truth) != pb["p"]:
+            raise ValueError(f"inconsistent target for {pid}")
+        attempts = []
+        for solver in solvers:
+            for start in pb["starts"]:
+                fit = records.pop((pid, solver, start), {})
+                status, best = _attempt(fit, budgets, pb["p"])
+                if not fit and pid in meta.get("skips", {}).get(solver, {}):
+                    status = "skipped"
+                attempts.append((solver, start, fit, status, best))
+        ref = target.fixed_loss
+        if target.objective == "competitive":
+            incomplete = any(a[3] in ("missing", "skipped") for a in attempts)
+            ref = (
+                None
+                if incomplete
+                else min((a[4][-1] for a in attempts if a[3] == "completed"), default=None)
+            )
+        for solver, start, fit, status, best in attempts:
+            row = {
+                **pb,
+                "solver": solver,
+                "start": start,
+                "objective": target.objective,
+                "ref": ref,
+                "outcome": status,
+                "status": fit.get("status", status),
+                "improved": target.objective == "fixed"
+                and status == "completed"
+                and best[-1] < ref,
+            }
+            for name in ("nfev", "fev_ms", "elapsed_ms", "n_nonfinite", "error", "job_wall_ms"):
+                row[name] = fit.get(name)
+            snapshots = fit.get("theta_at") or [None] * len(budgets)
+            for i, (b, loss) in enumerate(zip(budgets, best, strict=True)):
+                if target.truth and i < len(fit.get("refits", [])):
+                    snap = fit["refits"][i]
+                    loss = (
+                        snap["loss"]
+                        if 0 <= snap["time_ms"] <= b
+                        and snap["loss"] is not None
+                        and snap["status"] in ("converged", "stalled")
+                        else math.inf
+                    )
+                row[f"best_{b:g}ms"] = loss
+                for level in LEVELS:
+                    tol = tolerances[level]
+                    ok = status == "completed" and math.isfinite(loss)
+                    if target.truth:
+                        error = (
+                            parameter_error(snapshots[i], target, **tol)
+                            if ok and i < len(snapshots)
+                            else math.inf
+                        )
+                        ok = error <= 1
+                    else:
+                        ok = (
+                            ok
+                            and ref is not None
+                            and reaches(loss, ref, tol["atol"][0], tol["rtol"])
+                        )
+                        error = (
+                            max(0, loss - ref) / max(abs(ref), 1e-12 * target.scale[0])
+                            if ref is not None and status == "completed"
+                            else math.inf
+                        )
+                    row[f"{level}_{b:g}ms"] = bool(ok)
+                    if ok:
+                        row.setdefault(f"first_{level}", b)
+                    if i == len(budgets) - 1:
+                        row[f"error_{level}"] = error
+                        row.setdefault(f"first_{level}", np.nan)
+            rows.append(row)
+    if records or not rows:
+        raise ValueError("unexpected attempts or empty plan")
+    return pd.DataFrame(rows)
 
 
-def fill_reference(df: pd.DataFrame) -> pd.DataFrame:
-    """Numeric ``ref`` column from ``ref_mode``."""
-    df = df.copy()
-    given = pd.to_numeric(df.ref_loss, errors="coerce")
-    best = df.groupby("problem").best_loss.transform("min")
-    ref = given.copy()
-    ref = ref.where(df.ref_mode != "best_found", best)
-    ref = ref.where(df.ref_mode != "given_or_best", np.fmin(given, best))
-    df["ref"] = ref.where(df.ref_mode != "none", 0.0).fillna(0.0)
-    return df
-
-
-def tolerance(
-    df: pd.DataFrame, target: float, mode: str = "absolute", floor: float = 1e-20
-) -> pd.Series:
-    """Allowed excess L - R for each run."""
-    if mode == "absolute":
-        return pd.Series(target, index=df.index)
-    if mode == "relative":
-        return target * np.maximum(df.ref, floor)
-    if mode == "reduction":
-        l0 = pd.to_numeric(df.get("loss0"), errors="coerce")
-        return target * (l0 - df.ref).clip(lower=0).fillna(np.inf)
-    raise ValueError(f"unknown success mode {mode!r}")
-
-
-def target_label(target: float, mode: str = "absolute") -> str:
-    return {
-        "absolute": f"≤{target:.0e}",
-        "relative": f"≤{target:.0e}·R",
-        "reduction": f"≤{target:.0e}·(L0−R)",
-    }[mode]
-
-
-def score(
-    fits: pd.DataFrame,
-    budgets: list[float],
-    targets: list[float],
-    mode: str = "absolute",
-    floor: float = 1e-20,
-) -> pd.DataFrame:
-    """Add best-at-checkpoint, success flags and time-to-target columns."""
-    df = fill_reference(fits)
-    cap = max(budgets)
-    hist = [
-        (np.asarray(t, float), np.asarray(ls, float))
-        for t, ls in zip(df.hist_t_ms, df.hist_loss, strict=True)
-    ]
-    tol = {tg: tolerance(df, tg, mode, floor) for tg in targets}
-    for b in budgets:
-        df[f"best_{b:g}ms"] = [best_at(t, ls, b) for t, ls in hist]
-        for tg in targets:
-            df[ok_col(tg, b)] = (df[f"best_{b:g}ms"] - df.ref) <= tol[tg]
-    for tg in targets:
-        df[f"ttt_{tg:.0e}"] = [
-            time_to_target(t, ls, r + e, cap)
-            for (t, ls), r, e in zip(hist, df.ref, tol[tg], strict=True)
-        ]
-    df["had_nonfinite"] = df.n_nonfinite > 0
-    df["group"] = df.dataset + "/" + df.model
-    return df
+def rates(df, by=()):
+    """Equal weight per problem within each bin, including absent starts."""
+    cols = [c for c in df if c.startswith(("loose_", "strict_"))]
+    keys = ["objective", "solver", *by]
+    per = df.groupby([*keys, "problem"])[cols].mean()
+    return per.groupby(level=keys).mean()
 
 
 def ranking_scores(df: pd.DataFrame, budgets: list[float]) -> pd.DataFrame | None:
     """Candidate-equation ranking quality per solver, for curves fitted by >= 2 models.
 
-    Truth: candidates ordered by their reference loss. Each solver's ordering uses its best
+    Candidates ordered by their reference loss. Each solver's ordering uses its best
     loss over starts at the checkpoint. Columns: (metric, budget) with metric in "tau" (mean
     Kendall tau), "top1" (picked the truly best candidate) and "lost" (share of candidates
     with loss > 3 x reference, as in SAGE-Fit).
@@ -119,8 +234,10 @@ def ranking_scores(df: pd.DataFrame, budgets: list[float]) -> pd.DataFrame | Non
     sub = df[n_models >= 2]
     if sub.empty:
         return None
+    sub = sub.copy()
     rows: dict = {}
     for b in budgets:
+        sub.loc[sub.outcome != "completed", f"best_{b:g}ms"] = np.inf
         per = sub.groupby(["solver", "dataset", "curve", "model"]).agg(
             L=(f"best_{b:g}ms", "min"), R=("ref", "first")
         )
@@ -131,7 +248,7 @@ def ranking_scores(df: pd.DataFrame, budgets: list[float]) -> pd.DataFrame | Non
                 if c.R.nunique() > 1:
                     tau = kendalltau(c.R, L).statistic
                     taus.append(0.0 if np.isnan(tau) else tau)
-                top1.append(L.idxmin() == c.R.idxmin())
+                top1.append(np.isfinite(c.L).any() and L.idxmin() == c.R.idxmin())
             row = rows.setdefault(s, {})
             row["tau", b] = np.mean(taus) if taus else np.nan
             row["top1", b] = np.mean(top1)

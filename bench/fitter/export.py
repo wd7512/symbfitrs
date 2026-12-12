@@ -22,7 +22,7 @@ import numpy as np
 import sympy as sp
 from sympy.printing.str import StrPrinter
 
-from ..config import MAX_THETA_P
+from ..manifest import plan
 from ..models import SymbolicModel, VectorResidualModel
 from ..models.families import CoupledTanh, ExpMixture, SinMixture
 from ..problem import Problem
@@ -125,17 +125,7 @@ def export_problems(problems: list[Problem], meta: dict, path: Path) -> dict:
             skipped[pb.pid] = "non-finite data"
             continue
         models.add((expr, tuple(variables), tuple(names)))
-        small = pb.p <= MAX_THETA_P
-        record = {
-            "dataset": pb.dataset,
-            "model": pb.model_name,
-            "curve": pb.curve,
-            "loss_norm": pb.loss_norm,
-            "ref_loss": _finite_or_none(pb.ref_loss),
-            "ref_mode": pb.ref_mode,
-            "ref_params": _list(pb.ref_params) if small else None,
-            **{f"tag_{k}": v for k, v in pb.tags.items()},
-        }
+        record = pb.metadata()
         out.append(
             {
                 "pid": pb.pid,
@@ -155,7 +145,7 @@ def export_problems(problems: list[Problem], meta: dict, path: Path) -> dict:
                 "record": record,
             }
         )
-    meta = {**meta, "export_s": time.perf_counter() - t0, "skipped": skipped}
+    meta = {**meta, **plan(problems), "export_s": time.perf_counter() - t0, "skipped": skipped}
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as fh:
         json.dump({"meta": meta, "problems": out}, fh, allow_nan=False)

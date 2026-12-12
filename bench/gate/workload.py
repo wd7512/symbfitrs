@@ -17,6 +17,7 @@ import numpy as np
 from bench.config import CONFIG_DIR
 from bench.experiment import load_config
 from bench.fitter.export import symbolic_form
+from bench.metrics import reaches
 from bench.suites import build_problems, mgh, nist
 
 SYNTHETIC_SEED = 57_013
@@ -186,6 +187,8 @@ def _suite(name, budget_ms, config_dir=CONFIG_DIR):
         if not pb.starts:
             raise ValueError(f"{pb.pid} has no starts")
         expr, variables, params, cols = symbolic_form(pb.model)
+        # The pinned engineering panel checks both certified fits and generators.
+        truth = pb.generating_params if pb.generating_params is not None else pb.fitted_params
         for start, p0 in pb.starts.items():
             initial_loss = pb.loss_at(p0)
             reference = pb.ref_loss if pb.ref_loss is not None else 0.8 * initial_loss
@@ -204,9 +207,9 @@ def _suite(name, budget_ms, config_dir=CONFIG_DIR):
                 variables=tuple(variables),
                 names=params,
                 weights=pb.weights.tolist() if pb.weights is not None else None,
-                truth=pb.ref_params.tolist() if pb.ref_params is not None else None,
+                truth=truth.tolist() if truth is not None else None,
                 param_tol=1e-4,
-                equivalent_truth=_exchanged_truth(pb.model_name, pb.ref_params),
+                equivalent_truth=_exchanged_truth(pb.model_name, truth),
             )
 
 
@@ -273,7 +276,11 @@ def valid(record):
 def solved(case, record):
     """A fit solves a case: a valid record within the target loss and, with known parameters,
     within the case's parameter tolerance."""
-    if not valid(record) or record["status"] == "failure" or record["loss"] > case["target_loss"]:
+    if (
+        not valid(record)
+        or record["status"] == "failure"
+        or not reaches(record["loss"], 0.0, case["target_loss"], 0.0)
+    ):
         return False
     if case["truth"] is None:
         return True

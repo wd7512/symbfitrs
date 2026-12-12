@@ -317,7 +317,6 @@ fn bench(args: Args) -> Result<(), String> {
         let elapsed_ms = tr.elapsed_ms();
         let job_wall_ms = t_job.elapsed().as_secs_f64() * 1e3;
 
-        let small = pb.p <= 128; // bench.config.MAX_THETA_P
         let mut rec = Map::new();
         rec.insert("type".into(), json!("fit"));
         if let Some(fields) = bp.record.as_object() {
@@ -339,10 +338,10 @@ fn bench(args: Args) -> Result<(), String> {
             ("elapsed_ms", json!(elapsed_ms)),
             ("job_wall_ms", json!(job_wall_ms)),
             ("best_loss", if tr.best_loss.is_finite() { json!(tr.best_loss) } else { json!(f64::MAX) }),
-            ("best_theta", if small { opt_vec(&tr.best_theta) } else { Value::Null }),
+            ("best_theta", opt_vec(&tr.best_theta)),
             (
                 "theta_at",
-                if small { json!(tr.snapshot_thetas().iter().map(opt_vec).collect::<Vec<_>>()) } else { Value::Null },
+                json!(tr.snapshot_thetas().iter().map(opt_vec).collect::<Vec<_>>()),
             ),
             ("nfev", json!(tr.nfev)),
             ("fev_ms", json!(tr.fev_ns as f64 / 1e6)),

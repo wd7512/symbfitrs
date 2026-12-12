@@ -72,7 +72,7 @@ Loss is normalised mean-square error in raw intensity units (unweighted):
 
 `L(θ) = [ (1/m) Σᵢ (fθ(xᵢ) − yᵢ)² ] / max( (1/m) Σᵢ yᵢ², 1e-12 )`
 
-with success at relative target `t` meaning `L − R ≤ t · max(R, 1e-12)`
+with [scaled absolute and relative tolerances](../docs/benchmarks.md)
 against the best-found reference `R` (#235 competitive optimisation; no
 certified minima). No smoothing of the fitted data (smoothing is used only
 inside start detection). Validation: fetcher + loader counts above, then

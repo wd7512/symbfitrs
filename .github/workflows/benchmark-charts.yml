@@ -2,7 +2,7 @@ name: Rebuild benchmark charts
 
 # Reruns the README benchmark sweep on a hosted 4-CPU Linux runner and uploads the charts,
 # the manifest and the per-suite summaries as an artifact. Nothing is committed: review the
-# artifact, then copy docs/benchmark-*.png and docs/benchmark-manifest.json into a PR.
+# per-objective charts in results/ with their manifests before publication.
 # The steps follow README "Reproduce" and the existing manifest (SAGE-Fit is left out
 # because its data is code the benchmark executes).
 
@@ -74,7 +74,6 @@ jobs:
       - name: Suites, one core (native and through the package)
         run: |
           for s in $SUITES; do
-            taskset -c 0 uv run --no-sync python -m bench run "$s" --no-plot
             taskset -c 0 uv run --no-sync python -m bench run "$s" --fitter --no-plot
           done
       - name: Fits in parallel (1 to 5 Pool threads)

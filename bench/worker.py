@@ -21,6 +21,7 @@ from threadpoolctl import threadpool_info, threadpool_limits  # noqa: E402
 
 from . import config  # noqa: E402
 from .experiment import load_config  # noqa: E402
+from .manifest import plan  # noqa: E402
 from .runner import run_job  # noqa: E402
 from .suites import build_problems  # noqa: E402
 from .suites.synthetic import make_warmup_fixture  # noqa: E402
@@ -37,6 +38,7 @@ def _prepare(problems) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--run-id")
     ap.add_argument("--config", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--shard", default="0/1", help="i/n: run every n-th job")
@@ -73,6 +75,7 @@ def main(argv: list[str] | None = None) -> None:
         emit(
             {
                 "type": "meta",
+                **plan(problems, args.run_id),
                 "experiment": cfg.name,
                 "config": cfg.model_dump(mode="json"),
                 "n_jobs": len(jobs),

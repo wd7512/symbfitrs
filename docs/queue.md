@@ -59,7 +59,7 @@ also gives a per-case geomean, per-case speedups and loss/status/`nfev` parity. 
 1 on a loss regression, a slowdown above `--max-slowdown`, or a total speedup below
 `--min-speedup`.
 
-For `quick-package` it reports the success delta, the total-time ratio (the primary number,
+For `quick-package` it reports the loose success delta per objective and checkpoint, the total-time ratio (the primary number,
 because a single hard start can move the median) and the median-time ratio at each budget; the
 acceptance rule is no success drop beyond `--max-success-drop`. Package ratios are
 candidate ÷ baseline, so **below 1.0 is faster**. Micro totals are the other way round
@@ -87,7 +87,7 @@ alternating rounds rather than a single pair.
 - `quick-micro` builds `bench/native/examples/quickbench` with the `quick` cargo profile and times
   `fit_with` directly. It reports median/min ms, `nfev`, steps, final loss and status per case.
 - `quick-package` runs `symbfitrs.Pool(1).fit_many` through `bench.fitter.run.bench_package` on
-  a fixed problems JSON and scores it with `bench.scoring.score`. It runs the whole suite once
+  a fixed problems JSON (recovery and fixed references only) and scores it with `bench.scoring.score`. It runs the whole suite once
   untimed first, because a fresh worktree's first run pays for imports, page faults and CPU
   ramp-up; still prefer two or three alternating rounds for package timings.
 - `cmd` runs an arbitrary argv in the submitted tree (used by `tests/test_queue.py`). It receives

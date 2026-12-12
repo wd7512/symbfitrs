@@ -84,7 +84,7 @@ def build(spec, rng: np.random.Generator):
                         "estimate": np.array([b, a, c, s]),
                         "displaced": np.array([b, 0.5 * a, c + span / 4, s - 1]),
                     },
-                    ref_mode="best_found",
+                    objective="competitive",
                     loss_norm=spec.loss_norm,
                     tags={"condition_id": condition, "round": round_id},
                 )

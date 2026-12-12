@@ -87,7 +87,7 @@ impl Tracker {
     /// Record a trial with full parameters `theta` and residual sum of squares `sse`.
     pub fn record(&mut self, theta: &[f64], sse: f64) -> f64 {
         let loss = sse * self.inv_scale;
-        if !loss.is_finite() {
+        if !loss.is_finite() || !theta.iter().all(|v| v.is_finite()) {
             self.n_nonfinite += 1;
             return loss;
         }

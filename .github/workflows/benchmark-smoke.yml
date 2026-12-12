@@ -48,8 +48,7 @@ jobs:
           SYMBFITRS_CERES: "1"
         run: |
           for c in bench/configs/smoke/*.toml; do
-            uv run --no-sync python -m bench run "$c" --no-plot
-            uv run --no-sync python -m bench run "$c" --fitter --no-plot
+            uv run --no-sync python -m bench run "$c" --fitter
           done
       - name: Every solver ran
         if: always()

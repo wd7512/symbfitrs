@@ -4,8 +4,7 @@
   python -m bench report CONFIG [--fitter]  rebuild the report from saved records
 
 CONFIG is a TOML path or a name from bench/configs/. Without --fitter the registered SciPy
-baselines run (results/<name>/); with it the Rust fitter runs (results/<name>_rust/, merged
-with the baseline records when they exist).
+baselines run (results/<name>/); with it a fresh comparison runs all Python and native solvers (results/<name>_rust/).
 """
 
 from __future__ import annotations
@@ -34,17 +33,13 @@ def main(argv: list[str] | None = None) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("run", "report"):
+    for name in ("run", "report", "equations"):
         sp = sub.add_parser(name)
         sp.add_argument("config", help="TOML path or config name")
         sp.add_argument("--fitter", action="store_true", help="the Rust fitter (src/)")
         sp.add_argument("--out", type=Path, default=None, help="default: results/<name>")
         sp.add_argument("--no-plot", action="store_true")
         if name == "run":
-            sp.add_argument(
-                "--baseline-records", type=Path, default=None,
-                help="with --fitter: SciPy records to merge (default: results/<name>/records.jsonl)",
-            )  # fmt: skip
             sp.add_argument(
                 "--jobs", type=int, nargs="?", const=4, default=1,
                 help="parallel workers (bare flag: 4; with --fitter, Pool threads); timings get noisier",
@@ -60,23 +55,25 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"config error in {path}:\n{exc}")
 
     plot = not args.no_plot
+    if args.cmd == "equations":
+        from .report import equation_report
+
+        out = args.out or Path("results") / (cfg.name + ("_rust" if args.fitter else ""))
+        equation_report(out / "records.jsonl", out)
+        return
     if args.fitter:
         from .fitter.run import run
         from .report import build_report
 
         out = args.out or Path("results") / f"{cfg.name}_rust"
         if args.cmd == "run":
-            python_records = args.baseline_records or Path("results") / cfg.name / "records.jsonl"
-            if not python_records.exists():
-                print(f"no baseline records at {python_records}; reporting the fitter alone")
-            run(cfg, out, python_records, plot, T_INVOCATION, args.jobs)
+            run(cfg, out, path, plot, T_INVOCATION, args.jobs)
             if cfg.scale_probe:
                 from . import scale
 
                 scale.run(out / "scale.jsonl", cfg.seed)
         else:
-            merged = out / "records.jsonl"
-            records = merged if merged.exists() else out / "records_rust.jsonl"
+            records = out / "records.jsonl"
             build_report(records, out, run_info=None, t_invocation=T_INVOCATION, plot=plot)
         return
 

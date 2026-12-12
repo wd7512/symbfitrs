@@ -295,7 +295,7 @@ def build(spec, rng: np.random.Generator):
                         model=model,
                         y=y,
                         starts={"estimate": near, "perturbed": far},
-                        ref_mode="best_found",
+                        objective="competitive",
                         loss_norm=spec.loss_norm,
                         tags={
                             "spectrum": sid,

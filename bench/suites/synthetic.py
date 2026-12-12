@@ -96,8 +96,14 @@ def make_problem(
         y=y,
         starts=_starts(theta_true, lo, hi, family, rng, near_scale),
         ref_loss=0.0,
-        ref_mode="zero",
-        ref_params=theta_true,
+        certified=high_order,
+        objective="fixed" if high_order else "recovery",
+        source="Noise-free zero, poorly identifiable mixture"
+        if high_order
+        else "Seeded synthetic generator",
+        symmetry=family if not high_order and family != "coupled_tanh" else "identity",
+        param_scale=np.maximum(abs(lo), abs(hi)),
+        generating_params=theta_true,
         loss_norm=loss_norm,
         tags={"family": family, "regime": "high-order mixture" if high_order else "well-posed"},
     )

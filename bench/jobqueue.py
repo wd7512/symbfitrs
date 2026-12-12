@@ -286,8 +286,6 @@ def _command(job: sqlite3.Row, summary: Path) -> list[str]:
             str(cfg["problems"]),
             "--budgets",
             ",".join(f"{b:g}" for b in cfg.get("budgets", [1, 5, 10, 25])),
-            "--targets",
-            ",".join(f"{t:g}" for t in cfg.get("targets", [1e-6, 1e-10])),
         ]
     return cmd
 
@@ -425,7 +423,6 @@ def cmd_submit(args, conn) -> None:
             reps=args.reps,
             problems=str(Path(args.problems).expanduser().resolve()),
             budgets=args.budgets,
-            targets=args.targets,
             seed=args.seed,
         )
     elif args.suite == "cmd":
@@ -587,12 +584,12 @@ def cmd_compare(args, conn) -> None:
         b = base["per_budget"]
         c = cand["per_budget"]
         rows = []
-        for key in sorted(b, key=float):
-            if key not in c:
-                continue
+        if b.keys() != c.keys():
+            raise ValueError("different objectives or budgets")
+        for key in sorted(b):
             delta = 100 * (
-                c[key].get("success_loose_median", c[key].get("success_1e-06", 0.0))
-                - b[key].get("success_loose_median", b[key].get("success_1e-06", 0.0))
+                c[key].get("success_loose_median", c[key].get("success_loose"))
+                - b[key].get("success_loose_median", b[key].get("success_loose"))
             )
             b_total = b[key].get("total_ms_median", b[key].get("total_ms"))
             c_total = c[key].get("total_ms_median", c[key].get("total_ms"))
@@ -603,7 +600,7 @@ def cmd_compare(args, conn) -> None:
             rows.append((key, delta, total_ratio, med_ratio))
             if delta < -args.max_success_drop * 100:
                 failures.append(f"{key} ms: success {delta:+.1f} pp")
-        out.update(budgets=[{"ms": float(k), "success_delta_pp": d, "total_ratio": t,
+        out.update(budgets=[{"objective_ms": k, "success_delta_pp": d, "total_ratio": t,
                               "median_ratio": m} for k, d, t, m in rows])  # fmt: skip
         print(f"quick-package: base #{base_job['id']} -> candidate #{cand_job['id']}")
         print(f"{'budget':>7} {'success delta':>14} {'total ratio':>12} {'median ratio':>13}")
@@ -685,9 +682,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--problems", type=Path, default=None)
     sp.add_argument(
         "--budgets", type=lambda s: [float(x) for x in s.split(",")], default=[1, 5, 10, 25]
-    )
-    sp.add_argument(
-        "--targets", type=lambda s: [float(x) for x in s.split(",")], default=[1e-6, 1e-10]
     )
     sp.add_argument("--seed", type=int, default=42)
     sp.add_argument("--argv", nargs="+", default=None, help="argv for the cmd suite")

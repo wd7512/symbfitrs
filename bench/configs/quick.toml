@@ -3,7 +3,6 @@ name = "quick"
 worker_deadline_s = 120
 watchdog_s = 120
 budgets_ms = [1, 5, 10, 25]
-targets = [1e-6, 1e-10]
 
 [[datasets]]
 kind = "synthetic"

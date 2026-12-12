@@ -38,7 +38,7 @@ def test_soil_retention(tmp_path):
     ]
     for p in problems:
         assert p.curve in {"001", "002", "003"}
-        assert p.ref_mode == "best_found"
+        assert p.objective == "competitive"
         assert p.m == 10 and p.p == 4
         assert p.model.n_linear == 2
         assert set(p.starts) == {"estimate", "displaced"}

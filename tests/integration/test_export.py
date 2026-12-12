@@ -99,9 +99,7 @@ def test_package_records_match_benchmark_schema(tmp_path):
 
     x = np.linspace(0, 5, 60)
     model = SymbolicModel("exp", "a*exp(-b*x) + c", ["a", "b", "c"], ["x"], x)
-    pb = Problem(
-        "p", "d", "m", "c", model, 2.0 * np.exp(-0.7 * x) + 0.3, {"s": np.ones(3)}, ref_mode="zero"
-    )
+    pb = Problem("p", "d", "m", "c", model, 2.0 * np.exp(-0.7 * x) + 0.3, {"s": np.ones(3)})
     export_problems([pb], {"config": {}}, tmp_path / "problems.json")
     recs = bench_package(tmp_path / "problems.json", tmp_path / "r.jsonl", [50], {"sf_t2": 2})
     (rec,) = [r for r in recs if r["type"] == "fit"]

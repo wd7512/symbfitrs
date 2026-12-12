@@ -1,124 +1,167 @@
-"""Success-rate-vs-time curves (built outside the timed solver loop)."""
+"""One set of charts per objective. Bars denote observed checkpoints only."""
 
-from __future__ import annotations
-
-from pathlib import Path
+import hashlib
+import math
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
 
-from .scoring import best_so_far_curve, target_label, tolerance  # noqa: E402
-
-# Validated categorical palette, fixed slot order (light surface).
-COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2"]
-TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
+from .reference import LEVELS, TITLES  # noqa: E402
+from .report import coverage  # noqa: E402
+from .scoring import rates  # noqa: E402
 
 
-def _curves(df: pd.DataFrame, grid: np.ndarray) -> dict[str, np.ndarray]:
-    return {
-        s: np.vstack(
-            [
-                best_so_far_curve(np.asarray(t, float), np.asarray(ls, float), grid)
-                for t, ls in zip(g.hist_t_ms, g.hist_loss, strict=True)
-            ]
-        )
-        for s, g in df.groupby("solver")
+def color(name):
+    palette = {
+        "symbfitrs": "#1666c5",
+        "scipy_lm": "#ec803a",
+        "scipy_trf": "#049780",
+        "scipy_dogbox": "#ad9c2c",
+        "varpro_rs": "#733fa1",
+        "minpack_rs": "#ac426a",
+        "minpack_rs_patient": "#505868",
+        "gslrs_lm": "#71b84c",
+        "gslrs_lmaccel": "#875538",
+        "gslrs_dogleg": "#069ec8",
+        "gslrs_subspace2d": "#ee5660",
     }
+    if name in palette:
+        return palette[name]
+    hue = int(hashlib.sha256(name.encode()).hexdigest()[:6], 16) / 2**24
+    return matplotlib.colors.hsv_to_rgb([hue, 0.74, 0.78])
 
 
-def _style(ax, title: str, budgets) -> None:
-    ax.set_xscale("log")
-    ax.set_ylim(-0.02, 1.02)
-    ax.set_title(title, color=TEXT, fontsize=10, loc="left")
-    ax.grid(True, color=GRID, linewidth=0.8)
-    for b in budgets:
-        ax.axvline(b, color=MUTED, linewidth=0.6, linestyle=":")
-    for sp in ("top", "right"):
-        ax.spines[sp].set_visible(False)
-    for sp in ("left", "bottom"):
-        ax.spines[sp].set_color(MUTED)
-    ax.tick_params(colors=MUTED, labelsize=8)
-    ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
-
-
-def plot_success_vs_time(
-    df: pd.DataFrame,
-    out_dir: Path,
-    budgets,
-    targets,
-    solvers,
-    mode: str = "absolute",
-    floor: float = 1e-20,
-    max_groups: int = 6,
-) -> Path:
-    """Pooled panels (one per target) + one panel per dataset/model group (first target)."""
-    grid = np.logspace(-1, np.log10(max(budgets)), 300)
-    groups = list(df.group.unique())[:max_groups]
-    panels = [(None, tg) for tg in targets]
-    panels += [(None, None)] * (-len(panels) % 3)  # legend slot(s) to finish the first row
-    if len(groups) > 1:
-        panels += [(g, targets[0]) for g in groups]
-    ncols = 3
-    nrows = -(-len(panels) // ncols)
-    fig, axes = plt.subplots(
-        nrows, ncols, figsize=(13, 3.8 * nrows), sharex=True, sharey=True, squeeze=False
-    )
-    flat = list(axes.flat)
-    legend_ax = None
-    for i, ax in enumerate(flat):
-        if i >= len(panels) or panels[i][1] is None:
-            ax.axis("off")
-            legend_ax = legend_ax or (ax if i < len(panels) else None)
-            continue
-        grp, tg = panels[i]
-        sub = df if grp is None else df[df.group == grp]
-        curves = _curves(sub, grid)
-        sub = sub.assign(_tol=tolerance(sub, tg, mode, floor))
-        refs = sub.groupby("solver").ref.apply(lambda r: r.to_numpy()[:, None])
-        tols = sub.groupby("solver")._tol.apply(lambda r: r.to_numpy()[:, None])
-        for k, s in enumerate(solvers):
-            if s in curves:
-                ax.plot(
-                    grid,
-                    ((curves[s] - refs[s]) <= tols[s]).mean(axis=0),
-                    color=COLORS[k % len(COLORS)],
-                    linewidth=2,
-                    label=s,
-                )
-        _style(
-            ax,
-            f"{'All problems' if grp is None else grp} — excess {target_label(tg, mode)}",
-            budgets,
+def charts(group, out, budgets, incomplete):
+    obj = group.objective.iloc[0]
+    solvers = sorted(group.solver.unique())
+    cap = budgets[-1]
+    norms = ", ".join(group.loss_norm.unique())
+    policy = {str(p["policy"]) for p in group.target}
+    pol = group.target.iloc[0]["policy"]
+    tolerance = (
+        "Mixed targets"
+        if len(policy) > 1
+        else (
+            "Loose / strict: rtol "
+            + " / ".join(f"{t:g}" for t in pol["relative"])
+            + ", scaled atol "
+            + " / ".join(f"{t:g}" for t in pol["absolute"])
         )
-    handles, labels = flat[0].get_legend_handles_labels()
-    (legend_ax or flat[0]).legend(
-        handles,
-        labels,
-        loc="center",
-        frameon=False,
-        fontsize=10,
-        labelcolor=TEXT,
-        title="Solver",
-        title_fontsize=10,
     )
-    for ax in axes[-1]:
-        ax.set_xlabel("wall-clock time per run (ms, log)", color=MUTED, fontsize=9)
-    for ax in axes[:, 0]:
-        ax.set_ylabel("share of runs at target", color=MUTED, fontsize=9)
-    marks = ", ".join(f"{b:g}" for b in budgets)
-    fig.suptitle(
-        f"Success rate vs time budget (dotted lines: {marks} ms checkpoints)",
-        color=TEXT,
-        fontsize=12,
-        x=0.01,
-        ha="left",
+    footer = (
+        f"{tolerance} · max(atol, rtol × |reference|)"
+        f"     /     Loss: {norms}\nEqual weight per problem, then per start within problem"
+        f"     /     {coverage(group)}"
     )
-    fig.tight_layout()
-    path = out_dir / "success_vs_time.png"
-    fig.savefig(path, dpi=150, facecolor="white")
-    plt.close(fig)
-    return path
+    if incomplete:
+        footer += "     /     INCOMPLETE RUN"
+    for kind, label in [
+        ("time", "Wall-clock checkpoint (ms)"),
+        ("p", "Parameter count"),
+        ("dataset", "Dataset"),
+        ("error", "Final error distribution"),
+    ]:
+        n = len(solvers)
+        size = len(budgets) if kind == "time" else group[kind].nunique() if kind != "error" else 1
+        width = max(13, min(32, 0.16 * n * size))
+        height = 6.25 + 0.32 * math.ceil(n / (3 if kind == "error" else 5))
+        fig, axes = plt.subplots(1, 2, figsize=(width, height), sharey=True)
+        fig.subplots_adjust(left=0.065, right=0.98, top=0.80, bottom=1 - 4.45 / height, wspace=0.09)
+        fig.suptitle(
+            f"{TITLES[obj]}   /   {cap:g} ms per start", fontsize=16, fontweight="bold", y=0.96
+        )
+        dist = kind == "error"
+        if not dist:
+            table = rates(group, [] if kind == "time" else [kind]).droplevel("objective")
+        for ax, level in zip(axes, LEVELS, strict=True):
+            ax.set_title(level.title(), loc="left", fontsize=13)
+            ax.set_axisbelow(True)
+            ax.grid(axis="y", color="#e0e6ed")
+            ax.spines[["top", "right", "left"]].set_visible(False)
+            ax.set_ylim(0, 103)
+            ax.set_yticks(range(0, 101, 20))
+            if ax == axes[0]:
+                ax.set_ylabel(
+                    "Scheduled share at or below error (%)" if dist else "Success rate (%)"
+                )
+            if dist:
+                recovery = obj == "recovery"
+                ax.set_xscale("symlog", linthresh=1e-12)
+                ax.set_xlabel(
+                    "Worst aligned error / allowed error"
+                    if recovery
+                    else "Excess loss / max(|R|, 10⁻¹² × loss scale)"
+                )
+                if recovery:
+                    ax.axvline(1, ls=":", color="grey")
+                for solver, g in group.groupby("solver"):
+                    g = g.sort_values(f"error_{level}")
+                    x = g[f"error_{level}"].to_numpy()
+                    weights = (
+                        100 / g.problem.nunique() / g.groupby("problem").start.transform("size")
+                    )
+                    valid = np.isfinite(x)
+                    y = weights.cumsum().to_numpy()
+                    ax.step(
+                        x[valid],
+                        y[valid],
+                        where="post",
+                        color=color(solver),
+                        lw=1.7,
+                        marker=".",
+                        ms=4,
+                    )
+                    passed = 100 * g.groupby("problem")[f"{level}_{cap:g}ms"].mean().mean()
+                    ax.plot([], [], color=color(solver), label=f"{solver} {passed:.0f}%")
+                ax.set_xlim(left=0)
+                ticks = ax.get_xticks()
+                ax.set_xticks(ticks[:: max(1, math.ceil(len(ticks) / 8))])
+                ax.tick_params(axis="x", labelsize=8)
+            else:
+                for i, solver in enumerate(solvers):
+                    if kind == "time":
+                        labels = [f"{b:g}" for b in budgets]
+                        values = [table.loc[solver, f"{level}_{b:g}ms"] for b in budgets]
+                    else:
+                        vals = table.loc[solver, f"{level}_{cap:g}ms"]
+                        labels, values = vals.index, vals.values
+                    x = np.arange(len(labels))
+                    step = 0.85 / n
+                    ax.bar(
+                        x + (i - (n - 1) / 2) * step,
+                        100 * np.array(values),
+                        step * 0.93,
+                        color=color(solver),
+                    )
+                ax.set_xticks(x, labels, rotation=15 if kind == "dataset" else 0)
+                ax.set_xlabel(label)
+        if dist:
+            footer = (
+                ("Zero includes improvements. " if obj != "recovery" else "")
+                + "Missing mass represents failures or unavailable errors. Legend shows pass rates.\n"
+                + footer
+            )
+            for ax in axes:
+                ax.legend(
+                    loc="upper center",
+                    bbox_to_anchor=(0.5, -0.22),
+                    ncol=3,
+                    frameon=False,
+                    fontsize=8,
+                )
+        else:
+            fig.legend(
+                handles=[Patch(color=color(s), label=s) for s in solvers],
+                ncol=5,
+                loc="upper center",
+                bbox_to_anchor=(0.5, 1 - 5.15 / height),
+                frameon=False,
+                fontsize=9,
+            )
+        fig.text(0.5, 0.025, footer, ha="center", fontsize=9, linespacing=1.6, color="#354459")
+        fig.savefig(out / f"{obj}_{kind}.png", dpi=140, bbox_inches="tight")
+        plt.close(fig)

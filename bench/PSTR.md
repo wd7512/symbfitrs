@@ -55,7 +55,7 @@ would make the (s, c) Jacobian columns vanish), with estimate
 the first quartile. Unweighted MSE in raw units. References follow the
 #235 classification: the eight linear problems are *reference optimisation*
 (the within-OLS solution is their exact computable minimum, supplied as a
-fixed `given` reference), while the eight smooth problems are *competitive
+fixed OLS reference), while the eight smooth problems are *competitive
 optimisation* against a best-found reference -- validation tables report
 the two groups separately and never pooled. Run
 `uv run python -m bench run pstr_investment --no-plot` and `--fitter` after
