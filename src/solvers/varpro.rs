@@ -21,7 +21,6 @@ pub struct VarPro<'a> {
     pub prob: &'a mut Problem,
     pub tr: &'a mut Tracker,
     theta: Vec<f64>,
-    c: DVector<f64>,
     phi: DMatrix<f64>,
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
@@ -33,7 +32,6 @@ impl<'a> VarPro<'a> {
         let (m, p, k) = (prob.m, prob.p, prob.lin.len());
         VarPro {
             theta: vec![0.0; p],
-            c: DVector::zeros(m),
             phi: DMatrix::zeros(m, k),
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
@@ -67,11 +65,8 @@ impl<'a> VarPro<'a> {
         for &i in &prob.lin {
             self.theta[i] = 0.0;
         }
-        prob.separable(&self.theta, self.c.as_mut_slice(), &mut self.phi);
+        prob.separable_target(&self.theta, r.as_mut_slice(), &mut self.phi);
         // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
-        for i in 0..prob.m {
-            r[i] = prob.y_eff[i] - self.c[i];
-        }
         let Some((alpha, projection)) = projected_fit(&self.phi, r) else {
             self.trial = None;
             r.fill(f64::INFINITY);

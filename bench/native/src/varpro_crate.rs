@@ -49,7 +49,8 @@ struct State<'a> {
 
 struct Model<'s, 'a> {
     s: &'s RefCell<State<'a>>,
-    c0: Vec<f64>,
+    /// The target w (y - c) at the start: the offset c must not depend on β.
+    target0: Vec<f64>,
 }
 
 fn stop(why: &str) -> ! {
@@ -95,12 +96,13 @@ impl SeparableNonlinearModel for Model<'_, '_> {
         let mut s = self.s.borrow_mut();
         let State { pb, tr, theta, .. } = &mut *s;
         let (m, k) = (pb.m, pb.lin.len());
-        let mut c = vec![0.0; m];
+        let mut target = vec![0.0; m];
         let mut phi = Mat35::zeros(m, k);
-        if tr.timed(|| pb.separable(theta, &mut c, &mut phi)).is_err() {
+        if tr.timed(|| pb.separable_target(theta, &mut target, &mut phi)).is_err() {
             stop(DEADLINE);
         }
-        if c != self.c0 {
+        // y and the weights are fixed, so the target moves exactly when the offset c does.
+        if target != self.target0 {
             stop("the offset depends on the nonlinear parameters");
         }
         if !phi.iter().all(|v| v.is_finite()) {
@@ -150,16 +152,17 @@ pub fn fit(pb: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
         return Status::Failure("needs both linear and nonlinear parameters".into());
     }
     let (m, k) = (pb.m, pb.lin.len());
-    let mut c0 = vec![0.0; m];
+    let mut target0 = vec![0.0; m];
     let mut phi = Mat35::zeros(m, k);
-    if tr.timed(|| pb.separable(theta0, &mut c0, &mut phi)).is_err() {
+    if tr.timed(|| pb.separable_target(theta0, &mut target0, &mut phi)).is_err() {
         return Status::Deadline;
     }
-    let y = DVector::from_iterator(m, pb.y_eff.iter().zip(&c0).map(|(y, c)| y - c));
+    // The weighted target w (y - c), as the fitter's own projection uses it.
+    let y = DVector::from_column_slice(&target0);
     let beta0: Vec<f64> = pb.nonlin.iter().map(|&i| theta0[i]).collect();
     let state = RefCell::new(State { pb, tr, theta: theta0.to_vec(), derivs: None });
     state.borrow_mut().set_beta(&beta0);
-    let model = Model { s: &state, c0 };
+    let model = Model { s: &state, target0 };
     let problem = match SeparableProblemBuilder::new(model).observations(y).build() {
         Ok(p) => p,
         Err(e) => return Status::Failure(e.to_string()),

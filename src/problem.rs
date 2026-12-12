@@ -11,6 +11,16 @@ use nalgebra::DMatrix;
 use crate::expr::Compiled;
 use crate::tape::{Bound, Program};
 
+#[inline]
+fn weighted_difference(a: f64, b: f64, w: f64) -> f64 {
+    let difference = a - b;
+    if difference.is_finite() {
+        difference * w
+    } else {
+        a * w - b * w
+    }
+}
+
 pub struct Tape(Arc<Program>, Option<Bound>);
 
 impl Tape {
@@ -25,6 +35,7 @@ pub struct Problem {
     pub p: usize,
     pub m: usize,
     pub y_eff: Vec<f64>,
+    raw_y: Option<Vec<f64>>,
     pub w: Option<Vec<f64>>,
     pub inv_scale: f64, // 1 / (m · denom)
     pub lin: Vec<usize>,
@@ -61,15 +72,16 @@ impl Problem {
         if m == 0 {
             return Err("no data points".into());
         }
-        let y_eff = match &w {
-            Some(w) => y.iter().zip(w).map(|(a, b)| a * b).collect(),
-            None => y,
+        let (y_eff, raw_y) = match &w {
+            Some(w) => (y.iter().zip(w).map(|(a, b)| a * b).collect(), Some(y)),
+            None => (y, None),
         };
         let lin = c.linear.clone();
         Ok(Problem {
             p,
             m,
             y_eff,
+            raw_y,
             w,
             inv_scale: 1.0 / m as f64,
             nonlin: (0..p).filter(|i| !lin.contains(i)).collect(),
@@ -82,25 +94,22 @@ impl Problem {
         })
     }
 
-    #[inline]
-    fn weight(&self, out: &mut [f64]) {
-        if let Some(w) = &self.w {
-            for (o, wi) in out.iter_mut().zip(w) {
-                *o *= wi;
-            }
-        }
-    }
-
     /// r = w (f − y); returns Σ r² (non-finite if the model overflowed).
     pub fn residual(&mut self, theta: &[f64], out: &mut [f64]) -> f64 {
         let f = self.f.get(&self.x, self.m, self.p);
         f.eval(theta);
         f.output_into(0, out);
-        self.weight(out);
         let mut sse = 0.0;
-        for (o, y) in out.iter_mut().zip(&self.y_eff) {
-            *o -= y;
-            sse += *o * *o;
+        if let (Some(w), Some(y)) = (&self.w, &self.raw_y) {
+            for ((o, y), w) in out.iter_mut().zip(y).zip(w) {
+                *o = weighted_difference(*o, *y, *w);
+                sse += *o * *o;
+            }
+        } else {
+            for (o, y) in out.iter_mut().zip(&self.y_eff) {
+                *o -= y;
+                sse += *o * *o;
+            }
         }
         sse
     }
@@ -151,8 +160,8 @@ impl Problem {
         }
     }
 
-    /// Weighted separable parts at θ (α ignored): c → `c`, Φ → `phi` (m × k).
-    pub fn separable(&mut self, theta: &[f64], c: &mut [f64], phi: &mut DMatrix<f64>) {
+    /// Weighted target `w (y − c)` and basis `w Φ` at θ (α ignored).
+    pub fn separable_target(&mut self, theta: &[f64], target: &mut [f64], phi: &mut DMatrix<f64>) {
         let m = self.m;
         let sep = self
             .sep
@@ -160,24 +169,65 @@ impl Problem {
             .expect("separable() on a model without linear params");
         let sep = sep.get(&self.x, m, self.p);
         sep.eval(theta);
-        sep.output_into(0, c);
+        sep.output_into(0, target);
         let s = phi.as_mut_slice();
         for k in 0..self.lin.len() {
             sep.output_into(1 + k, &mut s[k * m..(k + 1) * m]);
         }
         if let Some(w) = &self.w {
-            for (v, wi) in c.iter_mut().zip(w) {
-                *v *= wi;
+            let y = self
+                .raw_y
+                .as_ref()
+                .expect("weighted data retains raw targets");
+            for ((v, yi), wi) in target.iter_mut().zip(y).zip(w) {
+                *v = weighted_difference(*yi, *v, *wi);
             }
             for k in 0..self.lin.len() {
                 for (v, wi) in s[k * m..(k + 1) * m].iter_mut().zip(w) {
                     *v *= wi;
                 }
             }
+        } else {
+            for (v, y) in target.iter_mut().zip(&self.y_eff) {
+                *v = y - *v;
+            }
         }
     }
 
     pub fn loss(&self, sse: f64) -> f64 {
         sse * self.inv_scale
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expr::compile;
+
+    #[test]
+    fn weighted_residual_subtracts_before_scaling() {
+        let model = compile("x + a", &["x".into()], None).unwrap();
+        let mut prob = Problem::new(
+            &model,
+            vec![vec![1e16, 1e308]],
+            vec![1e16 - 2.0, -1e308],
+            Some(vec![0.1, 1e-308]),
+        )
+        .unwrap();
+        let mut residual = [0.0; 2];
+        prob.residual(&[0.0], &mut residual);
+        assert!((residual[0] - 0.2).abs() < 1e-15);
+        assert!((residual[1] - 2.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn weighted_projection_subtracts_offset_before_scaling() {
+        let model = compile("a*x + 1e16*exp(b)", &["x".into()], None).unwrap();
+        let mut prob =
+            Problem::new(&model, vec![vec![0.0]], vec![1e16 - 2.0], Some(vec![0.1])).unwrap();
+        let mut target = [0.0];
+        let mut phi = DMatrix::zeros(1, 1);
+        prob.separable_target(&[0.0, 0.0], &mut target, &mut phi);
+        assert_eq!(target, [-0.2]);
     }
 }
