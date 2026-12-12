@@ -97,7 +97,11 @@ def export_config(cfg, path: Path) -> dict:
     from .export import export_problems
 
     t0 = time.perf_counter()
-    problems = build_problems(cfg, np.random.default_rng(cfg.seed))
+    from threadpoolctl import threadpool_limits
+
+    # Reproduce the worker's BLAS reductions (including PSTR least-squares starts).
+    with threadpool_limits(1):
+        problems = build_problems(cfg, np.random.default_rng(cfg.seed))
     t_build = time.perf_counter() - t0
     meta = {"experiment": cfg.name, "config": cfg.model_dump(mode="json"), "build_s": t_build}
     info = export_problems(problems, meta, path)
@@ -114,11 +118,11 @@ def _best_params(result):
     )
 
 
-def _fit_record(pb: dict, model, start: str, loss0: float, r, theta_at, solver: str) -> dict:
+def _fit_record(pb: dict, model, start: str, loss0: float, r, budget, solver: str) -> dict:
     denom = pb["denom"]
     failed = r.status in ("failure", "error")
     finite = np.isfinite(r.loss)
-    best = r.loss / denom if finite else sys.float_info.max
+    best = r.loss / denom if finite else None
     times = getattr(r, "history_ms", None)
     losses = getattr(r, "history_loss", None)
     if times is not None and losses is not None and times.size:
@@ -144,7 +148,7 @@ def _fit_record(pb: dict, model, start: str, loss0: float, r, theta_at, solver: 
         "job_wall_ms": r.time_ms,
         "best_loss": best,
         "best_theta": _best_params(r),
-        "theta_at": theta_at,
+        "budget_ms": budget,
         "nfev": r.nfev,
         "fev_ms": None,  # the package does not time evaluations separately
         "n_nonfinite": getattr(r, "n_nonfinite", None),
@@ -165,9 +169,8 @@ def bench_package(
 ) -> list[dict]:
     """Fit every (problem, start) with ``symbfitrs.Pool(threads).fit_many``; records follow the
     Python harness schema. ``threads`` is a thread count, or {solver label: thread count} to run
-    the same jobs once per entry. Before compiled batch jobs return, use Model.fit on the same jobs. Each fit gets the largest budget; ``theta_at`` (parameters at
-    each checkpoint, for parameter recovery problems) comes from refits at the smaller
-    ones. ``wall_s`` in the meta record is the time spent in ``fit_many`` per thread count.
+    the same jobs once per entry. Each budget is a fresh fit from the identical start.
+    ``wall_s`` in the meta record is the time spent in ``fit_many`` per thread count.
     ``options`` gives fit options for labels added to ``threads``."""
     options = options or {}
     runs = {FITTER: threads} if isinstance(threads, int) else threads
@@ -224,13 +227,12 @@ def bench_package(
         history="best-so-far when available, final result otherwise",
         package=pkg,
         threads=runs,
-        n_jobs=len(jobs) * len(runs),
+        n_jobs=len(jobs) * len(runs) * len(budgets),
         n_problems=len(probs),
         skipped=skipped,
         import_s=t_import,
         problem_setup_s=t_setup,
         deadline_ms=deadline,
-        theta_at="refit at each smaller budget, parameter recovery problems only",
         threadpools=[],
         thread_env={solver: f"Pool(threads={n})" for solver, n in runs.items()},
         python=platform.python_version(),
@@ -274,50 +276,27 @@ def bench_package(
                 out.append({"type": "truncated", "completed": done, "n_jobs": meta["n_jobs"]})
                 break
             batch = jobs[c : c + CHUNK]
-            t0 = time.perf_counter()
-            results = fit_jobs(batch, deadline)
-            fit_s += time.perf_counter() - t0
-            # Package history has loss only. Measure separate capped returns for recovery.
-            need = [
-                k
-                for k, (i, _) in enumerate(batch)
-                if probs[i][0]["record"]["target"]["objective"] == "recovery"
-            ]
-            snaps = {k: [] for k in need}
-            for b in [b for b in budgets if b < deadline] if need else []:
-                for k, r in zip(need, fit_jobs([batch[k] for k in need], b), strict=True):
-                    snaps[k].append(
-                        {
-                            "time_ms": r.time_ms,
-                            "status": r.status,
-                            "loss": r.loss / probs[batch[k][0]][0]["denom"],
-                            "params": _best_params(r),
-                        }
+            for budget in budgets:
+                t0 = time.perf_counter()
+                results = fit_jobs(batch, budget)
+                fit_s += time.perf_counter() - t0
+                for k, ((i, s), result) in enumerate(zip(batch, results, strict=True)):
+                    pb, model = probs[i][:2]
+                    out.append(
+                        _fit_record(
+                            pb, model, pb["starts"][s][0], losses0[c + k], result, budget, solver
+                        )
                     )
-            for k, ((i, s), r) in enumerate(zip(batch, results, strict=True)):
-                pb, model = probs[i][:2]
-                best = _best_params(r)
-                theta_at = None
-                if k in snaps:
-                    theta_at = [
-                        snap["params"]
-                        if snap["time_ms"] <= b and snap["status"] in ("converged", "stalled")
-                        else None
-                        for snap, b in zip(snaps[k], budgets[:-1], strict=True)
-                    ]
-                    theta_at.append(best if r.time_ms <= deadline else None)
-                out.append(_fit_record(pb, model, pb["starts"][s][0], losses0[c + k], r,
-                                       theta_at, solver))  # fmt: skip
-                if k in snaps:
-                    out[-1]["refits"] = snaps[k]
-                done += 1
+                    done += 1
         if solver in options:  # a variant: wall_s stays per thread count for the throughput chart
             meta.setdefault("variant_wall_s", {})[solver] = fit_s
         else:
             meta["wall_s"][n] = fit_s
         if out[-1]["type"] == "truncated":
             break
-        print(f"{solver}: {len(jobs)} fits on {n} thread(s), {fit_s:.2f} s in fit_many")
+        print(
+            f"{solver}: {len(jobs) * len(budgets)} fits on {n} thread(s), {fit_s:.2f} s in fit_many"
+        )
     out.append(
         {
             "type": "end",
@@ -344,7 +323,7 @@ def bench_varpro_rs(
 
     def cmd(problems: Path, out: Path) -> list[str]:
         return [binary, "bench", "--problems", str(problems), "--out", str(out), "--solver", solver,
-                "--budgets", ",".join(f"{b:g}" for b in budgets),
+                "--budgets", ",".join(map(str,budgets)),
                 *extra]  # fmt: skip
 
     if jobs <= 1:
@@ -417,11 +396,11 @@ def run(cfg, out_dir: Path, config_path: Path, plot: bool, t_invocation: float, 
     plan["package"] = local_package()[1]
     plan["native_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
     plan["jobs"] = jobs
-    plan["recovery_checkpoints"] = {
-        FITTER: "independent capped returns",
-        "others": "best-loss snapshots",
-    }
-    plan["n_jobs"] = len(plan["roster"]) * sum(len(pb["starts"]) for pb in plan["schedule"])
+    plan["n_jobs"] = (
+        len(cfg.budgets_ms)
+        * len(plan["roster"])
+        * sum(len(pb["starts"]) for pb in plan["schedule"])
+    )
     problems_json.write_text(json.dumps(doc))
     (out_dir / "manifest.json").write_text(json.dumps(plan, indent=2))
     baseline = out_dir / "records_python.jsonl"

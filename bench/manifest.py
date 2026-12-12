@@ -48,6 +48,7 @@ def plan(problems, run_id=None):
     rows = schedule(problems)
     encoded = json.dumps(rows, sort_keys=True, allow_nan=False).encode()
     return {
+        "protocol": "independent-capped-v1",
         "run_id": run_id or uuid4().hex,
         "schedule": rows,
         "versions": versions(),

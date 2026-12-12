@@ -73,19 +73,15 @@ jobs:
         run: uv run --offline --no-sync -m bench.prepare
       - name: Suites, one core (native and through the package)
         run: |
-          for s in $SUITES; do
-            taskset -c 0 uv run --no-sync python -m bench run "$s" --fitter --no-plot
-          done
+          taskset -c 0 uv run --no-sync python -m bench.figure $SUITES
       - name: Fits in parallel (1 to 5 Pool threads)
-        run: uv run --no-sync python -m bench.fitter.package_run $THREAD_SUITES --threads 1 2 3 4 5
+        run: uv run --no-sync python -m bench.figure $THREAD_SUITES --threads 1 2 3 4 5 --out results/comparison_threads
       - name: Queue throughput (1 to 5 workers, 100 ms per fit)
         run: >-
           uv run --no-sync python -m bench.fitter.package_run $THREAD_SUITES
           --threads 1 2 3 4 5 --budget-ms 100 --kind throughput
       - name: Charts
         run: |
-          uv run --no-sync python -m bench.figure
-          uv run --no-sync python -m bench.figure --threads
           uv run --no-sync python -m bench.throughput
       - name: Manifest
         env:

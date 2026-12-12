@@ -4,7 +4,7 @@
 //! through the Python package.
 //!
 //!   symbfitrs-bench bench --problems P.json --out records.jsonl [--solver varpro_rs]
-//!                   [--budgets 1,5,10,25] [--deadline-ms 25] [--max-wall-s 600] [--seed 42]
+//!                   [--budgets 1,5,10,25] [--max-wall-s 600] [--seed 42]
 //!   symbfitrs-bench solvers      (the solvers this build has, one per line)
 //!
 //! `P.json` is written by `python -m bench run CONFIG --fitter`: expression strings + data +
@@ -32,7 +32,7 @@ use symbfitrs::solvers::Status;
 use symbfitrs_native::Tracker;
 
 const USAGE: &str = "usage: symbfitrs-bench bench --problems P.json --out records.jsonl [--solver S]
-                [--budgets 1,5,10,25] [--deadline-ms 25] [--max-wall-s 600] [--seed 42]
+                [--budgets 1,5,10,25] [--max-wall-s 600] [--seed 42]
        symbfitrs-bench solvers";
 
 /// The native solvers in this build.
@@ -50,7 +50,6 @@ struct Args {
     problems: String,
     out: String,
     budgets: Vec<f64>,
-    deadline_ms: Option<f64>,
     max_wall_s: f64,
     seed: u64,
     solver: String,
@@ -70,7 +69,6 @@ fn parse_args() -> Result<Args, String> {
         problems: String::new(),
         out: String::new(),
         budgets: vec![1.0, 5.0, 10.0, 25.0],
-        deadline_ms: None,
         max_wall_s: 600.0,
         seed: 42,
         solver: varpro_crate::NAME.into(),
@@ -86,7 +84,6 @@ fn parse_args() -> Result<Args, String> {
                     .map(|s| s.parse::<f64>().map_err(|e| e.to_string()))
                     .collect::<Result<_, _>>()?
             }
-            "--deadline-ms" => a.deadline_ms = Some(v()?.parse().map_err(|_| "--deadline-ms")?),
             "--max-wall-s" => a.max_wall_s = v()?.parse().map_err(|_| "--max-wall-s")?,
             "--seed" => a.seed = v()?.parse().map_err(|_| "--seed")?,
             "--solver" => a.solver = v()?,
@@ -248,20 +245,22 @@ fn bench(args: Args) -> Result<(), String> {
     let t_bind = t0.elapsed().as_secs_f64();
     let mut meta = doc["meta"].clone();
     let budgets = args.budgets.clone();
-    let deadline_ms = args.deadline_ms.unwrap_or_else(|| budgets.iter().cloned().fold(0.0, f64::max));
+    let deadline_ms = budgets.iter().copied().fold(0.0, f64::max);
 
     // ---- warm-up: one fit of the first problem (caches, page faults) ----
     let t0 = Instant::now();
     if let Some(bp) = problems.first_mut() {
         let theta0 = bp.starts[0].1.clone();
-        let mut tr = Tracker::new(deadline_ms.min(5.0), &budgets, bp.pb.inv_scale);
+        let mut tr = Tracker::new(deadline_ms.min(5.0), bp.pb.inv_scale);
         fit(&args.solver, bp, &theta0, &mut tr);
     }
     let t_warm = t0.elapsed().as_secs_f64();
 
-    let mut jobs: Vec<(usize, usize)> = Vec::new();
+    let mut jobs: Vec<(usize, usize, f64)> = Vec::new();
     for (i, bp) in problems.iter().enumerate() {
-        jobs.extend((0..bp.starts.len()).map(|s| (i, s)));
+        for &budget in &budgets {
+            jobs.extend((0..bp.starts.len()).map(|s| (i, s, budget)));
+        }
     }
     shuffle(&mut jobs, args.seed);
 
@@ -298,20 +297,20 @@ fn bench(args: Args) -> Result<(), String> {
     // ---- timed loop ----
     let t_loop = Instant::now();
     let mut done = 0usize;
-    for &(i, s) in &jobs {
+    for &(i, s, budget) in &jobs {
         if t_start.elapsed().as_secs_f64() >= args.max_wall_s {
             emit(&json!({"type": "truncated", "completed": done, "n_jobs": jobs.len()}), &mut out);
             break;
         }
         let bp = &mut problems[i];
         let (start_name, theta0) = bp.starts[s].clone();
-        // untimed initial loss (reduction success test)
+        // Untimed initial loss for diagnostics.
         let mut r0 = vec![0.0; bp.pb.m];
         let sse0 = bp.pb.residual(&theta0, &mut r0);
         let loss0 = bp.pb.loss(sse0);
 
         let t_job = Instant::now();
-        let mut tr = Tracker::new(deadline_ms, &budgets, bp.pb.inv_scale);
+        let mut tr = Tracker::new(budget, bp.pb.inv_scale);
         let status = fit(&args.solver, bp, &theta0, &mut tr);
         let pb = &bp.pb;
         let elapsed_ms = tr.elapsed_ms();
@@ -326,6 +325,7 @@ fn bench(args: Args) -> Result<(), String> {
         }
         let fields = [
             ("problem", json!(bp.pid)),
+            ("budget_ms", json!(budget)),
             ("p", json!(pb.p)),
             ("m", json!(pb.m)),
             ("n_linear", json!(pb.lin.len())),
@@ -337,12 +337,8 @@ fn bench(args: Args) -> Result<(), String> {
             ("error", if let Status::Failure(e) = &status { json!(e) } else { Value::Null }),
             ("elapsed_ms", json!(elapsed_ms)),
             ("job_wall_ms", json!(job_wall_ms)),
-            ("best_loss", if tr.best_loss.is_finite() { json!(tr.best_loss) } else { json!(f64::MAX) }),
+            ("best_loss", if tr.best_loss.is_finite() { json!(tr.best_loss) } else { Value::Null }),
             ("best_theta", opt_vec(&tr.best_theta)),
-            (
-                "theta_at",
-                json!(tr.snapshot_thetas().iter().map(opt_vec).collect::<Vec<_>>()),
-            ),
             ("nfev", json!(tr.nfev)),
             ("fev_ms", json!(tr.fev_ns as f64 / 1e6)),
             ("n_nonfinite", json!(tr.n_nonfinite)),

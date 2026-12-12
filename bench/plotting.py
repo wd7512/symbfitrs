@@ -1,4 +1,4 @@
-"""One set of charts per objective. Bars denote observed checkpoints only."""
+"""One set of charts per objective. Time markers show independent capped observations."""
 
 import hashlib
 import math
@@ -52,19 +52,20 @@ def charts(group, out, budgets, incomplete):
             + " / ".join(f"{t:g}" for t in pol["absolute"])
         )
     )
-    footer = (
+    base_footer = (
         f"{tolerance} · max(atol, rtol × |reference|)"
         f"     /     Loss: {norms}\nEqual weight per problem, then per start within problem"
-        f"     /     {coverage(group)}"
     )
     if incomplete:
-        footer += "     /     INCOMPLETE RUN"
+        base_footer += "     /     INCOMPLETE RUN"
     for kind, label in [
-        ("time", "Wall-clock checkpoint (ms)"),
+        ("time", "Independent wall-clock cap (ms, log scale)"),
         ("p", "Parameter count"),
         ("dataset", "Dataset"),
         ("error", "Final error distribution"),
     ]:
+        shown = group if kind == "time" else group[group.budget_ms == cap]
+        footer = base_footer + "     /     " + coverage(shown)
         n = len(solvers)
         size = len(budgets) if kind == "time" else group[kind].nunique() if kind != "error" else 1
         width = max(13, min(32, 0.16 * n * size))
@@ -76,7 +77,7 @@ def charts(group, out, budgets, incomplete):
         )
         dist = kind == "error"
         if not dist:
-            table = rates(group, [] if kind == "time" else [kind]).droplevel("objective")
+            table = rates(shown, [] if kind == "time" else [kind]).droplevel("objective")
         for ax, level in zip(axes, LEVELS, strict=True):
             ax.set_title(level.title(), loc="left", fontsize=13)
             ax.set_axisbelow(True)
@@ -98,7 +99,7 @@ def charts(group, out, budgets, incomplete):
                 )
                 if recovery:
                     ax.axvline(1, ls=":", color="grey")
-                for solver, g in group.groupby("solver"):
+                for solver, g in shown.groupby("solver"):
                     g = g.sort_values(f"error_{level}")
                     x = g[f"error_{level}"].to_numpy()
                     weights = (
@@ -115,20 +116,32 @@ def charts(group, out, budgets, incomplete):
                         marker=".",
                         ms=4,
                     )
-                    passed = 100 * g.groupby("problem")[f"{level}_{cap:g}ms"].mean().mean()
+                    passed = 100 * g.groupby("problem")[level].mean().mean()
                     ax.plot([], [], color=color(solver), label=f"{solver} {passed:.0f}%")
                 ax.set_xlim(left=0)
                 ticks = ax.get_xticks()
                 ax.set_xticks(ticks[:: max(1, math.ceil(len(ticks) / 8))])
                 ax.tick_params(axis="x", labelsize=8)
+            elif kind == "time":
+                ax.set_xscale("log")
+                ax.set_xticks(budgets, [f"{b:g}" for b in budgets])
+                ax.minorticks_off()
+                ax.set_xlabel(label)
+                for i, solver in enumerate(solvers):
+                    vals = table.loc[solver, level].reindex(budgets)
+                    ax.scatter(
+                        budgets,
+                        100 * vals,
+                        marker="os^DvP<X>"[i % 9],
+                        facecolors="none",
+                        edgecolors=color(solver),
+                        s=40 + 12 * (i % 5),
+                        clip_on=False,
+                    )
             else:
                 for i, solver in enumerate(solvers):
-                    if kind == "time":
-                        labels = [f"{b:g}" for b in budgets]
-                        values = [table.loc[solver, f"{level}_{b:g}ms"] for b in budgets]
-                    else:
-                        vals = table.loc[solver, f"{level}_{cap:g}ms"]
-                        labels, values = vals.index, vals.values
+                    vals = table.loc[(solver, cap), level]
+                    labels, values = vals.index, vals.values
                     x = np.arange(len(labels))
                     step = 0.85 / n
                     ax.bar(
@@ -140,7 +153,7 @@ def charts(group, out, budgets, incomplete):
                 ax.set_xticks(x, labels, rotation=15 if kind == "dataset" else 0)
                 ax.set_xlabel(label)
         if dist:
-            footer = (
+            base_footer = (
                 ("Zero includes improvements. " if obj != "recovery" else "")
                 + "Missing mass represents failures or unavailable errors. Legend shows pass rates.\n"
                 + footer

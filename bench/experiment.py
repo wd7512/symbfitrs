@@ -183,6 +183,8 @@ class ExperimentConfig(_Strict):
     worker_deadline_s: float = defaults.WORKER_DEADLINE_S
     watchdog_s: float = defaults.WATCHDOG_S
     policies: dict[str, dict[Objective, Policy]] = {}
+    # Index of the first dataset in each constituent suite -> original seed.
+    suite_seeds: dict[int, int] = {}
 
     @field_validator("budgets_ms")
     @classmethod
@@ -219,6 +221,8 @@ def _resolve(path: Path, base: Path) -> Path:
 
 def load_config(path: str | Path) -> ExperimentConfig:
     path = Path(path)
+    if path.suffix == ".json":
+        return ExperimentConfig.model_validate_json(path.read_bytes())
     with open(path, "rb") as fh:
         raw = tomllib.load(fh)
     cfg = ExperimentConfig.model_validate(raw)

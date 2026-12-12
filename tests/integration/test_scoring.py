@@ -18,15 +18,18 @@ def experiment(*problems, solvers=("a",)):
     return dict(plan(problems), config={"solvers": list(solvers), "budgets_ms": [1, 5]})
 
 
-def fit(pb, solver="a", start="near", loss=1.0, **kwargs):
+def fit(pb, solver="a", start="near", budget=5, **kwargs):
     return {
         "problem": pb.pid,
         "start": start,
         "solver": solver,
         "status": "returned",
-        "hist_t_ms": [0.5, 10],
-        "hist_loss": [loss, 0.0],
-        "best_theta": pb.generating_params.tolist(),
+        "budget_ms": budget,
+        "elapsed_ms": 0.5,
+        "best_loss": 1.0,
+        "best_theta": np.ones(pb.p).tolist()
+        if pb.generating_params is None
+        else pb.generating_params.tolist(),
         **kwargs,
     }
 
@@ -71,26 +74,23 @@ def test_noisy_recovery_can_regress_and_has_no_oracle():
     p = problem()
     p.y += 0.01
     p.ref_loss = None
-    truth = p.generating_params
-    record = fit(
-        p,
-        theta_at=[truth.tolist(), (truth + 1).tolist()],
-        hist_t_ms=[0.1, 2],
-        hist_loss=[0.1, 0.01],
-    )
-    row = score(experiment(p), [record]).iloc[0]
-    assert row.strict_1ms and not row.loose_5ms and row.first_strict == 1
-    assert row.best_5ms == 0.01
+    records = [
+        fit(p, budget=1),
+        fit(p, best_loss=0.01, best_theta=(p.generating_params + 1).tolist()),
+    ]
+    df = score(experiment(p), records)
+    near = df[df.start == "near"]
+    assert near.strict.tolist() == [True, False]
+    assert near.best_loss.tolist() == [1.0, 0.01]
 
 
 def test_fixed_zero_nonidentifiable_and_improvements():
     p = problem(32)
     assert p.objective == "fixed" and p.metadata()["target"]["truth"] is None
     p.ref_loss = 0.5
-    got = score(experiment(p), [fit(p, loss=0.3)])
-    assert got.ref.tolist() == [0.5, 0.5]
-    assert got.improved.tolist() == [True, False]
-    assert got.strict_1ms.tolist() == [True, False]
+    got = score(experiment(p), [fit(p, best_loss=0.3)])
+    assert (got.ref == 0.5).all()
+    assert got.improved.sum() == got.strict.sum() == 1
 
 
 def test_competition_order_late_and_missing():
@@ -99,58 +99,87 @@ def test_competition_order_late_and_missing():
     p.symmetry = "identity"
     p.generating_params = p.ref_loss = None
 
-    def attempt(s, start, loss):
-        return {
-            "problem": p.pid,
-            "start": start,
-            "solver": s,
-            "status": "returned",
-            "hist_t_ms": [0.5, 4, 6],
-            "hist_loss": [1.0, loss, 0.0],
-            "best_theta": [1.0] * p.p,
-        }
+    def attempt(s, start, loss, b=5, **kwargs):
+        return fit(p, solver=s, start=start, budget=b, best_loss=loss, **kwargs)
 
     records = [
         attempt("a", "near", 0.3),
         attempt("b", "near", 0.2),
         attempt("a", "far", 0.6),
-        attempt("b", "far", 0.8),
+        attempt("b", "far", 0.01, elapsed_ms=5.01),
+        attempt("a", "near", 0.4, 1),
     ]
     for solvers in [("a", "b"), ("b", "a")]:
         meta = experiment(p, solvers=solvers)
         df = score(meta, list(reversed(records)))
-        assert (df.ref == 0.2).all() and df.strict_5ms.sum() == 1 and not df.loose_1ms.any()
-        missing = score(meta, records[:-1])
-        assert len(missing) == 4 and missing.ref.isna().all() and not missing.loose_5ms.any()
+        assert (df.ref == 0.2).all() and df.strict.sum() == 1
+        assert not df.loc[df.budget_ms == 1, "loose"].any()
+        missing = score(meta, records[:3])
+        assert len(missing) == 8 and missing.ref.isna().all() and not missing.loose.any()
+        assert set(missing.reference_status) == {"incomplete roster"}
         failed = score(meta, [dict(r, status="failure") for r in records])
-        assert failed.ref.isna().all() and not failed.loose_5ms.any()
+        assert failed.ref.isna().all() and not failed.loose.any()
+        assert set(failed.reference_status) == {"no eligible return"}
+        meta["skips"] = {"b": {p.pid: "unsupported model"}}
+        partial = score(meta, [r for r in records if r["solver"] == "a"])
+        assert (partial.ref == 0.3).all()
+        assert partial.strict.sum() == 1 and (partial.outcome == "unsupported").sum() == 4
 
 
 @pytest.mark.parametrize(
     "fields",
     [
         {"status": "deadline"},
+        {"status": "timeout"},
         {"status": "failure"},
-        {"hist_loss": [np.inf, np.nan]},
+        {"best_loss": np.inf},
         {"best_theta": [np.nan] * 32},
-        {"hist_t_ms": [6, 7]},
+        {"elapsed_ms": 5.01},
+        {"status": "stalled", "elapsed_ms": 6},
+        {"status": "converged", "elapsed_ms": 6},
     ],
 )
-def test_failures_are_zero(fields):
+def test_later_failure_does_not_revoke_an_earlier_pass(fields):
     p = problem(32)
-    assert not score(experiment(p), [fit(p, loss=0, **fields)]).loose_5ms.any()
+    records = [fit(p, budget=1, best_loss=0, elapsed_ms=1), fit(p, **{"best_loss": 0, **fields})]
+    got = score(experiment(p), records)
+    assert got.strict.tolist() == [True, False, False, False]
 
 
 def test_equal_problems_and_separate_bins():
     a, b, c = problem(32), problem(34), problem()
     a.starts.pop("far")
     meta = experiment(a, b, c)
-    df = score(meta, [fit(a, loss=0)])
+    df = score(meta, [fit(a, best_loss=0)])
     table = rates(df)
-    assert table.loc[("fixed", "a"), "loose_5ms"] == 0.5
-    assert table.loc[("recovery", "a"), "loose_5ms"] == 0
+    assert table.loc[("fixed", "a", 5), "loose"] == 0.5
+    assert table.loc[("recovery", "a", 5), "loose"] == 0
     with pytest.raises(ValueError):
         score(meta, [fit(a), fit(a)])
+
+
+def test_same_size_mixtures_split_on_conditioning():
+    draws = [make_problem("exp_mixture", 8, np.random.default_rng(seed)) for seed in range(10)]
+    assert {p.objective for p in draws} == {"recovery", "fixed"}
+    for p in draws:
+        assert (p.objective == "recovery") == (p.tags["recovery_margin"] > 1)
+
+
+def test_comparison_aligns_before_running_and_rejects_incompatible_rosters():
+    from bench.experiment import ExperimentConfig
+    from bench.figure import comparison
+
+    a = ExperimentConfig(
+        name="a", solvers=["scipy_lm"], budgets_ms=[1, 5, 25], datasets=[dict(kind="synthetic")]
+    )
+    b = ExperimentConfig(
+        name="b", solvers=["scipy_lm"], budgets_ms=[5, 25, 100], datasets=[dict(kind="shapes")]
+    )
+    assert comparison([a, b], "both").budgets_ms == [5, 25]
+    with pytest.raises(ValueError):
+        comparison([a, b.model_copy(update={"budgets_ms": [10]})], "both")
+    with pytest.raises(ValueError):
+        comparison([a, b.model_copy(update={"solvers": ["scipy_trf"]})], "both")
 
 
 def test_no_cross_experiment_merge(tmp_path):

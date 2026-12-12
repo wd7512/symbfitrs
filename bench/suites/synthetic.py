@@ -14,6 +14,7 @@ import numpy as np
 from .. import config
 from ..models import make_family
 from ..problem import Problem
+from ..reference import Policy
 
 EXP_A = (0.5, 1.5)
 EXP_B = (0.3, 6.0)  # decay rates; stratified on a log grid
@@ -69,6 +70,18 @@ def _starts(theta_true, lo, hi, family, rng, near_scale):
     return {"near": near, "far": far}
 
 
+def recovery_margin(model, theta, scale, y):
+    """Local response to a strict-sized perturbation vs FP64 summation noise.
+
+    Use the repository's fixed precision probe, independent of scoring overrides.
+    """
+    probe = Policy()
+    delta = np.maximum(probe.absolute[1] * scale, probe.relative[1] * abs(theta))
+    jac = model.jacobian(theta) * delta
+    smallest = np.linalg.svd(jac, compute_uv=False)[-1]
+    return float(smallest / (len(theta) * np.finfo(float).eps * np.linalg.norm(y)))
+
+
 def make_problem(
     family: str,
     p: int,
@@ -85,7 +98,15 @@ def make_problem(
     y = model.predict(theta_true)  # FP64, noise-free
     if not np.all(np.isfinite(y)):
         raise RuntimeError(f"non-finite fixture for {family} p={p}")
-    high_order = family != "coupled_tanh" and p >= config.HIGH_ORDER_MIXTURE_P
+    scale = np.maximum(abs(lo), abs(hi))
+    tags = {"family": family}
+    mixture = family != "coupled_tanh"
+    loss_only = mixture and p >= config.HIGH_ORDER_MIXTURE_P
+    if mixture and not loss_only:
+        margin = recovery_margin(model, theta_true, scale, y)
+        tags["recovery_margin"] = margin
+        loss_only = margin <= 1
+    tags["regime"] = "poorly conditioned" if loss_only else "recovery"
     suffix = "" if curve is None else f"/{curve}"
     return Problem(
         pid=f"{dataset}/{family}_p{p}{suffix}",
@@ -96,16 +117,16 @@ def make_problem(
         y=y,
         starts=_starts(theta_true, lo, hi, family, rng, near_scale),
         ref_loss=0.0,
-        certified=high_order,
-        objective="fixed" if high_order else "recovery",
+        certified=loss_only,
+        objective="fixed" if loss_only else "recovery",
         source="Noise-free zero, poorly identifiable mixture"
-        if high_order
+        if loss_only
         else "Seeded synthetic generator",
-        symmetry=family if not high_order and family != "coupled_tanh" else "identity",
-        param_scale=np.maximum(abs(lo), abs(hi)),
+        symmetry=family if not loss_only and family != "coupled_tanh" else "identity",
+        param_scale=scale,
         generating_params=theta_true,
         loss_norm=loss_norm,
-        tags={"family": family, "regime": "high-order mixture" if high_order else "well-posed"},
+        tags=tags,
     )
 
 

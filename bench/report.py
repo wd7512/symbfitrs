@@ -5,7 +5,7 @@ import json
 import pandas as pd
 
 from .reference import LEVELS, TITLES
-from .scoring import ranking_scores, rates, score
+from .scoring import ranking_scores, rates, score, sensitivity
 
 
 def load_records(path):
@@ -32,7 +32,7 @@ def load_records(path):
 
 
 def coverage(group):
-    return f"{group.problem.nunique()} problems · {(group.outcome == 'completed').sum()}/{len(group)} fits completed"
+    return f"{group.problem.nunique()} problems · {(group.outcome == 'completed').sum()}/{len(group)} capped fits completed"
 
 
 def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
@@ -45,17 +45,28 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
         issues.append("incomplete records")
     if run_info and (run_info.get("killed_by_watchdog") or run_info.get("returncode")):
         issues.append("worker interrupted")
-    if (df.outcome != "completed").any():
-        issues.append("failed or missing fits count as zero")
+    if (df.outcome == "missing").any():
+        issues.append("missing attempts, see manifest.json")
+    counts = df.outcome.value_counts()
+    failures = ", ".join(f"{n} {reason}" for reason, n in counts.items() if reason != "completed")
     manifest = dict(
         meta,
         issues=issues,
         run_info=run_info,
         attempts=[
             {**row, "ref": None if pd.isna(row["ref"]) else row["ref"]}
-            for row in df[["problem", "solver", "start", "outcome", "ref", "improved"]].to_dict(
-                "records"
-            )
+            for row in df[
+                [
+                    "problem",
+                    "solver",
+                    "start",
+                    "budget_ms",
+                    "outcome",
+                    "reference_status",
+                    "ref",
+                    "improved",
+                ]
+            ].to_dict("records")
         ],
     )
     (out_dir / "manifest.json").write_text(
@@ -65,24 +76,26 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
     for key in ("dataset", "p", "model"):
         rates(df, ["dataset", key] if key == "model" else [key]).to_csv(out_dir / f"by_{key}.csv")
     rates(df).to_csv(out_dir / "success.csv")
-    columns = [f"{level}_{b:g}ms" for level in LEVELS for b in budgets]
-    per = df.groupby(["objective", "solver", "problem"])
-    multi = per[columns].any()
-    for b in budgets:
-        multi[f"total_{b:g}ms"] = per.size() * b
+    sensitivity(df).to_csv(out_dir / "sensitivity.csv")
+    per = df.groupby(["objective", "solver", "problem", "budget_ms"])
+    multi = per[list(LEVELS)].any()
+    multi["total_ms"] = per.budget_ms.sum()
     multi.to_csv(out_dir / "multistart.csv")
     lines = ["# " + meta["config"]["name"], ""]
     if issues:
         lines.extend(["**INCOMPLETE** — " + ", ".join(issues), ""])
+    if failures:
+        lines.extend([f"**Non-passes** — {failures}. All count as zero.", ""])
     lines.extend(
         [
-            "Equal weight per problem after averaging scheduled starts. First hit is the median first passing checkpoint among hits, in ms. Recovery can regress.",
+            "Independent capped fits at each budget. Equal weight per problem after averaging scheduled starts. Smallest pass is the median smallest successful cap per start, in ms. It does not measure a first hit within one trajectory.",
             "Targets use max(atol, rtol × |reference|) per coordinate or loss. See manifest.json for effective tolerances, scales and sources.",
             "",
         ]
     )
     for obj, group in df.groupby("objective", sort=False):
         table = rates(group).droplevel("objective")
+        final = group[group.budget_ms == cap]
         composition = ", ".join(
             f"{k} ({v})" for k, v in group.groupby("dataset").problem.nunique().items()
         )
@@ -98,7 +111,7 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
         if obj == "competitive":
             lines.extend(
                 [
-                    f"Unavailable references: {group.loc[group.ref.isna(), 'problem'].nunique()} problems.",
+                    f"Unavailable references: {group.loc[group.ref.isna(), 'problem'].nunique()} problems. Reasons by problem: {group.drop_duplicates('problem').reference_status.value_counts().to_dict()}",
                     "",
                 ]
             )
@@ -107,17 +120,18 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
                 [
                     f"### {level.title()}",
                     "",
-                    "| Solver | Completed | "
+                    "| Solver | Final completed | "
                     + " | ".join(f"{b:g} ms" for b in budgets)
-                    + " | Final passes | First hit (hits) |",
+                    + " | Final passes | Smallest pass (starts) |",
                     "|---|" + "---:|" * (len(budgets) + 3),
                 ]
             )
             for solver, g in group.groupby("solver"):
-                cells = [f"{table.loc[solver, f'{level}_{b:g}ms']:.1%}" for b in budgets]
-                hit = g[f"first_{level}"].dropna()
+                cells = [f"{table.loc[(solver, b), level]:.1%}" for b in budgets]
+                hit = g[g[level]].groupby(["problem", "start"]).budget_ms.min()
+                g = g[g.budget_ms == cap]
                 median = f"{hit.median():g} ({len(hit)}/{len(g)})" if len(hit) else "— (0)"
-                passed = g[f"{level}_{cap:g}ms"].sum()
+                passed = g[level].sum()
                 lines.append(
                     f"| {solver} | {(g.outcome == 'completed').sum()}/{len(g)} | "
                     + " | ".join(cells)
@@ -125,7 +139,9 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
                 )
             lines.append("")
         if obj == "fixed":
-            lines.append(f"Improvements over the frozen reference: {group.improved.sum()} fits.\n")
+            lines.append(
+                f"Improvements over the frozen reference: {final.improved.sum()} final fits.\n"
+            )
         if plot:
             from .plotting import charts
 
@@ -133,7 +149,7 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
     df[["nfev", "fev_ms", "n_nonfinite", "elapsed_ms", "job_wall_ms"]] = df[
         ["nfev", "fev_ms", "n_nonfinite", "elapsed_ms", "job_wall_ms"]
     ].apply(pd.to_numeric)
-    diag = df.groupby(["objective", "solver", "outcome", "status"], dropna=False)
+    diag = df.groupby(["objective", "solver", "budget_ms", "outcome", "status"], dropna=False)
     stats = diag.agg(
         fits=("start", "size"),
         nonfinite=("n_nonfinite", "sum"),
@@ -148,7 +164,7 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
     stats["fits_per_serial_second"] = stats.fits * 1000 / stats.wall_ms.where(stats.wall_ms > 0)
     stats.to_csv(out_dir / "diagnostics.csv")
     lines.append(
-        "See by_dataset.csv, by_model.csv and by_p.csv for breakdowns, multistart.csv for summed budgets, diagnostics.csv for outcomes and checkpoints.csv for individual results."
+        "See by_dataset.csv, by_model.csv and by_p.csv for breakdowns, multistart.csv for summed budgets, sensitivity.csv for tolerance checks, diagnostics.csv for outcomes and checkpoints.csv for individual results."
     )
     summary = "\n".join(lines) + "\n"
     (out_dir / "summary.md").write_text(summary)

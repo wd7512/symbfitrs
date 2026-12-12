@@ -101,8 +101,8 @@ def _package_metrics(records: Path, budgets: list[float]) -> dict:
         raise ValueError("quick-package compares independent runs and needs fixed targets")
     per_budget = {}
     for b in budgets:
-        for (objective, _), row in table.iterrows():
-            group = scored[scored.objective == objective]
+        for (objective, _), row in table.xs(b, level="budget_ms").iterrows():
+            group = scored[(scored.objective == objective) & (scored.budget_ms == b)]
             per_budget[f"{objective}/{b:g}"] = {
                 "median_ms": float(group.elapsed_ms.median()),
                 "total_ms": float(group.elapsed_ms.sum()),

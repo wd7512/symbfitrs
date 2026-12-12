@@ -17,7 +17,6 @@ def run_job(
     start: str,
     solver_name: str,
     deadline_ms: float = config.RUN_DEADLINE_MS,
-    budgets_ms=(),
     full_history: bool = False,
 ) -> dict:
     t_job = clock_ns()  # includes per-fit setup, for end-to-end throughput
@@ -36,7 +35,7 @@ def run_job(
         prepare(problem.y.size, problem.p)  # untimed one-off setup per shape (JIT compile)
     if prepare_problem := getattr(fn, "prepare_problem", None):
         prepare_problem(inputs)  # untimed setup per problem (a model built for the solver)
-    ev = TimedEvaluator(problem, deadline_ms, budgets_ms, full_history)
+    ev = TimedEvaluator(problem, deadline_ms, full_history)
     job = Job(
         residual=ev.residual,
         p0=theta0.copy(),
@@ -63,7 +62,7 @@ def run_job(
             r = ev.weighted_residual(theta) if theta.shape == (problem.p,) else None
             if r is None or not np.isfinite(theta).all() or not np.isfinite(ev.loss_of(r)):
                 status, error = "failure", "non-finite or misshapen result"
-            elif elapsed_ns < ev.deadline_ns:
+            elif elapsed_ns <= ev.deadline_ns:
                 ev.record(theta, r, elapsed_ns)
 
     def _lst(th):
@@ -83,7 +82,7 @@ def run_job(
         "job_wall_ms": (clock_ns() - t_job) / 1e6,
         "best_loss": ev.best_loss if np.isfinite(ev.best_loss) else None,
         "best_theta": _lst(ev.best_theta),
-        "theta_at": [_lst(t) for t in ev.snapshot_thetas()] if budgets_ms else None,
+        "budget_ms": deadline_ms,
         "nfev": ev.nfev,
         "fev_ms": ev.fev_ns / 1e6,
         "n_nonfinite": ev.n_nonfinite,

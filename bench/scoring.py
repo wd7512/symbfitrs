@@ -73,31 +73,44 @@ def parameter_error(theta, target, atol, rtol):
     return scaled(x - truth, tol).max()
 
 
-def _attempt(fit, budgets, p):
+def _outcome(fit, budget, p):
+    """One capped call. The incumbent and the call must both be on time."""
     status = fit.get("status", "missing")
-    times = np.asarray(fit.get("hist_t_ms", []), float)
-    losses = np.asarray(fit.get("hist_loss", []), float)
-    if times.ndim != 1 or times.shape != losses.shape:
-        return "invalid history", [math.inf] * len(budgets)
-    valid = (times >= 0) & np.isfinite(times) & np.isfinite(losses) & (losses >= 0)
-    best = [losses[valid & (times <= b)].min(initial=np.inf) for b in budgets]
-    if status in ("returned", "converged", "stalled"):
-        theta = np.asarray(fit.get("best_theta"), float)
-        if theta.shape != (p,) or not np.isfinite(theta).all():
-            status = "invalid parameters"
-        elif not np.isfinite(best[-1]):
-            status = "late" if valid.any() else "no finite loss"
-        elif fit.get("best_loss", best[-1]) is None or not math.isfinite(
-            fit.get("best_loss", best[-1])
-        ):
-            status = "invalid loss"
-        else:
-            status = "completed"
-    return status, best
+    if status in ("skipped", "unsupported") or (
+        fit.get("solver") in ("varpropy", "varpro_rs")
+        and (fit.get("error") or "").endswith("needs both linear and nonlinear parameters")
+    ):
+        return "unsupported"
+    if status in ("timeout", "deadline"):
+        return "deadline"
+    if status not in ("returned", "converged", "stalled"):
+        return "missing" if status == "missing" else "failure"
+    elapsed = fit.get("elapsed_ms")
+    if elapsed is None or not 0 <= elapsed <= budget:
+        return "late"
+    theta = np.asarray(fit.get("best_theta"), float)
+    if theta.shape != (p,) or not np.isfinite(theta).all():
+        return "invalid parameters"
+    loss = fit.get("best_loss")
+    if loss is None or not 0 <= loss < math.inf:
+        return "invalid loss"
+    return "completed"
+
+
+def _reference(target, attempts, cap):
+    if target.objective != "competitive":
+        return target.fixed_loss, target.objective
+    final = [a for a in attempts if a["budget_ms"] == cap]
+    if any(a["outcome"] == "missing" for a in final):
+        return None, "incomplete roster"
+    losses = [a["best_loss"] for a in final if a["outcome"] == "completed"]
+    if not losses:
+        return None, "no eligible return"
+    return min(losses), "best found"
 
 
 def score(meta, fits):
-    """One row per scheduled attempt. Only complete rosters define a competitive R."""
+    """Long format, one row per scheduled solver, problem, start and cap."""
     budgets, solvers = (meta["config"][k] for k in ("budgets_ms", "solvers"))
     if (
         not budgets
@@ -105,8 +118,8 @@ def score(meta, fits):
         or not 0 < budgets[0] <= budgets[-1] < math.inf
     ):
         raise ValueError("invalid grid")
-    if len({f"{b:g}" for b in budgets}) != len(budgets):
-        raise ValueError("indistinguishable checkpoint labels")
+    if meta.get("protocol") != "independent-capped-v1":
+        raise ValueError("rerun with independent caps before scoring")
     if (
         not solvers
         or len(set(solvers)) != len(solvers)
@@ -116,12 +129,11 @@ def score(meta, fits):
         raise ValueError("invalid roster")
     records = {}
     for fit in fits:
-        key = fit["problem"], fit["solver"], fit["start"]
+        key = fit["problem"], fit["solver"], fit["start"], fit["budget_ms"]
         if key in records:
             raise ValueError(f"duplicate attempt {key}")
         records[key] = fit
-    rows = []
-    seen = set()
+    rows, seen = [], set()
     for pb in meta["schedule"]:
         pid = pb["problem"]
         if (
@@ -138,74 +150,60 @@ def score(meta, fits):
             raise ValueError(f"inconsistent target for {pid}")
         attempts = []
         for solver in solvers:
+            skips = meta.get("skips", {}).get(solver, meta.get("skipped", {}))
             for start in pb["starts"]:
-                fit = records.pop((pid, solver, start), {})
-                status, best = _attempt(fit, budgets, pb["p"])
-                if not fit and pid in meta.get("skips", {}).get(solver, {}):
-                    status = "skipped"
-                attempts.append((solver, start, fit, status, best))
-        ref = target.fixed_loss
-        if target.objective == "competitive":
-            incomplete = any(a[3] in ("missing", "skipped") for a in attempts)
-            ref = (
-                None
-                if incomplete
-                else min((a[4][-1] for a in attempts if a[3] == "completed"), default=None)
-            )
-        for solver, start, fit, status, best in attempts:
-            row = {
-                **pb,
-                "solver": solver,
-                "start": start,
-                "objective": target.objective,
-                "ref": ref,
-                "outcome": status,
-                "status": fit.get("status", status),
-                "improved": target.objective == "fixed"
-                and status == "completed"
-                and best[-1] < ref,
-            }
-            for name in ("nfev", "fev_ms", "elapsed_ms", "n_nonfinite", "error", "job_wall_ms"):
-                row[name] = fit.get(name)
-            snapshots = fit.get("theta_at") or [None] * len(budgets)
-            for i, (b, loss) in enumerate(zip(budgets, best, strict=True)):
-                if target.truth and i < len(fit.get("refits", [])):
-                    snap = fit["refits"][i]
-                    loss = (
-                        snap["loss"]
-                        if 0 <= snap["time_ms"] <= b
-                        and snap["loss"] is not None
-                        and snap["status"] in ("converged", "stalled")
-                        else math.inf
+                for budget in budgets:
+                    fit = records.pop((pid, solver, start, budget), {})
+                    if not fit and pid in skips:
+                        fit = {"status": "unsupported", "error": skips[pid]}
+                    row = {
+                        **pb,
+                        "solver": solver,
+                        "start": start,
+                        "budget_ms": budget,
+                        "objective": target.objective,
+                        "status": fit.get("status", "missing"),
+                        "outcome": _outcome(fit, budget, pb["p"]),
+                    }
+                    for name in (
+                        "nfev",
+                        "fev_ms",
+                        "elapsed_ms",
+                        "n_nonfinite",
+                        "error",
+                        "job_wall_ms",
+                        "best_loss",
+                        "best_theta",
+                    ):
+                        row[name] = fit.get(name)
+                    attempts.append(row)
+        ref, reference_status = _reference(target, attempts, budgets[-1])
+        for row in attempts:
+            row["ref"] = ref
+            row["reference_status"] = reference_status
+            loss = row["best_loss"]
+            valid = row["outcome"] == "completed"
+            row["improved"] = target.objective == "fixed" and valid and loss < ref
+            for level, tol in tolerances.items():
+                ratio = error = math.inf
+                if valid and target.truth:
+                    ratio = error = parameter_error(row["best_theta"], target, **tol)
+                elif valid and ref is not None:
+                    gap = max(0.0, loss - ref)
+                    error = gap / max(abs(ref), 1e-12 * target.scale[0])
+                    limit = max(tol["atol"][0], tol["rtol"] * abs(ref))
+                    ratio = gap / limit if limit else (math.inf if gap else 0.0)
+                row[f"ratio_{level}"] = ratio
+                row[f"error_{level}"] = error
+                row[level] = (
+                    bool(ratio <= 1)
+                    if target.truth
+                    else (
+                        valid
+                        and ref is not None
+                        and reaches(loss, ref, tol["atol"][0], tol["rtol"])
                     )
-                row[f"best_{b:g}ms"] = loss
-                for level in LEVELS:
-                    tol = tolerances[level]
-                    ok = status == "completed" and math.isfinite(loss)
-                    if target.truth:
-                        error = (
-                            parameter_error(snapshots[i], target, **tol)
-                            if ok and i < len(snapshots)
-                            else math.inf
-                        )
-                        ok = error <= 1
-                    else:
-                        ok = (
-                            ok
-                            and ref is not None
-                            and reaches(loss, ref, tol["atol"][0], tol["rtol"])
-                        )
-                        error = (
-                            max(0, loss - ref) / max(abs(ref), 1e-12 * target.scale[0])
-                            if ref is not None and status == "completed"
-                            else math.inf
-                        )
-                    row[f"{level}_{b:g}ms"] = bool(ok)
-                    if ok:
-                        row.setdefault(f"first_{level}", b)
-                    if i == len(budgets) - 1:
-                        row[f"error_{level}"] = error
-                        row.setdefault(f"first_{level}", np.nan)
+                )
             rows.append(row)
     if records or not rows:
         raise ValueError("unexpected attempts or empty plan")
@@ -213,11 +211,19 @@ def score(meta, fits):
 
 
 def rates(df, by=()):
-    """Equal weight per problem within each bin, including absent starts."""
-    cols = [c for c in df if c.startswith(("loose_", "strict_"))]
-    keys = ["objective", "solver", *by]
-    per = df.groupby([*keys, "problem"])[cols].mean()
+    """Weight each problem equally at each independent time budget."""
+    keys = ["objective", "solver", "budget_ms", *by]
+    per = df.groupby([*keys, "problem"])[list(LEVELS)].mean()
     return per.groupby(level=keys).mean()
+
+
+def sensitivity(df):
+    """Change both allowances proportionally without refitting or changing references."""
+    results = {}
+    for factor in (0.1, 1.0, 10.0):
+        flags = {level: df[f"ratio_{level}"] <= factor for level in LEVELS}
+        results[factor] = rates(df.assign(**flags), ["dataset"])
+    return pd.concat(results, names=["tolerance_multiplier"])
 
 
 def ranking_scores(df: pd.DataFrame, budgets: list[float]) -> pd.DataFrame | None:
@@ -237,9 +243,10 @@ def ranking_scores(df: pd.DataFrame, budgets: list[float]) -> pd.DataFrame | Non
     sub = sub.copy()
     rows: dict = {}
     for b in budgets:
-        sub.loc[sub.outcome != "completed", f"best_{b:g}ms"] = np.inf
-        per = sub.groupby(["solver", "dataset", "curve", "model"]).agg(
-            L=(f"best_{b:g}ms", "min"), R=("ref", "first")
+        current = sub[sub.budget_ms == b].copy()
+        current.loc[current.outcome != "completed", "best_loss"] = np.inf
+        per = current.groupby(["solver", "dataset", "curve", "model"]).agg(
+            L=("best_loss", "min"), R=("ref", "first")
         )
         for s, g in per.groupby(level="solver"):
             taus, top1 = [], []

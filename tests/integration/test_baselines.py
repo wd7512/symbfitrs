@@ -25,8 +25,8 @@ def test_baselines_fit_an_easy_problem(name, weighted):
     y = model.predict(np.array([1.2, 0.5, 0.2]))
     w = np.linspace(1, 3, 50) if weighted else None
     pb = Problem("t/d/0", "t", "d", "0", model, y, {"s": np.array([1.0, 0.4, 0.0])}, weights=w)
-    rec = run_job(pb, "s", name, deadline_ms=500, budgets_ms=[500])
-    # Adam has no stopping rule: it runs to the deadline, and the best point seen is scored
+    rec = run_job(pb, "s", name, deadline_ms=500)
+    # Adam has no stopping rule: it runs to the deadline, and still reports its best point for diagnostics
     assert rec["status"] == ("deadline" if name == "torch_adam" else "returned"), rec["error"]
     # Migrad stops on its estimated distance to the minimum (EDM < 2e-3 * tol), not near zero
     assert rec["best_loss"] < {
