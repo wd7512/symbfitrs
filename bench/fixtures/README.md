@@ -85,8 +85,12 @@ parameters. Solvers use retention-only MSE with WP4 dewpoint points carrying
 factor for countering the ~1% share of dewpoint rows — still not the paper's
 joint retention/conductivity objective. Shape parameters are log-transformed;
 offset and amplitude remain unconstrained. This is not a calibrated gate or
-release chart suite. The [2026-12-12 validation run](https://github.com/wd7512/symbfitrs/actions/runs/49015141349)
+release chart suite. The initial **unweighted** [2026-12-12 validation run](https://github.com/wd7512/symbfitrs/actions/runs/49015141349)
 confirmed 572 eligible samples and 111,734 measured points across them, 200
 sample/model problems and 400 fits per solver, and passed the loader test and
-both runners. [Full results and manifest](https://github.com/wd7512/symbfitrs/actions/runs/49015141349/artifacts/16634033676).
+both runners for the original unweighted objective. [Full results and manifest](https://github.com/wd7512/symbfitrs/actions/runs/49015141349/artifacts/16634033676).
+For the weighted objective, use the current configuration and compare only
+results from the same weighting and reference set. The original run establishes
+data provenance and eligibility, not weighted solver performance. See
+[PR #229](https://github.com/wd7512/symbfitrs/pull/229) for weighted validation evidence.
 The pilot is not part of the calibrated panel or default release sweep.
