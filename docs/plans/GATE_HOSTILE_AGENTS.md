@@ -57,8 +57,10 @@ Decided by the owner on 2026-12-11.
 3. **Done: `dev` requires branches to be up to date before merging.** Each gate ran against
    the `dev` it merges into. `static` and `gate verdict` are bound to GitHub Actions
    (integration 15368).
-4. **Done: `gate-ledger` is append-only.** Ruleset 29270138 forbids deletion and
-   force-push.
+4. **Done: `gate-ledger` history cannot be rewritten.** Ruleset 29270138 forbids
+   deletion and force-push, so past entries stay reachable. That does not stop an
+   ordinary commit from editing earlier lines: entries stay unmodified by the gate's
+   own behaviour (`bench/gate/ledger.py` only ever appends), not by the ruleset.
 5. **Fork approval:** not needed while there are no fork PRs.
 
 ## Phase 2: make the gate's numbers trustworthy (later PRs)
