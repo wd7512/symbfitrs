@@ -24,14 +24,50 @@ def test_the_harness_hashes_the_package_as_the_worker_does():
 
 def test_two_installs_of_one_build_match(tmp_path):
     a, b = _venv(tmp_path / "base-env"), _venv(tmp_path / "candidate-env")
-    # Install metadata and run-time bytecode differ between installs; neither counts.
+    # Install metadata differs between installs and never runs: it does not count.
     info = a.parent.parent / "lib/python3.12/site-packages/symbfitrs-0.3.1.dist-info"
     info.mkdir()
     (info / "direct_url.json").write_text('{"url": "file:///base"}')
-    cache = a.parent.parent / "lib/python3.12/site-packages/symbfitrs/__pycache__"
+    assert fingerprint.build(a) == fingerprint.build(b)
+
+
+def test_bytecode_beside_the_package_changes_only_the_environment_hash(tmp_path):
+    # .pyc files are executable code, so unlike dist-info they count.
+    a = fingerprint.build(_venv(tmp_path / "a"))
+    python = _venv(tmp_path / "b")
+    cache = python.parent.parent / "lib/python3.12/site-packages/symbfitrs/__pycache__"
     cache.mkdir()
     (cache / "__init__.cpython-312.pyc").write_bytes(b"\x00")
-    assert fingerprint.build(a) == fingerprint.build(b)
+    b = fingerprint.build(python)
+    assert a["runtime"] == b["runtime"]
+    assert a["env"] != b["env"]
+
+
+def test_a_symlink_counts_its_targets_contents(tmp_path):
+    python = _venv(tmp_path / "a")
+    site = python.parent.parent / "lib/python3.12/site-packages"
+    outside = tmp_path / "outside.py"
+    outside.write_text("x = 1\n")
+    (site / "linked.py").symlink_to(outside)
+    before = fingerprint.build(python)
+    outside.write_text("x = 2\n")  # same link, same target path, new contents
+    after = fingerprint.build(python)
+    assert before["runtime"] == after["runtime"]
+    assert before["env"] != after["env"]
+
+
+def test_a_symlinked_directory_counts_its_contents(tmp_path):
+    python = _venv(tmp_path / "a")
+    site = python.parent.parent / "lib/python3.12/site-packages"
+    outside = tmp_path / "plug"
+    outside.mkdir()
+    (outside / "mod.py").write_text("x = 1\n")
+    (site / "plug").symlink_to(outside, target_is_directory=True)
+    before = fingerprint.build(python)
+    (outside / "mod.py").write_text("x = 2\n")
+    after = fingerprint.build(python)
+    assert before["runtime"] == after["runtime"]
+    assert before["env"] != after["env"]
 
 
 def test_a_changed_extension_changes_both_hashes(tmp_path):

@@ -325,8 +325,13 @@ def decide(args, log=print) -> dict:
                 f"(PR {earlier.get('pr')}, {earlier.get('head_sha')}): a decided test is final"
             )
     summary["failures"] = failures
-    # Identical only if the whole installed environment matches too (fingerprint.py).
-    identical = q["runtime_base"] == q["runtime_cand"] and q.get("env_base") == q.get("env_cand")
+    # Identical only if the whole installed environment matches too (fingerprint.py);
+    # missing env metadata (both sides) never qualifies -- it is timed instead.
+    identical = (
+        q["runtime_base"] == q["runtime_cand"]
+        and q.get("env_base") is not None
+        and q["env_base"] == q.get("env_cand")
+    )
     if failures:
         summary["result"] = "fail"
         return summary

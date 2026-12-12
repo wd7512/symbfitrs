@@ -70,7 +70,10 @@ Row 4. The fixes, in order of value:
    identity then can't skip timing. Done in `bench/gate/fingerprint.py`: the harness hashes the
    package before any worker starts and stops if the worker reports a different hash, and
    two builds count as identical only if their whole site directories match too (so a
-   `.pth` file or `sitecustomize` can't hide behind an unchanged package).
+   `.pth` file or `sitecustomize` can't hide behind an unchanged package; symlink targets'
+   contents and `__pycache__` bytecode count, `dist-info` metadata does not, and missing
+   env hashes are timed rather than identical). Worker-reported losses and parameters are
+   item 2, not covered by fingerprinting.
 2. **Base code checks the results.** Workers also return fitted parameters. A worker built
    from base recomputes loss as `mean((w·(predict − y))²)`, plus parameter and rank errors,
    and the solved count uses those numbers. On a mismatch the gate fails.

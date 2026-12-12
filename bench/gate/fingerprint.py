@@ -9,11 +9,20 @@ worker starts, and never imports the build:
   equal what the worker reports, or the gate stops.
 * ``env_sha256``: every file in the venv's site directories. Two builds are identical only
   if this matches too, so a ``.pth`` file, a ``sitecustomize`` or a second copy of the package
-  can't hide a change behind an unchanged package hash.
+  can't hide a change behind an unchanged package hash. Symlinks contribute their target
+  path *and* the target's contents (a symlinked directory is walked under the link's own
+  path), so repointing or editing what a link reaches changes the hash; absolute targets
+  that differ between two installs also differ here, which errs towards timing.
 
-Left out of ``env_sha256``, because they differ between two installs of the same source and
-Python never runs them: ``__pycache__`` (bytecode written at run time) and every
-``*.dist-info`` directory (install metadata: source path, SBOM timestamps, uv's cache notes).
+Left out of ``env_sha256``: every ``*.dist-info`` directory (install metadata: source path,
+SBOM timestamps, uv's cache notes). It differs between two installs of the same source and
+the import system never executes code from it. ``__pycache__`` is *not* left out: bytecode
+is executable code, so a poisoned ``.pyc`` beside an unchanged source counts as a change
+(fresh paired installs have no ``__pycache__`` or identical ``__pycache__``).
+
+Not covered here (phase 2 items 2+ in GATE_HOSTILE_AGENTS.md): losses and parameters the
+worker reports, and anything outside the site directories. Missing env hashes never count
+as identical (``run.decide`` requires both present and equal), so absent metadata is timed.
 """
 
 import hashlib
@@ -50,21 +59,62 @@ def package_sha256(package: Path) -> str:
     return digest.hexdigest()
 
 
-def _volatile(rel: Path) -> bool:
-    return "__pycache__" in rel.parts or rel.parts[0].endswith(".dist-info")
+def _excluded(rel: str) -> bool:
+    """``dist-info`` metadata only; ``__pycache__`` bytecode is executable and counts."""
+    return rel.split("/", 1)[0].endswith(".dist-info")
+
+
+def _site_files(root: Path) -> list[tuple[str, Path]]:
+    """Every file or link under ``root`` as ``(relative path, path)``, sorted.
+
+    Symlinked directories are walked once, under the link's own path, so their contents
+    are hashed; a directory already reached is recorded but not descended into again.
+    """
+    found: list[tuple[str, Path]] = []
+    seen = {root.resolve()}
+    stack = [(root, "")]
+    while stack:
+        directory, prefix = stack.pop()
+        for entry in sorted(directory.iterdir(), key=lambda p: p.name):
+            rel = f"{prefix}/{entry.name}" if prefix else entry.name
+            if entry.is_symlink():
+                found.append((rel, entry))
+                target = entry.resolve()
+                if target.is_dir() and target not in seen:
+                    seen.add(target)
+                    stack.append((target, rel))
+            elif entry.is_dir():
+                resolved = entry.resolve()
+                if resolved in seen:
+                    found.append((rel, entry))
+                else:
+                    seen.add(resolved)
+                    stack.append((entry, rel))
+            elif entry.is_file():
+                found.append((rel, entry))
+    return sorted(found)
 
 
 def env_sha256(dirs: list[Path]) -> str:
     digest = hashlib.sha256()
     for root in dirs:
-        for path in sorted(p for p in root.rglob("*") if p.is_file() or p.is_symlink()):
-            rel = path.relative_to(root)
-            if _volatile(rel):
+        for rel, path in _site_files(root):
+            if _excluded(rel):
                 continue
-            digest.update(str(rel).encode() + b"\0")
-            digest.update(
-                b"link:" + str(path.readlink()).encode() if path.is_symlink() else path.read_bytes()
-            )
+            digest.update(rel.encode() + b"\0")
+            if path.is_symlink():
+                digest.update(b"link:" + str(path.readlink()).encode() + b"\0")
+                target = path.resolve()
+                if target.is_file():
+                    digest.update(b"file:" + target.read_bytes())
+                elif target.is_dir():
+                    digest.update(b"dir:")  # its contents follow under this link's path
+                else:
+                    digest.update(b"broken")
+            elif path.is_dir():
+                digest.update(b"dir-seen")
+            else:
+                digest.update(path.read_bytes())
     return digest.hexdigest()
 
 
