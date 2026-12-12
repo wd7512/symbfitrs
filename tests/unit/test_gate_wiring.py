@@ -1,5 +1,7 @@
 """Gate v2 wiring: PR options, Bench lines, auto-merge rules and the pre-release sign test."""
 
+from pathlib import Path
+
 import pytest
 
 from bench.gate import automerge, pr
@@ -147,3 +149,23 @@ def test_auto_merge_waits_for_every_other_check():
 )
 def test_sign_test(lost, gained, p):
     assert sign_test(lost, gained) == pytest.approx(p)
+
+
+@pytest.mark.parametrize("mode", ["speed", "accuracy", "simplify"])
+def test_modes_that_prove_a_gain_may_merge(mode):
+    assert automerge.mode_reasons(mode) == []
+
+
+@pytest.mark.parametrize("mode", ["feature", "", "Speed", "speed ", "unknown"])
+def test_other_modes_go_to_the_owner(mode):
+    # An allowlist: feature, a missing mode and anything not spelled exactly go to the owner.
+    assert automerge.mode_reasons(mode)
+
+
+def test_automerge_judges_the_mode_the_gate_ran_in():
+    ci = Path(".github/workflows/ci.yml").read_text()
+    gate = Path(".github/workflows/gate-v2.yml").read_text()
+    script = Path(".github/gate-automerge.py").read_text()
+    assert "GATE_MODE: ${{ needs.gate-v2-ltc.outputs.mode }}" in ci
+    assert "value: ${{ jobs.plan.outputs.mode }}" in gate
+    assert "mode_reasons(MODE)" in script
