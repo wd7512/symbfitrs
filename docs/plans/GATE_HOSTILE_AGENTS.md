@@ -1,7 +1,8 @@
 # Gate v2 against hostile agents
 
 Status: phase 1 is merged (#196), and auto-merge is on (#195). The owner has decided the
-settings below (2026-12-11). Phase 2 is a proposal.
+settings below (2026-12-11). Phase 2 item 1 (build fingerprinting) is done in #210;
+the rest of phase 2 is a proposal.
 
 Auto-merge (#195) lets an agent's PR reach `dev` with nobody reading it. This plan covers a
 hostile agent: one that has been prompt-injected, compromised or misaligned, and tries to
