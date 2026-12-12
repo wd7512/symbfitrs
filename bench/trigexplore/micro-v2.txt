@@ -1,0 +1,84 @@
+== max |err| vs f64::sin ==
+candidate                   [0,0.01]  [0,0.7853981633974483]  [0,6.283185307179586]  [0,100]  [0,10000]  [0,1000000]
+libm-sin                   8.674e-19   1.110e-16   1.110e-16   1.110e-16   1.110e-16   1.110e-16
+bhaskara                    1.795e-4    1.632e-3    1.632e-3    1.632e-3    1.632e-3    1.632e-3
+taylor5_h                  1.735e-18   6.928e-12   1.146e-10   1.146e-10   1.146e-10   1.146e-10
+taylor6                    1.735e-18   2.043e-14   3.889e-13   3.889e-13   3.888e-13   3.888e-13
+taylor7_h                  1.735e-18   1.110e-16   1.110e-15   1.110e-15   1.110e-15   1.110e-15
+pade32_h                   3.469e-18   3.597e-12   3.597e-12   3.597e-12   3.597e-12   3.597e-12
+pade43_h                   3.469e-18   2.220e-16   2.220e-16   2.220e-16   2.220e-16   2.220e-16
+estrin7_h                  1.735e-18   2.220e-16   1.110e-15   1.221e-15   1.110e-15   1.221e-15
+cos errs (taylor8 branchy, pade44 pair):
+taylor8cos                 1.110e-16   1.110e-16   2.220e-16   2.220e-16   2.220e-16   2.220e-16
+pade44cos                  2.220e-16   2.220e-16   2.220e-16   2.220e-16   2.220e-16   2.220e-16
+
+== scalar ns/elem (sin) ==
+candidate                   [0,0.01]  [0,0.7853981633974483]  [0,6.283185307179586]  [0,100]  [0,10000]  [0,1000000]
+f64::sin                        1.33        1.42        5.53        5.54        5.58        8.58
+libm::sin                       2.11        2.10        8.13       10.27       10.80       10.64
+bhaskara                        1.51        1.46        1.46        1.45        1.45        1.45
+taylor7_branchy                 1.99        1.99        8.87        8.64        8.78        8.63
+taylor7_branchless              3.26        3.27        3.27        3.28        3.29        3.28
+taylor6_bl                      2.70        2.70        2.70        2.71        2.70        2.70
+pade43_branchless               3.33        3.33        3.33        3.33        3.33        3.33
+estrin_bl                       2.71        2.71        2.72        2.72        2.73        2.72
+
+== scalar ns/pair sin+cos (fused; compiler may CSE 'separate') ==
+candidate                   [0,0.01]  [0,0.7853981633974483]  [0,6.283185307179586]  [0,100]  [0,10000]  [0,1000000]
+f64 separate                    2.80        2.81        6.62        6.67        6.59       10.01
+taylor6 fused_bl                3.20        3.21        3.20        3.21        3.20        3.21
+taylor7+8 fused_bl              3.82        3.85        3.83        3.83        3.82        3.82
+pade43 pair bl                  3.85        3.83        3.83        3.83        3.82        3.83
+estrin fused_bl                 3.08        3.09        3.08        3.08        3.09        3.08
+
+== tape-shaped slice maps, random [0,2pi] (ns/elem or /pair) ==
+  f64 sin map                            4.97 ns/elem
+  taylor7 sin branchy                    6.91 ns/elem
+  taylor7 sin branchless                 1.46 ns/elem
+  pade43 sin branchless                  1.50 ns/elem
+  bhaskara sin                           0.65 ns/elem
+  taylor6 sincos fused                   1.59 ns/pair
+  taylor6 sin+cos separate               1.28 ns/pair
+  f64 sin+cos separate                   4.99 ns/pair
+  estrin sincos fused                    1.84 ns/pair
+
+== tape-shaped slice maps, random [0,100] (ns/elem or /pair) ==
+  f64 sin map                            5.14 ns/elem
+  taylor7 sin branchy                    6.79 ns/elem
+  taylor7 sin branchless                 1.45 ns/elem
+  pade43 sin branchless                  1.50 ns/elem
+  bhaskara sin                           0.65 ns/elem
+  taylor6 sincos fused                   1.59 ns/pair
+  taylor6 sin+cos separate               1.28 ns/pair
+  f64 sin+cos separate                   5.25 ns/pair
+  estrin sincos fused                    1.83 ns/pair
+
+== tape-shaped slice maps, random [0,1e4] (ns/elem or /pair) ==
+  f64 sin map                            5.08 ns/elem
+  taylor7 sin branchy                    6.95 ns/elem
+  taylor7 sin branchless                 1.48 ns/elem
+  pade43 sin branchless                  1.50 ns/elem
+  bhaskara sin                           0.65 ns/elem
+  taylor6 sincos fused                   1.59 ns/pair
+  taylor6 sin+cos separate               1.28 ns/pair
+  f64 sin+cos separate                   5.27 ns/pair
+  estrin sincos fused                    1.84 ns/pair
+
+== sorted inputs, sorted [0,4pi] ==
+  f64 sin map                            1.68 ns/elem
+  taylor7 sin branchy                    2.31 ns/elem
+  taylor7 sin branchless                 1.45 ns/elem
+  taylor6 sincos fused                   1.59 ns/pair
+  f64 sin+cos separate                   1.68 ns/pair
+
+== sorted inputs, sorted [0,100] ==
+  f64 sin map                            1.72 ns/elem
+  taylor7 sin branchy                    1.66 ns/elem
+  taylor7 sin branchless                 1.46 ns/elem
+  taylor6 sincos fused                   1.66 ns/pair
+  f64 sin+cos separate                   1.72 ns/pair
+
+== small-arg shortcuts, scalar ==
+sin=x if |x|<0.01:   [0,0.01]=0.63 [0,2pi]=9.43
+sin=x-x3/6 if <0.03: [0,0.01]=0.70 [0,2pi]=9.29
+f64::sin:            [0,0.01]=1.16 [0,2pi]=5.17

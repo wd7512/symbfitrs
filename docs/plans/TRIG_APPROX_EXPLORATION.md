@@ -1,0 +1,336 @@
+# Trigonometric approximations for faster fitting — exploration report
+
+Branch: `explore/trig-approx` (local worktree `trig-pade-explore`, off `origin/dev`).
+Status: exploration only. Nothing here is proposed for merge as-is; the default
+build is bit-identical to `dev` (all 39 Rust tests pass, including the tape
+bit-identity tests).
+
+## TL;DR
+
+Replacing libm `sin`/`cos` with Bhaskara, Padé, Taylor, or fused/polynomial
+kernels does **not** produce a reliable end-to-end fit speedup on this machine
+(Apple M5 Pro, generic aarch64 rustc target):
+
+- Per-evaluation wins of ~20% (branchless Taylor/Padé kernels in tape-shaped
+  loops) are washed out by step-count changes: a 1–5 ulp model perturbation
+  changes LM trajectories, and on few-step VarPro fits ±1 step costs more than
+  the evaluation saving (p=50 far: 7→13 steps, 1.77→2.84 ms; p=99: 1→5 steps,
+  4.43→8.22 ms).
+- On the argument order real fits actually produce (x columns mostly
+  monotonic ⇒ sin arguments monotonic within a column), platform libm is
+  already fast — quadrant branches predict perfectly and small-argument fast
+  paths engage (~1.7 ns/elem in-tape vs ~5 ns/elem on shuffled arguments).
+- Coarse approximations (Bhaskara, max err 1.6e-3; Taylor-5, ~1e-10) only win
+  under a two-phase "approximate → exact polish" scheme, and only in a minority
+  of cases (Bhaskara chain: 2.3× on one many-step case, 15% on chirp; 5–11×
+  *slower* on VarPro mixtures, where the distorted model takes many more
+  steps, sometimes to absurd parameters ~1e10).
+- `sin(x) = x` for x≪1 is a non-starter here: <0.01 arguments are 0.1–1.6% of
+  evaluations in every instrumented fit, and the branch itself costs more than
+  it saves on unordered data (9.4 ns/elem measured).
+
+The one robust, transferable finding is a *prerequisite*, not a speedup: a
+per-element libm fallback branch inside the approximation **scalarises the
+tape loop** (3.0 vs 1.5 ns/elem). Any future kernel must be branchless with a
+separate fixup pass for |x| > 1e6 lanes (validated: 1.7 ns/elem).
+
+Whether the picture differs on the x86-64 gate runners (generic SSE2 target,
+glibc scalar libm, no FMA contraction in generic Rust) is genuinely unknown
+from local evidence — see "Platform caveats". A `Gate: speed` PR is the only
+way to measure that, and this report's recommendation is not to spend one on
+the unconditional replacement; the conditional (per-fit, coarse-phase) design
+sketched at the end is the only variant with a plausible mechanism left.
+
+## Where sin/cos actually execute
+
+- `src/tape.rs:296-298` — tape tags 7/8/9 call `f64::sin/cos/tan` in the
+  generic `unary` slice loop. This is the only dynamic evaluation site.
+- `src/expr.rs:198-207` — symbolic differentiation: d(sin)=cos, d(cos)=−sin,
+  d(tan)=1/cos². So a model containing sin needs **both** sin and cos in its
+  Jacobian tape, as separate register passes.
+- `src/tape.rs:371-387` (`Bound::new`) — parameter-independent registers are
+  evaluated once at bind time. Static trig (e.g. `cos(k·π·x)` designs,
+  NIST ENSO's fixed harmonics) never reaches the per-iteration path; only
+  trig of parameter-dependent arguments is a candidate.
+- `src/expr.rs:23-45` — constant folding at compile time uses libm; negligible
+  volume, left exact in the prototype.
+- Routes (`src/fit.rs`): VarPro (separable) evaluates the `sep` tape (sin
+  basis) per residual and `fj_nonlin` (cos derivative) per Jacobian, plus an
+  SVD/QR of Φ per residual. Full LM evaluates `f` per trial and `fj` per
+  iteration, plus one Jacobian factorisation per iteration.
+
+## Candidates and accuracy
+
+All candidates share a Cody–Waite π/2 reduction
+(k = round-to-nearest via the 2⁵² magic constant, r = x − k·HI − k·LO with
+glibc's HI/LO; decimal-verified HI+LO = π/2 to 4e-21 — note the commonly
+copied LO2 term must *not* be subtracted with these constants, doing so costs
+k·6.1e-17, measured). Errors below are max |err| vs `f64::sin` over random
+grids (200k pts/range, `bench/trigexplore/micro-v2.txt`):
+
+| candidate | [0,π/4] | [0,2π] | [0,100] | [0,1e6] |
+|---|---|---|---|---|
+| libm crate `sin` | 1.1e-16 | 1.1e-16 | 1.1e-16 | 1.1e-16 |
+| Bhaskara I (+π reduction) | 1.6e-3 | 1.6e-3 | 1.6e-3 | 1.6e-3 |
+| Taylor sin deg 11 (K=5) | 6.9e-12 | 1.1e-10 | 1.1e-10 | 1.1e-10 |
+| Taylor sin deg 13 (K=6) | 2.0e-14 | 3.9e-13 | 3.9e-13 | 3.9e-13 |
+| Taylor sin deg 15 (K=7) + cos deg 16 | 1.1e-16 | 1.1e-15 | 1.1e-15 | 1.1e-15 |
+| Padé sin/x [3/2] (hw) | 3.6e-12 | 3.6e-12 | 3.6e-12 | 3.6e-12 |
+| Padé sin/x [4/3], cos [4/4] | 2.2e-16 | 2.2e-16 | 2.2e-16 | 2.2e-16 |
+| Estrin deg 15/16 | 2.2e-16 | 1.1e-15 | 1.2e-15 | 1.2e-15 |
+| sin(x)=x for \|x\|<0.01 | 1.7e-7 | — | — | — |
+
+Padé coefficients were derived by exact rational arithmetic from the Taylor
+series (generator in the exploration history; values in
+`bench/trigexplore/micro/src/main.rs`). Key structural facts:
+
+- **Derivative consistency is available for free with Taylor**: cos truncated
+  at the matching degree *is* the exact derivative of the sin truncation, so
+  LM sees a consistent (residual, Jacobian) pair for the perturbed model.
+  Padé pairs (sin [4/3] + cos [4/4]) are not exact derivatives of each other,
+  but the inconsistency is O(1e-16) — harmless. Bhaskara admits an exact
+  derivative pair too: with w = u(π−u), D = 5π²−4w on the π-reduced argument,
+  cos ≈ (−1)^k · 16(π−2u)·5π²/D² (unit-tested against central differences in
+  `src/trig.rs`).
+- Full-precision Taylor (K=7 sin / K=8 cos) is flat at ~5 ulp out to |x|=1e6
+  with the corrected constants. Beyond ~1e6 the reduction degrades;
+  production code needs the fixup pass (below), not a per-element branch.
+
+## Micro-benchmarks (Apple M5 Pro, generic aarch64, release)
+
+Two loop shapes matter: the scalar accumulation loop (`acc += f(x)`, what a
+naive loop compiles to) and the tape-shaped slice map (`out[i] = f(xs[i])`).
+They differ by 2–3× for branchless kernels because only the map form
+vectorises (NEON, 2×f64).
+
+ns/elem, sin (best of 7×8 passes over 2¹⁸ pts; full tables in `micro-v2.txt`):
+
+| form | args | f64::sin | libm crate | Bhaskara | Taylor7 branchless | Padé[4/3] branchless |
+|---|---|---|---|---|---|---|
+| scalar | random [0,2π] | 5.5 | 8.1 | 1.5 | 3.3 | 3.3 |
+| scalar | random [0,π/4] | 1.4 | 2.1 | 1.5 | 3.3 | 3.3 |
+| slice map | random [0,2π] | 5.0 | — | 0.65 | 1.5 | 1.5 |
+| slice map | sorted [0,4π] | 1.7 | — | — | 1.5 | — |
+
+Findings:
+
+1. **Argument order dominates libm cost.** Shuffled arguments: 5.0 ns/elem.
+   Monotonic arguments (what fits produce): 1.7 ns/elem — quadrant branches
+   predict and Apple's small-argument fast paths engage. Branchy quadrant
+   reconstruction shows the same effect in reverse (6.9 ns shuffled vs
+   1.7–2.3 sorted): always ship branchless reconstruction.
+2. **Fused sincos ≈ separate passes when vectorised.** Taylor6 pair fused
+   1.59 ns/pair vs two separate passes 1.28 ns/pair (separate wins slightly —
+   one output stream per pass). Unfused tape passes are not the bottleneck;
+   a sincos tape instruction is not worth the layout surgery (and `src/tape.rs`
+   has 3 production lines of budget headroom: 377/380).
+3. **Padé ≈ Taylor at full precision** (1.50 vs 1.46 ns/elem map) — the vector
+   division is not the bottleneck at 2-wide NEON. Padé[3/2] (3.6e-12) is
+   interesting only for a hypothetical cheap mode: same cost class as
+   Taylor K=5 (1.1e-10) at 30× the accuracy.
+4. **Estrin loses to Horner** here (1.84 vs 1.59 fused pair): constant
+   divisions in the Estrin form and higher instruction count; Horner chains
+   overlap fine out-of-order.
+5. **The fallback-branch trap** (`bench/trigexplore/alias.txt`): tape-shaped
+   same-buffer loop, branchless kernel: 1.45 ns/elem. Adding
+   `if |x|>1e6 { x.sin() } else { kernel }` per element: **3.01 ns/elem** —
+   the loop scalarises. Branchless kernel + separate fixup scan: 1.70.
+   This also explains why the first in-crate prototype was slower everywhere
+   (3.44 ns/elem in-tape) until the branch was removed (1.89).
+6. **Small-argument shortcuts**: `sin(x)=x` if |x|<0.01 runs 0.63 ns/elem when
+   always taken vs libm 1.16, but 9.4 ns/elem on mixed arguments
+   (misprediction carousel). Measured argument histograms (below) show <1.6%
+   of fit evaluations are even in that bucket. Not worth it.
+
+## Prototype in this branch
+
+- `src/trig.rs` — policy kernels: exact (default), `trig-approx`
+  (Taylor 7/8 branchless), `trig-cheap` (Taylor 5/5, derivative-consistent,
+  ~1e-10), `trig-bhaskara` (Bhaskara pair, ~1.6e-3). Features are mutually
+  exclusive by precedence in `pair()`; `trig-stats` feature enables the
+  argument-magnitude counters in `trig::stats_snapshot()`.
+- `src/tape.rs:296-297` — tags 7/8 dispatch to `trig::sin_eval/cos_eval`;
+  default build calls `f64::sin/cos` directly (no pair computation, no
+  counters — verified bit-identical by the existing tape tests).
+- `tan` stays exact in all modes (its Jacobian tape uses cos, so cheap modes
+  get an O(ε) Jacobian inconsistency through tan — acceptable for coarse
+  phases, noted for production).
+- Harnesses: `bench/trigexplore/micro` (micro-benchmarks + error survey +
+  aliasing/fallback isolation), `bench/trigexplore/fitbench` (fit-level A/B:
+  `fit-bench` cases + `tapebench` raw-tape timings; env hooks
+  `FITBENCH_OUT`/`FITBENCH_IN`/`FITBENCH_BUDGET_MS` chain two-phase fits
+  across builds). Raw outputs: `bench/trigexplore/*.txt`.
+
+## In-tape timings (branchless builds, best of 9×200 evals)
+
+ns/elem (per observation; sinmix rows have 25 trig ops per observation):
+
+| tape | exact | approx (T7/8) | cheap (T5) | Bhaskara |
+|---|---|---|---|---|
+| `sin(a*x)`, m=5000 | 1.86 | 1.89 | 1.49 | 0.90 |
+| damped osc `f`, m=5000 | 4.89 | 4.01 | 4.43 | 2.62 |
+| damped osc `fj`, m=5000 | 5.99 | 6.12 | 5.31 | 3.91 |
+| sinmix p=50 `sep`, m=200 | 56.8 | 45.9 | 33.3 | 20.0 |
+| sinmix p=50 `fj`, m=200 | 123.1 | 102.5 | 76.4 | 45.0 |
+
+Per-evaluation, the approximations do win (up to ~3× for Bhaskara on
+trig-only tapes, ~20% for full-precision Taylor on mixed tapes). The damped
+`f` tape shows the dilution: `exp` is untouched by any trig policy.
+
+## Argument magnitudes in real fits
+
+From `trig-stats` counters over full fits (`fit-approx.txt` run with stats):
+
+| case | <0.01 | 0.01–π/4 | π/4–π | π–4π | 4π–100 | >100 |
+|---|---|---|---|---|---|---|
+| sinmix p=10 near | 1.6% | 14.7% | 38.1% | 45.7% | 0% | 0% |
+| sinmix p=50 near | 0.5% | 15.5% | 37.4% | 46.6% | 0% | 0% |
+| sinmix p=99 near | 0.4% | 17.9% | 35.2% | 43.5% | 2.9% | 0% |
+| damped osc | 0.1% | 3.8% | 11.4% | 45.6% | 39.1% | 0% |
+| chirp | 0.1% | 4.5% | 8.5% | 11.3% | 44.7% | 30.9% (≤1e4) |
+
+Arguments live overwhelmingly in [π/4, 4π] — a few periods, monotonic within
+each column (x sorted, one frequency per term). This is libm's friendly
+regime and the polynomial kernels' fast regime simultaneously; neither side
+has a structural edge locally. Large-argument divergence (|x|>1e6) never
+occurred in these fits, but a production kernel still needs the fixup pass
+for adversarial starts.
+
+## Fit-level A/B (median wall, converged unless noted)
+
+`bench/trigexplore/fit-*.txt`. Identical problems, starts, budgets (120 s).
+
+| case | exact | approx T7/8 | cheap T5 | Bhaskara |
+|---|---|---|---|---|
+| sinmix p=10 near (5361 steps) | 24.9 ms | 24.7 (5361) | 4.15 (642)† | 0.33 (34)† |
+| sinmix p=10 far (12871 steps) | 59.6 | 58.9 (12870) | 5.89 (1349)† | 0.51 (90)† |
+| sinmix p=50 near | 1.36 (5 st) | 1.62 (6) | 3.56 (14)† | 9.11 (52)† |
+| sinmix p=50 far | 1.77 (7) | 2.84 (13) | 4.29 (19)† | 16.6 (133)† |
+| sinmix p=99 near | 4.43 (1) | 8.22 (5) | 12.1 (7)† | 8.55 (4)† |
+| expmix p=50 (control) | 1.08 | 1.08 | 1.08 | 1.09 |
+| damped osc m=5000 | 0.52 | 0.53 | 0.49† | 0.49† |
+| chirp m=5000 (local min) | 5.05 (76) | 4.76 (76) | 4.25 (76) | 3.38 (74) |
+| a·sin(bx)cos(cx)+dx | 0.59 | 0.63 | 0.54† | 0.49† |
+
+† stopped at the *approximate model's* loss floor (cheap ~1e-17…1e-23,
+Bhaskara ~1e-5…1e-9), not the true optimum — single-phase times for
+cheap/Bhaskara are **not** comparable to exact. Full-precision approx reaches
+the true floor (~1e-30) in all cases.
+
+Two-phase totals (coarse phase + exact polish from its parameters, chained
+across builds; polish measured on the exact build):
+
+| case | exact direct | Bhaskara→exact | cheap→exact |
+|---|---|---|---|
+| sinmix p=10 near | 24.9 | **10.8** (0.33+10.5) | 28.0 (4.15+23.9) |
+| sinmix p=10 far | 59.6 | 62.2 (0.51+61.7) | 61.8 (5.89+54.7) |
+| sinmix p=50 near | 1.36 | 10.2 (9.11+1.07) | 4.71 (3.56+1.15) |
+| sinmix p=50 far | 1.77 | 18.8 (16.6+2.14) | 5.94 (4.29+1.65) |
+| sinmix p=99 near | 4.43 | 21.6 (8.55+13.1) | 24.0 (12.1+11.9) |
+| damped osc | 0.52 | 0.76 (0.49+0.27) | 0.62 (0.49+0.14) |
+| chirp | 5.05 | **4.29** (3.38+0.91) | 4.35 (4.25+0.09) |
+| sin·cos | 0.59 | 0.83 (0.49+0.34) | 0.67 (0.54+0.13) |
+
+Reading: the coarse phases sometimes move the iterate into a better basin
+geometry (p=10 near polish: 2251 steps vs 5361 direct), but on VarPro
+mixtures the distorted model takes far more steps itself (52–133 vs 5–7) and
+can land on grid-aliasing parameters (|Δθ| up to 1e10), making the chain
+5–11× slower overall. Cheap (1e-10) loses everywhere: its phase stops at its
+own floor leaving the same valley crawl for the polish.
+
+## Time-share ceilings
+
+Even a free trig evaluation caps the gain (tape time × trig share of tape):
+
+- Damped osc (Full, few steps): tapes ≈ 82% of fit wall; sin ≈ 39% of `f`
+  tape, sin+cos ≈ 62% of `fj` tape ⇒ trig ≈ 40% of fit. A 20% trig saving
+  ⇒ ~8% fit saving (measured: parity).
+- Sinmix p=50 (VarPro): tapes ≈ 24% of fit (rest: Φ factorisations,
+  projections, LM algebra); trig ceiling ≈ 20%, realistic ≤4% (measured:
+  slower, due to steps).
+
+## Platform and gate caveats (why local ≠ gate)
+
+- Local: Apple M5 Pro, rustc generic aarch64 (NEON + FMA available;
+  `mul_add` emits FMA). The gate builds generic x86-64 (SSE2 baseline, **no
+  FMA contraction** — `mul_add` becomes mul+add pairs) and times on hosted
+  Xeons with native glibc libm dispatch for the *baseline* quality run
+  disabled via `GLIBC_TUNABLES=-AVX2,-FMA,-AVX512F` (`bench/gate/run.py`
+  `PORTABLE_ENV`); timing runs native. A branchless polynomial that vectorises
+  to 2×f64 SSE2 at ~2× the op count could plausibly beat scalar glibc sin
+  there even though it ties here. **Not measured** — only a gate run can say.
+- The gate's quality panel requires no lost case; a 5-ulp perturbation
+  changes step counts (observed: 1→5 steps on p=99) but all local fits still
+  converged to ~1e-30. "Comfortably solved" panel cases presumably tolerate
+  this; frontier cases are the risk.
+- Gate architecture rules constrain any production version: no `unsafe`
+  (plain computation only), per-fit (not per-step) policy choice — the
+  CONTRIBUTING.md lesson from #151 — `src/trig.rs` needs a `BUDGETS` entry
+  in `tests/unit/test_architecture.py` (195 production lines; editing tests
+  is a needs-owner lane), `src/tape.rs` has 3 lines of headroom, and Cargo
+  feature additions / test changes route to the owner regardless.
+
+## If pursued: the only design with a mechanism left
+
+1. **Per-fit policy, compile-time selected** (const-generic like
+   `BOUNDED` in `solvers/core.rs`), decided once per fit from cheap
+   model/budget features — never a per-element or per-step check.
+2. **Branchless kernel + fixup scan**: tape `Sin`/`Cos` instructions get a
+   dedicated kernel (not generic `unary(f)`): vectorisable branchless
+   polynomial for all lanes, then a scan pass recomputing |x|>1e6/non-finite
+   lanes with libm into their slots. (Micro-validated: 1.70 vs 3.01 ns/elem.)
+3. **Derivative-consistent pairs**: Taylor truncations (cos = d(sin)/dr
+   exactly) for both cheap and full modes; Padé[3/2] is the accuracy upgrade
+   if a cheap mode is ever wanted.
+4. **Coarse+polish driver mode** (the only place Bhaskara/cheap could pay):
+   approx fit to its floor, then exact LM from there, sharing one deadline.
+   Local evidence says this loses on VarPro mixtures and wins only on
+   many-step Full fits — gate it to that route if it is ever built, and
+   measure on the panel before believing it.
+5. Keep `tan` exact; document the O(ε) Jacobian inconsistency in cheap modes.
+
+## Recommendation
+
+Do not ship an unconditional trig replacement, and do not spend gate runs on
+it: locally the full-precision variant is a wash with step-count downside,
+and the coarse variants need a two-phase driver whose local wins are
+outnumbered by 5–11× losses. The exploration artifacts to keep are the
+negative results (fallback-branch scalarisation, sorted-argument libm fast
+paths, step-count sensitivity) — they retroactively justify the current
+design (plain libm calls in `tape.rs`) and warn off two tempting
+"optimisations" (per-element fallback branches; unfused-vs-fused sincos
+surgery).
+
+If the owner ever wants an x86 answer, the cheapest decisive experiment is a
+`Gate: speed` PR carrying only items 1–2 above (full-precision branchless
+kernel + fixup, default-on), accepting the needs-owner lanes for the
+`BUDGETS` entry and Cargo feature. Expected value is low; the panel's
+few-step VarPro cases are exactly where local evidence predicts step-count
+noise will dominate.
+
+## Reproduction
+
+```bash
+# micro-benchmarks + error survey + aliasing isolation
+cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin trig-micro
+cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin alias
+
+# fit-level A/B (exact build; add --features approx|cheap|bhaskara)
+cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --bin fit-bench
+cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --bin tapebench
+
+# two-phase chain (bhaskara example)
+FITBENCH_OUT=/tmp/bh.txt cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --features bhaskara --bin fit-bench
+FITBENCH_IN=/tmp/bh.txt FITBENCH_BUDGET_MS=3000 cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --bin fit-bench
+
+# prototype unit tests / default-build identity
+cargo test --offline
+cargo test --offline --features trig-approx trig::
+```
+
+Raw outputs from the runs quoted here: `bench/trigexplore/micro-v2.txt`,
+`alias.txt`, `fit-{exact,approx,cheap,bhaskara}.txt`,
+`tapebench-{exact,approx,cheap,bhaskara}.txt`, plus chain parameter dumps
+`bh-out.txt`, `cheap-out.txt`. Machine: Apple M5 Pro (`sysctl
+machdep.cpu.brand_string`), rustc 1.100.0, aarch64-apple-darwin, generic
+target (no `-C target-cpu`).

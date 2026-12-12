@@ -1,0 +1,5 @@
+== tapebench mode: bhaskara ==
+damped m=5000: f eval 13077 ns (2.62 ns/elem), fj eval 19537 ns (3.91 ns/elem)
+sinmix p=50 m=200: sep eval 3992 ns (19.96 ns/elem), fj eval 9004 ns (45.02 ns/elem), fj ops=224
+sin(a*x) m=5000: eval 4483 ns (0.90 ns/elem)
+cos(a*x) m=5000: eval 4332 ns (0.87 ns/elem)

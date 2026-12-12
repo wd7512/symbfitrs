@@ -21,6 +21,7 @@ mod python;
 pub mod solvers;
 pub mod special;
 pub mod tape;
+pub mod trig;
 pub mod tracker;
 
 pub use driver::{compile, fit_many, CompiledModel as Model, Data, FitJob, FitOptions, FitResult};

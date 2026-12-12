@@ -1,0 +1,5 @@
+== tapebench mode: exact ==
+damped m=5000: f eval 24459 ns (4.89 ns/elem), fj eval 29959 ns (5.99 ns/elem)
+sinmix p=50 m=200: sep eval 11351 ns (56.76 ns/elem), fj eval 24610 ns (123.05 ns/elem), fj ops=224
+sin(a*x) m=5000: eval 9300 ns (1.86 ns/elem)
+cos(a*x) m=5000: eval 9567 ns (1.91 ns/elem)

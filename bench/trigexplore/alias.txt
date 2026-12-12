@@ -1,0 +1,7 @@
+A distinct slices                2.45 ns/elem
+D distinct indexed               1.79 ns/elem
+B split_at_mut simple            1.45 ns/elem
+C tape replica unary             1.45 ns/elem
+C2 tape + fallback call          3.01 ns/elem
+E branchless + fixup scan        1.70 ns/elem
+C max err vs sin: 2.220e-16

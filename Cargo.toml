@@ -20,6 +20,11 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = []
 python = ["dep:pyo3"]
+# Exploration prototypes (see docs/plans/TRIG_APPROX_EXPLORATION.md); off by default.
+trig-approx = []
+trig-cheap = ["trig-approx"]
+trig-bhaskara = ["trig-approx"]
+trig-stats = []
 
 [dependencies]
 nalgebra = "0.35"

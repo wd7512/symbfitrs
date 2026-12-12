@@ -1,0 +1,10 @@
+== fit-bench mode: approx(taylor7/8) ==
+sin_mixture p=10 near                  med    24.678 ms  converged  loss  4.97299e-31 steps 5361 nfev  5375 max|dtheta| 4.51e-8
+sin_mixture p=10 far                   med    58.891 ms  converged  loss  3.05675e-31 steps 12870 nfev 12882 max|dtheta| 8.32e0
+sin_mixture p=50 near                  med     1.623 ms  converged  loss  3.48585e-30 steps    6 nfev    19 max|dtheta| 4.99e0
+sin_mixture p=50 far                   med     2.838 ms  converged  loss  2.01047e-29 steps   13 nfev    30 max|dtheta| 1.14e1
+sin_mixture p=99 near                  med     8.224 ms  converged  loss  6.72712e-30 steps    5 nfev    18 max|dtheta| 2.63e1
+exp_mixture p=50 near (control)        med     1.077 ms  converged  loss  1.37887e-29 steps    4 nfev    13 max|dtheta| 1.78e0
+damped osc exp(-a x)sin(b x)+c         med     0.530 ms  converged  loss  2.23103e-29 steps    7 nfev     8 max|dtheta| 2.84e-14
+chirp sin(b x + c x^2 + d)             med     4.758 ms  converged  loss   4.06786e-1 steps   76 nfev    83 max|dtheta| 4.86e0
+a*sin(bx)*cos(cx)+dx                   med     0.627 ms  converged  loss  8.81656e-30 steps    6 nfev     7 max|dtheta| 1.67e-15

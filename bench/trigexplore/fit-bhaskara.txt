@@ -1,0 +1,10 @@
+== fit-bench mode: bhaskara ==
+sin_mixture p=10 near                  med     0.329 ms  converged  loss   3.67478e-6 steps   34 nfev    64 max|dtheta| 2.30e10
+sin_mixture p=10 far                   med     0.511 ms  converged  loss   2.13138e-6 steps   90 nfev    97 max|dtheta| 7.89e0
+sin_mixture p=50 near                  med     9.105 ms  converged  loss   7.16454e-7 steps   52 nfev    90 max|dtheta| 9.74e5
+sin_mixture p=50 far                   med    16.649 ms  converged  loss   2.47006e-7 steps  133 nfev   187 max|dtheta| 1.07e6
+sin_mixture p=99 near                  med     8.547 ms  converged  loss   4.99743e-9 steps    4 nfev    19 max|dtheta| 2.70e9
+exp_mixture p=50 near (control)        med     1.088 ms  converged  loss  1.37887e-29 steps    4 nfev    13 max|dtheta| 1.78e0
+damped osc exp(-a x)sin(b x)+c         med     0.493 ms  converged  loss   5.51572e-8 steps    8 nfev    12 max|dtheta| 5.44e-4
+chirp sin(b x + c x^2 + d)             med     3.383 ms  converged  loss   4.06788e-1 steps   74 nfev    80 max|dtheta| 4.86e0
+a*sin(bx)*cos(cx)+dx                   med     0.491 ms  converged  loss   1.53547e-5 steps    5 nfev    13 max|dtheta| 1.43e-3
