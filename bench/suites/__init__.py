@@ -10,16 +10,18 @@ from ..experiment import (
     MghDataset,
     NistDataset,
     SageFitDataset,
+    ShapesDataset,
     Stringer2019Dataset,
     SyntheticDataset,
 )
 from ..problem import Problem
-from . import fitbenchmarking, mgh, nist, sagefit, stringer2019, synthetic
+from . import fitbenchmarking, mgh, nist, sagefit, shapes, stringer2019, synthetic
 
 
 def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Problem]:
     builders = {
         SyntheticDataset: synthetic.build,
+        ShapesDataset: shapes.build,
         NistDataset: nist.build,
         MghDataset: mgh.build,
         SageFitDataset: sagefit.build,

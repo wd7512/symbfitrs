@@ -63,7 +63,7 @@ Fits in parallel (1 to 5 at once, 4 CPUs), and the speed-up clearing a queue of 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-threads-dark.png"><img alt="Share of symbfitrs fits reaching the target against time per fit with 1 to 5 fits running in parallel, mean of four suites: 76% at 1 ms, 97% at 5 ms and 99% at 25 ms with one at a time; 72%, 90% and 99% with five in parallel on four CPUs" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-threads-light.png"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-dark.png"><img alt="Speed-up in clearing a queue of 5,133 fits with 1 to 5 workers: 1.98x with 2 workers, 2.49x with 3, 3.00x with 4 and 3.24x with 5; wall time 112 s with one worker, 35 s with five" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-light.png"></picture>
 
-### Method
+### Method for the published charts
 
 - **Suites:** NIST StRD, Moré–Garbow–Hillstrom, FitBenchmarking, Stringer 2019, synthetic up to 99 parameters; SAGE-Fit when fetched.
 - **Baselines at their best setting:** Ceres in C++ with automatic differentiation on the same compiled expressions, tolerances tightened to 1e-15 (its defaults stop at a relative change of 1e-6); iminuit with `tol=1e-6`; SciPy, GSL, lmfit and Optimistix at their defaults.
@@ -77,6 +77,24 @@ Fits in parallel (1 to 5 at once, 4 CPUs), and the speed-up clearing a queue of 
 More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/baselines.py`.
 
 ### Reproduce
+
+The charts above record the 0.3.1 sweep. The current [compact configs](bench/configs/compact)
+sample 50 Stringer cells across all ten equations (500 fits). The synthetic comparison
+uses ten curves per family and size, each with near and far starts. It retains the three
+scalable families through p=99 and adds [ten shapes](bench/suites/shapes.py) covering peaks,
+growth, kinetics, modulated signals and three-variable models. That gives 500 synthetic fits
+and 1,226 fits across five suites. The parallel runs omit MGH, leaving a 1,123-fit queue.
+Regenerate both baseline and fitter records together.
+For the earlier sample sizes pass an explicit path such as
+`bench/configs/synthetic_scale.toml`. The calibrated STC and LTC inputs stay pinned.
+
+The synthetic `--fitter` run also writes `results/synthetic_scale_rust/scale.jsonl`.
+This separate package-only diagnostic fits one near start for coupled tanh and exponential
+mixtures at p=128, 256, 512 and 999 with 4p observations. It logs compilation and fit times,
+steps and initial and final raw mean squared errors. Solver budgets are 250, 500, 1500 and 5000 ms respectively.
+A deadline can overrun during dense algebra. The watchdog allows 8, 8, 12 and 20 seconds including
+setup (eight runs, 96 seconds of timeout allowance). A `watchdog` row means the process
+timed out. These rows are excluded from pooled scores, parallel runs and the gate.
 
 Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). The [benchmark inputs](bench/fixtures/README.md) ship with the Git checkout.
 Once the dependencies are installed, preparation works offline. The Stringer
