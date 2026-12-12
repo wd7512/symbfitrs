@@ -6,7 +6,7 @@ angle theta over all its trials) and every candidate equation is fitted to it; t
 is the best loss any solver found (``best_found``), so results measure how far and how fast
 each solver drives the MSE down, and how candidate equations rank per cell.
 
-Data: ``data/external/stringer2019/gratings.npz`` from ``python -m bench.fetch
+Data: ``data/external/stringer2019/gratings.npz`` from ``uv run -m bench.prepare
 stringer2019`` (orientation-tuned cells, responses scaled to norm 100). ``wrap`` maps an angle
 to (-pi, pi]; ``step(d)`` = [d >= 0] selects left/right widths.
 Parameters are unconstrained here (the paper model's clips are not applied).

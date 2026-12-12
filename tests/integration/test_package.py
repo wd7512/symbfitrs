@@ -103,7 +103,7 @@ def test_fit_many_reports_every_completed_job(monkeypatch, count):
     assert sum(updates) == count
 
 
-@pytest.mark.skipif(not NIST.exists(), reason="run python -m bench.fetch (nist)")
+@pytest.mark.skipif(not NIST.exists(), reason="uv run -m bench.prepare nist")
 def test_nist_certified_rss_from_both_starts():
     for nb in nist.load(NIST):
         m = sf.compile(nb.expr, nb.variables, nb.params)
