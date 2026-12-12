@@ -45,3 +45,94 @@ The rebuild checks the recording digest before unpickling. Normal preparation
 only copies the verified compressed arrays. No raw recording or network is needed.
 The separate `uv run -m bench.fetch_sagefit` command explicitly clones an optional
 external codebase outside the default benchmark suite.
+
+
+## Hohenbrink 2023 soil retention (optional empirical pilot)
+
+T. L. Hohenbrink, C. Jackisch, W. Durner, K. Germer, S. C. Iden,
+J. Kreiselmeier, F. Leuther, J. C. Metzger, M. Naseri and A. Peters (2023),
+[Soil hydraulic characteristics in a wide range of saturation and soil properties](https://doi.org/10.5880/fidgeo.2023.012),
+GFZ Data Services. Associated [paper](https://doi.org/10.5194/essd-15-4417-2023).
+Dataset documentation specifies [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+No data are redistributed by this PR.
+
+Download the [original 7z archive](https://datapub.gfz-potsdam.de/download/10.5880.FIDGEO.2023.012-Necwzbu/2023-012_Hohenbrink-et-al_DataFiles.7z)
+and extract `RetMeas.csv` into `data/external/soil_retention/RetMeas.csv`.
+Do not substitute `HydCurves.csv` (which contains model predictions). The default
+config verifies the CSV against SHA-256
+`f1a9e6a577c6f9705ae25353ce002b3026ab4b10a3eaf038ef2fce0ffc2efa06`.
+The archive can be extracted with 7-Zip, for example:
+
+```bash
+mkdir -p data/external/soil_retention
+curl -fL 'https://datapub.gfz-potsdam.de/download/10.5880.FIDGEO.2023.012-Necwzbu/2023-012_Hohenbrink-et-al_DataFiles.7z' -o /tmp/soil.7z
+7z e /tmp/soil.7z -r -o"$PWD/data/external/soil_retention" RetMeas.csv
+```
+
+```bash
+uv run python -m bench run soil_retention
+uv run python -m bench run soil_retention --fitter
+```
+
+This opt-in pilot samples up to 100 eligible sample IDs with seed 42. It keeps
+finite HyProp and WP4 measured rows, excludes AirEntry derived points and
+requires at least eight distinct pF values and nonconstant theta. It uses the
+observed pF and theta without rescaling or averaging. It fits two retention
+models (van Genuchten and logistic) with two fixed starts each; the proposed
+workload is up to 400 fits. References are best-found losses, not certified
+parameters. Solvers use retention-only MSE with WP4 dewpoint points carrying
+10× term weight (residual multiplier √10; HyProp points weigh 1), the paper's
+factor for countering the ~1% share of dewpoint rows — still not the paper's
+joint retention/conductivity objective. Shape parameters are log-transformed;
+offset and amplitude remain unconstrained. This is not a calibrated gate or
+release chart suite. The initial **unweighted** [2026-12-12 validation run](https://github.com/wd7512/symbfitrs/actions/runs/49015141349)
+confirmed 572 eligible samples and 111,734 measured points across them, 200
+sample/model problems and 400 fits per solver, and passed the loader test and
+both runners for the original unweighted objective. [Full results and manifest](https://github.com/wd7512/symbfitrs/actions/runs/49015141349/artifacts/16634033676).
+For the weighted objective, use the current configuration and compare only
+results from the same weighting and reference set. The original run establishes
+data provenance and eligibility, not weighted solver performance. See
+[PR #229](https://github.com/wd7512/symbfitrs/pull/229) for weighted validation evidence.
+The pilot is not part of the calibrated panel or default release sweep.
+
+## Hansen (1999) investment panel (optional observational pilot)
+
+B. E. Hansen (1999), *Threshold effects in non-dynamic panels*, replication
+archive `joe_99m.zip` from https://users.ssc.wisc.edu/~behansen/progs/joe_99.html
+(deriving from Hall & Hall pstar data). The archive states **no data licence**;
+nothing is redistributed by this repository (see `bench/PSTR.md`).
+
+```bash
+uv run python -m bench.fetch_pstr
+uv run python -m bench run pstr_investment
+uv run python -m bench run pstr_investment --fitter
+```
+
+The fetcher verifies the pinned archive SHA-256 and converts `invest.txt`
+(565 firms x 15 years) locally; the loader builds the 1974-1987 lagged panel
+(16 slopes, 8 firm folds, linear vs smooth-transition models). Observational
+data, opt-in pilot only.
+
+## Longo et al. HAXPES spectra (optional empirical pilot)
+
+F. Longo, M. Nikolic and A. Borgschulte, [deep core level hard X-ray
+photoelectron spectroscopy for catalyst characterization](https://doi.org/10.1002/sia.7267);
+data at [10.5281/zenodo.10003052](https://doi.org/10.5281/zenodo.10003052),
+**CC BY 4.0** per the Zenodo record's rights metadata. No data are
+redistributed by this repository.
+
+```bash
+uv run python -m bench.fetch_xps
+uv run python -m bench run xps_spectra
+uv run python -m bench run xps_spectra --fitter
+```
+
+The fetcher downloads the 34 pinned source CSVs, verifies each SHA-256
+fail-closed, splits the concatenated region blocks, and writes prepared
+`energy_ev,intensity` CSVs plus a checksum manifest into
+`data/external/xps_spectra/` (47 narrow core-level spectra, 20,347 points;
+surveys and Auger blocks excluded — see `bench/XPS.md`). The pilot samples
+7 spectra (seed 42, region-stratified) and fits competing Gaussian/Lorentzian/pseudo-Voigt
+peak counts (1, 2, 3, 4, 6, 8; 5–34 parameters) with two starts each —
+126 problems, 252 fits per solver. References are best-found losses. This
+is not a calibrated gate or release chart suite.

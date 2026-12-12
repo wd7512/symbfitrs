@@ -5,26 +5,48 @@ from __future__ import annotations
 import numpy as np
 
 from ..experiment import (
+    EcoliGrowthDataset,
     ExperimentConfig,
     FitBenchmarkingDataset,
     MghDataset,
     NistDataset,
+    PstrDataset,
     SageFitDataset,
+    ShapesDataset,
+    SoilRetentionDataset,
     Stringer2019Dataset,
     SyntheticDataset,
+    XpsDataset,
 )
 from ..problem import Problem
-from . import fitbenchmarking, mgh, nist, sagefit, stringer2019, synthetic
+from . import (
+    ecoli_growth,
+    fitbenchmarking,
+    mgh,
+    nist,
+    pstr_investment,
+    sagefit,
+    shapes,
+    soil_retention,
+    stringer2019,
+    synthetic,
+    xps_spectra,
+)
 
 
 def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Problem]:
     builders = {
+        EcoliGrowthDataset: ecoli_growth.build,
         SyntheticDataset: synthetic.build,
+        ShapesDataset: shapes.build,
         NistDataset: nist.build,
         MghDataset: mgh.build,
         SageFitDataset: sagefit.build,
         FitBenchmarkingDataset: fitbenchmarking.build,
         Stringer2019Dataset: stringer2019.build,
+        SoilRetentionDataset: soil_retention.build,
+        PstrDataset: pstr_investment.build,
+        XpsDataset: xps_spectra.build,
     }
     problems: list[Problem] = []
     for ds in cfg.datasets:

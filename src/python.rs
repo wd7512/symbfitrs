@@ -217,5 +217,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Model>()?;
     m.add_function(wrap_pyfunction!(compile, m)?)?;
     m.add_function(wrap_pyfunction!(fit_many, m)?)?;
+    // The rank cut-off, for the Python diagnostics: one value, defined in src/constants.rs.
+    m.add("RANK_RTOL", crate::constants::RANK_RTOL)?;
     Ok(())
 }

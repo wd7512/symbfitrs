@@ -29,6 +29,13 @@ class SyntheticDataset(_Strict):
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
 
 
+class ShapesDataset(_Strict):
+    """Fixed-size equations with seeded parameter and start draws."""
+
+    kind: Literal["shapes"]
+    n_curves: int = Field(default=1, ge=1)
+
+
 class NistDataset(_Strict):
     """NIST StRD nonlinear regression (.dat files with certified values)."""
 
@@ -87,13 +94,71 @@ class Stringer2019Dataset(_Strict):
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
 
 
+class SoilRetentionDataset(_Strict):
+    """Hohenbrink et al. (2023), measured soil water retention curves."""
+
+    kind: Literal["soil_retention"]
+    name: str = "soil_retention"
+    path: Path  # original RetMeas.csv, see bench/fixtures/README.md
+    max_samples: int | None = Field(default=100, ge=1)
+    # Term weight of WP4 (dewpoint) points in the squared loss; HyProp points weigh 1.
+    # The paper weights dewpoint retention points 10x because they are ~1% of rows.
+    wp4_weight: float = Field(default=10.0, gt=0)
+    sha256: str | None = None  # optional digest of the downloaded source file
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
+
+
+class XpsDataset(_Strict):
+    """Measured XPS spectra with competing peak-decomposition models."""
+
+    kind: Literal["xps_spectra"]
+    name: str = "xps_spectra"
+    path: Path
+    peak_counts: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 6, 8])
+    max_spectra: int = Field(default=7, ge=1)  # one per core region by default (stratified)
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
+
+    @field_validator("peak_counts")
+    @classmethod
+    def _valid_counts(cls, v):
+        if not v or len(set(v)) != len(v) or any(k < 1 or k > 12 for k in v):
+            raise ValueError("peak_counts must be distinct integers in [1, 12]")
+        return v
+
+
+class EcoliGrowthDataset(_Strict):
+    """Measured E. coli growth trajectories, grouped by experimental condition."""
+
+    kind: Literal["ecoli_growth"]
+    name: str = "ecoli_growth"
+    path: Path
+    max_conditions: int = Field(default=20, ge=1)
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
+
+
+class PstrDataset(_Strict):
+    """Hansen (1999) investment panel, PSTR specification (observational)."""
+
+    kind: Literal["pstr_investment"]
+    name: str = "pstr_investment"
+    path: Path
+    sha256: str | None = None  # optional digest of the prepared panel CSV
+    n_folds: int = Field(default=8, ge=1)
+    loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
+
+
 Dataset = Annotated[
     SyntheticDataset
+    | ShapesDataset
     | NistDataset
     | MghDataset
     | SageFitDataset
     | FitBenchmarkingDataset
-    | Stringer2019Dataset,
+    | Stringer2019Dataset
+    | SoilRetentionDataset
+    | EcoliGrowthDataset
+    | PstrDataset
+    | XpsDataset,
     Field(discriminator="kind"),
 ]
 PATH_DATASETS = (
@@ -101,10 +166,15 @@ PATH_DATASETS = (
     SageFitDataset,
     FitBenchmarkingDataset,
     Stringer2019Dataset,
+    SoilRetentionDataset,
+    EcoliGrowthDataset,
+    PstrDataset,
+    XpsDataset,
 )
 
 
 class ExperimentConfig(_Strict):
+    scale_probe: bool = False
     name: str
     seed: int = defaults.SEED
     # registered baselines whose optional libraries are installed (name any to require it)

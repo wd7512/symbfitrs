@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import _core
+
 
 def parse_bounds(params, bounds):
     """(lower, upper) in parameter order; None is unbounded on that side."""
@@ -138,7 +140,8 @@ def diagnose(  # noqa: PLR0913
         s_raw = np.linalg.svd(jf, compute_uv=False)
     else:
         s, vt, s_raw = np.zeros(0), np.zeros((0, 0)), np.zeros(0)
-    tol = (s[0] if s.size else 0.0) * max(m, nf) * np.finfo(float).eps
+    # The solver's own rank cut-off (src/constants.rs), so diagnostics and fits agree on rank.
+    tol = (s[0] if s.size else 0.0) * max(m, nf) * _core.RANK_RTOL
     rank = int(np.sum(s > tol))
     if rank == nf and nf:
         cond, cond_raw = float(s[0] / s[-1]), float(s_raw[0] / s_raw[-1])

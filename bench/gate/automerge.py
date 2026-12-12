@@ -1,6 +1,7 @@
 """Which passing PRs may merge without the owner (PLAN_0_3_0.md §6.8, DECISIONS §3.11).
 
-A PR that passed LTC merges automatically only if every changed path is in ``ALLOWED``, no
+A PR that passed LTC merges automatically only if its gate mode is in ``MODES`` (a mode in
+which the gate proved a gain), every changed path is in ``ALLOWED``, no
 existing test is edited or removed, and every other check on the head commit passed. The
 owner's Q5 decision allows edits and routes only deleted or loosened assertions; a loosened
 assertion can't be told apart from a tightened one by path alone, so any change to an
@@ -27,8 +28,21 @@ rules themselves (see docs/plans/GATE_HOSTILE_AGENTS.md).
 import re
 from pathlib import Path
 
+# An allowlist, not a blocklist (owner, 2026-12-12): only modes in which the gate proves a
+# gain merge without the owner. speed: >=1% faster across runners; accuracy: more cases
+# solved; simplify: fewer production lines; each with no panel case lost. feature proves only
+# that nothing got worse, so it, and anything not listed, goes to the owner. (#214 changed
+# what a result reports as a feature PR and merged without review.)
+MODES = ("speed", "accuracy", "simplify")
 ALLOWED = ("src/", "tests/", ".github/changes/")
 ALLOWED_FILES = ("CHANGELOG.md",)
+
+
+def mode_reasons(mode: str) -> list[str]:
+    """Reasons the gate mode the PR was judged in needs the owner (empty: it may merge)."""
+    if mode in MODES:
+        return []
+    return [f"gate mode {mode or '(unknown)'!r}: only {', '.join(MODES)} merge without the owner"]
 
 
 def path_reasons(files: list[dict]) -> list[str]:
