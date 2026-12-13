@@ -136,6 +136,32 @@ impl CompiledModel {
     }
 }
 
+/// Pre-gate decision (`struct-init` only): skip the estimator when the
+/// start already explains the targets to `STRUCT_INIT_PREGATE_RATIO` of
+/// their variance, or when the fit is below the (currently disabled)
+/// work threshold. A non-finite start loss always runs the estimator.
+#[cfg(feature = "struct-init")]
+fn struct_pregate_skip(loss_p0: f64, scale: f64, work: usize) -> bool {
+    (loss_p0.is_finite()
+        && scale.is_finite()
+        && loss_p0 <= crate::constants::STRUCT_INIT_PREGATE_RATIO * scale)
+        || work < crate::constants::STRUCT_INIT_MIN_WORK
+}
+
+/// Variance of the (weighted) targets: the scale for the structural-start
+/// pre-gate (`struct-init` only). Predicting the mean gives exactly this
+/// loss, so `loss(theta0) / var` reads as "fraction of target variance the
+/// start fails to explain".
+#[cfg(feature = "struct-init")]
+fn struct_y_variance(y_eff: &[f64]) -> f64 {
+    let m = y_eff.len();
+    if m == 0 {
+        return 0.0;
+    }
+    let mean = y_eff.iter().sum::<f64>() / m as f64;
+    y_eff.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / m as f64
+}
+
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
@@ -200,22 +226,39 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .then(|| (data.y.clone(), data.w.clone()));
     // Structural start (feature `struct-init`): automatic when the compiled
     // model was recognised as a lorentzian/gaussian/pseudo-voigt peak or an
-    // am_carrier/chirp; the candidate is estimated from the single data
-    // column here (before the problem consumes the data) and applied under
-    // the loss guard below, with estimator time charged to the same t0
-    // deadline.
+    // am_carrier/chirp. Pre-gate: the problem is bound first and theta0's
+    // loss (one residual eval, reused by the loss guard below) is compared
+    // against `STRUCT_INIT_PREGATE_RATIO * var(y_eff)`; the estimator runs
+    // only when the start looks bad (see `constants`). Estimator inputs are
+    // cloned before the problem consumes the data (one O(m) copy, only for
+    // detected models); estimator time is charged to the same t0 deadline.
     #[cfg(feature = "struct-init")]
-    let struct_candidate = if data.x.len() == 1
+    let struct_detected = data.x.len() == 1
         && c.variables.len() == 1
-        && c.struct_init.as_ref().is_some_and(|si| si.var == 0)
-    {
-        c.struct_init.as_ref().and_then(|si| {
-            crate::structinit::estimate(si, &theta0, &data.x[0], &data.y, data.w.as_deref())
-        })
-    } else {
-        None
-    };
+        && c.struct_init.as_ref().is_some_and(|si| si.var == 0);
+    #[cfg(feature = "struct-init")]
+    let struct_data =
+        struct_detected.then(|| (data.x[0].clone(), data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    #[cfg(feature = "struct-init")]
+    let (struct_candidate, struct_loss_p0) = match &struct_data {
+        Some((sx, sy, sw)) => {
+            let mut buf = vec![0.0; prob.m];
+            let sse_p0 = prob.residual(&theta0, &mut buf);
+            let loss_p0 = prob.loss(sse_p0);
+            let scale = struct_y_variance(&prob.y_eff);
+            let work = prob.m.saturating_mul(prob.p);
+            let cand = if struct_pregate_skip(loss_p0, scale, work) {
+                None
+            } else {
+                c.struct_init.as_ref().and_then(|si| {
+                    crate::structinit::estimate(si, &theta0, sx, sy, sw.as_deref())
+                })
+            };
+            (cand, Some(loss_p0))
+        }
+        None => (None, None),
+    };
     #[cfg(feature = "struct-init")]
     if let Some(mut cand) = struct_candidate {
         if let Some(o) = &opts {
@@ -227,8 +270,8 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         let mut buf = vec![0.0; prob.m];
         let sse_cand = prob.residual(&cand, &mut buf);
         let loss_cand = prob.loss(sse_cand);
-        let sse_p0 = prob.residual(&theta0, &mut buf);
-        let loss_p0 = prob.loss(sse_p0);
+        // Reuse the pre-gate loss at theta0 (theta0 is unchanged since).
+        let loss_p0 = struct_loss_p0.unwrap_or(f64::INFINITY);
         if cand.iter().all(|v| v.is_finite()) && loss_cand.is_finite() && loss_cand < loss_p0 {
             theta0 = cand;
         }
@@ -756,5 +799,31 @@ mod tests {
             o.steps <= 15,
             "structural start should need few steps: {o:?}"
         );
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
+    fn struct_pregate_skips_only_already_good_starts() {
+        // Already explaining >=99% of the target variance: skip.
+        assert!(struct_pregate_skip(0.005, 1.0, 10_000));
+        assert!(struct_pregate_skip(0.01, 1.0, 10_000));
+        // Mediocre start (the measured rescued/overlap zone): run.
+        assert!(!struct_pregate_skip(0.5, 1.0, 10_000));
+        // Non-finite start loss: always run (estimator may rescue it).
+        assert!(!struct_pregate_skip(f64::NAN, 1.0, 10_000));
+        assert!(!struct_pregate_skip(f64::INFINITY, 1.0, 10_000));
+        // Zero-variance targets: only an exactly-zero loss skips.
+        assert!(struct_pregate_skip(0.0, 0.0, 10_000));
+        assert!(!struct_pregate_skip(1e-30, 0.0, 10_000));
+        // Work gate is shipped disabled: tiny work alone never skips.
+        assert!(!struct_pregate_skip(0.5, 1.0, 0));
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
+    fn struct_y_variance_matches_population_variance() {
+        assert!((struct_y_variance(&[1.0, 2.0, 3.0]) - 2.0 / 3.0).abs() < 1e-15);
+        assert_eq!(struct_y_variance(&[5.0, 5.0]), 0.0);
+        assert_eq!(struct_y_variance(&[]), 0.0);
     }
 }
