@@ -33,7 +33,7 @@ BUDGETS = {
     "src/python.rs": 220,
     "src/problem.rs": 250,
     "src/driver.rs": 260,
-    "src/linalg.rs": 337,
+    "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,

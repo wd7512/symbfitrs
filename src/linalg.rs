@@ -31,7 +31,12 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
     factor_with(a, b, want_u, true)
 }
 
-fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -> Option<Factor> {
+pub(crate) fn factor_with(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    want_u: bool,
+    verify: bool,
+) -> Option<Factor> {
     let (m, n) = a.shape();
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
@@ -41,20 +46,12 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
         let r = qr.r();
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
-        let (ur, s, v) = if verify {
-            verified_svd(&r)?
-        } else {
-            plain_svd(&r)?
-        };
+        let (ur, s, v) = svd(&r, verify)?;
         let g = ur.tr_mul(&qtb.rows(0, n));
         let basis = want_u.then_some(Basis::Tall(qr, ur));
         (s, v, g, basis)
     } else {
-        let (u, s, v) = if verify {
-            verified_svd(a)?
-        } else {
-            plain_svd(a)?
-        };
+        let (u, s, v) = svd(a, verify)?;
         let g = u.tr_mul(b);
         (s, v, g, want_u.then_some(Basis::Wide(u)))
     };
@@ -73,17 +70,15 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
     })
 }
 
-fn plain_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
-    let svd = a
+fn svd(a: &DMatrix<f64>, verify: bool) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)> {
+    let plain = a
         .clone()
-        .try_svd_unordered(true, true, SVD_EPS, SVD_MAX_ITERS)?;
-    Some((svd.u?, svd.singular_values, svd.v_t?.transpose()))
-}
-
-type ThinSvd = (DMatrix<f64>, DVector<f64>, DMatrix<f64>);
-
-fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
-    if let Some((u, s, v)) = plain_svd(a) {
+        .try_svd_unordered(true, true, SVD_EPS, SVD_MAX_ITERS)
+        .and_then(|d| Some((d.u?, d.singular_values, d.v_t?.transpose())));
+    if !verify {
+        return plain;
+    }
+    if let Some((u, s, v)) = plain {
         let bound = SVD_CHECK_EPS * f64::EPSILON * a.nrows().max(a.ncols()) as f64 * a.amax();
         let product = a * &v;
         let verified = product.column_iter().zip(u.column_iter()).zip(&s).all(
@@ -101,7 +96,7 @@ fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
     jacobi_svd(a)
 }
 
-fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
+fn jacobi_svd(a: &DMatrix<f64>) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)> {
     let (m, n) = a.shape();
     if m < n {
         let (u, s, v) = jacobi_svd(&a.transpose())?;
@@ -285,38 +280,17 @@ impl LmFactor {
     }
 }
 
-/// The projection operator behind a variable-projection factor: the normal equations keep
-/// their Cholesky factor, so `J = D − Φ (ΦᵀΦ)⁻¹ Φᵀ D` matches the released fitter exactly.
-#[allow(clippy::large_enum_variant)]
-pub(crate) enum Projection {
-    Normal(Cholesky<f64, Dyn>),
-    Svd(Factor, Vec<usize>),
-}
-
-type ProjectedFit = (DVector<f64>, Projection);
-
-/// Reusable work vectors (g, A·x, correction) for [`normal_fit`]: same arithmetic, stored
-/// once per solver instead of allocated on every residual evaluation.
+/// Reusable work vectors for [`normal_fit`]: `g = Aᵀb`, `ax = A·x` and the refinement
+/// correction, stored once per solver instead of allocated on every residual evaluation.
 #[derive(Default)]
-pub(crate) struct NormalScratch(DVector<f64>, DVector<f64>, DVector<f64>);
-
-pub(crate) fn projected_fit(
-    a: &DMatrix<f64>,
-    b: &DVector<f64>,
-    scratch: &mut NormalScratch,
-) -> Option<ProjectedFit> {
-    if let Some((x, chol)) = normal_fit(a, b, scratch) {
-        return Some((x, Projection::Normal(chol)));
-    }
-    let fac = factor_with(a, b, true, false)?;
-    let mut x = DVector::zeros(a.ncols());
-    fac.solve_with_g(&mut x);
-    let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-    Some((x, Projection::Svd(fac, keep)))
+pub(crate) struct NormalScratch {
+    g: DVector<f64>,
+    ax: DVector<f64>,
+    corr: DVector<f64>,
 }
 
 /// Least-squares solution of `a x = b` without the left basis: the same numerical path as
-/// [`projected_fit`] for a pure-linear problem. Writes `b − a x` to `residual`.
+/// the variable-projection fit for a pure-linear problem. Writes `b − a x` to `residual`.
 pub(crate) fn linear_fit(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
@@ -350,11 +324,11 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
 }
 
 /// Normal-equations fit with iterative refinement through the original system, as the
-/// released fitter does. The `g`/`A*x`/correction vectors live in `s` (fields 0/1/2)
+/// released fitter does. The `g`/`ax`/`corr` vectors live in `s`
 /// and are reused across calls: identical operations and order, only the storage differs.
-type NormalFit = (DVector<f64>, Cholesky<f64, Dyn>);
+type Fit = (DVector<f64>, Cholesky<f64, Dyn>);
 
-fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>, s: &mut NormalScratch) -> Option<NormalFit> {
+pub(crate) fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>, s: &mut NormalScratch) -> Option<Fit> {
     if a.ncols() == 0 || a.nrows() <= a.ncols() {
         return None;
     }
@@ -363,24 +337,24 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>, s: &mut NormalScratch) -> Opti
     if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= NORMAL_PIVOT_RATIO * pivots.max() {
         return None;
     }
-    if s.0.len() != a.ncols() {
-        s.0 = DVector::zeros(a.ncols());
+    if s.g.len() != a.ncols() {
+        s.g = DVector::zeros(a.ncols());
     }
-    a.tr_mul_to(b, &mut s.0);
-    let mut x = chol.solve(&s.0);
-    if s.1.len() != a.nrows() {
-        s.1 = DVector::zeros(a.nrows());
+    a.tr_mul_to(b, &mut s.g);
+    let mut x = chol.solve(&s.g);
+    if s.ax.len() != a.nrows() {
+        s.ax = DVector::zeros(a.nrows());
     }
-    a.mul_to(&x, &mut s.1);
-    if s.2.len() != a.ncols() {
-        s.2 = DVector::zeros(a.ncols());
+    a.mul_to(&x, &mut s.ax);
+    if s.corr.len() != a.ncols() {
+        s.corr = DVector::zeros(a.ncols());
     }
-    a.tr_mul_to(&s.1, &mut s.2);
-    for (entry, &gradient) in s.2.iter_mut().zip(s.0.iter()) {
+    a.tr_mul_to(&s.ax, &mut s.corr);
+    for (entry, &gradient) in s.corr.iter_mut().zip(s.g.iter()) {
         *entry = gradient - *entry;
     }
-    chol.solve_mut(&mut s.2);
-    x += &s.2;
+    chol.solve_mut(&mut s.corr);
+    x += &s.corr;
     if !x.iter().all(|v| v.is_finite()) {
         return None;
     }

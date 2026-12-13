@@ -5,10 +5,11 @@
 //! scored on the original residual. Jacobian (Kaufman): J = (I − U Uᵀ) ∂f/∂β at (α(β), β),
 //! with U an orthonormal basis of range(Φ).
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::linalg::Cholesky;
+use nalgebra::{DMatrix, DVector, Dyn};
 
 use super::Lsq;
-use crate::linalg::{projected_fit, NormalScratch, Projection};
+use crate::linalg::{factor_with, normal_fit, Factor, NormalScratch};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
@@ -84,6 +85,31 @@ impl<'a> VarPro<'a> {
         self.trial = Some(Proj { alpha, projection });
         r.norm_squared()
     }
+}
+
+/// The projection operator behind a variable-projection factor: the normal equations keep
+/// their Cholesky factor, so `J = D − Φ (ΦᵀΦ)⁻¹ Φᵀ D` matches the released fitter exactly.
+#[allow(clippy::large_enum_variant)]
+enum Projection {
+    Normal(Cholesky<f64, Dyn>),
+    Svd(Factor, Vec<usize>),
+}
+
+type ProjectedFit = (DVector<f64>, Projection);
+
+fn projected_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    scratch: &mut NormalScratch,
+) -> Option<ProjectedFit> {
+    if let Some((x, chol)) = normal_fit(a, b, scratch) {
+        return Some((x, Projection::Normal(chol)));
+    }
+    let fac = factor_with(a, b, true, false)?;
+    let mut x = DVector::zeros(a.ncols());
+    fac.solve_with_g(&mut x);
+    let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
+    Some((x, Projection::Svd(fac, keep)))
 }
 
 impl Lsq for VarPro<'_> {
