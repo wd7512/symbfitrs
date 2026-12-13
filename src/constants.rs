@@ -150,6 +150,19 @@ pub const SPECTRAL_MIN_P: usize = 6;
 #[cfg(feature = "spectral-init")]
 pub const SPECTRAL_MAX_P: usize = 16;
 
+/// Linearisation-start gate (`lin-init` only): the probe runs only when the
+/// parameter count is at least `LIN_INIT_MIN_P`. Measured on panel v3
+/// (25 ms, ungated equal-weight geomean 0.705x): the probe cost dominates
+/// sub-0.2 ms fits (e.g. synthetic linear 0.363x, most small-p families
+/// 0.5-0.7x), while coupled_tanh at p>=32 is the measured winner (panel
+/// detail geomeans p32 1.833x, p64 1.770x, p99 2.033x; group total-wall
+/// 1.947x) because the LM steps it saves on large models outweigh the
+/// probes. Gating at p>=16 keeps the probe only where that trade pays and
+/// leaves smaller models' starts untouched (the loss guard below the gate
+/// is unchanged for gated-in candidates).
+#[cfg(feature = "lin-init")]
+pub const LIN_INIT_MIN_P: usize = 16;
+
 // Linear algebra (`linalg`).
 
 /// Singular values below this × σ_max × max(m, n) count as zero (rank cut-off).
