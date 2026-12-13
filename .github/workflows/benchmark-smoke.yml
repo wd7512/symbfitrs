@@ -51,6 +51,15 @@ jobs:
             uv run --no-sync python -m bench run "$c" --no-plot
             uv run --no-sync python -m bench run "$c" --fitter --no-plot
           done
+      # One-off full pilot validation on its PR, not a permanent smoke runtime cost.
+      - name: Full impedance pilot
+        if: github.event_name == 'pull_request' && github.head_ref == 'bench/impedance-physics-pilot'
+        env:
+          SYMBFITRS_CERES: "1"
+        run: |
+          git rev-parse HEAD
+          uv run --no-sync python -m bench run impedance --no-plot
+          uv run --no-sync python -m bench run impedance --fitter --no-plot
       - name: Every solver ran
         if: always()
         run: uv run --no-sync python -m bench.smoke_check
@@ -58,5 +67,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: benchmark-smoke
-          path: results/smoke_*/
+          path: |
+            results/smoke_*/
+            results/impedance*/
           if-no-files-found: warn

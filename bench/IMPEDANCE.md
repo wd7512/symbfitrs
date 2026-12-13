@@ -5,6 +5,8 @@ The 3 independent measured spectra comprise 225 frequencies, or 450 real
 observations. For every frequency we stack real and imaginary residuals
 with identical residual multiplier 1/|Z_measured|. Loss is
 sum(|Z_fit-Z_measured|^2 / |Z_measured|^2) / n_frequency.
+With 2n stacked residuals and modulus weighting, mean((w*y)^2) = 0.5,
+so the benchmark's mean_square normalisation gives exactly this objective.
 
 Two battery curves each use six model orders (1, 2, 4, 6, 8, 10 RC terms).
 The model is R0 + i*w*L + sum(Rk/(1+i*w*tauk)). We scale w by its maximum;
@@ -27,7 +29,12 @@ Total: 12 fixed and 13 competitive problems, two starts each, 50 fits
 per solver. Default pilot budgets 1–1000 ms; smoke uses 3 orders and
 a 100 ms cap. These are optional research configs plus CI smoke,
 not a panel change or default release sweep. Promotion belongs to the
-separate panel v4 work.
+separate panel v4 work. All three spectra are retained; duplicate frequencies,
+nonfinite observations, zero impedance or nonpositive frequencies fail closed.
+The original acquisition order is preserved. RNG consumption: fixed-start
+Gaussian draws followed by free-start uniform draws per battery and order;
+no random draws for the circuit. Both configurations pin the full 14 Python
+baseline roster; the fitter adds the native baselines.
 
 Preliminary full-precision prototype: independently implemented
 reorthogonalised QR for fixed-time least squares and a deterministic

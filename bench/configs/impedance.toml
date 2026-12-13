@@ -1,5 +1,6 @@
 name = "impedance"
 seed = 42
+solvers = ["scipy_trf", "scipy_lm", "scipy_dogbox", "optx_gauss_newton", "optx_lm", "optx_indirect_lm", "optx_dogleg", "ceres_lm", "varpropy", "iminuit_migrad", "iminuit_tight", "lmfit_leastsq", "gsl_lm", "torch_adam"]
 budgets_ms = [1, 5, 10, 25, 100, 500, 1000]
 targets = [1e-2, 1e-6]
 success = "relative"

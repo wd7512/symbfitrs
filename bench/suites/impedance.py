@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from io import BytesIO
 
 import numpy as np
 import pandas as pd
@@ -19,42 +20,62 @@ BLOBS = {
 }
 
 
+def parse_source(raw, name):
+    """Parse verified bytes; reject malformed spectra without silent filtering."""
+    try:
+        if name.endswith(".json"):
+            data = json.loads(raw)
+            if not isinstance(data, dict) or data.get("class_") != "Impedance":
+                raise ValueError("expected measured Impedance export")
+            missing = {"f", "z_real", "z_imag"} - data.keys()
+            if missing:
+                raise ValueError(f"missing JSON fields: {sorted(missing)}")
+            f = np.asarray(data["f"], float)
+            real = np.asarray(data["z_real"], float)
+            imag = np.asarray(data["z_imag"], float)
+        else:
+            data = pd.read_csv(BytesIO(raw))
+            missing = {"f", "ec_re", "ec_im"} - set(data.columns)
+            if missing:
+                raise ValueError(f"missing CSV columns: {sorted(missing)}")
+            f = data["f"].to_numpy(float)
+            # Reference EC301 readings only; original units are milliohm.
+            real = data["ec_re"].to_numpy(float)
+            imag = data["ec_im"].to_numpy(float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name}: {exc}") from exc
+    if f.ndim != 1 or real.shape != f.shape or imag.shape != f.shape:
+        raise ValueError(f"{name}: frequency and impedance arrays must have identical 1D shapes")
+    if len(f) < 32:
+        raise ValueError(f"{name}: fewer than 32 frequencies")
+    if len(np.unique(f)) != len(f):
+        raise ValueError(f"{name}: duplicate frequencies")
+    z = real + 1j * imag
+    if not name.endswith(".json"):
+        z *= 1e-3
+    if not np.isfinite(f).all() or not np.isfinite(z).all():
+        raise ValueError(f"{name}: nonfinite frequency or impedance")
+    if np.any(f <= 0) or np.any(abs(z) <= 0):
+        raise ValueError(f"{name}: nonpositive frequency or zero impedance")
+    # Preserve the pinned acquisition order; repeated frequencies are rejected.
+    return f, z
+
+
 def read_source(path):
+    if path.name not in BLOBS:
+        raise ValueError(f"{path}: unknown impedance source")
+    if not path.is_file():
+        raise FileNotFoundError(f"{path}: missing fixture; see bench/IMPEDANCE.md")
     raw = path.read_bytes()
     digest = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
     if digest != BLOBS[path.name]:
         raise ValueError(f"{path}: source blob mismatch")
-    if path.suffix == ".json":
-        data = json.loads(raw)
-        if data["class_"] != "Impedance":
-            raise ValueError("expected measured Impedance export")
-        f = np.asarray(data["f"], float)
-        z = np.asarray(data["z_real"], float) + 1j * np.asarray(data["z_imag"], float)
-    else:
-        data = pd.read_csv(path)
-        f = data["f"].to_numpy(float)
-        # Reference EC301 instrument only; the same cell measured by the prototype
-        # is not another independent experimental sample. Original units: milliohm.
-        z = (data["ec_re"].to_numpy(float) + 1j * data["ec_im"].to_numpy(float)) * 1e-3
-    if (
-        f.ndim != 1
-        or z.shape != f.shape
-        or len(f) < 32
-        or len(np.unique(f)) != len(f)
-        or not np.isfinite(f).all()
-        or not np.isfinite(z).all()
-        or np.any(f <= 0)
-        or np.any(abs(z) <= 0)
-    ):
-        raise ValueError(f"{path}: invalid impedance spectrum")
-    return f, z
+    return parse_source(raw, path.name)
 
 
 def stacked(w, z):
     n = len(w)
-    x = np.column_stack(
-        [np.tile(w, 2), np.repeat([1.0, 0.0], n), np.repeat([0.0, 1.0], n)]
-    )
+    x = np.column_stack([np.tile(w, 2), np.repeat([1.0, 0.0], n), np.repeat([0.0, 1.0], n)])
     y = np.concatenate([z.real, z.imag])
     weights = np.tile(1.0 / abs(z), 2)
     return x, y, weights
@@ -73,9 +94,7 @@ def relaxation_model(x, k, logs=None):
         else:
             q = f"(x*{float(np.exp(logs[j]))!r})"
         terms.append(f"a{j}*(u-v*{q})/(1+{q}**2)")
-    return SymbolicModel(
-        f"voigt_{k}", " + ".join(terms), names, ["x", "u", "v"], x, linear=linear
-    )
+    return SymbolicModel(f"voigt_{k}", " + ".join(terms), names, ["x", "u", "v"], x, linear=linear)
 
 
 def conditional_start(model, y, weights, nonlinear):
@@ -137,9 +156,7 @@ def circuit_problem(spec, f, z):
     d = "(1-x**2*exp(l+c))"
     q = "(x*exp(r+c))"
     expr = f"(u*exp(r)+v*(x*exp(l)*{d}-exp(r)*{q}))/({d}**2+{q}**2)"
-    model = SymbolicModel(
-        "parallel_rlc", expr, ["r", "l", "c"], ["x", "u", "v"], x, linear=[]
-    )
+    model = SymbolicModel("parallel_rlc", expr, ["r", "l", "c"], ["x", "u", "v"], x, linear=[])
     return Problem(
         pid=f"{spec.name}/parallel_rlc/bayreuth",
         dataset=spec.name,
