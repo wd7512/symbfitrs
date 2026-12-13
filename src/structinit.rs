@@ -29,7 +29,19 @@
 //! * chirp: `a·sin(b·x + c·x² + d)` (terms in any order, signed/constant-
 //!   scaled coefficients, an optional baseline): the sine argument is a
 //!   quadratic polynomial in one variable with exactly one parameter per
-//!   degree.
+//!   degree;
+//! * gompertz: `a·exp(−b·exp(−c·x)) + d` (the shapes form, signed/constant-
+//!   scaled coefficients in any of the three positions) and the nested
+//!   centre form `b + a·exp(−exp(−exp(s)·(x−c)))` (the ecoli_growth form,
+//!   with a bare or `exp(·)` rate in the inner affine factor), plus a
+//!   required bare-parameter baseline;
+//! * logistic: `a/(1+exp(−b·(x−c))) + d` (the gate synthetic sigmoid form)
+//!   and `b + a/(1+exp(−exp(s)·(x−c)))` (the ecoli_growth form), signed
+//!   exponents/differences in any arrangement, plus a required
+//!   bare-parameter baseline. The soil-retention variant
+//!   `r + a/(1+exp(log(10)·exp(s)·(x−c)))` parses through the same signed
+//!   affine-exponent path (its rate coefficient is positive, selecting the
+//!   complementary parameterisation rep in the estimator).
 //!
 //! The squared term may be written `(x−b)²/c²`, `((x−b)/c)²`, or with a
 //! constant multiplier (e.g. `exp(−0.693…·(x−b)²/c²)`); the difference may be
@@ -74,6 +86,19 @@
 //! evaluation count, keeping the estimator in the ~0.1 ms class. The driver
 //! applies the candidate only under a loss guard (see `driver::fit_one`).
 //!
+//! The growth estimators work in an oriented normalised scale: smoothed
+//! end-medians give the data range and direction, `(lo, hi)` asymptote
+//! candidates expanded past that range feed either
+//! `ln(−ln f) = ln B − C·x` (gompertz) or `logit f = B·(x−C)` (logistic)
+//! linear least squares in the oriented fraction `f ∈ (0, 1)`, then the
+//! asymptotes are refitted by linear least squares on the shape basis
+//! `exp(−B·exp(−C·x))` / `1/(1+exp(−B·(x−C)))` and the transform refit
+//! (a few rounds per candidate, best SSE kept). The oriented fit maps
+//! back through the detected signed coefficients; an `exp(·)` rate
+//! selects whichever of the two complementary logistic reps its sign
+//! admits, and a nested gompertz whose outer coefficient is not negative
+//! (unattainable in the oriented rep) bails at detection.
+//!
 //! The am_carrier estimator reads the three spectral components
 //! `{d−c, d, d+c}` off the spectrum of `y` with a covariance-subspace ESPRIT
 //! step (the shapesprof Hankel-SVD construction, with the subspace taken
@@ -115,6 +140,8 @@ pub enum StructKind {
     AmCarrier,
     Chirp,
     MultiPeak,
+    Gompertz,
+    Logistic,
 }
 
 /// One term of a `MultiPeak` sum. The effective centre is
@@ -207,6 +234,33 @@ pub struct StructInit {
     pub chirp_quad_coef: f64,
     pub chirp_phase: Option<usize>,
     pub chirp_phase_coef: f64,
+    /// Growth kinds only (`Gompertz`/`Logistic`): `(a index, coefficient)`
+    /// with the model-canonical amplitude `A = coefficient · θ[a]` in
+    /// `y = D + A·F` (`F` the gompertz/logistic shape below); `D` is the
+    /// `baseline` field.
+    pub growth_amp: Option<(usize, f64)>,
+    /// Gompertz shapes form only (`a·exp(−b·exp(−c·x)) + d`): canonical
+    /// `B = coefficient · θ[idx]` in `exp(−B·exp(−C·x))`.
+    pub growth_b: Option<(usize, f64)>,
+    /// Gompertz shapes form only: canonical `C = coefficient · θ[idx]`.
+    pub growth_c: Option<(usize, f64)>,
+    /// Logistic and nested-gompertz centre forms: the rate parameter
+    /// index (`θ[rate]` bare, or the `s` in `exp(exp_coef·θ[s])` when
+    /// `growth_rate_is_exp`), with the affine-exponent coefficient
+    /// `K = growth_rate_coef · R`, `R = θ[rate]` or
+    /// `exp(growth_exp_coef · θ[rate])`, in `K·(x − C0)`.
+    pub growth_rate: Option<usize>,
+    pub growth_rate_is_exp: bool,
+    pub growth_rate_coef: f64,
+    pub growth_exp_coef: f64,
+    /// Logistic / nested gompertz: centre index with
+    /// `C0 = growth_centre_coef · θ[idx]` (the `c` subtracted from `x`).
+    pub growth_centre: Option<usize>,
+    pub growth_centre_coef: f64,
+    /// Nested gompertz only: the signed coefficient `o` of the outer
+    /// exponential (`o·exp(K·(x−C0))`, negative in every accepted form);
+    /// `1.0` otherwise.
+    pub growth_outer_coef: f64,
 }
 
 type GNode = Op<u64>;
@@ -1162,6 +1216,471 @@ fn parse_chirp_term(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedChirp> {
     })
 }
 
+// ------------------------------------------------- growth (gompertz/logistic) parsing
+
+/// Flatten a product into non-constant factors and a signed constant
+/// product: negations, constant factors and division by a constant fold
+/// into `coef`; `Mul`/`MulZ` recurse. Returns `false` on a zero/non-finite
+/// constant (ambiguous scale).
+fn flatten_mul_signed(g: &Graph, id: u32, out: &mut Vec<u32>, coef: &mut f64) -> bool {
+    match node(g, id) {
+        Some(GNode::Const(b)) => {
+            let k = f64::from_bits(b);
+            if !(k.is_finite() && k != 0.0) {
+                return false;
+            }
+            *coef *= k;
+            true
+        }
+        Some(GNode::Un(Un::Neg, a)) => {
+            *coef = -*coef;
+            flatten_mul_signed(g, a, out, coef)
+        }
+        Some(GNode::Bin(Bin::Mul | Bin::MulZ, a, b)) => {
+            flatten_mul_signed(g, a, out, coef) && flatten_mul_signed(g, b, out, coef)
+        }
+        Some(GNode::Bin(Bin::Div, a, b)) => match konst(g, b) {
+            Some(k) if k.is_finite() && k != 0.0 => {
+                *coef /= k;
+                flatten_mul_signed(g, a, out, coef)
+            }
+            _ => {
+                out.push(id);
+                true
+            }
+        },
+        Some(_) => {
+            out.push(id);
+            true
+        }
+        None => false,
+    }
+}
+
+/// `(variable, centre index, centre coefficient, scale)` for a difference
+/// node equal to `scale · (x_var − centre_coef · θ_centre)`: `x − c`,
+/// `c − x`, `x + (−c)`, `−x + c`, negations, and constant scalings
+/// thereof, with `c` a signed/constant-scaled bare parameter
+/// ([`parse_param_coeff`]). Centre sums/offsets bail.
+fn parse_diff_centre(g: &Graph, id: u32) -> Option<(u32, usize, f64, f64)> {
+    match node(g, id)? {
+        GNode::Un(Un::Neg, a) => {
+            let (v, idx, cc, sc) = parse_diff_centre(g, a)?;
+            Some((v, idx, cc, -sc))
+        }
+        GNode::Bin(Bin::Mul | Bin::MulZ, a, b) => {
+            for (k_side, d_side) in [(a, b), (b, a)] {
+                if let Some(k) = konst(g, k_side).filter(|k| k.is_finite() && *k != 0.0) {
+                    let (v, idx, cc, sc) = parse_diff_centre(g, d_side)?;
+                    return Some((v, idx, cc, sc * k));
+                }
+            }
+            None
+        }
+        GNode::Bin(Bin::Div, a, b) => {
+            let k = konst(g, b).filter(|k| k.is_finite() && *k != 0.0)?;
+            let (v, idx, cc, sc) = parse_diff_centre(g, a)?;
+            Some((v, idx, cc, sc / k))
+        }
+        GNode::Bin(Bin::Sub, a, b) => {
+            if let (Some(v), Some((idx, cc))) = (var(g, a), parse_param_coeff(g, b)) {
+                return Some((v, idx, cc, 1.0));
+            }
+            if let (Some(v), Some((idx, cc))) = (var(g, b), parse_param_coeff(g, a)) {
+                return Some((v, idx, cc, -1.0));
+            }
+            None
+        }
+        GNode::Bin(Bin::Add, a, b) => {
+            for (v_side, p_side) in [(a, b), (b, a)] {
+                if let Some((idx, cc)) = parse_param_coeff(g, p_side) {
+                    if let Some(v) = var(g, v_side) {
+                        return Some((v, idx, -cc, 1.0));
+                    }
+                    if let GNode::Un(Un::Neg, inner) = node(g, v_side)? {
+                        if let Some(v) = var(g, inner) {
+                            return Some((v, idx, cc, -1.0));
+                        }
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// An affine exponent factor `rate_coef · R · (x − centre_coef · θ_centre)`
+/// with `R` a bare rate parameter (`growth_rate_is_exp == false`) or
+/// `exp(exp_coef · θ_rate)`.
+struct AffineArg {
+    var: u32,
+    centre: usize,
+    centre_coef: f64,
+    rate: usize,
+    rate_is_exp: bool,
+    rate_coef: f64,
+    exp_coef: f64,
+}
+
+/// Parse an exponent argument as a signed constant times exactly one rate
+/// factor (bare parameter or `exp(scaled parameter)`) times exactly one
+/// [`parse_diff_centre`] factor. Anything else (expanded
+/// `-b*x + b*c` exponents, two centres, a constant rate) bails.
+fn parse_affine_arg(g: &Graph, id: u32) -> Option<AffineArg> {
+    let mut factors: Vec<u32> = Vec::new();
+    let mut coef = 1.0f64;
+    if !flatten_mul_signed(g, id, &mut factors, &mut coef) || factors.len() != 2 {
+        return None;
+    }
+    let mut diff: Option<(u32, usize, f64, f64)> = None;
+    let mut rate: Option<(usize, bool, f64)> = None;
+    for f in factors {
+        if diff.is_none() {
+            if let Some(d) = parse_diff_centre(g, f) {
+                diff = Some(d);
+                continue;
+            }
+        }
+        if rate.is_some() {
+            return None;
+        }
+        if let GNode::Un(Un::Exp, a) = node(g, f)? {
+            let (idx, ec) = parse_param_coeff(g, a)?;
+            if !(ec.is_finite() && ec != 0.0) {
+                return None;
+            }
+            rate = Some((idx, true, ec));
+            continue;
+        }
+        if let Some(idx) = param(g, f) {
+            rate = Some((idx, false, 1.0));
+            continue;
+        }
+        return None;
+    }
+    let (var_id, centre, centre_coef, scale) = diff?;
+    let (rate_idx, rate_is_exp, exp_coef) = rate?;
+    let rate_coef = coef * scale;
+    if !(rate_coef.is_finite()
+        && rate_coef != 0.0
+        && centre_coef.is_finite()
+        && centre_coef != 0.0)
+    {
+        return None;
+    }
+    Some(AffineArg {
+        var: var_id,
+        centre,
+        centre_coef,
+        rate: rate_idx,
+        rate_is_exp,
+        rate_coef,
+        exp_coef,
+    })
+}
+
+enum GrowthForm {
+    /// `A·exp(−B·exp(−C·x))` with `B = b_coef·θ_b`, `C = c_coef·θ_c`.
+    GompertzShapes {
+        b_idx: usize,
+        b_coef: f64,
+        c_idx: usize,
+        c_coef: f64,
+    },
+    /// `A·exp(o·exp(K·(x−C0)))` with `o < 0` and `K` from the affine arg.
+    GompertzNested { affine: AffineArg, outer_coef: f64 },
+    /// `A/(1+exp(K·(x−C0)))` with `K` from the affine arg.
+    Logistic { affine: AffineArg },
+}
+
+struct ParsedGrowth {
+    var: u32,
+    amp_idx: usize,
+    amp_coef: f64,
+    form: GrowthForm,
+}
+
+/// `(amp index, signed coefficient, exp argument)` for a gompertz main
+/// term `amp · exp(outer)` under a top-level sign, then classify the
+/// outer argument: a bare `b` factor times an inner exponential
+/// (shapes), or a lone inner exponential under a negative constant
+/// (nested centre form, whose inner argument must be affine).
+fn parse_gompertz_main(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedGrowth> {
+    let mut factors: Vec<u32> = Vec::new();
+    let mut coef = 1.0f64;
+    if !flatten_mul_signed(g, id, &mut factors, &mut coef) || factors.len() != 2 {
+        return None;
+    }
+    let mut amp: Option<usize> = None;
+    let mut outer: Option<u32> = None;
+    for f in factors {
+        if let Some(p) = param(g, f) {
+            if amp.is_some() {
+                return None;
+            }
+            amp = Some(p);
+        } else if let GNode::Un(Un::Exp, a) = node(g, f)? {
+            if outer.is_some() {
+                return None;
+            }
+            outer = Some(a);
+        } else {
+            return None;
+        }
+    }
+    let amp_idx = amp?;
+    let amp_coef = top_sign * coef;
+    if !(amp_coef.is_finite() && amp_coef != 0.0) {
+        return None;
+    }
+    let outer = outer?;
+    let mut ofactors: Vec<u32> = Vec::new();
+    let mut ocoef = 1.0f64;
+    if !flatten_mul_signed(g, outer, &mut ofactors, &mut ocoef) {
+        return None;
+    }
+    let mut b_idx: Option<usize> = None;
+    let mut inner: Option<u32> = None;
+    for f in ofactors {
+        if let Some(p) = param(g, f) {
+            if b_idx.is_some() {
+                return None;
+            }
+            b_idx = Some(p);
+        } else if let GNode::Un(Un::Exp, a) = node(g, f)? {
+            if inner.is_some() {
+                return None;
+            }
+            inner = Some(a);
+        } else {
+            return None;
+        }
+    }
+    let inner = inner?;
+    if let Some(b) = b_idx {
+        // Shapes: outer = o·θ_b·exp(c_arg·θ_c·x); canonical
+        // B = −o·θ_b and C = −c_arg·θ_c.
+        let b_coef = -ocoef;
+        if !(b_coef.is_finite() && b_coef != 0.0) {
+            return None;
+        }
+        let (var_id, c_idx, c_arg_coef) = parse_param_var(g, inner)?;
+        let c_coef = -c_arg_coef;
+        if !(c_coef.is_finite() && c_coef != 0.0) {
+            return None;
+        }
+        return Some(ParsedGrowth {
+            var: var_id,
+            amp_idx,
+            amp_coef,
+            form: GrowthForm::GompertzShapes {
+                b_idx: b,
+                b_coef,
+                c_idx,
+                c_coef,
+            },
+        });
+    }
+    // Nested: outer = o·exp(K·(x−C0)) must have o < 0 so the oriented
+    // estimator rep (B, C > 0) is attainable (see module docs).
+    if !(ocoef.is_finite() && ocoef < 0.0) {
+        return None;
+    }
+    let affine = parse_affine_arg(g, inner)?;
+    let var_id = affine.var;
+    Some(ParsedGrowth {
+        var: var_id,
+        amp_idx,
+        amp_coef,
+        form: GrowthForm::GompertzNested {
+            affine,
+            outer_coef: ocoef,
+        },
+    })
+}
+
+/// `(amp index, signed coefficient, affine exponent)` for a logistic
+/// main term: `amp/(1+exp(G))` directly, or `amp · basis` with basis
+/// `1/(1+exp(G))` / `(1+exp(G))⁻¹`. The denominator constant must be
+/// exactly `1`.
+fn parse_logistic_main(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedGrowth> {
+    let (amp_idx, amp_coef, den) = if let GNode::Bin(Bin::Div, a, b) = node(g, id)? {
+        let (idx, ac) = parse_param_coeff(g, a)?;
+        (idx, top_sign * ac, b)
+    } else {
+        let mut factors: Vec<u32> = Vec::new();
+        let mut coef = 1.0f64;
+        if !flatten_mul_signed(g, id, &mut factors, &mut coef) || factors.len() != 2 {
+            return None;
+        }
+        let mut amp: Option<usize> = None;
+        let mut den: Option<u32> = None;
+        for f in factors {
+            if let Some(p) = param(g, f) {
+                if amp.is_some() {
+                    return None;
+                }
+                amp = Some(p);
+                continue;
+            }
+            let d = match node(g, f)? {
+                GNode::Bin(Bin::Div, n, d) if konst(g, n) == Some(1.0) => d,
+                GNode::PowI(d, -1) => d,
+                _ => return None,
+            };
+            if den.is_some() {
+                return None;
+            }
+            den = Some(d);
+        }
+        let ac = top_sign * coef;
+        (amp?, ac, den?)
+    };
+    if !(amp_coef.is_finite() && amp_coef != 0.0) {
+        return None;
+    }
+    let exp_arg = match node(g, den)? {
+        GNode::Bin(Bin::Add, a, b) => {
+            let mut found: Option<u32> = None;
+            for (k_side, e_side) in [(a, b), (b, a)] {
+                if konst(g, k_side) == Some(1.0) {
+                    if let GNode::Un(Un::Exp, arg) = node(g, e_side)? {
+                        if found.is_some() {
+                            return None;
+                        }
+                        found = Some(arg);
+                    }
+                }
+            }
+            found?
+        }
+        _ => return None,
+    };
+    let affine = parse_affine_arg(g, exp_arg)?;
+    let var_id = affine.var;
+    Some(ParsedGrowth {
+        var: var_id,
+        amp_idx,
+        amp_coef,
+        form: GrowthForm::Logistic { affine },
+    })
+}
+
+/// Recognise a gompertz/logistic model from the top-level sum terms:
+/// exactly one main term plus a required bare-parameter baseline. All
+/// recorded indices must be distinct and every coefficient finite and
+/// nonzero; anything ambiguous bails.
+fn detect_growth(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
+    if terms.is_empty() || terms.len() > 2 {
+        return None;
+    }
+    let mut baseline: Option<(usize, f64)> = None;
+    let mut main: Option<(u32, f64)> = None;
+    for &(id, sign) in terms {
+        if let Some(p) = param(g, id) {
+            if baseline.is_some() {
+                return None;
+            }
+            baseline = Some((p, sign));
+        } else if main.is_none() {
+            main = Some((id, sign));
+        } else {
+            return None;
+        }
+    }
+    let baseline = baseline?;
+    let (id, sign) = main?;
+    let parsed = match parse_gompertz_main(g, id, sign) {
+        Some(p) => p,
+        None => parse_logistic_main(g, id, sign)?,
+    };
+    let (kind, growth_b, growth_c, growth_rate, growth_rate_is_exp, growth_rate_coef, growth_exp_coef, growth_centre, growth_centre_coef, growth_outer_coef, idxs) =
+        match &parsed.form {
+            GrowthForm::GompertzShapes { b_idx, b_coef, c_idx, c_coef } => (
+                StructKind::Gompertz,
+                Some((*b_idx, *b_coef)),
+                Some((*c_idx, *c_coef)),
+                None,
+                false,
+                1.0,
+                1.0,
+                None,
+                1.0,
+                1.0,
+                vec![parsed.amp_idx, *b_idx, *c_idx, baseline.0],
+            ),
+            GrowthForm::GompertzNested { affine, outer_coef } => (
+                StructKind::Gompertz,
+                None,
+                None,
+                Some(affine.rate),
+                affine.rate_is_exp,
+                affine.rate_coef,
+                affine.exp_coef,
+                Some(affine.centre),
+                affine.centre_coef,
+                *outer_coef,
+                vec![parsed.amp_idx, affine.rate, affine.centre, baseline.0],
+            ),
+            GrowthForm::Logistic { affine } => (
+                StructKind::Logistic,
+                None,
+                None,
+                Some(affine.rate),
+                affine.rate_is_exp,
+                affine.rate_coef,
+                affine.exp_coef,
+                Some(affine.centre),
+                affine.centre_coef,
+                1.0,
+                vec![parsed.amp_idx, affine.rate, affine.centre, baseline.0],
+            ),
+        };
+    if !indices_distinct(idxs) {
+        return None;
+    }
+    Some(StructInit {
+        kind,
+        var: parsed.var,
+        centre: usize::MAX,
+        width: usize::MAX,
+        gauss_amp: None,
+        lorentz_amp: None,
+        baseline: Some(baseline),
+        baseline_slope: None,
+        peaks: Vec::new(),
+        gauss_alpha: 1.0,
+        lorentz_alpha: 1.0,
+        lorentz_const: 1.0,
+        lorentz_unnorm: false,
+        am_amp: None,
+        am_depth: None,
+        am_depth_ratio: 1.0,
+        am_mod_idx: None,
+        am_mod_coef: 1.0,
+        am_carrier_idx: None,
+        am_carrier_coef: 1.0,
+        chirp_amp: None,
+        chirp_lin: None,
+        chirp_lin_coef: 1.0,
+        chirp_quad: None,
+        chirp_quad_coef: 1.0,
+        chirp_phase: None,
+        chirp_phase_coef: 1.0,
+        growth_amp: Some((parsed.amp_idx, parsed.amp_coef)),
+        growth_b,
+        growth_c,
+        growth_rate,
+        growth_rate_is_exp,
+        growth_rate_coef,
+        growth_exp_coef,
+        growth_centre,
+        growth_centre_coef,
+        growth_outer_coef,
+    })
+}
+
 fn indices_distinct(mut idxs: Vec<usize>) -> bool {
     let n = idxs.len();
     idxs.sort_unstable();
@@ -1225,6 +1744,16 @@ fn detect_trig(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
             chirp_quad_coef: 1.0,
             chirp_phase: None,
             chirp_phase_coef: 1.0,
+            growth_amp: None,
+            growth_b: None,
+            growth_c: None,
+            growth_rate: None,
+            growth_rate_is_exp: false,
+            growth_rate_coef: 1.0,
+            growth_exp_coef: 1.0,
+            growth_centre: None,
+            growth_centre_coef: 1.0,
+            growth_outer_coef: 1.0,
         });
     }
     if let Some(p) = parse_chirp_term(g, id, sign) {
@@ -1261,6 +1790,16 @@ fn detect_trig(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
             chirp_quad_coef: p.quad_coef,
             chirp_phase: Some(p.phase_idx),
             chirp_phase_coef: p.phase_coef,
+            growth_amp: None,
+            growth_b: None,
+            growth_c: None,
+            growth_rate: None,
+            growth_rate_is_exp: false,
+            growth_rate_coef: 1.0,
+            growth_exp_coef: 1.0,
+            growth_centre: None,
+            growth_centre_coef: 1.0,
+            growth_outer_coef: 1.0,
         });
     }
     None
@@ -1275,6 +1814,9 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
         return None;
     }
     if let Some(s) = detect_trig(g, &terms) {
+        return Some(s);
+    }
+    if let Some(s) = detect_growth(g, &terms) {
         return Some(s);
     }
     let mut peak_terms: Vec<ParsedTerm> = Vec::new();
@@ -1470,6 +2012,16 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
             chirp_quad_coef: 1.0,
             chirp_phase: None,
             chirp_phase_coef: 1.0,
+            growth_amp: None,
+            growth_b: None,
+            growth_c: None,
+            growth_rate: None,
+            growth_rate_is_exp: false,
+            growth_rate_coef: 1.0,
+            growth_exp_coef: 1.0,
+            growth_centre: None,
+            growth_centre_coef: 1.0,
+            growth_outer_coef: 1.0,
         });
     }
     let mut gauss: Option<&ParsedTerm> = None;
@@ -1599,6 +2151,16 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
         chirp_quad_coef: 1.0,
         chirp_phase: None,
         chirp_phase_coef: 1.0,
+        growth_amp: None,
+        growth_b: None,
+        growth_c: None,
+        growth_rate: None,
+        growth_rate_is_exp: false,
+        growth_rate_coef: 1.0,
+        growth_exp_coef: 1.0,
+        growth_centre: None,
+        growth_centre_coef: 1.0,
+        growth_outer_coef: 1.0,
     })
 }
 
@@ -1826,6 +2388,7 @@ pub(crate) fn estimate(
     return match init.kind {
         StructKind::AmCarrier => estimate_am(init, theta0, &xs, &ys, &ws),
         StructKind::Chirp => estimate_chirp(init, theta0, &xs, &ys, &ws),
+        StructKind::Gompertz | StructKind::Logistic => estimate_growth(init, theta0, &xs, &ys, &ws),
         StructKind::MultiPeak => estimate_multi_peak(init, theta0, &xs, &ys, &ws, range, h),
         _ => estimate_peak(init, theta0, &xs, &ys, &ws, range, h),
     };
@@ -1957,6 +2520,344 @@ fn sin_amps_ls(
         }
     })?;
     Some(sol[..k].to_vec())
+}
+
+/// Weighted line `z ≈ slope·t + intercept` by normal equations; `None` on
+/// a degenerate (zero-variance) design.
+fn weighted_line(ts: &[f64], zs: &[f64], ws: &[f64]) -> Option<(f64, f64)> {
+    if ts.len() != zs.len() || ts.len() != ws.len() || ts.is_empty() {
+        return None;
+    }
+    let (mut sw, mut st, mut sz, mut stt, mut stz) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for i in 0..ts.len() {
+        if !(ws[i].is_finite() && ts[i].is_finite() && zs[i].is_finite()) {
+            return None;
+        }
+        let w = ws[i];
+        sw += w;
+        st += w * ts[i];
+        sz += w * zs[i];
+        stt += w * ts[i] * ts[i];
+        stz += w * ts[i] * zs[i];
+    }
+    let det = sw * stt - st * st;
+    if !(det > 0.0 && det.is_finite() && sw > 0.0) {
+        return None;
+    }
+    let slope = (sw * stz - st * sz) / det;
+    let intercept = (sz - slope * st) / sw;
+    if slope.is_finite() && intercept.is_finite() {
+        Some((slope, intercept))
+    } else {
+        None
+    }
+}
+
+/// Stable logistic shape `1/(1+exp(−b·(x−c)))` for `b > 0`.
+fn logistic_shape(x: f64, b: f64, c: f64) -> f64 {
+    let w = b * (x - c);
+    if w >= 0.0 {
+        1.0 / (1.0 + (-w).exp())
+    } else {
+        let e = w.exp();
+        e / (1.0 + e)
+    }
+}
+
+/// Gompertz shape `exp(−b·exp(−c·x))` for `b, c > 0` (inner exponential
+/// overflow saturates the shape to 0).
+fn gompertz_shape(x: f64, b: f64, c: f64) -> f64 {
+    let t = -c * x;
+    if t > 50.0 {
+        0.0
+    } else {
+        (-b * t.exp()).exp()
+    }
+}
+
+/// Growth estimate: oriented-normalised transform least squares. End
+/// medians of the sorted data give the direction and an initial
+/// `(lo, hi)` range; asymptote candidates expand that range by small
+/// fractions, each refined by alternating the transform fit
+/// (`ln(−ln f) = ln B − C·x` for gompertz, `logit f = B·(x−C)` for
+/// logistic, oriented fraction `f`) with a linear refit of
+/// `y ≈ alpha + beta·shape` (new asymptotes). The best-SSE oriented fit
+/// `(alpha, beta, B, C)` maps back through the detected signed
+/// coefficients; an `exp(·)` logistic rate with a positive stored
+/// coefficient (soil form) selects the complementary rep
+/// `(A, D, B) → (−A, D+A, −B)`, the only rep its sign admits.
+fn estimate_growth(
+    init: &StructInit,
+    theta0: &[f64],
+    xs: &[f64],
+    ys: &[f64],
+    ws: &[f64],
+) -> Option<Vec<f64>> {
+    let (amp_idx, amp_coef) = init.growth_amp?;
+    let (base_idx, base_sign) = init.baseline?;
+    let is_gompertz = init.kind == StructKind::Gompertz;
+    if !(amp_coef.is_finite()
+        && amp_coef != 0.0
+        && base_sign.is_finite()
+        && base_sign != 0.0
+        && amp_idx < theta0.len()
+        && base_idx < theta0.len())
+    {
+        return None;
+    }
+    if is_gompertz {
+        // Shapes form carries both b and c; the nested form carries
+        // rate+centre instead. Anything else is a detection bug: bail.
+        let shapes = init.growth_b.is_some() && init.growth_c.is_some();
+        let nested = init.growth_rate.is_some() && init.growth_centre.is_some();
+        if shapes == nested {
+            return None;
+        }
+        if let Some((bi, bc)) = init.growth_b {
+            if !(bc.is_finite() && bc != 0.0 && bi < theta0.len()) {
+                return None;
+            }
+        }
+        if let Some((ci, cc)) = init.growth_c {
+            if !(cc.is_finite() && cc != 0.0 && ci < theta0.len()) {
+                return None;
+            }
+        }
+    } else {
+        let rate = init.growth_rate?;
+        let centre = init.growth_centre?;
+        if !(init.growth_rate_coef.is_finite()
+            && init.growth_rate_coef != 0.0
+            && init.growth_exp_coef.is_finite()
+            && init.growth_exp_coef != 0.0
+            && init.growth_centre_coef.is_finite()
+            && init.growth_centre_coef != 0.0
+            && rate < theta0.len()
+            && centre < theta0.len())
+        {
+            return None;
+        }
+    }
+    let m = xs.len();
+    if m < 12 {
+        return None;
+    }
+    // Cap the transform/refit passes at 256 points (the peak
+    // estimators' subsample); scoring uses the same subsample (the
+    // driver loss-guards on the full data).
+    let stride = m.div_ceil(256);
+    let sxs: Vec<f64> = xs.iter().step_by(stride).cloned().collect();
+    let sys: Vec<f64> = ys.iter().step_by(stride).cloned().collect();
+    let sws: Vec<f64> = ws.iter().step_by(stride).cloned().collect();
+    let ms = sxs.len();
+    let end_n = (ms / 20).clamp(3, 10).min(ms);
+    let y_first = median_of(sys[..end_n].to_vec())?;
+    let y_last = median_of(sys[ms - end_n..].to_vec())?;
+    let (lo0, hi0) = if y_first <= y_last {
+        (y_first, y_last)
+    } else {
+        (y_last, y_first)
+    };
+    let range0 = hi0 - lo0;
+    if !(range0 > 0.0 && range0.is_finite()) {
+        return None;
+    }
+    let dir: f64 = if y_last >= y_first { 1.0 } else { -1.0 };
+    // (alpha, beta, B_or, C_or, sub SSE); alpha+beta·shape fits y.
+    let mut best: Option<(f64, f64, f64, f64, f64)> = None;
+    let expansions: [(f64, f64); 8] = [
+        (0.0, 0.0),
+        (0.05, 0.05),
+        (0.15, 0.15),
+        (0.30, 0.30),
+        (0.0, 0.20),
+        (0.20, 0.0),
+        (0.10, 0.30),
+        (0.30, 0.10),
+    ];
+    // Scratch buffers reused across candidates/rounds (no per-round
+    // allocation on the estimator path).
+    let mut tx: Vec<f64> = Vec::with_capacity(ms);
+    let mut tz: Vec<f64> = Vec::with_capacity(ms);
+    let mut tw: Vec<f64> = Vec::with_capacity(ms);
+    let mut gs: Vec<f64> = Vec::with_capacity(ms);
+    for &(elo, ehi) in &expansions {
+        let (mut lo, mut hi) = (lo0 - elo * range0, hi0 + ehi * range0);
+        for _round in 0..3 {
+            if !(hi > lo && lo.is_finite() && hi.is_finite()) {
+                break;
+            }
+            // Oriented fraction and its transform, filtered to points
+            // strictly inside (0, 1) with margin (saturated/noisy ends
+            // carry no transform information). Transform residuals are
+            // weighted by (dy/dz)² so the z-space fit approximates the
+            // y-space (basis-refit) objective instead of amplifying the
+            // saturated ends; the unweighted iteration diverges in SSE
+            // on truncated sigmoids (measured), this one improves it.
+            tx.clear();
+            tz.clear();
+            tw.clear();
+            for i in 0..ms {
+                let u = (sys[i] - lo) / (hi - lo);
+                let f = if dir > 0.0 { u } else { 1.0 - u };
+                if !(f > 1e-5 && f < 1.0 - 1e-5) {
+                    continue;
+                }
+                let (z, dydz) = if is_gompertz {
+                    let lf = f.ln();
+                    ((-lf).ln(), (hi - lo) * f * (-lf))
+                } else {
+                    ((f / (1.0 - f)).ln(), (hi - lo) * f * (1.0 - f))
+                };
+                if z.is_finite() && dydz.is_finite() {
+                    tx.push(sxs[i]);
+                    tz.push(z);
+                    tw.push(sws[i] * dydz * dydz);
+                }
+            }
+            if tx.len() < 8 {
+                break;
+            }
+            let (slope, intercept) = match weighted_line(&tx, &tz, &tw) {
+                Some(v) => v,
+                None => break,
+            };
+            let (b_or, c_or) = if is_gompertz {
+                // z = ln B − C·x: B = exp(intercept), C = −slope.
+                (intercept.exp(), -slope)
+            } else {
+                // z = B·(x−C0): this C is the centre, not a rate.
+                if slope == 0.0 {
+                    break;
+                }
+                (slope, -intercept / slope)
+            };
+            if !(b_or > 0.0 && b_or.is_finite() && c_or.is_finite()) {
+                break;
+            }
+            if is_gompertz && !(c_or > 0.0) {
+                break;
+            }
+            gs.clear();
+            for i in 0..ms {
+                let g = if is_gompertz {
+                    gompertz_shape(sxs[i], b_or, c_or)
+                } else {
+                    logistic_shape(sxs[i], b_or, c_or)
+                };
+                if !g.is_finite() {
+                    gs.clear();
+                    break;
+                }
+                gs.push(g);
+            }
+            if gs.len() != ms {
+                break;
+            }
+            // y ≈ alpha + beta·g (slope/intercept of the line in g).
+            let (beta, alpha) = match weighted_line(&gs, &sys, &sws) {
+                Some(v) => v,
+                None => break,
+            };
+            if !(beta * dir > 0.0 && alpha.is_finite()) {
+                break;
+            }
+            let sse: f64 = (0..ms)
+                .map(|i| {
+                    let r = alpha + beta * gs[i] - sys[i];
+                    sws[i] * r * r
+                })
+                .sum();
+            if !sse.is_finite() {
+                break;
+            }
+            if best.is_none_or(|(_, _, _, _, bs)| sse < bs) {
+                best = Some((alpha, beta, b_or, c_or, sse));
+            }
+            let nlo = alpha.min(alpha + beta);
+            let nhi = alpha.max(alpha + beta);
+            if !(nhi > nlo) {
+                break;
+            }
+            lo = nlo;
+            hi = nhi;
+        }
+    }
+    let (alpha, beta, b_or, c_or, _) = best?;
+    let mut cand = theta0.to_vec();
+    cand[amp_idx] = beta / amp_coef;
+    cand[base_idx] = alpha / base_sign;
+    if is_gompertz {
+        if let (Some((bi, bc)), Some((ci, cc))) = (init.growth_b, init.growth_c) {
+            // Shapes form: oriented (B, C) are the canonical pair.
+            cand[bi] = b_or / bc;
+            cand[ci] = c_or / cc;
+        } else {
+            // Nested centre form: K = −C, exp(s-coef·θ_s) = K/rate_coef,
+            // and B = −o·exp(−K·C0) gives C0 = −ln(−B/o)/K.
+            let rate_idx = init.growth_rate?;
+            let centre_idx = init.growth_centre?;
+            if !(init.growth_rate_coef.is_finite()
+                && init.growth_rate_coef != 0.0
+                && init.growth_exp_coef.is_finite()
+                && init.growth_exp_coef != 0.0
+                && init.growth_centre_coef.is_finite()
+                && init.growth_centre_coef != 0.0
+                && init.growth_outer_coef.is_finite()
+                && init.growth_outer_coef != 0.0
+                && rate_idx < theta0.len()
+                && centre_idx < theta0.len())
+            {
+                return None;
+            }
+            let k_signed = -c_or;
+            let ratio = -b_or / init.growth_outer_coef;
+            if !(ratio > 0.0 && ratio.is_finite()) {
+                return None;
+            }
+            let c0 = -ratio.ln() / k_signed;
+            cand[centre_idx] = c0 / init.growth_centre_coef;
+            if init.growth_rate_is_exp {
+                let v = k_signed / init.growth_rate_coef;
+                if !(v > 0.0 && v.is_finite()) {
+                    return None;
+                }
+                cand[rate_idx] = v.ln() / init.growth_exp_coef;
+            } else {
+                cand[rate_idx] = k_signed / init.growth_rate_coef;
+            }
+        }
+    } else {
+        let rate_idx = init.growth_rate?;
+        let centre_idx = init.growth_centre?;
+        // Complementary-rep selection: an exp rate needs
+        // exp(·) = −B_m/rate_coef > 0, i.e. B_m of sign −rate_coef.
+        // A positive rate_coef (soil form) therefore takes rep1
+        // (A, D, B) = (−beta, alpha+beta, −B_or); every other form
+        // takes rep0 (beta, alpha, B_or).
+        let (a_m, d_m, b_m) = if init.growth_rate_is_exp && init.growth_rate_coef > 0.0 {
+            (-beta, alpha + beta, -b_or)
+        } else {
+            (beta, alpha, b_or)
+        };
+        cand[amp_idx] = a_m / amp_coef;
+        cand[base_idx] = d_m / base_sign;
+        cand[centre_idx] = c_or / init.growth_centre_coef;
+        if init.growth_rate_is_exp {
+            let v = -b_m / init.growth_rate_coef;
+            if !(v > 0.0 && v.is_finite()) {
+                return None;
+            }
+            cand[rate_idx] = v.ln() / init.growth_exp_coef;
+        } else {
+            cand[rate_idx] = -b_m / init.growth_rate_coef;
+        }
+    }
+    if cand.iter().all(|v| v.is_finite()) {
+        Some(cand)
+    } else {
+        None
+    }
 }
 
 /// am_carrier estimate: ESPRIT carrier/sidebands, pattern-search polish on
@@ -4394,6 +5295,252 @@ mod tests {
         for (got, want) in cand.iter().zip(truth) {
             assert!(
                 (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_gate_gompertz_shapes_form() {
+        // bench/suites/shapes.py gompertz form.
+        let s = init_of("a*exp(-b*exp(-c*x))+d").expect("gompertz");
+        assert_eq!(s.kind, StructKind::Gompertz);
+        assert_eq!(s.var, 0);
+        assert_eq!(s.growth_amp, Some((0, 1.0)));
+        assert_eq!(s.growth_b, Some((1, 1.0)));
+        assert_eq!(s.growth_c, Some((2, 1.0)));
+        assert_eq!(s.baseline, Some((3, 1.0)));
+        assert_eq!(s.growth_rate, None);
+        assert_eq!(s.growth_centre, None);
+    }
+
+    #[test]
+    fn detects_ecoli_growth_forms() {
+        // bench/suites/ecoli_growth.py EQUATIONS. Params appear (first-use
+        // order) as b, a, s, c.
+        let s = init_of("b + a*exp(-exp(-exp(s)*(x-c)))").expect("ecoli gompertz");
+        assert_eq!(s.kind, StructKind::Gompertz);
+        assert_eq!(s.baseline, Some((0, 1.0)));
+        assert_eq!(s.growth_amp, Some((1, 1.0)));
+        assert_eq!(s.growth_rate, Some(2));
+        assert!(s.growth_rate_is_exp);
+        assert!(close(s.growth_rate_coef, -1.0));
+        assert!(close(s.growth_exp_coef, 1.0));
+        assert_eq!(s.growth_centre, Some(3));
+        assert!(close(s.growth_centre_coef, 1.0));
+        assert!(close(s.growth_outer_coef, -1.0));
+        assert_eq!(s.growth_b, None);
+
+        let s = init_of("b + a/(1 + exp(-exp(s)*(x-c)))").expect("ecoli logistic");
+        assert_eq!(s.kind, StructKind::Logistic);
+        assert_eq!(s.baseline, Some((0, 1.0)));
+        assert_eq!(s.growth_amp, Some((1, 1.0)));
+        assert_eq!(s.growth_rate, Some(2));
+        assert!(s.growth_rate_is_exp);
+        assert!(close(s.growth_rate_coef, -1.0));
+        assert_eq!(s.growth_centre, Some(3));
+        assert!(close(s.growth_centre_coef, 1.0));
+    }
+
+    #[test]
+    fn detects_gate_sigmoid_logistic_form() {
+        // bench/gate/workload.py synthetic sigmoid form.
+        let s = init_of("a/(1+exp(-b*(x-c))) + d").expect("logistic");
+        assert_eq!(s.kind, StructKind::Logistic);
+        assert_eq!(s.growth_amp, Some((0, 1.0)));
+        assert_eq!(s.growth_rate, Some(1));
+        assert!(!s.growth_rate_is_exp);
+        assert!(close(s.growth_rate_coef, -1.0));
+        assert_eq!(s.growth_centre, Some(2));
+        assert!(close(s.growth_centre_coef, 1.0));
+        assert_eq!(s.baseline, Some((3, 1.0)));
+    }
+
+    #[test]
+    fn detects_growth_param_sign_variants() {
+        // Every sign flipped: -a*exp(b*exp(c*x))-d. Canonical
+        // coefficients absorb the flips (B = -b*theta_b, C = -c*theta_c).
+        let s = init_of("-a*exp(b*exp(c*x))-d").expect("sign-flipped gompertz");
+        assert_eq!(s.kind, StructKind::Gompertz);
+        assert_eq!(s.growth_amp, Some((0, -1.0)));
+        assert_eq!(s.growth_b, Some((1, -1.0)));
+        assert_eq!(s.growth_c, Some((2, -1.0)));
+        assert_eq!(s.baseline, Some((3, -1.0)));
+        // Logistic exponent b*(c-x) is the same affine factor as -b*(x-c).
+        let s = init_of("a/(1+exp(b*(c-x)))+d").expect("flipped logistic");
+        assert_eq!(s.kind, StructKind::Logistic);
+        assert!(close(s.growth_rate_coef, -1.0), "{}", s.growth_rate_coef);
+        assert_eq!(s.growth_centre, Some(2));
+        // Soil-retention logistic: positive exp-rate coefficient.
+        // Params appear as r, a, s, c.
+        let s = init_of("r + a/(1 + exp(log(10)*exp(s)*(x-c)))").expect("soil logistic");
+        assert_eq!(s.kind, StructKind::Logistic);
+        assert_eq!(s.baseline, Some((0, 1.0)));
+        assert_eq!(s.growth_amp, Some((1, 1.0)));
+        assert_eq!(s.growth_rate, Some(2));
+        assert!(s.growth_rate_is_exp);
+        assert!(close(s.growth_rate_coef, std::f64::consts::LN_10), "{}", s.growth_rate_coef);
+        assert_eq!(s.growth_centre, Some(3));
+        // Nested gompertz with a bare (non-exp) inner rate.
+        let s = init_of("b + a*exp(-exp(-k*(x-c)))").expect("nested bare-rate gompertz");
+        assert_eq!(s.kind, StructKind::Gompertz);
+        assert_eq!(s.growth_rate, Some(2));
+        assert!(!s.growth_rate_is_exp);
+        assert!(close(s.growth_rate_coef, -1.0));
+        assert_eq!(s.growth_centre, Some(3));
+    }
+
+    #[test]
+    fn rejects_growth_nonmatches() {
+        for expr in [
+            // No baseline: the asymptote pair is underdetermined here, bail.
+            "a*exp(-b*exp(-c*x))",
+            "a/(1+exp(-b*(x-c)))",
+            // Extra top-level terms.
+            "a*exp(-b*exp(-c*x))+d+e",
+            "a*exp(-b*exp(-c*x))+d*x",
+            // Reused amplitude/rate index.
+            "a*exp(-a*exp(-c*x))+d",
+            "a/(1+exp(-a*(x-c)))+d",
+            // Denominator constant is not exactly 1.
+            "a/(2+exp(-b*(x-c)))+d",
+            // Expanded exponent (not a factored affine form): bail.
+            "a/(1+exp(-b*x+c))+d",
+            // Nested gompertz with a positive outer coefficient: the
+            // oriented rep is unattainable, bail.
+            "b + a*exp(exp(-exp(s)*(x-c)))",
+            // Inner gompertz argument is not a bare rate times x.
+            "a*exp(-b*exp(-c*x-d))+e",
+        ] {
+            assert!(init_of(expr).is_none(), "should reject {expr}");
+        }
+    }
+
+    #[test]
+    fn estimate_recovers_a_gompertz() {
+        // shapes.py gompertz centre (2, 5, 4, 0.1).
+        let init = init_of("a*exp(-b*exp(-c*x))+d").unwrap();
+        let truth = [2.0, 5.0, 4.0, 0.1];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (-truth[1] * (-truth[2] * xi).exp()).exp() + truth[3])
+            .collect();
+        let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
+        // Start accuracy: the shapes window truncates the sigmoid at
+        // ~91% of its range, so the extrapolated asymptotes carry the
+        // error (the driver test below polishes to the exact truth).
+        for ((got, want), tol) in cand.iter().zip(truth).zip([0.15, 0.75, 0.55, 0.02]) {
+            assert!(
+                (got - want).abs() < tol,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn estimate_recovers_a_decreasing_gompertz() {
+        let init = init_of("a*exp(-b*exp(-c*x))+d").unwrap();
+        let truth = [-2.0, 5.0, 4.0, 2.1];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (-truth[1] * (-truth[2] * xi).exp()).exp() + truth[3])
+            .collect();
+        let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
+        for ((got, want), tol) in cand.iter().zip(truth).zip([0.15, 0.75, 0.55, 0.02]) {
+            assert!(
+                (got - want).abs() < tol,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn estimate_recovers_ecoli_gompertz() {
+        // Params appear as b, a, s, c; s = ln(k).
+        let init = init_of("b + a*exp(-exp(-exp(s)*(x-c)))").unwrap();
+        let truth = [0.08, 0.85, 0.55f64.ln(), 4.2];
+        let x: Vec<f64> = (0..161).map(|i| 12.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[1] * (-((-truth[2].exp()) * (xi - truth[3])).exp()).exp()
+            })
+            .collect();
+        let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 2e-2,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn estimate_recovers_a_logistic() {
+        let init = init_of("a/(1+exp(-b*(x-c))) + d").unwrap();
+        let truth = [1.6, 1.3, 0.9, 0.15];
+        let x: Vec<f64> = (0..161).map(|i| 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] / (1.0 + (-truth[1] * (xi - truth[2])).exp()) + truth[3])
+            .collect();
+        let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
+        // Truncated window (24%-80% of the range): start accuracy only.
+        for ((got, want), tol) in cand.iter().zip(truth).zip([0.25, 0.25, 0.1, 0.15]) {
+            assert!(
+                (got - want).abs() < tol,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn estimate_recovers_ecoli_logistic() {
+        // Params appear as b, a, s, c; s = ln(k).
+        let init = init_of("b + a/(1 + exp(-exp(s)*(x-c)))").unwrap();
+        let truth = [0.06, 0.9, 0.8f64.ln(), 5.0];
+        let x: Vec<f64> = (0..161).map(|i| 12.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[1] / (1.0 + (-truth[2].exp() * (xi - truth[3])).exp())
+            })
+            .collect();
+        let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 3e-2,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn estimate_recovers_soil_logistic_decreasing() {
+        // Positive exp-rate coefficient: the estimator must select the
+        // complementary rep and still land on the original parameters.
+        // Params appear as r, a, s, c; s = ln(k).
+        let init = init_of("r + a/(1 + exp(log(10)*exp(s)*(x-c)))").unwrap();
+        let truth = [0.2, 1.0, 0.5f64.ln(), 0.5];
+        let x: Vec<f64> = (0..161).map(|i| -1.0 + 3.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[1]
+                        / (1.0
+                            + (std::f64::consts::LN_10 * truth[2].exp() * (xi - truth[3]))
+                                .exp())
+            })
+            .collect();
+        let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 0.12,
                 "cand {cand:?} vs truth {truth:?}"
             );
         }

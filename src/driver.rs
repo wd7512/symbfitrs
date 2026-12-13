@@ -826,6 +826,123 @@ mod tests {
 
     #[cfg(feature = "struct-init")]
     #[test]
+    fn struct_init_far_gompertz_converges_in_few_steps() {
+        // shapes.py gompertz form and centre.
+        let truth = [2.0, 5.0, 4.0, 0.1];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (-truth[1] * (-truth[2] * xi).exp()).exp() + truth[3])
+            .collect();
+        let c = compile("a*exp(-b*exp(-c*x))+d", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.9, 8.0, 1.5, 0.0]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
+    fn struct_init_far_logistic_converges_in_few_steps() {
+        // Gate synthetic sigmoid form.
+        let truth = [1.6, 1.3, 0.9, 0.15];
+        let x: Vec<f64> = (0..161).map(|i| 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] / (1.0 + (-truth[1] * (xi - truth[2])).exp()) + truth[3])
+            .collect();
+        let c = compile("a/(1+exp(-b*(x-c))) + d", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.8, 0.5, 0.3, 0.0]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
+    fn struct_init_far_ecoli_gompertz_converges_in_few_steps() {
+        // ecoli_growth gompertz form; params appear as b, a, s, c with
+        // s = ln(k). The far start mirrors the suite's displaced start.
+        let truth = [0.08, 0.85, 0.55f64.ln(), 4.2];
+        let x: Vec<f64> = (0..161).map(|i| 12.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[1] * (-((-truth[2].exp()) * (xi - truth[3])).exp()).exp()
+            })
+            .collect();
+        let c = compile(
+            "b + a*exp(-exp(-exp(s)*(x-c)))",
+            &["x".into()],
+            None,
+        )
+        .unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.08, 0.425, 0.55f64.ln() - 1.0, 7.2]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
     fn struct_pregate_skips_only_already_good_starts() {
         // Already explaining >=99% of the target variance: skip.
         assert!(struct_pregate_skip(0.005, 1.0, 10_000));
