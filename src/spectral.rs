@@ -343,18 +343,27 @@ fn variance(y: &[f64]) -> f64 {
     y.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / y.len().max(1) as f64
 }
 
+/// Inputs to [`apply`] other than the problem and the start it may
+/// replace: bounds, the detected mixture, the sampled run, and the
+/// shared fit deadline.
+pub(crate) struct Start<'a> {
+    pub(crate) opts: &'a Option<Opts>,
+    pub(crate) det: &'a Detected,
+    pub(crate) xy: (&'a [f64], &'a [f64]),
+    pub(crate) deadline: Option<Instant>,
+}
+
 /// Replace the caller's start with the pencil estimate when the
 /// pre-gate passes and the best of the program-order and
 /// start-order assignments strictly beats the caller's loss.
 /// Amplitudes and offsets stay at the caller's values.
-pub(crate) fn apply(
-    prob: &mut Problem,
-    theta: &mut Vec<f64>,
-    opts: &Option<Opts>,
-    det: &Detected,
-    xy: (&[f64], &[f64]),
-    deadline: Option<Instant>,
-) {
+pub(crate) fn apply(prob: &mut Problem, theta: &mut Vec<f64>, start: Start<'_>) {
+    let Start {
+        opts,
+        det,
+        xy,
+        deadline,
+    } = start;
     let (x, y) = xy;
     let mut buf = vec![0.0; prob.m];
     let sse0 = prob.residual(theta, &mut buf);
@@ -538,7 +547,13 @@ mod tests {
         let mut prob = crate::problem::Problem::new(&c, vec![x.to_vec()], y.to_vec(), w).unwrap();
         let before = loss_of(&mut prob, p0);
         let mut theta = p0.to_vec();
-        apply(&mut prob, &mut theta, &None, &det, (x, y), None);
+        let start = Start {
+            opts: &None,
+            det: &det,
+            xy: (x, y),
+            deadline: None,
+        };
+        apply(&mut prob, &mut theta, start);
         let after = loss_of(&mut prob, &theta);
         (theta, before, after)
     }
@@ -670,7 +685,13 @@ mod tests {
         let mut prob = crate::problem::Problem::new(&c, vec![x.clone()], y.clone(), None).unwrap();
         let p0 = vec![1.0, 1.0, 1.0, 1.0, 0.0];
         let mut theta = p0.clone();
-        apply(&mut prob, &mut theta, &None, &det, (&x, &y), Some(past));
+        let start = Start {
+            opts: &None,
+            det: &det,
+            xy: (&x, &y),
+            deadline: Some(past),
+        };
+        apply(&mut prob, &mut theta, start);
         assert_eq!(theta, p0);
     }
 }

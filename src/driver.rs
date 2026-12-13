@@ -110,42 +110,63 @@ impl CompiledModel {
     }
 }
 
-fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
-    let t0 = Instant::now();
-    let p = c.params.len();
-    let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
+/// The fit deadline shared with the spectral estimator: none for a
+/// non-finite budget or one whose addition overflows `Instant`.
+fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
+    budget_ms
+        .is_finite()
+        .then(|| t0.checked_add(Duration::from_millis(budget_ms.max(0.0) as u64)))
+        .flatten()
+}
+
+/// A bounded fit starts inside the box: the solvers begin here and
+/// an unrecorded fit returns it. Unbounded fits skip the pass.
+fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
+    if let Some(o) = opts {
+        for (i, v) in theta0.iter_mut().enumerate() {
+            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+        }
+    }
+}
+
+/// The caller's start, defaulting to ones and checked against the
+/// model's parameter count.
+fn start_theta(p0: Option<Vec<f64>>, p: usize) -> Result<Vec<f64>, String> {
+    let theta0 = p0.unwrap_or_else(|| vec![1.0; p]);
     if theta0.len() != p {
         return Err(format!(
             "p0 has {} values, the model has {p} parameters",
             theta0.len()
         ));
     }
+    Ok(theta0)
+}
+
+fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
+    let t0 = Instant::now();
+    let p = c.params.len();
+    let mut theta0 = start_theta(data.p0, p)?;
     let opts = (options.lower.is_some() || options.upper.is_some())
         .then(|| solver_opts(p, options))
         .transpose()?;
-    // A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
-    // returns it. Unbounded fits skip the pass.
-    if let Some(o) = &opts {
-        for (i, v) in theta0.iter_mut().enumerate() {
-            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-        }
-    }
+    clamp_start(&mut theta0, &opts);
     // Spectral start data (detected mixtures only, small models):
     // cloned before the problem consumes them; estimator time comes
     // out of the same budget via the tracker deadline below.
     let spec_data = ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some())
         .then(|| (data.x[0].clone(), data.y.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    // The estimator shares this budget: its deadline is the fit deadline
-    // (none for a non-finite or overflowing budget).
-    let deadline = options
-        .budget_ms
-        .is_finite()
-        .then(|| t0.checked_add(Duration::from_millis(options.budget_ms.max(0.0) as u64)))
-        .flatten();
+    // The estimator shares this budget via the fit deadline.
+    let deadline = fit_deadline(t0, options.budget_ms);
     if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
-        crate::spectral::apply(&mut prob, &mut theta0, &opts, det, (sx, sy), deadline);
+        let start = crate::spectral::Start {
+            opts: &opts,
+            det,
+            xy: (sx, sy),
+            deadline,
+        };
+        crate::spectral::apply(&mut prob, &mut theta0, start);
     }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
