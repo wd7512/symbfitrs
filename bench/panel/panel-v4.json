@@ -3,7 +3,7 @@
  "source": {
   "build": "0.3.2 PyPI wheel, hosted evidence runs 49051382094+49051834318 (6 runs across 5 CPU types, ubuntu-26.04)",
   "runs": 6,
-  "evidence_sha256": "6855d129697e0920c638ee95f7e2efbb864b131bd1f0a0060cacdaf9649dbbb0",
+  "evidence_sha256": "d316604eef5f3a3af8ceb50a4acb0039104e312a16e5ab6af64c2735c8737f4d",
   "tier3_canonical_sha256": "421b919cee82c6e4ff0eb923cf0108395e271f16159b1c96ace025c84349f7e0",
   "rule": {
    "comfort": 0.25,
