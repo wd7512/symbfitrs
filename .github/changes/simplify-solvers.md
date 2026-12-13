@@ -1,0 +1,1 @@
+Simplify: inline single-use solver helpers (Bounds/Damping/step_free/scale_and_max_cosine), merge SVD dispatcher, reuse bounded gradient — 81 fewer production lines, behaviour bit-identical, no public API removed.
