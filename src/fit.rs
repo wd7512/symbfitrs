@@ -77,13 +77,12 @@ pub(crate) fn fit_with(
 fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
     let solved = tr.timed(|| {
         let (m, k) = (prob.m, prob.lin.len());
-        let theta0 = vec![0.0; prob.p];
+        let mut theta = vec![0.0; prob.p];
         let mut target = DVector::zeros(m);
         let mut phi = DMatrix::zeros(m, k);
-        prob.separable_target(&theta0, target.as_mut_slice(), &mut phi);
+        prob.separable_target(&theta, target.as_mut_slice(), &mut phi);
         let mut residual = DVector::zeros(m);
         let alpha = linear_fit(&phi, &target, &mut residual)?;
-        let mut theta = theta0;
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             theta[i] = a;
         }
@@ -92,10 +91,9 @@ fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
     match solved {
         Ok(Some((theta, sse))) => {
             tr.record(&theta, sse);
-            if sse.is_finite() {
-                Status::Converged
-            } else {
-                Status::Failure("non-finite linear solve".into())
+            match sse.is_finite() {
+                true => Status::Converged,
+                false => Status::Failure("non-finite linear solve".into()),
             }
         }
         Ok(None) => {

@@ -41,20 +41,12 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
         let r = qr.r();
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
-        let (ur, s, v) = if verify {
-            verified_svd(&r)?
-        } else {
-            plain_svd(&r)?
-        };
+        let (ur, s, v) = svd(&r, verify)?;
         let g = ur.tr_mul(&qtb.rows(0, n));
         let basis = want_u.then_some(Basis::Tall(qr, ur));
         (s, v, g, basis)
     } else {
-        let (u, s, v) = if verify {
-            verified_svd(a)?
-        } else {
-            plain_svd(a)?
-        };
+        let (u, s, v) = svd(a, verify)?;
         let g = u.tr_mul(b);
         (s, v, g, want_u.then_some(Basis::Wide(u)))
     };
@@ -73,20 +65,21 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
     })
 }
 
-fn plain_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
-    let svd = a
-        .clone()
-        .try_svd_unordered(true, true, SVD_EPS, SVD_MAX_ITERS)?;
-    Some((svd.u?, svd.singular_values, svd.v_t?.transpose()))
+fn svd(a: &DMatrix<f64>, verify: bool) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)> {
+    if verify {
+        verified_svd(a)
+    } else {
+        let svd = a
+            .clone()
+            .try_svd_unordered(true, true, SVD_EPS, SVD_MAX_ITERS)?;
+        Some((svd.u?, svd.singular_values, svd.v_t?.transpose()))
+    }
 }
 
-type ThinSvd = (DMatrix<f64>, DVector<f64>, DMatrix<f64>);
-
-fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
-    if let Some((u, s, v)) = plain_svd(a) {
+fn verified_svd(a: &DMatrix<f64>) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)> {
+    if let Some((u, s, v)) = svd(a, false) {
         let bound = SVD_CHECK_EPS * f64::EPSILON * a.nrows().max(a.ncols()) as f64 * a.amax();
-        let product = a * &v;
-        let verified = product.column_iter().zip(u.column_iter()).zip(&s).all(
+        let verified = (a * &v).column_iter().zip(u.column_iter()).zip(&s).all(
             |((calculated, left), &sigma)| {
                 calculated
                     .iter()
@@ -101,7 +94,7 @@ fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
     jacobi_svd(a)
 }
 
-fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
+fn jacobi_svd(a: &DMatrix<f64>) -> Option<(DMatrix<f64>, DVector<f64>, DMatrix<f64>)> {
     let (m, n) = a.shape();
     if m < n {
         let (u, s, v) = jacobi_svd(&a.transpose())?;
@@ -164,15 +157,13 @@ impl Factor {
     pub fn step(&self, lam: f64, out: &mut DVector<f64>) -> f64 {
         out.fill(0.0);
         let mut pred = 0.0;
-        for i in 0..self.s.len() {
-            let (s, g) = (self.s[i], self.g[i]);
-            if s <= self.tol {
-                continue;
+        for (i, (&s, &g)) in self.s.iter().zip(self.g.iter()).enumerate() {
+            if s > self.tol {
+                let coef = s / (s * s + lam);
+                out.axpy(-coef * g, &self.v.column(i), 1.0);
+                let resid = g * lam / (s * s + lam);
+                pred += g * g - resid * resid;
             }
-            let coef = s / (s * s + lam);
-            out.axpy(-coef * g, &self.v.column(i), 1.0);
-            let resid = g * lam / (s * s + lam);
-            pred += g * g - resid * resid;
         }
         pred
     }
@@ -212,9 +203,8 @@ impl LmFactor {
                 let (lo, hi) = (pivots.min(), pivots.max());
                 if hi.is_finite() && lo > FAST_PATH_PIVOT_RATIO * hi {
                     let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
-                    let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
-                        m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
-                    });
+                    let smax2 =
+                        (0..ata.ncols()).fold(0.0_f64, |m, i| m.max(ata.row(i).abs().sum()));
                     return Some((
                         smax2.sqrt(),
                         Self::Normal {
@@ -262,26 +252,6 @@ impl LmFactor {
                 }
             }
         }
-    }
-
-    /// A damped step over `free`, scattered back into the full `out`.
-    pub(crate) fn step_free(
-        &self,
-        a: &DMatrix<f64>,
-        lambda: f64,
-        free: Option<&[usize]>,
-        out: &mut DVector<f64>,
-    ) -> f64 {
-        let Some(free) = free.filter(|free| free.len() < out.len()) else {
-            return self.step(a, lambda, out);
-        };
-        let mut sub = DVector::zeros(free.len());
-        let pred = self.step(a, lambda, &mut sub);
-        out.fill(0.0);
-        for (k, &j) in free.iter().enumerate() {
-            out[j] = sub[k];
-        }
-        pred
     }
 }
 

@@ -94,18 +94,14 @@ impl Lsq for VarPro<'_> {
         let sse = self.project(beta, r);
         self.tr.nfev += 1;
         if self.trial.is_some() {
-            let theta = std::mem::take(&mut self.theta);
-            self.tr.record(&theta, sse);
-            self.theta = theta;
+            self.tr.record(&self.theta, sse);
         } else {
             self.tr.n_nonfinite += 1;
         }
         Ok(sse)
     }
     fn accept(&mut self) {
-        if self.trial.is_some() {
-            self.current = self.trial.take();
-        }
+        self.current = self.trial.take().or(self.current.take());
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         self.tr.sampled_check()?;

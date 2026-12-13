@@ -6,7 +6,7 @@
 
 use nalgebra::{DMatrix, DVector};
 
-use super::{Bounds, Lsq, Status};
+use super::{Lsq, Status};
 use crate::linalg::LmFactor;
 use crate::tracker::Stop;
 
@@ -43,10 +43,7 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     } else {
         run::<F, true>(f, x0, o)
     };
-    match solved {
-        Ok(s) => s,
-        Err(Stop::Deadline) => Status::Deadline,
-    }
+    solved.unwrap_or(Status::Deadline)
 }
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
@@ -58,7 +55,14 @@ fn run<F: Lsq, const BOUNDED: bool>(
     o: &Opts,
 ) -> Result<Status, Stop> {
     let (n, m) = f.dims();
-    let bounds = Bounds::new(n, &o.lower, &o.upper);
+    let bounds = BOUNDED.then(|| {
+        let fill =
+            |b: &Option<Vec<f64>>, v| DVector::from_vec(b.clone().unwrap_or_else(|| vec![v; n]));
+        (
+            fill(&o.lower, f64::NEG_INFINITY),
+            fill(&o.upper, f64::INFINITY),
+        )
+    });
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let mut r = DVector::zeros(m);
     let mut sse = f.residual(&x, &mut r)?;
@@ -66,31 +70,70 @@ fn run<F: Lsq, const BOUNDED: bool>(
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
-    let floor = o.loss_floor / f.tracker().inv_scale;
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
     let mut grad = DVector::zeros(n);
-    let mut delta = DVector::zeros(n);
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
-    let mut damping = Damping::default();
-    let mut progressed = false;
+    let (mut lambda, mut growth) = (-1.0, 2.0);
     loop {
-        if sse <= floor {
+        let progressed = f.tracker().steps > 0;
+        if sse <= o.loss_floor / f.tracker().inv_scale {
             return Ok(Status::Converged);
         }
         if !f.jacobian(&x, &mut js)? {
             return Ok(f.tracker().nonfinite_abort(progressed));
         }
-        let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
-        else {
-            return Ok(f.tracker().nonfinite_abort(progressed));
+        let base = {
+            // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
+            for (j, (mut column, scale)) in js.column_iter_mut().zip(d.iter_mut()).enumerate() {
+                let mut norm = column.norm();
+                if !norm.is_finite() {
+                    // Finite entries can still overflow when squared: rescale by the largest one.
+                    let big = column.amax();
+                    if !column.iter().all(|v| v.is_finite()) || big == 0.0 {
+                        return Ok(f.tracker().nonfinite_abort(progressed));
+                    }
+                    norm = big * column.iter().map(|v| (v / big).powi(2)).sum::<f64>().sqrt();
+                }
+                *scale = (*scale).max(if norm > 0.0 { norm } else { 1.0 });
+                column.unscale_mut(*scale);
+                cnorm[j] = if norm > 0.0 { norm / *scale } else { 0.0 };
+            }
+            // gradient (cosine) test on the scaled problem, reusing the released norms
+            let rn = sse.sqrt();
+            js.tr_mul_to(&r, &mut grad);
+            (0..js.ncols())
+                .map(|j| {
+                    if cnorm[j] > 0.0 {
+                        grad[j].abs() / (cnorm[j] * rn)
+                    } else {
+                        0.0
+                    }
+                })
+                .fold(0.0, f64::max)
         };
         let (free, cosine) = if BOUNDED {
-            let b = bounds.as_ref().expect("bounded run has bounds");
-            let (free, cosine) = b.free_and_cosine(&x, &js, &r);
+            let (lo, hi) = bounds.as_ref().expect("bounded run has bounds");
+            let rn = r.norm();
+            let free: Vec<_> = (0..x.len())
+                .filter(|&j| {
+                    !((x[j] <= lo[j] && grad[j] > 0.0) || (x[j] >= hi[j] && grad[j] < 0.0))
+                })
+                .collect();
+            let cosine = free
+                .iter()
+                .map(|&j| {
+                    let cn = js.column(j).norm();
+                    if cn > 0.0 {
+                        grad[j].abs() / (cn * rn)
+                    } else {
+                        0.0
+                    }
+                })
+                .fold(0.0, f64::max);
             (Some(free), cosine)
         } else {
             (None, base)
@@ -109,12 +152,25 @@ fn run<F: Lsq, const BOUNDED: bool>(
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
-        damping.initialize(o.tau, scale);
+        if lambda < 0.0 {
+            lambda = o.tau * scale * scale;
+        }
         let (pred, sse_t) = loop {
             let mut pred = if BOUNDED {
-                fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
+                match free.as_deref().filter(|free| free.len() < n) {
+                    Some(free) => {
+                        let mut sub = DVector::zeros(free.len());
+                        let pred = fac.step(jsr, lambda, &mut sub);
+                        step.fill(0.0);
+                        for (k, &j) in free.iter().enumerate() {
+                            step[j] = sub[k];
+                        }
+                        pred
+                    }
+                    None => fac.step(jsr, lambda, &mut step),
+                }
             } else {
-                fac.step(jsr, damping.lambda, &mut step)
+                fac.step(jsr, lambda, &mut step)
             };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
@@ -123,12 +179,10 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 xt[i] = x[i] + step[i] / d[i];
             }
             let clipped = if BOUNDED {
-                let (b, free) = (
-                    bounds.as_ref().expect("bounded run has bounds"),
-                    free.as_ref().expect("bounded run has a free set"),
-                );
+                let (lo, hi) = bounds.as_ref().expect("bounded run has bounds");
+                let free = free.as_ref().expect("bounded run has a free set");
                 free.iter().fold(false, |moved, &j| {
-                    let value = xt[j].clamp(b.lo[j], b.hi[j]);
+                    let value = xt[j].clamp(lo[j], hi[j]);
                     let changed = value != xt[j];
                     xt[j] = value;
                     moved | changed
@@ -138,8 +192,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             };
             if clipped {
                 // the step was clipped into the box: predict from the step actually taken
-                delta.copy_from(&(&xt - &x));
-                step.copy_from(&delta.component_mul(&d));
+                step.copy_from(&(&xt - &x).component_mul(&d));
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
@@ -150,10 +203,13 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 } else {
                     (sse - sse_t) / pred
                 };
-                damping.accept(rho);
+                lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
+                growth = 2.0;
                 break (pred, sse_t);
             }
-            if damping.exhausted(scale) {
+            lambda *= growth;
+            growth *= 2.0;
+            if !lambda.is_finite() || lambda > LAMBDA_CEIL * scale * scale {
                 return Ok(Status::Stalled);
             }
         };
@@ -164,80 +220,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
         sse = sse_t;
         f.accept();
         f.tracker().steps += 1;
-        progressed = true;
         if small_f {
             return Ok(Status::Converged);
         }
-    }
-}
-
-fn scale_and_max_cosine(
-    js: &mut DMatrix<f64>,
-    d: &mut DVector<f64>,
-    r: &DVector<f64>,
-    sse: f64,
-    (cnorm, grad): (&mut DVector<f64>, &mut DVector<f64>),
-) -> Option<f64> {
-    // MINPACK scaling: d_j = max over iterations of ‖J_j‖ (1 for zero columns)
-    for (j, (mut column, scale)) in js.column_iter_mut().zip(d.iter_mut()).enumerate() {
-        let mut norm = column.norm();
-        if !norm.is_finite() {
-            // Finite entries can still overflow when squared: rescale by the largest one.
-            let big = column.amax();
-            if !column.iter().all(|v| v.is_finite()) || big == 0.0 {
-                return None;
-            }
-            norm = big * column.iter().map(|v| (v / big).powi(2)).sum::<f64>().sqrt();
-        }
-        *scale = (*scale).max(if norm > 0.0 { norm } else { 1.0 });
-        column.unscale_mut(*scale);
-        cnorm[j] = if norm > 0.0 { norm / *scale } else { 0.0 };
-    }
-    // gradient (cosine) test on the scaled problem, reusing the released norms
-    let rn = sse.sqrt();
-    js.tr_mul_to(r, grad);
-    let max_cosine = (0..js.ncols())
-        .map(|j| {
-            if cnorm[j] > 0.0 {
-                grad[j].abs() / (cnorm[j] * rn)
-            } else {
-                0.0
-            }
-        })
-        .fold(0.0, f64::max);
-    Some(max_cosine)
-}
-
-struct Damping {
-    lambda: f64,
-    growth: f64,
-}
-
-impl Default for Damping {
-    fn default() -> Self {
-        Self {
-            lambda: -1.0,
-            growth: 2.0,
-        }
-    }
-}
-
-impl Damping {
-    fn initialize(&mut self, tau: f64, smax: f64) {
-        if self.lambda < 0.0 {
-            self.lambda = tau * smax * smax;
-        }
-    }
-
-    fn accept(&mut self, rho: f64) {
-        self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
-        self.growth = 2.0;
-    }
-
-    fn exhausted(&mut self, smax: f64) -> bool {
-        self.lambda *= self.growth;
-        self.growth *= 2.0;
-        !self.lambda.is_finite() || self.lambda > LAMBDA_CEIL * smax * smax
     }
 }
 
