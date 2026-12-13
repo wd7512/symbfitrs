@@ -110,6 +110,33 @@ impl CompiledModel {
     }
 }
 
+/// Pre-gate decision: skip the estimator when the start already explains
+/// the targets to `STRUCT_INIT_PREGATE_RATIO` of their variance, or when
+/// the fit is below the (currently disabled) work threshold. A non-finite
+/// start loss always runs the estimator.
+// Work gate shipped disabled (STRUCT_INIT_MIN_WORK = 0, see constants); the comparison is the documented knob.
+#[allow(clippy::absurd_extreme_comparisons)]
+fn struct_pregate_skip(loss_p0: f64, scale: f64, work: usize) -> bool {
+    (loss_p0.is_finite()
+        && scale.is_finite()
+        && loss_p0 <= crate::constants::STRUCT_INIT_PREGATE_RATIO * scale)
+        || work < crate::constants::STRUCT_INIT_MIN_WORK
+}
+
+/// Variance of the (weighted) targets: the scale for the structural-start
+/// pre-gate. Predicting the mean gives exactly this loss, so
+/// `loss(theta0) / var` reads as "fraction of target variance the start
+/// fails to explain".
+fn y_variance(y_eff: &[f64]) -> f64 {
+    let m = y_eff.len();
+    if m == 0 {
+        return 0.0;
+    }
+    let mean = y_eff.iter().sum::<f64>() / m as f64;
+    y_eff.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / m as f64
+}
+
+#[allow(clippy::too_many_lines)]
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
@@ -131,7 +158,53 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
     }
+    // Structural start: automatic when the compiled model was recognised
+    // as a peak/am_carrier/chirp/growth model. Pre-gate: the problem is
+    // bound first and theta0's loss (one residual eval, reused by the
+    // loss guard below) is compared against
+    // `STRUCT_INIT_PREGATE_RATIO * var(y_eff)`; the estimator runs only
+    // when the start looks bad (see `constants`). Estimator inputs are
+    // cloned before the problem consumes the data (one O(m) copy, only
+    // for detected models); estimator time is charged to the same t0
+    // deadline.
+    let struct_detected = data.x.len() == 1
+        && c.variables.len() == 1
+        && c.struct_init.as_ref().is_some_and(|si| si.var == 0);
+    let struct_data = struct_detected.then(|| (data.x[0].clone(), data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    // Start loss for the pre-gate, computed only for detected models.
+    let pregate_loss_p0 = struct_detected.then(|| {
+        let mut buf = vec![0.0; prob.m];
+        let sse_p0 = prob.residual(&theta0, &mut buf);
+        prob.loss(sse_p0)
+    });
+    if let Some((sx, sy, sw)) = &struct_data {
+        let loss_p0 = pregate_loss_p0.expect("detected models priced the start");
+        let work = prob.m.saturating_mul(prob.p);
+        if !struct_pregate_skip(loss_p0, y_variance(&prob.y_eff), work) {
+            let cand = c
+                .struct_init
+                .as_ref()
+                .and_then(|si| crate::structinit::estimate(si, &theta0, sx, sy, sw.as_deref()));
+            if let Some(mut cand) = cand {
+                if let Some(o) = &opts {
+                    for (i, v) in cand.iter_mut().enumerate() {
+                        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+                        *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+                    }
+                }
+                let mut buf = vec![0.0; prob.m];
+                let sse_cand = prob.residual(&cand, &mut buf);
+                let loss_cand = prob.loss(sse_cand);
+                if cand.iter().all(|v| v.is_finite())
+                    && loss_cand.is_finite()
+                    && loss_cand < loss_p0
+                {
+                    theta0 = cand;
+                }
+            }
+        }
+    }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         prob.inv_scale,
@@ -370,5 +443,350 @@ mod tests {
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());
         assert!((r[2].as_ref().unwrap().params[2] - 5.0).abs() < 1e-8);
+    }
+    #[test]
+    fn struct_init_far_lorentzian_converges_in_few_steps() {
+        let truth = [2.0, 0.5, 0.08, 0.2];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] / (1.0 + ((xi - truth[1]) / truth[2]).powi(2)) + truth[3])
+            .collect();
+        let c = compile("a/(1 + (-b + x)**2/c**2) + d", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.85, 0.9, 0.11, 0.0]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[test]
+    fn struct_init_far_two_peak_mixture_converges_in_few_steps() {
+        let truth = [1.5, 0.30, 0.07, 1.2, 0.68, 0.08, 0.15];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0] * (-((xi - truth[1]) / truth[2]).powi(2)).exp()
+                    + truth[3] / (1.0 + ((xi - truth[4]) / truth[5]).powi(2))
+                    + truth[6]
+            })
+            .collect();
+        let c = compile(
+            "a*exp(-((x-b)/c)**2) + d/(1+((x-e)/f)**2) + g",
+            &["x".into()],
+            None,
+        )
+        .unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.6, 0.62, 0.15, 0.8, 0.32, 0.17, 0.0]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[test]
+    fn struct_init_far_wrapped_double_gaussian_converges_in_few_steps() {
+        // Stringer double_gaussian form: shared width, antipodal centre
+        // m+pi, wrapped differences (bench/suites/stringer2019.py).
+        let pi = std::f64::consts::PI;
+        // First-appearance order in the expression string: b, a1, m, s, a2.
+        let truth = [0.2, 2.0, 1.0, 0.4, 1.1];
+        let x: Vec<f64> = (0..256).map(|i| 2.0 * pi * i as f64 / 255.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[1]
+                        * (-0.5 * (crate::special::wrap(xi - truth[2]) / truth[3]).powi(2)).exp()
+                    + truth[4]
+                        * (-0.5 * (crate::special::wrap(xi - truth[2] - pi) / truth[3]).powi(2))
+                            .exp()
+            })
+            .collect();
+        let expr =
+            format!("b + a1*exp(-0.5*(wrap(x-m)/s)^2) + a2*exp(-0.5*(wrap(x-m-{pi:.17e})/s)^2)");
+        let c = compile(&expr, &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.05, 0.7, 2.4, 0.9, 0.6]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[test]
+    fn struct_init_far_am_carrier_converges_in_few_steps() {
+        // Frontier case shapes/am_carrier/0/far (truth/p0 from the gate
+        // workload, as embedded in shapesfrontier.rs).
+        let truth = [
+            0.921427987216327,
+            0.44881737688359813,
+            7.725938513779017,
+            48.111350633693355,
+        ];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (1.0 + truth[1] * (truth[2] * xi).cos()) * (truth[3] * xi).sin())
+            .collect();
+        let c = compile("a*(b*cos(c*x) + 1)*sin(d*x)", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![
+                1.4704455420022633,
+                0.7058580595681727,
+                8.000794614136769,
+                74.38508905942746,
+            ]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[test]
+    fn struct_init_far_chirp_converges_to_canonical_in_few_steps() {
+        // Frontier case shapes/chirp/0/far; the literal (non-orbit) check
+        // requires the a ≥ 0 representative, which all truth values have.
+        let truth = [
+            0.8966674388631729,
+            6.798020166379289,
+            17.163519356036588,
+            0.33934967976952857,
+        ];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (truth[1] * xi + truth[2] * xi * xi + truth[3]).sin())
+            .collect();
+        let c = compile("a*sin(b*x + c*x**2 + d)", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![
+                1.2221858058162982,
+                5.3125387314522134,
+                14.797902782168073,
+                0.23236269823288047,
+            ]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        assert!(o.params[0] > 0.0, "canonical orbit: {o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[test]
+    fn struct_init_far_gompertz_converges_in_few_steps() {
+        // shapes.py gompertz form and centre.
+        let truth = [2.0, 5.0, 4.0, 0.1];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (-truth[1] * (-truth[2] * xi).exp()).exp() + truth[3])
+            .collect();
+        let c = compile("a*exp(-b*exp(-c*x))+d", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.9, 8.0, 1.5, 0.0]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[test]
+    fn struct_init_far_logistic_converges_in_few_steps() {
+        // Gate synthetic sigmoid form.
+        let truth = [1.6, 1.3, 0.9, 0.15];
+        let x: Vec<f64> = (0..161).map(|i| 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] / (1.0 + (-truth[1] * (xi - truth[2])).exp()) + truth[3])
+            .collect();
+        let c = compile("a/(1+exp(-b*(x-c))) + d", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.8, 0.5, 0.3, 0.0]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[test]
+    fn struct_init_far_ecoli_gompertz_converges_in_few_steps() {
+        // ecoli_growth gompertz form; params appear as b, a, s, c with
+        // s = ln(k). The far start mirrors the suite's displaced start.
+        let truth = [0.08, 0.85, 0.55f64.ln(), 4.2];
+        let x: Vec<f64> = (0..161).map(|i| 12.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] + truth[1] * (-((-truth[2].exp()) * (xi - truth[3])).exp()).exp())
+            .collect();
+        let c = compile("b + a*exp(-exp(-exp(s)*(x-c)))", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.08, 0.425, 0.55f64.ln() - 1.0, 7.2]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[test]
+    fn struct_pregate_skips_only_already_good_starts() {
+        // Already explaining >=99% of the target variance: skip.
+        assert!(struct_pregate_skip(0.005, 1.0, 10_000));
+        assert!(struct_pregate_skip(0.01, 1.0, 10_000));
+        // Mediocre start (the measured rescued/overlap zone): run.
+        assert!(!struct_pregate_skip(0.5, 1.0, 10_000));
+        // Non-finite start loss: always run (estimator may rescue it).
+        assert!(!struct_pregate_skip(f64::NAN, 1.0, 10_000));
+        assert!(!struct_pregate_skip(f64::INFINITY, 1.0, 10_000));
+        // Zero-variance targets: only an exactly-zero loss skips.
+        assert!(struct_pregate_skip(0.0, 0.0, 10_000));
+        assert!(!struct_pregate_skip(1e-30, 0.0, 10_000));
+        // Work gate is shipped disabled: tiny work alone never skips.
+        assert!(!struct_pregate_skip(0.5, 1.0, 0));
+    }
+    #[test]
+    fn y_variance_matches_population_variance() {
+        assert!((y_variance(&[1.0, 2.0, 3.0]) - 2.0 / 3.0).abs() < 1e-15);
+        assert_eq!(y_variance(&[5.0, 5.0]), 0.0);
+        assert_eq!(y_variance(&[]), 0.0);
     }
 }

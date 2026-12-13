@@ -9,6 +9,7 @@
 //! * [`fit`]      variable projection + LM with its structural degenerate cases
 //! * [`expr`]     expression strings → tapes (parsing, differentiation, linear detection)
 //! * [`driver`]   single fits and threaded batches of (expression, data) jobs
+//! * [`structinit`] structural peak-model starts
 
 pub mod constants;
 pub mod driver;
@@ -20,6 +21,7 @@ pub mod problem;
 mod python;
 pub mod solvers;
 pub mod special;
+pub mod structinit;
 pub mod tape;
 pub mod tracker;
 
