@@ -110,13 +110,21 @@ impl CompiledModel {
     }
 }
 
-/// The fit deadline shared with the spectral estimator: none for a
-/// non-finite budget or one whose addition overflows `Instant`.
+/// Absolute deadline for the spectral estimator, so it cannot overrun
+/// the budget the Tracker (created in `fit_one`) will enforce. NaN or
+/// negative budgets are already expired, matching `Tracker::new`'s
+/// `(ms * 1e6) as u64` saturation to zero; +inf/huge budgets overflow
+/// to `None` (unbounded) instead of panicking, matching that same
+/// saturation to `u64::MAX`. Fractional milliseconds are kept, via
+/// `Duration::try_from_secs_f64`, not truncated to whole milliseconds.
 fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
-    budget_ms
-        .is_finite()
-        .then(|| t0.checked_add(Duration::from_millis(budget_ms.max(0.0) as u64)))
-        .flatten()
+    match budget_ms {
+        b if b.is_nan() || b < 0.0 => Some(t0),
+        b if b.is_finite() => Duration::try_from_secs_f64(b / 1e3)
+            .ok()
+            .and_then(|d| t0.checked_add(d)),
+        _ => None,
+    }
 }
 
 /// A bounded fit starts inside the box: the solvers begin here and
@@ -303,6 +311,28 @@ mod tests {
             assert!((got - want).abs() < 1e-8, "{o:?}");
         }
         assert!(o.loss < 1e-20);
+    }
+
+    #[test]
+    fn fit_deadline_keeps_fractional_ms_and_edge_budgets() {
+        let t0 = Instant::now();
+        // Fractional budgets keep sub-millisecond precision: 0.9ms is
+        // still live 0.5ms in, where whole-millisecond truncation
+        // expired it immediately.
+        for (budget_ms, lo_us, hi_us) in [(0.9, 850u128, 950u128), (1.5, 1450, 1550)] {
+            let d = fit_deadline(t0, budget_ms).unwrap();
+            let us = d.duration_since(t0).as_micros();
+            assert!((lo_us..=hi_us).contains(&us), "{budget_ms}ms -> {us}us");
+        }
+        assert!(fit_deadline(t0, 0.9).unwrap() > t0 + Duration::from_micros(500));
+        // Already-expired budgets mirror Tracker::new's zero saturation.
+        for budget_ms in [0.0, -1.0, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(fit_deadline(t0, budget_ms), Some(t0), "{budget_ms}");
+        }
+        // Unbounded budgets: +inf and finite-but-overflowing durations.
+        for budget_ms in [f64::INFINITY, 1e300] {
+            assert_eq!(fit_deadline(t0, budget_ms), None, "{budget_ms}");
+        }
     }
 
     fn options(lower: Option<Vec<f64>>, upper: Option<Vec<f64>>) -> FitOptions {
