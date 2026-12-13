@@ -295,8 +295,17 @@ pub(crate) enum Projection {
 
 type ProjectedFit = (DVector<f64>, Projection);
 
-pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
-    if let Some((x, chol)) = normal_fit(a, b) {
+/// Reusable work vectors (g, A·x, correction) for [`normal_fit`]: same arithmetic, stored
+/// once per solver instead of allocated on every residual evaluation.
+#[derive(Default)]
+pub(crate) struct NormalScratch(DVector<f64>, DVector<f64>, DVector<f64>);
+
+pub(crate) fn projected_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    scratch: &mut NormalScratch,
+) -> Option<ProjectedFit> {
+    if let Some((x, chol)) = normal_fit(a, b, scratch) {
         return Some((x, Projection::Normal(chol)));
     }
     let fac = factor_with(a, b, true, false)?;
@@ -313,7 +322,7 @@ pub(crate) fn linear_fit(
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
 ) -> Option<DVector<f64>> {
-    let x = match normal_fit(a, b) {
+    let x = match normal_fit(a, b, &mut NormalScratch::default()) {
         Some((x, _)) => x,
         None => {
             let fac = factor(a, b, false)?;
@@ -340,7 +349,12 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     g
 }
 
-fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Cholesky<f64, Dyn>)> {
+/// Normal-equations fit with iterative refinement through the original system, as the
+/// released fitter does. The `g`/`A*x`/correction vectors live in `s` (fields 0/1/2)
+/// and are reused across calls: identical operations and order, only the storage differs.
+type NormalFit = (DVector<f64>, Cholesky<f64, Dyn>);
+
+fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>, s: &mut NormalScratch) -> Option<NormalFit> {
     if a.ncols() == 0 || a.nrows() <= a.ncols() {
         return None;
     }
@@ -349,15 +363,24 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
     if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= NORMAL_PIVOT_RATIO * pivots.max() {
         return None;
     }
-    let g = a.tr_mul(b);
-    let mut x = chol.solve(&g);
-    // Refine with the residual of the original (unsquared) system, as the released fitter does.
-    let mut dr = a.tr_mul(&(a * &x));
-    for (entry, &gradient) in dr.iter_mut().zip(g.iter()) {
+    if s.0.len() != a.ncols() {
+        s.0 = DVector::zeros(a.ncols());
+    }
+    a.tr_mul_to(b, &mut s.0);
+    let mut x = chol.solve(&s.0);
+    if s.1.len() != a.nrows() {
+        s.1 = DVector::zeros(a.nrows());
+    }
+    a.mul_to(&x, &mut s.1);
+    if s.2.len() != a.ncols() {
+        s.2 = DVector::zeros(a.ncols());
+    }
+    a.tr_mul_to(&s.1, &mut s.2);
+    for (entry, &gradient) in s.2.iter_mut().zip(s.0.iter()) {
         *entry = gradient - *entry;
     }
-    chol.solve_mut(&mut dr);
-    x += dr;
+    chol.solve_mut(&mut s.2);
+    x += &s.2;
     if !x.iter().all(|v| v.is_finite()) {
         return None;
     }

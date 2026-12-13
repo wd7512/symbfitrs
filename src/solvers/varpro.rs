@@ -8,7 +8,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::{projected_fit, Projection};
+use crate::linalg::{projected_fit, NormalScratch, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
@@ -23,6 +23,8 @@ pub struct VarPro<'a> {
     theta: Vec<f64>,
     phi: DMatrix<f64>,
     dnl: DMatrix<f64>,
+    normal: NormalScratch,
+    xtd: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
 }
@@ -34,6 +36,8 @@ impl<'a> VarPro<'a> {
             theta: vec![0.0; p],
             phi: DMatrix::zeros(m, k),
             dnl: DMatrix::zeros(m, p - k),
+            normal: NormalScratch::default(),
+            xtd: DMatrix::zeros(0, 0),
             trial: None,
             current: None,
             prob,
@@ -67,7 +71,7 @@ impl<'a> VarPro<'a> {
         }
         prob.separable_target(&self.theta, r.as_mut_slice(), &mut self.phi);
         // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
-        let Some((alpha, projection)) = projected_fit(&self.phi, r) else {
+        let Some((alpha, projection)) = projected_fit(&self.phi, r, &mut self.normal) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
@@ -125,14 +129,22 @@ impl Lsq for VarPro<'_> {
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
+        // The ΦᵀD product is formed in the reusable `xtd` buffer (same operations, same
+        // order as the allocating `tr_mul`/`solve` it replaces).
+        let mut xtd = std::mem::take(&mut self.xtd);
         match &cur.projection {
             Projection::Normal(chol) => {
-                let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
+                if xtd.shape() != (self.phi.ncols(), self.dnl.ncols()) {
+                    xtd = DMatrix::zeros(self.phi.ncols(), self.dnl.ncols());
+                }
+                self.phi.tr_mul_to(&self.dnl, &mut xtd);
+                chol.solve_mut(&mut xtd);
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &self.phi, &xtd, 1.0);
             }
             Projection::Svd(fac, keep) => {
                 let Some(u) = fac.u() else {
+                    self.xtd = xtd;
                     return Ok(false);
                 };
                 let u = if keep.len() == u.ncols() {
@@ -140,11 +152,15 @@ impl Lsq for VarPro<'_> {
                 } else {
                     u.select_columns(keep)
                 };
-                let utd = u.tr_mul(&self.dnl);
+                if xtd.shape() != (u.ncols(), self.dnl.ncols()) {
+                    xtd = DMatrix::zeros(u.ncols(), self.dnl.ncols());
+                }
+                u.tr_mul_to(&self.dnl, &mut xtd);
                 j.copy_from(&self.dnl);
-                j.gemm(-1.0, &u, &utd, 1.0);
+                j.gemm(-1.0, &u, &xtd, 1.0);
             }
         }
+        self.xtd = xtd;
         Ok(true)
     }
 }

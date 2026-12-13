@@ -108,7 +108,12 @@ fn run<F: Lsq, const BOUNDED: bool>(
         let Some((scale, fac)) = LmFactor::new(jsr, &r, selected.is_none().then_some(&grad)) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
-        let xs_norm = x.component_mul(&d).norm();
+        // `delta` is scratch here (the clipped branch below overwrites it), so the scaled
+        // iterate norm needs no fresh allocation: same products, same norm.
+        for ((t, &xi), &di) in delta.iter_mut().zip(x.iter()).zip(d.iter()) {
+            *t = xi * di;
+        }
+        let xs_norm = delta.norm();
         damping.initialize(o.tau, scale);
         let (pred, sse_t) = loop {
             let mut pred = if BOUNDED {
