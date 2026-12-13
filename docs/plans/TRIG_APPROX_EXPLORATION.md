@@ -684,6 +684,28 @@ Frontier at the 500 ms quality budget: default 34, combo 57, **zero lost**
 (struct-init +34 shapes, spectral +23 mixtures) - panel+frontier S
 1100 -> 1123. Branch `explore/trig-approx` is pushed and current with dev.
 
+### Hand-off: concrete next steps
+
+1. Owner-lane `BUDGETS` entries in `tests/unit/test_architecture.py` for
+   `src/{spectral,lininit,structinit,fastmath,trig}.rs`, raises for
+   `src/{tape,linalg,solvers/core,driver,expr,constants}.rs`, and the
+   `src/python.rs` FitOptions literal fix for `python`+`spectral-init`/
+   `lin-init` builds (the one known cross-feature break).
+2. Expose `spectral_init`/`linear_init` through the Python `Model.fit` API
+   (already prototyped on this branch: kwargs exist, feature-off raises
+   ValueError).
+3. Run the hosted `Gate: speed` (or accuracy) on a PR carrying the three
+   features; only the gate can measure the x86-64 target. Expected M on
+   panel v3 from local runs: ~1.07 overall, 2x+ on the mixture and
+   coupled_tanh classes, frontier S +57.
+4. If pursuing struct-init further: wire the 3-variable Voigt gate or other
+   multi-column models, and revisit the XPS wall (rescues are S-positive but
+   wall-negative without a better LM on redundant-peak valleys).
+5. Rejected directions are documented above with ceilings; do not re-run
+   them without a new mechanism (the list includes mixed precision,
+   reparameterisation, multistart for speed, Hessians, sketching, fusion,
+   LUTs, and every evaluation kernel).
+
 ### Lessons that transfer
 
 1. Structural initialisation beats evaluation speed: it removes steps instead of making steps faster.
