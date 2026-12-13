@@ -58,10 +58,7 @@ symbfitrs 0.3.4 as installed from PyPI. Share of fits reaching each suite's loos
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-dark.png"><img alt="Share of fits reaching the target against time per fit, one panel per suite at a loose and a strict target. symbfitrs leads every suite: at 1 ms it reaches 100% / 100% on NIST against 91% / 87% for native Ceres with autodiff, and 99% / 99% on the synthetic suite against 64% / 58%; PyTorch Adam reaches almost no targets in the time shown" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-light.png"></picture>
 
-Fits in parallel (1 to 5 at once, 4 CPUs), and the speed-up clearing a queue of 1,123 fits:
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-threads-dark.png"><img alt="Share of symbfitrs fits reaching the target against time per fit with 1 to 5 fits running in parallel, mean of four suites: 86% at 1 ms, 99% at 5 ms and 100% at 25 ms with one at a time; 81%, 96% and 100% with five in parallel on four CPUs" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-threads-light.png"></picture>
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-dark.png"><img alt="Speed-up in clearing a queue of 1,123 fits with 1 to 5 workers: 1.99x with 2 workers, 2.41x with 3, 2.83x with 4 and 2.99x with 5; wall time 10.9 s with one worker, 3.6 s with five" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-light.png"></picture>
+Parallel fits (1 to 5 at once) and queue throughput are charted in [docs/benchmarks-parallel.md](docs/benchmarks-parallel.md).
 
 ### Method for the published charts
 
@@ -70,7 +67,6 @@ Fits in parallel (1 to 5 at once, 4 CPUs), and the speed-up clearing a queue of 
 - **Line styles:** solid is native with exact derivatives; dashed is driven from Python with finite-difference Jacobians, except PyTorch, which uses autograd.
 - **PyTorch Adam:** the usual defaults (lr 1e-3), with autograd on the same SymPy expressions.
 - **Timing:** setup (compiling, building Ceres's problem, PyTorch's first step) is not timed for any solver.
-- **Parallel charts:** rerun through the package on the four single-expression suites (not MGH); the queue uses a 100 ms budget per fit, and every fit that settles on its own gives the same loss at every worker count.
 - **Version:** symbfitrs 0.3.4, the PyPI wheel; the native Ceres and GSL baselines are built against the 0.3.4 source, since they evaluate models with its expression tapes.
 - **Machine:** one sweep on a GitHub-hosted `ubuntu-24.04` runner (Intel Xeon 6975P-C, 4 CPUs; single-thread runs pinned to one core) by `.github/workflows/benchmark-charts.yml`, recorded in `docs/benchmark-manifest.json` with the libraries' versions. Hosted runners vary in CPU, so absolute times move between sweeps; the comparison between solvers in one sweep is what the charts show.
 
