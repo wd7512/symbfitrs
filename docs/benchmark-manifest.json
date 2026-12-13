@@ -1,12 +1,12 @@
 {
   "runner": "GitHub-hosted ubuntu-24.04 (workflow benchmark-charts.yml)",
-  "run": "https://github.com/wd7512/symbfitrs/actions/runs/48792829862",
-  "ref": "benchmark-charts/v0.3-inter",
-  "symbfitrs_release": "0.3.1",
+  "run": "https://github.com/wd7512/symbfitrs/actions/runs/49136227010",
+  "ref": "dev",
+  "symbfitrs_release": "0.3.4",
   "symbfitrs_source": "PyPI wheel; native baselines built against the release's src/",
-  "bench_commit": "a07dd41602c110ad5612d5f331e436518ca06020",
-  "bench_git_describe": "v0.3.1-59-ga07dd41",
-  "symbfitrs_version": "0.3.1",
+  "bench_commit": "8be85fe6a1369289c2249e95e71a27503a9dc315",
+  "bench_git_describe": "v0.3.4",
+  "symbfitrs_version": "0.3.4",
   "cpu": "Intel(R) Xeon(R) 6975P-C",
   "n_cpus": "4",
   "pinning": "suites and --fitter runs: taskset -c 0; thread/throughput runs: unpinned",
@@ -22,14 +22,20 @@
     "jax": "0.12.1",
     "optimistix": "0.1.0",
     "pyceres": "2.6",
-    "sympy": "1.14.0"
+    "sympy": "1.14.0",
+    "torch": "2.15.0+cpu"
   },
   "suites": [
     "nist_strd",
     "mgh",
     "fitbenchmarking",
     "synthetic_scale",
-    "stringer2019_gratings"
+    "stringer2019_gratings",
+    "soil_retention",
+    "ecoli_growth",
+    "xps_spectra",
+    "pstr_investment",
+    "impedance"
   ],
   "thread_suites": [
     "nist_strd",

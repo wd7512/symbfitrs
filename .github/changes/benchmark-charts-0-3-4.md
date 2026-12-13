@@ -1,0 +1,1 @@
+Docs: README benchmark charts rebuilt for symbfitrs 0.3.4 from PyPI (benchmark-charts run 49136227010, hosted ubuntu-24.04 4-CPU runner): six charts, manifest, and the alt-text numbers updated to the sweep (NIST 100%/100% vs Ceres 91%/87%; synthetic 99%/99% vs 64%/58%; threads 86/99/100% and 81/96/100%; queue 1,123 fits, 1.99x-2.99x).
