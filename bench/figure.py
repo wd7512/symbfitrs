@@ -172,14 +172,24 @@ def target_label(suite: str, k: int) -> str:
 
 
 def draw_panels(panels: dict, path: Path, theme: dict) -> None:
-    """``panels[suite] = (grid, [curves at the loose target, curves at the strict target])``."""
+    """``panels[suite] = (grid, [curves at the loose target, curves at the strict target])``.
+
+    Suites are laid out in blocks of five columns, each block two rows deep
+    (loose above strict), so ten suites give a 5 x 4 grid instead of one long
+    row of ten columns.
+    """
     suites = list(panels)
-    fig, axes = plt.subplots(2, len(suites), figsize=(3.3 * len(suites), 6.4), squeeze=False)
+    ncol = min(5, len(suites))
+    ngroup = -(-len(suites) // ncol)
+    fig = plt.figure(figsize=(3.4 * ncol, 6.2 * ngroup))
+    gs = fig.add_gridspec(2 * ngroup, ncol)
     fig.patch.set_facecolor(theme["surface"])
-    for j, suite in enumerate(suites):
+    first = None
+    for idx, suite in enumerate(suites):
         grid, rows = panels[suite]
+        block, col = divmod(idx, ncol)
         for i, curves in enumerate(rows):
-            ax = axes[i, j]
+            ax = fig.add_subplot(gs[2 * block + i, col])
             ax.set_facecolor(theme["surface"])
             for solver, (label, slot, native) in MAIN.items():
                 if solver not in curves:
@@ -195,7 +205,7 @@ def draw_panels(panels: dict, path: Path, theme: dict) -> None:
             ax.set_xticks(ticks, [f"{t:g}" for t in ticks])
             ax.minorticks_off()
             ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
-            if j:
+            if col:
                 ax.set_yticklabels([])
             ax.grid(True, axis="y", color=theme["grid"], linewidth=0.8)
             for side in ("top", "right", "left"):
@@ -207,15 +217,19 @@ def draw_panels(panels: dict, path: Path, theme: dict) -> None:
                          fontsize=9, pad=6)  # fmt: skip
             if i == 1:
                 ax.set_xlabel("ms per fit (log)", color=theme["muted"], fontsize=8)
-    axes[0, 0].set_ylabel("loose target", color=theme["muted"], fontsize=9)
-    axes[1, 0].set_ylabel("strict target", color=theme["muted"], fontsize=9)
-    handles, labels = axes[0, 0].get_legend_handles_labels()
+            if i == 0 and col == 0:
+                ax.set_ylabel("loose target", color=theme["muted"], fontsize=9)
+            if i == 1 and col == 0:
+                ax.set_ylabel("strict target", color=theme["muted"], fontsize=9)
+            if first is None:
+                first = ax
+    handles, labels = first.get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False, fontsize=9,
                labelcolor=theme["text"], handlelength=2.6)  # fmt: skip
     fig.text(0.01, 0.995, "Share of fits that reach the target by each time per fit, one thread"
              " per fit. Solid: native, exact derivatives. Dashed: driven from Python"
              " (finite differences; PyTorch: autograd).", color=theme["text"], fontsize=10, va="top")  # fmt: skip
-    fig.tight_layout(rect=(0, 0.09, 1, 0.965))
+    fig.tight_layout(rect=(0, 0.06, 1, 0.965))
     fig.savefig(path, dpi=200, facecolor=theme["surface"])
     plt.close(fig)
 
