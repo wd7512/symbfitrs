@@ -1,0 +1,9 @@
+== tapebench mode: fast-erf ==
+damped m=5000: f eval 23267 ns (4.65 ns/elem), fj eval 30044 ns (6.01 ns/elem)
+sinmix p=50 m=200: sep eval 11323 ns (56.61 ns/elem), fj eval 23997 ns (119.99 ns/elem), fj ops=224
+sin(a*x) m=5000: eval 9464 ns (1.89 ns/elem)
+cos(a*x) m=5000: eval 9452 ns (1.89 ns/elem)
+exp(a*x) m=5000: eval 7431 ns (1.49 ns/elem)
+pow(x,b) m=5000: eval 20524 ns (4.10 ns/elem)
+erf(a*x) m=5000: eval 20430 ns (4.09 ns/elem)
+tanh(a*x) m=5000: eval 11319 ns (2.26 ns/elem)

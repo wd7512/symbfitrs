@@ -1,0 +1,54 @@
+== accuracy ==
+exp12:      max abs 6.400e1 max rel 3.152e-16  (domain [-40,40])
+exp7:       max abs 1.431e9 max rel 7.029e-9
+log2k:      max abs 8.882e-16 max rel 1.112e-15  (domain [0.01,100])
+powk:       max rel 2.267e-15  (x in [0.05,10], y in [-2,3])
+erf_hybrid: max abs 4.885e-15 max rel 4.887e-15  (domain [-6,6])
+erfc_hybrid:max abs 4.885e-15 max rel 9.898e-12
+erf_v2:     max abs 5.551e-16 max rel 2.988e-13  (domain [-8,8], branchy)
+erf_v2_bl:  max abs 5.551e-16 max rel 2.988e-13  (branchless)
+erfc_v2:    max abs 6.661e-16 max rel 1.106e-13
+erf_v3:     max abs 8.882e-16 max rel 2.988e-13  (domain [-8,8])
+erfc_v3:    max abs 8.882e-16 max rel 1.736e-13
+erf_series33_estrin on [-2,2]: max abs 8.882e-16
+erf_A&S:    max abs 1.394e-7
+erf_series38 on [-2.5,2.5]: max abs 4.663e-15
+tanh_pade33:max abs 1.006e-4  (domain [-5,5])
+tanh_pade33 on [-2,2]: max abs 1.106e-8
+tanh_via_exp12: max abs 2.220e-16  (domain [-8,8])
+
+== timings ns/elem: scalar / map-random / map-sorted ==
+f64::exp                   3.97     4.13     1.40
+exp_kernel12               1.41     1.27     1.23
+exp_kernel7                0.98     0.82     0.84
+libm::erf                  9.12     9.34     6.15
+erf_hybrid                41.72    41.02    39.18
+erf_v2 branchy            11.72    11.91     8.41
+erf_v2_bl                 20.67    20.78    20.75
+erf_series32               3.18     3.00     2.98
+erf_v3 branchy             9.93    10.04     5.66
+erf_series33c              3.20     2.99     3.02
+erf_series33_estrin        2.19     2.05     2.03
+erf_A&S                    1.91     1.85     1.88
+libm::erfc                 8.87     9.10     6.12
+erfc_hybrid               48.78    48.69    42.02
+erfc_v2 branchy           11.84    11.98     8.19
+erfc_v3 branchy           10.05    10.18     5.62
+f64::tanh                  4.53     4.66     2.15
+tanh_pade33                0.59     0.46     0.44
+tanh_via_exp12             1.67     1.61     1.62
+
+== pow timings ns/elem: scalar / map-randomx / map-sortedx ==
+f64::powf                  6.73     6.74     6.71
+libm::pow                 18.05    17.97    17.35
+pow_kernel                 2.87     3.24     3.26
+pow_kernel_libmlog         3.27     3.96     3.89
+
+== LUT + linear interpolation ==
+exp_lut[   256] (2 KB): max abs 2.138e11 max rel 9.164e-7 scalar-random 1.80 map-random 1.61 map-sorted 1.61
+exp_lut[  1024] (8 KB): max abs 1.339e10 max rel 5.727e-8 scalar-random 1.80 map-random 1.58 map-sorted 1.62
+exp_lut[  4096] (32 KB): max abs 8.381e8 max rel 3.580e-9 scalar-random 1.82 map-random 1.60 map-sorted 1.60
+exp_lut[ 16384] (128 KB): max abs 5.230e7 max rel 2.237e-10 scalar-random 1.81 map-random 1.62 map-sorted 1.61
+tanh_lut[4096] (32 KB, [-5,5]): max abs 5.735e-7 scalar 1.10 map-random 0.97 map-sorted 0.99
+erf_lut[8192] (64 KB, [-4,4]): max abs 1.154e-7 scalar 1.10 map-random 1.00 map-sorted 1.00
+sin_lut[8192] (64 KB, [0,2pi]): max abs 7.353e-8 scalar 1.15 map-random 0.98 map-sorted 0.98

@@ -18,6 +18,7 @@ pub mod linalg;
 pub mod problem;
 #[cfg(feature = "python")]
 mod python;
+pub mod fastmath;
 pub mod solvers;
 pub mod special;
 pub mod tape;

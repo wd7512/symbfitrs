@@ -25,6 +25,11 @@ trig-approx = []
 trig-cheap = ["trig-approx"]
 trig-bhaskara = ["trig-approx"]
 trig-stats = []
+fast-exp = []
+fast-pow = []
+fast-erf = []
+fast-tanh = []
+mixedprec = []
 
 [dependencies]
 nalgebra = "0.35"

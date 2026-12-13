@@ -244,6 +244,18 @@ fn main() {
         "cheap(taylor5)"
     } else if cfg!(feature = "approx") {
         "approx(taylor7/8)"
+    } else if cfg!(feature = "mixedprec") {
+        "mixedprec(f32 factor)"
+    } else if cfg!(feature = "fastall") {
+        "fastall(exp+pow+erf+tanh)"
+    } else if cfg!(feature = "fastexp") {
+        "fast-exp"
+    } else if cfg!(feature = "fastpow") {
+        "fast-pow"
+    } else if cfg!(feature = "fasterf") {
+        "fast-erf"
+    } else if cfg!(feature = "fasttanh") {
+        "fast-tanh"
     } else {
         "exact"
     };
@@ -266,6 +278,30 @@ fn main() {
             let tt = vec![1.0, 8.0, 19.0, 0.3];
             let y: Vec<f64> = x.iter().map(|&t| (tt[1] * t + tt[2] * t * t + tt[3]).sin()).collect();
             simple("chirp sin(b x + c x^2 + d)", "a*sin(b*x+c*x^2+d)", x, y, vec![1.05, 8.3, 19.5, 0.35], tt)
+        },
+        {
+            let x = linspace(2000, 0.05, 3.0);
+            let tt = vec![1.3, 0.7, 0.4, 0.2];
+            let y: Vec<f64> = x.iter().map(|&t| tt[0] * t.powf(tt[1]) + tt[2] * t + tt[3]).collect();
+            simple("a*x^b + cx + d (pow)", "a*x^b+c*x+d", x, y, vec![1.0, 1.2, 0.0, 0.0], tt)
+        },
+        {
+            let x = linspace(2000, 0.0, 3.0);
+            let tt = vec![1.5, 1.2, 1.0, 0.3, 0.1];
+            let y: Vec<f64> = x
+                .iter()
+                .map(|&t| tt[0] * libm::erf(tt[1] * t - tt[2]) + tt[3] * t + tt[4])
+                .collect();
+            simple("a*erf(bx-c)+dx+e (erf)", "a*erf(b*x-c)+d*x+e", x, y, vec![1.0, 1.0, 0.5, 0.0, 0.0], tt)
+        },
+        {
+            let x = linspace(2000, 0.0, 3.0);
+            let tt = vec![1.2, 0.8, 0.7, 2.0, 0.3];
+            let y: Vec<f64> = x
+                .iter()
+                .map(|&t| tt[0] * (tt[1] * t).tanh() + tt[2] * (tt[3] * t).tanh() + tt[4])
+                .collect();
+            simple("a*tanh(bx)+c*tanh(dx)+e", "a*tanh(b*x)+c*tanh(d*x)+e", x, y, vec![1.0, 0.6, 0.5, 1.5, 0.0], tt)
         },
         {
             let x = linspace(5000, 0.0, 5.0);

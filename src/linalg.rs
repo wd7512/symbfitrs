@@ -194,7 +194,103 @@ pub(crate) enum LmFactor {
         g: DVector<f64>,
         refine: bool,
     },
+    /// Mixed-precision normal equations (exploration, `mixedprec` feature):
+    /// Gram + Cholesky in f32, gradient kept in f64 for the predicted reduction.
+    #[cfg(feature = "mixedprec")]
+    Normal32 {
+        ata: DMatrix<f32>,
+        g: DVector<f64>,
+    },
     Svd(Factor),
+}
+
+#[cfg(feature = "mixedprec")]
+fn gram_f32(a: &DMatrix<f64>) -> DMatrix<f32> {
+    let cast = |v: f64| v as f32;
+    let mut g = DMatrix::<f32>::zeros(a.ncols(), a.ncols());
+    for i in 0..a.ncols() {
+        for j in i..a.ncols() {
+            let s: f32 = a
+                .column(i)
+                .iter()
+                .zip(a.column(j).iter())
+                .map(|(&x, &y)| cast(x) * cast(y))
+                .sum();
+            g[(i, j)] = s;
+            g[(j, i)] = s;
+        }
+    }
+    g
+}
+
+#[cfg(feature = "mixedprec")]
+fn normal32_try(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    grad: Option<&DVector<f64>>,
+) -> Option<(f64, LmFactor)> {
+    let ata = gram_f32(a);
+    let chol = ata.clone().cholesky()?;
+    let pivots = chol.l_dirty().diagonal();
+    let (lo, hi) = (
+        pivots.iter().cloned().fold(f32::INFINITY, f32::min) as f64,
+        pivots.iter().cloned().fold(0.0f32, f32::max) as f64,
+    );
+    if !(hi.is_finite() && lo > FAST_PATH_PIVOT_RATIO * hi) {
+        return None;
+    }
+    let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
+    if !g.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let smax2 = (0..ata.ncols()).fold(0.0f64, |m, i| {
+        m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs() as f64).sum())
+    });
+    Some((smax2.sqrt(), LmFactor::Normal32 { ata, g }))
+}
+
+/// f32 QR -> SVD factorisation for the LM step only (`want_u` false callers).
+/// Singular values come back cast to f64; the rank tolerance uses f32::EPSILON
+/// because f32 singular values below ~1e-7 * smax are noise.
+#[cfg(feature = "mixedprec")]
+fn factor32(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Factor> {
+    let (m, n) = a.shape();
+    if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let a32 = DMatrix::<f32>::from_fn(m, n, |i, j| a[(i, j)] as f32);
+    let b32 = DVector::from_iterator(m, b.iter().map(|&x| x as f32));
+    let cast_v = |v: &DMatrix<f32>| {
+        DMatrix::<f64>::from_fn(v.nrows(), v.ncols(), |i, j| v[(i, j)] as f64)
+    };
+    let (s32, v32, g32): (DVector<f32>, DMatrix<f32>, DVector<f32>) = if m > n {
+        let qr = a32.clone().qr();
+        let r = qr.r();
+        let svd = r.try_svd_unordered(true, true, f32::EPSILON, SVD_MAX_ITERS)?;
+        let (u_r, v_t) = (svd.u?, svd.v_t?);
+        let mut qtb = b32.clone();
+        qr.q_tr_mul(&mut qtb);
+        let g = u_r.tr_mul(&qtb.rows(0, n));
+        (svd.singular_values, v_t.transpose(), g)
+    } else {
+        let svd = a32.try_svd_unordered(true, true, f32::EPSILON, SVD_MAX_ITERS)?;
+        let g = svd.u.as_ref()?.tr_mul(&b32);
+        (svd.singular_values, svd.v_t?.transpose(), g)
+    };
+    let s = DVector::from_iterator(s32.len(), s32.iter().map(|&x| x as f64));
+    if !s.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let smax = s.iter().cloned().fold(0.0, f64::max);
+    let tol = smax * (m.max(n) as f64) * (f32::EPSILON as f64);
+    Some(Factor {
+        s,
+        v: cast_v(&v32),
+        g: DVector::from_iterator(g32.len(), g32.iter().map(|&x| x as f64)),
+        basis: None,
+        smax,
+        tol,
+    })
 }
 
 impl LmFactor {
@@ -205,6 +301,12 @@ impl LmFactor {
     ) -> Option<(f64, Self)> {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
+        #[cfg(feature = "mixedprec")]
+        if a.nrows() > a.ncols() && a.ncols() > 0 {
+            if let Some(v) = normal32_try(a, b, grad) {
+                return Some(v);
+            }
+        }
         if a.nrows() > a.ncols() && a.ncols() > 0 {
             let ata = gram(a);
             if let Some(chol) = ata.clone().cholesky() {
@@ -226,12 +328,39 @@ impl LmFactor {
                 }
             }
         }
+        #[cfg(feature = "mixedprec")]
+        if let Some(f) = factor32(a, b) {
+            return Some((f.smax, Self::Svd(f)));
+        }
         factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
     }
 
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
+            #[cfg(feature = "mixedprec")]
+            Self::Normal32 { ata, g } => {
+                let mut damped = ata.clone();
+                for i in 0..damped.ncols() {
+                    damped[(i, i)] += lambda as f32;
+                }
+                let Some(chol) = damped.cholesky() else {
+                    out.fill(0.0);
+                    return 0.0;
+                };
+                let mut rhs = DVector::from_iterator(g.len(), g.iter().map(|&x| -(x as f32)));
+                chol.solve_mut(&mut rhs);
+                for i in 0..out.len() {
+                    out[i] = rhs[i] as f64;
+                }
+                let pred = -g.dot(out) + lambda * out.norm_squared();
+                if pred.is_finite() {
+                    pred
+                } else {
+                    out.fill(0.0);
+                    0.0
+                }
+            }
             Self::Normal { ata, g, refine } => {
                 let mut damped = ata.clone();
                 for i in 0..damped.ncols() {

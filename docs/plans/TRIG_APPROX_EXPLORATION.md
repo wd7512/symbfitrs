@@ -308,29 +308,148 @@ kernel + fixup, default-on), accepting the needs-owner lanes for the
 few-step VarPro cases are exactly where local evidence predicts step-count
 noise will dominate.
 
+## Round 2: exp / pow / erf / tanh kernels, LUTs, mixed-precision factorisation
+
+Same method as round 1 (micro benchmarks in `bench/trigexplore/micro/src/bin/fastmath.rs`,
+feature-gated in-crate kernels in `src/fastmath.rs`, fit-level A/B in
+`bench/trigexplore/fitbench`). Raw outputs: `bench/trigexplore/fastmath.txt`,
+`fit-{fastexp,fastpow,fasterf,fasttanh,fastall,mixedprec}.txt`,
+`tapebench-{fastexp,fastpow,fasterf,fasttanh}.txt`, chain dumps `mp-out.txt`.
+
+### Micro results (M5 Pro, generic aarch64)
+
+| kernel | accuracy | scalar (random) | map (sorted) | vs libm |
+|---|---|---|---|---|
+| exp deg-12 (Cody–Waite ln2) | rel 3.2e-16 | 1.41 vs 3.97 | 1.23 vs 1.40 | 2.8× random, ~1.1× sorted |
+| exp deg-7 (cheap class) | rel 7e-9 | 0.98 | 0.84 | 1.7× sorted |
+| pow = exp(y·log2 x), log2 via atanh-9 | rel 2.3e-15 | 2.91 vs 6.73 | 3.30 vs 6.74 | ~2.2× both forms |
+| erf v3 (Estrin series [0,2] + Chebyshev-fit erfcx [2,6] + Padé[8/8] erfcx >6) | abs 8.9e-16 | 9.93 vs 9.12 | 5.66 vs 6.15 | parity |
+| erf series alone (Estrin, [−2,2]) | abs 8.9e-16 | 2.19 | 2.03 | 3–4× on-domain |
+| erf Abramowitz–Stegun | abs 1.4e-7 | 1.91 | 1.88 | ~3× (cheap class) |
+| tanh via exp12 | abs 2.2e-16 | 1.67 vs 4.53 | 1.62 vs 2.15 | 1.3–2.7× |
+| tanh Padé[3/3] | abs 1.1e-8 on [−2,2] | 0.59 | 0.46 | cheap class |
+
+Implementation traps found the hard way (all measured):
+- `pow = exp(y·log2 x)` without the ln2 factor (rel err 20 — caught by the
+  accuracy survey before any timing was trusted).
+- Runtime factorial coefficient loops in the erf series: 157 ns/elem.
+  Coefficients must be const-folded tables (macro-generated literal arrays).
+- Clenshaw evaluation of the erfcx Chebyshev fit is a latency chain and
+  loses to monomial-basis Horner at identical accuracy (5.2e-15).
+- The 80-term erfcx continued fraction (as in `src/special.rs`) costs
+  ~40 ns/elem when reached; the Chebyshev/Padé erfcx replacements avoid it.
+
+### LUT + linear interpolation (the "hash table" idea)
+
+Measured head-to-head against polynomials at matched accuracy
+(`fastmath.txt` LUT section): LUTs lose almost everywhere on this machine —
+exp LUT needs a 128 KB table for rel 2.2e-10 and still runs 1.60 ns/elem vs
+the degree-7 polynomial's 0.79 at rel 7e-9; tanh LUT (32 KB, 5.7e-7) loses to
+Padé[3/3]; sin LUT (64 KB, 7e-8) loses to Taylor. Gather loads starve the
+vector units that polynomial Horner saturates. The single exception is
+cheap-erf: an 8192-entry LUT (64 KB, abs 1.2e-7, 0.96 ns/elem) beats the
+A&S polynomial (1.85 ns/elem) ~2× at the same accuracy — but carries a
+64 KB cache footprint that x86 gate L1s (32–48 KB) will evict. Not
+implemented in-crate.
+
+### In-tape per-op timings (m=5000, sorted x; `tapebench-*.txt`)
+
+| single-op tape | exact | kernel | Δ |
+|---|---|---|---|
+| `exp(a*x)` | 1.65 | 1.84 (`fast-exp`) | none (sorted-arg libm) |
+| `pow(x,b)` | 4.13 | 4.07 (`fast-pow`) | none — see below |
+| `erf(a*x)` | 5.26 | 4.09 (`fast-erf`) | −22% |
+| `tanh(a*x)` | 2.34 | 1.77 (`fast-tanh`) | −24% |
+
+The pow surprise: the kernel's 2.2× micro win does **not** transfer
+in-tape. With a constant scalar exponent (the tape's broadcast shape),
+system `powf` runs at 4.1 ns/elem vs 6.7 in the micro loop where the
+exponent varies per element — and the kernel pays its log2 bit-extraction
+and branchless-select overhead regardless. Dynamic-exponent pow (both
+operands vectors) is where the kernel would win; the bench suites'
+`pow(x, θ)` with scalar θ is the common shape.
+
+### Fit-level A/B
+
+`fastall` (exp+pow+erf+tanh kernels, full precision): parity or slightly
+slower everywhere — expmix 1.26 vs 1.05 ms, pow-model 0.179 vs 0.164,
+erf-model 0.254 vs 0.248, tanh-model 0.440 vs 0.404 (all few-step fits;
+factorisation and fixed overheads dominate, and step counts move at the
+1-ulp level). Losses all reach the true floor (~1e-27…1e-31).
+
+Mixed-precision factorisation (`src/linalg.rs`, `mixedprec` feature: f32
+Gram/Cholesky normal path + f32 QR/SVD fallback in `LmFactor`, rank
+tolerance raised to f32 ε; VarPro Φ solves stay f64; LM acceptance always
+on exact residuals). Single-phase it behaves as another coarse phase with
+an ~1e-16 loss floor:
+
+| case | exact | mixedprec | mixedprec→exact chain |
+|---|---|---|---|
+| sinmix p=10 near | 23.4 ms (5361 st, 6e-31) | 1.54 ms (109 st, 2.2e-17) | **1.56 ms** (polish 0 steps) |
+| sinmix p=10 far | 56.6 ms (12871 st) | 2.14 ms (229 st, 2.7e-16) | **2.17 ms** |
+| sinmix p=50 near | 1.31 ms (5 st) | 1.45 ms (3 st, 3e-30) | 2.83 ms |
+| sinmix p=99 near | 4.35 ms (1 st) | 15.4 ms (8 st) | 18.4 ms |
+| chirp | 4.89 ms | 6.37 ms | 6.46 ms |
+| damped / pow / erf / tanh / sin·cos | — | parity ±15% | loses |
+
+Two honest readings: (1) where the exact solver crawls for thousands of
+steps polishing past 1e-20, *any* ~1e-16-accurate phase finishes 15–26×
+sooner — but that is the over-polishing phenomenon from round 1, not an
+f32 speed effect (steps drop 5361→109 because the f32 floor triggers
+convergence); whether the chain "wins" depends entirely on whether the
+suite's strict target accepts ~1e-16. (2) Where fits are already few-step,
+mixed precision adds steps (p=99: 1→8) and loses. The existing unit test
+`damping_matches_the_regularized_solution` fails under the feature by
+design (asserts the f64 Normal variant and 1e-12 steps) and would need
+cfg-gating in a production version. The prototype also puts
+`src/linalg.rs` at 441/320 production lines (budget in
+`tests/unit/test_architecture.py`) — productionising needs a budget raise
+(needs-owner lane), as do `BUDGETS` entries for `src/trig.rs` (195 lines)
+and `src/fastmath.rs` (227 lines).
+
+### Round-2 verdict
+
+Same conclusion as round 1, better calibrated: **erf and tanh kernels
+genuinely win per-evaluation (−22%/−24% in-tape) but fits are too
+few-step/factorisation-bound to notice; pow's micro win is an artefact of
+varying exponents; exp ties.** Mixed precision is a coarse phase, valuable
+only paired with a stopping rule that accepts its floor — which is the
+"stop over-polishing" question, not a factorisation speedup. If one item
+from this round were productionised, it would be `fast-tanh`/`fast-erf`
+behind the round-1 design (per-fit policy, branchless kernels + fixup
+scan), expecting low-single-digit panel-level gains at best.
+
 ## Reproduction
 
 ```bash
 # micro-benchmarks + error survey + aliasing isolation
 cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin trig-micro
 cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin alias
+cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin fastmath
 
-# fit-level A/B (exact build; add --features approx|cheap|bhaskara)
+# fit-level A/B (exact build; add --features approx|cheap|bhaskara|fastexp|fastpow|fasterf|fasttanh|fastall|mixedprec)
 cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --bin fit-bench
 cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --bin tapebench
 
-# two-phase chain (bhaskara example)
+# two-phase chain (bhaskara / mixedprec examples)
 FITBENCH_OUT=/tmp/bh.txt cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --features bhaskara --bin fit-bench
 FITBENCH_IN=/tmp/bh.txt FITBENCH_BUDGET_MS=3000 cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --bin fit-bench
 
 # prototype unit tests / default-build identity
 cargo test --offline
 cargo test --offline --features trig-approx trig::
+cargo test --offline --features "fast-exp fast-pow fast-erf fast-tanh" fastmath::
 ```
 
+Round 2 (exp/pow/erf/tanh kernels, LUTs, mixed-precision factorisation) is
+appended below; it reaches the same conclusion with better calibration.
+
 Raw outputs from the runs quoted here: `bench/trigexplore/micro-v2.txt`,
-`alias.txt`, `fit-{exact,approx,cheap,bhaskara}.txt`,
-`tapebench-{exact,approx,cheap,bhaskara}.txt`, plus chain parameter dumps
-`bh-out.txt`, `cheap-out.txt`. Machine: Apple M5 Pro (`sysctl
+`alias.txt`, `fastmath.txt`, `fit-{exact,approx,cheap,bhaskara}.txt`,
+`fit-{fastexp,fastpow,fasterf,fasttanh,fastall,mixedprec}.txt`,
+`tapebench-{exact,approx,cheap,bhaskara}.txt`,
+`tapebench-{fastexp,fastpow,fasterf,fasttanh,exact2}.txt`, plus chain
+parameter dumps `bh-out.txt`, `cheap-out.txt`, `mp-out.txt`.
+Machine: Apple M5 Pro (`sysctl
 machdep.cpu.brand_string`), rustc 1.100.0, aarch64-apple-darwin, generic
 target (no `-C target-cpu`).

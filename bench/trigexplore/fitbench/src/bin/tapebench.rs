@@ -28,6 +28,18 @@ fn main() {
         "cheap"
     } else if cfg!(feature = "approx") {
         "approx"
+    } else if cfg!(feature = "mixedprec") {
+        "mixedprec"
+    } else if cfg!(feature = "fastall") {
+        "fastall"
+    } else if cfg!(feature = "fastexp") {
+        "fast-exp"
+    } else if cfg!(feature = "fastpow") {
+        "fast-pow"
+    } else if cfg!(feature = "fasterf") {
+        "fast-erf"
+    } else if cfg!(feature = "fasttanh") {
+        "fast-tanh"
     } else {
         "exact"
     };
@@ -97,6 +109,24 @@ fn main() {
         });
         println!("{label} m=5000: eval {t:.0} ns ({:.2} ns/elem)", t / 5000.0);
         let _ = Arc::new(());
+    }
+    // single-op tapes m=5000: exp / pow / erf / tanh (sorted x per-op ranges)
+    for (label, e, theta, lo, hi) in [
+        ("exp(a*x)", "exp(a*x)", vec![-1.5], 0.0, 10.0),
+        ("pow(x,b)", "pow(x,b)", vec![1.7], 0.05, 10.0),
+        ("erf(a*x)", "erf(a*x)", vec![1.1], -2.0, 2.0),
+        ("tanh(a*x)", "tanh(a*x)", vec![1.3], -3.0, 3.0),
+    ] {
+        let xo: Vec<f64> = (0..5000).map(|i| lo + (hi - lo) * i as f64 / 4999.0).collect();
+        let cc = compile(e, &["x".to_string()], None).unwrap();
+        let mut b = Bound::new(cc.f.clone(), std::slice::from_ref(&xo), xo.len(), theta.len()).unwrap();
+        let mut out3 = vec![0.0f64; xo.len()];
+        let t = timeit(|| {
+            b.eval(&theta);
+            b.output_into(0, &mut out3);
+            black_box(out3[0]);
+        });
+        println!("{label} m=5000: eval {t:.0} ns ({:.2} ns/elem)", t / 5000.0);
     }
     trig::stats_reset();
     let _ = trig::stats_snapshot();

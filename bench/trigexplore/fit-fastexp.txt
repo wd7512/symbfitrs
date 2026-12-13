@@ -1,0 +1,13 @@
+== fit-bench mode: fast-exp ==
+sin_mixture p=10 near                  med    23.349 ms  converged  loss  5.67657e-31 steps 5361 nfev  5374 max|dtheta| 3.11e-8
+sin_mixture p=10 far                   med    56.318 ms  converged  loss  3.68946e-31 steps 12871 nfev 12889 max|dtheta| 8.32e0
+sin_mixture p=50 near                  med     1.325 ms  converged  loss  4.60150e-30 steps    5 nfev    16 max|dtheta| 1.12e1
+sin_mixture p=50 far                   med     1.727 ms  converged  loss  4.15825e-30 steps    7 nfev    20 max|dtheta| 9.82e0
+sin_mixture p=99 near                  med     4.321 ms  converged  loss  1.24665e-29 steps    1 nfev    12 max|dtheta| 1.98e1
+exp_mixture p=50 near (control)        med     1.215 ms  converged  loss  1.26891e-29 steps    4 nfev    16 max|dtheta| 1.68e0
+damped osc exp(-a x)sin(b x)+c         med     0.534 ms  converged  loss  2.23194e-29 steps    7 nfev     8 max|dtheta| 2.84e-14
+chirp sin(b x + c x^2 + d)             med     4.840 ms  converged  loss   4.06786e-1 steps   76 nfev    83 max|dtheta| 4.86e0
+a*x^b + cx + d (pow)                   med     0.166 ms  converged  loss  1.63653e-29 steps    5 nfev     6 max|dtheta| 6.51e-14
+a*erf(bx-c)+dx+e (erf)                 med     0.252 ms  converged  loss  1.75276e-27 steps    6 nfev     7 max|dtheta| 5.42e-13
+a*tanh(bx)+c*tanh(dx)+e                med     0.399 ms  converged  loss  1.22270e-30 steps   10 nfev    14 max|dtheta| 6.22e-15
+a*sin(bx)*cos(cx)+dx                   med     0.582 ms  converged  loss  8.82958e-30 steps    6 nfev     7 max|dtheta| 1.67e-15
