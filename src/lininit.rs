@@ -42,16 +42,21 @@
 //! * sigmoid: `z = logit(clamp(v, 0.001, 0.999))`
 //!
 //! The candidate is `argmin ||A theta - (g^{-1}(y) - z0)||` (rows weighted
-//! by the fit weights when present), solved by normal equations with a
-//! Cholesky pivot guard and a truncated-SVD (nalgebra, singular values
-//! below `1e-12 * smax` dropped) fallback when the Gram matrix is not
-//! safely positive definite. The driver additionally clamps the candidate
-//! into any bound box and accepts it only when its (weighted) loss is
-//! finite and strictly below the start it replaces.
+//! by the fit weights when present). For `p <= 32` it is solved by normal
+//! equations with a Cholesky pivot guard (cheap there); for `p > 32` by
+//! matrix-free CGLS (conjugate gradient on the normal equations, `A*v` /
+//! `A^T*v` through the stored `A`, `O(k m p)` instead of the `O(m p^2)`
+//! Gram formation), falling back to that Cholesky path — and in turn to a
+//! truncated SVD (nalgebra, singular values below `1e-12 * smax` dropped)
+//! when the Gram matrix is not safely positive definite — whenever CGLS
+//! fails to converge or returns non-finite values. The driver additionally
+//! clamps the candidate into any bound box and accepts it only when its
+//! (weighted) loss is finite and strictly below the start it replaces.
 //!
 //! Everything is deterministic: fixed probes and a fixed-seed pseudo-random
 //! point. Cost is two `f` evaluations, one Jacobian evaluation, and one
-//! `O(m p^2 + p^3)` solve, charged against the fit budget by the caller.
+//! least-squares solve (`O(m p^2 + p^3)` Cholesky for `p <= 32`, `O(k m p)`
+//! CGLS for larger `p`), charged against the fit budget by the caller.
 
 use nalgebra::{Cholesky, DMatrix, DVector};
 
@@ -67,6 +72,23 @@ const SVD_RANK_REL: f64 = 1e-12;
 const PIVOT_RATIO_SQ_MIN: f64 = 1e-12;
 /// Fixed seed for the pseudo-random affinity probe (nonzero xorshift state).
 const PROBE_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+/// Largest `p` solved by Gram + Cholesky; above it the candidate solve uses
+/// CGLS (see `solve_ls_cgls`). Measured crossover on the coupled_tanh cos
+/// design at `m = 4p` (`cglsbench`): CGLS starts winning around `p ~ 16`
+/// and is 5.5x faster by `p = 99` (0.39 ms Cholesky vs 0.07 ms CGLS), but
+/// at `p = 32` the direct path costs only ~0.015 ms, so the threshold is
+/// set conservatively at 32 — above it the Gram formation dominates.
+const CGLS_CHOL_MAX_P: usize = 32;
+/// CGLS stopping tolerance: relative normal-equations residual
+/// `||A^T (b - A theta)|| / ||A^T b||`.
+const CGLS_TOL_REL: f64 = 1e-12;
+/// CGLS iteration cap is `min(4p, CGLS_MAX_ITER_CAP)`.
+const CGLS_MAX_ITER_CAP: usize = 200;
+/// Stagnation: an iteration improving the normal residual by less than
+/// `1 - CGLS_STAGNATION_RATIO` counts as stagnant; this many consecutive
+/// stagnant iterations abort to the Cholesky/SVD fallback.
+const CGLS_STAGNATION_RATIO: f64 = 0.999;
+const CGLS_STAGNATION_LIMIT: usize = 8;
 
 #[derive(Clone, Copy)]
 enum Link {
@@ -173,7 +195,11 @@ fn invert_masked(link: Link, src: &[f64], dead: &[bool]) -> Option<Vec<f64>> {
 /// Least squares `a theta ~= b` (`a` already row-weighted by the caller):
 /// normal equations + Cholesky when the Gram matrix passes the pivot
 /// guard, truncated SVD otherwise. `None` on any failure/non-finite result.
-fn solve_ls(a: &DMatrix<f64>, b: &[f64]) -> Option<Vec<f64>> {
+/// This is the pre-CGLS path, kept for small `p` and as the fallback when
+/// CGLS does not converge; `#[doc(hidden)]` `pub` so `cglsbench` can time
+/// it against `solve_ls_cgls` directly.
+#[doc(hidden)]
+pub fn solve_ls_chol(a: &DMatrix<f64>, b: &[f64]) -> Option<Vec<f64>> {
     let p = a.ncols();
     if p == 0 || b.len() != a.nrows() {
         return None;
@@ -213,6 +239,170 @@ fn solve_ls(a: &DMatrix<f64>, b: &[f64]) -> Option<Vec<f64>> {
     }
     let theta: Vec<f64> = svd.solve(&bv, smax * SVD_RANK_REL).ok()?.iter().copied().collect();
     theta.iter().all(|v| v.is_finite()).then_some(theta)
+}
+
+/// Converged CGLS result: the solution plus the diagnostics `cglsbench`
+/// reports (iterations taken, final relative normal-equations residual).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct CglsOutcome {
+    pub theta: Vec<f64>,
+    pub iterations: usize,
+    pub rel_normal_residual: f64,
+}
+
+/// `out = a x` (column-major `a`, the `DMatrix` storage: column `j` is the
+/// contiguous slice `s[j*m..(j+1)*m]`).
+fn gemv(a: &DMatrix<f64>, x: &[f64], out: &mut [f64]) {
+    let m = a.nrows();
+    let s = a.as_slice();
+    out.fill(0.0);
+    for (j, &xj) in x.iter().enumerate() {
+        if xj == 0.0 {
+            continue;
+        }
+        let col = &s[j * m..(j + 1) * m];
+        for i in 0..m {
+            out[i] += col[i] * xj;
+        }
+    }
+}
+
+/// `out = a^T r` (column-major `a`). Four accumulators per dot: a single
+/// floating-point reduction chain is latency-bound (measured in
+/// `cglsbench`); the reassociation error is comparable to the sequential
+/// sum's and the normal residual is recomputed from the true residual
+/// every iteration regardless.
+fn gemv_tr(a: &DMatrix<f64>, r: &[f64], out: &mut [f64]) {
+    let m = a.nrows();
+    let s = a.as_slice();
+    for (j, o) in out.iter_mut().enumerate() {
+        let col = &s[j * m..(j + 1) * m];
+        let (mut a0, mut a1, mut a2, mut a3) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        let mut cols = col.chunks_exact(4);
+        let mut rs = r.chunks_exact(4);
+        for (c, v) in cols.by_ref().zip(rs.by_ref()) {
+            a0 += c[0] * v[0];
+            a1 += c[1] * v[1];
+            a2 += c[2] * v[2];
+            a3 += c[3] * v[3];
+        }
+        let mut tail = (a0 + a1) + (a2 + a3);
+        for (&av, &rv) in cols.remainder().iter().zip(rs.remainder()) {
+            tail += av * rv;
+        }
+        *o = tail;
+    }
+}
+
+fn norm_sq(v: &[f64]) -> f64 {
+    v.iter().map(|&x| x * x).sum()
+}
+
+/// Matrix-free CGLS for `min ||a theta - b||`: conjugate gradient on the
+/// normal equations starting at `theta = 0`, using only `gemv`/`gemv_tr`
+/// through the stored `a` (never forming `a^T a`). The normal residual
+/// `s = a^T (b - a theta)` is recomputed from the true residual every
+/// iteration (same `O(m p)` cost as the recurrence, better behaved in
+/// floating point). Stops when `||s|| / ||a^T b|| <= CGLS_TOL_REL`, after
+/// `min(4p, 200)` iterations, or early on stagnation (normal-residual
+/// improvement below 0.1% for `CGLS_STAGNATION_LIMIT` consecutive
+/// iterations). `None` — signalling the Cholesky/SVD fallback in
+/// `solve_ls` — on non-convergence, stagnation, a zero/non-finite search
+/// direction, or any non-finite iterate. `#[doc(hidden)]` `pub` so
+/// `cglsbench` can time it against `solve_ls_chol` directly.
+#[doc(hidden)]
+pub fn solve_ls_cgls(a: &DMatrix<f64>, b: &[f64]) -> Option<CglsOutcome> {
+    let (m, p) = (a.nrows(), a.ncols());
+    if p == 0 || b.len() != m {
+        return None;
+    }
+    // No up-front finiteness scan of `a`/`b` (that would cost a matvec):
+    // non-finite inputs surface as non-finite `gamma`/`qq`/`alpha` below
+    // and abort to the fallback.
+    let mut theta = vec![0.0; p];
+    let mut r = b.to_vec();
+    let mut s = vec![0.0; p];
+    gemv_tr(a, &r, &mut s);
+    let mut gamma = norm_sq(&s);
+    if !gamma.is_finite() {
+        return None;
+    }
+    if gamma == 0.0 {
+        return Some(CglsOutcome { theta, iterations: 0, rel_normal_residual: 0.0 });
+    }
+    let s0_norm = gamma.sqrt();
+    let mut dir = s.clone();
+    let mut q = vec![0.0; m];
+    let mut s_new = vec![0.0; p];
+    let mut prev_norm = s0_norm;
+    let mut stagnant = 0usize;
+    let max_iter = (4 * p).min(CGLS_MAX_ITER_CAP);
+    for iter in 1..=max_iter {
+        gemv(a, &dir, &mut q);
+        let qq = norm_sq(&q);
+        if !qq.is_finite() || qq == 0.0 {
+            return None;
+        }
+        let alpha = gamma / qq;
+        if !alpha.is_finite() {
+            return None;
+        }
+        for j in 0..p {
+            theta[j] += alpha * dir[j];
+        }
+        for i in 0..m {
+            r[i] -= alpha * q[i];
+        }
+        if theta.iter().any(|v| !v.is_finite()) || r.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        gemv_tr(a, &r, &mut s_new);
+        let gamma_new = norm_sq(&s_new);
+        if !gamma_new.is_finite() {
+            return None;
+        }
+        let norm_new = gamma_new.sqrt();
+        let rel = norm_new / s0_norm;
+        if rel <= CGLS_TOL_REL {
+            return Some(CglsOutcome { theta, iterations: iter, rel_normal_residual: rel });
+        }
+        if norm_new > CGLS_STAGNATION_RATIO * prev_norm {
+            stagnant += 1;
+            if stagnant >= CGLS_STAGNATION_LIMIT {
+                return None;
+            }
+        } else {
+            stagnant = 0;
+        }
+        let beta = gamma_new / gamma;
+        if !beta.is_finite() {
+            return None;
+        }
+        for j in 0..p {
+            dir[j] = s_new[j] + beta * dir[j];
+        }
+        if dir.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        std::mem::swap(&mut s, &mut s_new);
+        gamma = gamma_new;
+        prev_norm = norm_new;
+    }
+    None
+}
+
+/// Least squares dispatcher: CGLS for `p > CGLS_CHOL_MAX_P` (its `O(k m p)`
+/// beats the `O(m p^2)` Gram formation there), the unchanged
+/// Cholesky/SVD path (`solve_ls_chol`) for small `p` and whenever CGLS
+/// fails to converge or returns non-finite values.
+fn solve_ls(a: &DMatrix<f64>, b: &[f64]) -> Option<Vec<f64>> {
+    if a.ncols() > CGLS_CHOL_MAX_P {
+        if let Some(out) = solve_ls_cgls(a, b) {
+            return Some(out.theta);
+        }
+    }
+    solve_ls_chol(a, b)
 }
 
 /// Candidate start from the black-box linearisation, or `None` when no link
@@ -530,5 +720,41 @@ mod tests {
             .unwrap();
         assert_eq!(r.status, "converged", "{r:?}");
         assert!(max_err(&r.params, &truth) < 1e-6, "{r:?}");
+    }
+
+    #[test]
+    fn cgls_candidate_recovers_large_coupled_tanh() {
+        // p=64 > CGLS_CHOL_MAX_P: the candidate solve takes the CGLS branch
+        // of `solve_ls`, and must still land on the truth to ~1e-6.
+        let p = 64usize;
+        let truth: Vec<f64> = (0..p)
+            .map(|k| ((k % 5) as f64 - 2.0) * 0.4 + if k % 3 == 0 { 0.15 } else { -0.05 })
+            .collect();
+        let (model, x, y) = coupled("tanh", &truth);
+        let cand = candidate(&model, &x, &y).expect("tanh link passes affinity at p=64");
+        assert!(max_err(&cand, &truth) < 1e-6, "cand max err vs truth");
+    }
+
+    #[test]
+    fn cgls_helper_matches_cholesky_on_cos_design() {
+        // Direct LS check at p=40 (> threshold): CGLS converges within the
+        // iteration cap/ tolerance and agrees with the Cholesky path and
+        // with the known solution of the noiseless system.
+        let p = 40usize;
+        let m = 4 * p;
+        let x = linspace(m, 0.0, 1.0);
+        let pi = std::f64::consts::PI;
+        let sqrtp = (p as f64).sqrt();
+        let a = DMatrix::<f64>::from_fn(m, p, |i, k| (pi * k as f64 * x[i]).cos() / sqrtp);
+        let truth: Vec<f64> = (0..p).map(|k| ((k % 7) as f64 - 3.0) * 0.3).collect();
+        let b: Vec<f64> = (0..m).map(|i| (0..p).map(|k| a[(i, k)] * truth[k]).sum()).collect();
+        let out = solve_ls_cgls(&a, &b).expect("CGLS converges on the cos design");
+        assert!(out.iterations <= (4 * p).min(CGLS_MAX_ITER_CAP), "iters {}", out.iterations);
+        assert!(out.rel_normal_residual <= CGLS_TOL_REL, "rel {}", out.rel_normal_residual);
+        assert!(max_err(&out.theta, &truth) < 1e-8, "CGLS theta vs truth");
+        let chol = solve_ls_chol(&a, &b).expect("Cholesky path solves");
+        assert!(max_err(&out.theta, &chol) < 1e-8, "CGLS theta vs Cholesky theta");
+        let dispatched = solve_ls(&a, &b).expect("dispatcher solves");
+        assert!(max_err(&dispatched, &truth) < 1e-8, "dispatched theta vs truth");
     }
 }
