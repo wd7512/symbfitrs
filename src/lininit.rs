@@ -435,6 +435,71 @@ mod tests {
     }
 
     #[test]
+    fn multivariate_tanh_candidate_recovers_theta() {
+        // p=16 (>= LIN_INIT_MIN_P) with three variable columns: the probe
+        // must recover theta through Problem::residual/jacobian on all
+        // columns (no single-column assumption), and the driver with
+        // linear_init on must accept it end-to-end from a far start.
+        let p = 16usize;
+        let m = 128usize;
+        let triples: Vec<(f64, f64, f64)> = (0..p)
+            .map(|k| {
+                (
+                    (k % 4 + 1) as f64,
+                    ((k / 4) % 3 + 1) as f64,
+                    ((k / 12) % 2 + 1) as f64,
+                )
+            })
+            .collect();
+        let mut rng = ProbeRng(0xC0FF_EE12_3456_789A);
+        let cols: Vec<Vec<f64>> = (0..3).map(|_| (0..m).map(|_| rng.unit()).collect()).collect();
+        let truth: Vec<f64> = (0..p).map(|_| 1.6 * rng.unit() - 0.8).collect();
+        let sqrtp = (p as f64).sqrt();
+        let terms: Vec<String> = (0..p)
+            .map(|k| {
+                let (a, b, c) = triples[k];
+                format!("t{k}*cos({a:.17e}*x+{b:.17e}*y+{c:.17e}*z)")
+            })
+            .collect();
+        let expr = format!("tanh(({}) / {sqrtp:.17e})", terms.join("+"));
+        let names: Vec<String> = (0..p).map(|k| format!("t{k}")).collect();
+        let y: Vec<f64> = (0..m)
+            .map(|i| {
+                let z: f64 = (0..p)
+                    .map(|k| {
+                        let (a, b, c) = triples[k];
+                        truth[k] * (a * cols[0][i] + b * cols[1][i] + c * cols[2][i]).cos()
+                    })
+                    .sum::<f64>()
+                    / sqrtp;
+                z.tanh()
+            })
+            .collect();
+        let model = compile(&expr, &["x".to_string(), "y".to_string(), "z".to_string()], Some(&names)).unwrap();
+        let mut prob = Problem::new(&model, cols.clone(), y.clone(), None).unwrap();
+        let cand = linearised_start(&mut prob, &y, None).expect("multivariate tanh link passes affinity");
+        assert!(max_err(&cand, &truth) < 1e-6, "cand {cand:?} vs {truth:?}");
+
+        let r = model
+            .fit(
+                Data {
+                    x: cols,
+                    y,
+                    w: None,
+                    p0: Some(vec![1.5; p]),
+                },
+                &FitOptions {
+                    budget_ms: 1000.0,
+                    linear_init: true,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(r.status, "converged", "{r:?}");
+        assert!(max_err(&r.params, &truth) < 1e-6, "{r:?}");
+    }
+
+    #[test]
     fn non_affine_model_is_rejected() {
         // Damped oscillation: exp(-a x) sin(b x) + c is not g(affine) for
         // any candidate link, so every affinity check must fail and the

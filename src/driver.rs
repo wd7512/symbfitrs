@@ -41,7 +41,7 @@ pub struct FitOptions {
     #[cfg(feature = "spectral-init")]
     pub spectral_init: Option<Vec<usize>>,
     /// Prototype (`lin-init` feature): generic black-box linearisation
-    /// start. For single-variable data the driver probes the model and
+    /// start. For any variable count the driver probes the model and
     /// its Jacobian at `0` plus the model at one fixed pseudo-random
     /// point; if some link
     /// inverse (`g^{-1}`: identity/tanh/sin/exp/sigmoid) makes the probed
@@ -188,16 +188,15 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         }
     }
     // Linearisation start (prototype): retain targets/weights (the probe
-    // runs through the bound problem below, see `lininit`). Probe time
+    // runs through the bound problem below, see `lininit`; the problem
+    // binds every data column, so there is no variable-count gate). Probe time
     // comes out of the fit budget via the same t0 deadline as the
     // spectral estimator above. Gated like the spectral window above:
     // `p < LIN_INIT_MIN_P` keeps the caller's start untouched, because the
     // probe overhead dominates the sub-0.2 ms fits those small models
     // finish in (see `constants`).
     #[cfg(feature = "lin-init")]
-    let lin_data = (options.linear_init
-        && data.x.len() == 1
-        && p >= crate::constants::LIN_INIT_MIN_P)
+    let lin_data = (options.linear_init && p >= crate::constants::LIN_INIT_MIN_P)
         .then(|| (data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     #[cfg(feature = "lin-init")]
