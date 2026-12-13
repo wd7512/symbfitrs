@@ -21,14 +21,16 @@ pub const LAMBDA_CEIL: f64 = 1e32;
 /// likely bad, i.e. when `loss(theta0) > STRUCT_INIT_PREGATE_RATIO *
 /// var(y_eff)` (one residual eval, reused by the loss guard). Calibrated
 /// on the panel-v4 workload: shapes-frontier rescued cases (34, all far
-/// starts) have `loss/var` min 0.843, while panel near starts of the
-/// proven families sit mostly below 0.25 (fraction above 0.25:
-/// lorentzian 0.00, pseudo_voigt 0.00, chirp 0.00; am_carrier near
-/// median 0.48, half above). Ratio 0.25 sits 3.4x below the smallest
-/// frontier rescue, so no measured rescue is skipped, and it spares the
-/// estimator on near starts that LM already solves in a few steps (at
-/// 0.01 those near fits paid a ~5x estimator tax: 0.014 ms base vs
-/// 0.08 ms with the estimator run).
+/// starts) have `loss/var` min 0.843 (chirp), while panel near starts of
+/// the proven families sit mostly below 0.6 (lorentzian/pseudo_voigt/
+/// chirp near cases are all ≤0.25; am_carrier near median 0.48, and the
+/// two am_carrier STC cases sit at 0.478/0.549). Ratio 0.6 sits 1.4x
+/// below the smallest frontier rescue, so no measured rescue is
+/// skipped, and it spares the estimator on near starts that LM already
+/// solves in a few steps (at 0.01 those near fits paid a ~5x estimator
+/// tax: 0.014 ms base vs 0.08 ms with the estimator run; hosted STC at
+/// ratio 0.25 measured M=0.97314, a timing-gate fail, driven by the two
+/// am_carrier STC cases at 2.4-2.7x).
 /// The earlier XPS-based calibration of 0.01 no longer applies here: XPS
 /// sums are multi-peak kinds and use `STRUCT_INIT_MULTIPEAK_RATIO`
 /// instead (their rescued/already-solved `loss/var` tails overlap
@@ -36,7 +38,7 @@ pub const LAMBDA_CEIL: f64 = 1e32;
 /// the estimator. No work (`m * p`) threshold applies to proven kinds:
 /// frontier shapes work (384-768) overlaps panel shapes exactly, so any
 /// work gate that bites there collapses the rescues indistinguishably.
-pub const STRUCT_INIT_PREGATE_RATIO: f64 = 0.25;
+pub const STRUCT_INIT_PREGATE_RATIO: f64 = 0.6;
 
 /// Extended-pattern staging gate, stage 2 (only auto-applied under
 /// feature `struct-init-extended`): growth kinds (gompertz/logistic)
@@ -59,6 +61,13 @@ pub const STRUCT_INIT_MULTIPEAK_RATIO: f64 = 2.0;
 /// the plain `<` guard): a marginal candidate can steer LM into a worse
 /// basin even when its initial loss is lower.
 pub const STRUCT_INIT_EXTENDED_ACCEPT_RATIO: f64 = 0.5;
+/// Width guard: reject an estimator candidate whose any fitted peak
+/// width (effective width: `exp(theta_w)` for log-widths) exceeds this
+/// fraction of the data range. Measured on panel-v4 XPS: without the
+/// guard, degenerate broad candidates cost 4 panel cases at 25 ms and
+/// 2 at 500 ms to deadline crawls; with it panel S is preserved. Applies
+/// to every peak kind, proven or extended.
+pub const STRUCT_INIT_MAX_WIDTH_FRAC: f64 = 0.25;
 /// See [`STRUCT_INIT_EXTENDED_RATIO`]. Shipped disabled (0 = never skip
 /// on work alone for extended kinds either).
 pub const STRUCT_INIT_EXTENDED_MIN_WORK: usize = 0;
