@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import MAX_THETA_P
+from ..topology import cpu_topology
 from ..watchdog import merge_shards
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -231,6 +232,7 @@ def bench_package(
         python=platform.python_version(),
         numpy=np.__version__,
         machine=platform.machine(),
+        cpu_topology=cpu_topology(),
         wall_s={},
     )
     out = [meta]

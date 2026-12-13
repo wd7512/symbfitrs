@@ -60,9 +60,11 @@ symbfitrs 0.3.4 as installed from PyPI. Share of fits reaching each suite's loos
 
 Parallel fits (1 to 5 at once) are charted in [docs/benchmarks-parallel.md](docs/benchmarks-parallel.md).
 
-Speed-up in clearing a queue of 1,123 fits, 100 ms budget per fit:
+Speed-up in clearing a queue of 1,123 fits, 100 ms budget per fit. The hosted runner's
+4 vCPUs are 2 physical cores with 2 threads each, so 2 workers scale linearly and 3–5
+workers add SMT threads rather than cores:
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-dark.png"><img alt="Speed-up in clearing a queue of 1,123 fits with 1 to 5 workers: 1.99x with 2 workers, 2.41x with 3, 2.83x with 4 and 2.99x with 5; wall time 10.9 s with one worker, 3.6 s with five" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-light.png"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-dark.png"><img alt="Speed-up in clearing a queue of 1,123 fits on a 4-vCPU runner (2 physical cores, 2 threads each) with 1 to 5 workers: 1.99x with 2 workers, 2.41x with 3, 2.83x with 4 and 2.99x with 5; wall time 10.9 s with one worker, 3.6 s with five" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-light.png"></picture>
 
 ### Method for the published charts
 
@@ -71,15 +73,15 @@ Speed-up in clearing a queue of 1,123 fits, 100 ms budget per fit:
 - **Line styles:** solid is native with exact derivatives; dashed is driven from Python with finite-difference Jacobians, except PyTorch, which uses autograd.
 - **PyTorch Adam:** the usual defaults (lr 1e-3), with autograd on the same SymPy expressions.
 - **Timing:** setup (compiling, building Ceres's problem, PyTorch's first step) is not timed for any solver.
-- **Queue throughput:** 1,123 fits at a 100 ms budget per fit; every fit that settles on its own gives the same loss at every worker count.
+- **Queue throughput:** 1,123 fits at a 100 ms budget per fit; every fit that settles on its own gives the same loss at every worker count. The runner exposes 4 vCPUs as 2 physical cores with 2 threads each, so scaling past 2 workers is bounded by SMT, not the thread pool.
 - **Version:** symbfitrs 0.3.4, the PyPI wheel; the native Ceres and GSL baselines are built against the 0.3.4 source, since they evaluate models with its expression tapes.
-- **Machine:** one sweep on a GitHub-hosted `ubuntu-24.04` runner (Intel Xeon 6975P-C, 4 CPUs; single-thread runs pinned to one core) by `.github/workflows/benchmark-charts.yml`, recorded in `docs/benchmark-manifest.json` with the libraries' versions. Hosted runners vary in CPU, so absolute times move between sweeps; the comparison between solvers in one sweep is what the charts show.
+- **Machine:** one sweep on a GitHub-hosted `ubuntu-24.04` runner (Intel Xeon 6975P-C, 4 vCPUs = 2 physical cores with 2 threads each; single-thread runs pinned to one core) by `.github/workflows/benchmark-charts.yml`, recorded in `docs/benchmark-manifest.json` with the libraries' versions. Hosted runners vary in CPU, so absolute times move between sweeps; the comparison between solvers in one sweep is what the charts show.
 
 More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/baselines.py`.
 
 ### Reproduce
 
-The charts above record the 0.3.1 sweep. The current [compact configs](bench/configs/compact)
+The charts above record the 0.3.4 sweep. The current [compact configs](bench/configs/compact)
 sample 50 Stringer cells across all ten equations (500 fits). The synthetic comparison
 uses ten curves per family and size, each with near and far starts. It retains the three
 scalable families through p=99 and adds [ten shapes](bench/suites/shapes.py) covering peaks,

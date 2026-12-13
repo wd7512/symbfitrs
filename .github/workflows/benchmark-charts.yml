@@ -98,6 +98,8 @@ jobs:
           import json, os, platform, subprocess
           from importlib.metadata import PackageNotFoundError, version
 
+          from bench.topology import cpu_topology
+
           def run(*cmd):
               try:
                   return subprocess.check_output(cmd, text=True).strip()
@@ -125,6 +127,7 @@ jobs:
               "symbfitrs_version": pkg("symbfitrs"),
               "cpu": cpu,
               "n_cpus": str(os.cpu_count()),
+              "cpu_topology": cpu_topology(),
               "pinning": "suites and --fitter runs: taskset -c 0; thread/throughput runs: unpinned",
               "python": platform.python_version(),
               "rustc": run("rustc", "--version"),

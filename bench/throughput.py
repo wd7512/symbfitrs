@@ -11,7 +11,6 @@ agreement compares each fit's final loss with the same fit's N=1 result.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import matplotlib
@@ -22,14 +21,16 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from .config import SUITES  # noqa: E402
 from .figure import THEMES, THREAD_RAMPS  # noqa: E402
+from .topology import cpu_topology  # noqa: E402
 
 RTOL, ATOL = 1e-6, 1e-12  # losses agree if |a - b| <= ATOL + RTOL * max(a, b)
 
 
-def load(results: Path) -> tuple[dict[int, float], dict[int, dict]]:
-    """(total wall seconds per N, {N: {(problem, start): record}})."""
+def load(results: Path) -> tuple[dict[int, float], dict[int, dict], dict | None]:
+    """(total wall seconds per N, {N: {(problem, start): record}}, recorded topology)."""
     wall: dict[int, float] = {}
     fits: dict[int, dict] = {}
+    topo = None
     for s in SUITES:
         path = results / f"{s}_throughput" / "records.jsonl"
         if not path.exists():
@@ -37,12 +38,13 @@ def load(results: Path) -> tuple[dict[int, float], dict[int, dict]]:
         for line in path.read_text().splitlines():
             r = json.loads(line)
             if r["type"] == "meta":
+                topo = topo or r.get("cpu_topology")
                 for n, w in r["wall_s"].items():
                     wall[int(n)] = wall.get(int(n), 0.0) + w
             elif r["type"] == "fit":  # skip end/truncated records
                 n = int(r["solver"].rpartition("_t")[2])
                 fits.setdefault(n, {})[(r["problem"], r["start"])] = r
-    return wall, fits
+    return wall, fits, topo
 
 
 def agreement(fits: dict[int, dict]) -> dict[int, dict[str, float]]:
@@ -69,8 +71,12 @@ def agreement(fits: dict[int, dict]) -> dict[int, dict[str, float]]:
     return out
 
 
-def draw(wall: dict[int, float], path: Path, theme: dict, mode: str, n_fits: int) -> None:
+def draw(
+    wall: dict[int, float], path: Path, theme: dict, mode: str, n_fits: int, topo: dict
+) -> None:
     ns = sorted(wall)
+    physical = topo["physical_cores"]
+    threads = topo["threads_per_core"]
     color = THREAD_RAMPS[mode][-1]  # the N=1 blue
     fig, ax = plt.subplots(figsize=(9.5, 4.2))
     fig.patch.set_facecolor(theme["surface"])
@@ -79,23 +85,45 @@ def draw(wall: dict[int, float], path: Path, theme: dict, mode: str, n_fits: int
             markersize=7, label="symbfitrs", zorder=3)  # fmt: skip
     ax.plot(ns, ns, color=theme["muted"], linewidth=1.6, linestyle="--", label="ideal")
     for n in ns:
-        ax.annotate(f"{wall[n]:.0f} s", (n, wall[1] / wall[n]), textcoords="offset points",
+        secs = f"{wall[n]:.1f}" if wall[n] < 20 else f"{wall[n]:.0f}"
+        ax.annotate(f"{secs} s", (n, wall[1] / wall[n]), textcoords="offset points",
                     xytext=(0, -16), ha="center", fontsize=9, color=theme["text"])  # fmt: skip
     ax.set_xticks(ns, [str(n) for n in ns])
     ax.set_xlim(ns[0] - 0.3, ns[-1] + 0.3)
     ax.set_ylim(0, ns[-1] + 0.5)
+    if physical < ns[-1]:
+        ax.axvspan(physical, ns[-1] + 0.3, color=theme["grid"], alpha=0.35, linewidth=0, zorder=0)
+        ax.axvline(physical, color=theme["muted"], linewidth=1.0, linestyle=":", zorder=1)
+        ax.text(
+            (physical + ns[-1]) / 2 + 0.1,
+            0.96,
+            "SMT threads share cores",
+            transform=ax.get_xaxis_transform(),
+            ha="center",
+            va="top",
+            color=theme["muted"],
+            fontsize=8,
+        )
     ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:g}×"))
     ax.grid(True, axis="y", color=theme["grid"], linewidth=0.8)
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
     ax.spines["bottom"].set_color(theme["muted"])
     ax.tick_params(colors=theme["muted"], labelsize=9, length=0)
-    ax.set_xlabel(
-        f"workers ({os.cpu_count()} CPUs on this machine)", color=theme["muted"], fontsize=9
-    )
-    ax.set_title(f"Speed-up in clearing a queue of {n_fits:,} fits, by number of workers"
-                 " (wall time under each point)", loc="left", color=theme["text"],
-                 fontsize=11, pad=12)  # fmt: skip
+    if threads > 1:
+        xlabel = f"workers ({topo['logical_cpus']} vCPUs = {physical} cores × {threads} threads)"
+        note = (
+            f"{topo['logical_cpus']} vCPUs on {physical} physical cores "
+            f"({threads} threads each); wall time under each point"
+        )
+    else:
+        xlabel = f"workers ({topo['logical_cpus']} CPUs)"
+        note = f"{topo['logical_cpus']} CPUs; wall time under each point"
+    ax.set_xlabel(xlabel, color=theme["muted"], fontsize=9)
+    ax.set_title(f"Speed-up in clearing a queue of {n_fits:,} fits, by number of workers",
+                 loc="left", color=theme["text"], fontsize=11, pad=24)  # fmt: skip
+    ax.text(0, 1.0, note, transform=ax.transAxes, ha="left", va="bottom",
+            color=theme["muted"], fontsize=9)  # fmt: skip
     ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=9,
               labelcolor=theme["text"], handlelength=2.6)  # fmt: skip
     fig.tight_layout()
@@ -103,13 +131,20 @@ def draw(wall: dict[int, float], path: Path, theme: dict, mode: str, n_fits: int
     plt.close(fig)
 
 
-def main(results: Path = Path("results"), out: Path = Path("docs")) -> None:
-    wall, fits = load(results)
+def main(
+    results: Path = Path("results"), out: Path = Path("docs"), topology: dict | None = None
+) -> None:
+    wall, fits, recorded = load(results)
+    topo = topology or recorded or cpu_topology()
     n_fits = len(fits[1])
     for mode, theme in THEMES.items():
-        draw(wall, out / f"benchmark-throughput-{mode}.png", theme, mode, n_fits)
+        draw(wall, out / f"benchmark-throughput-{mode}.png", theme, mode, n_fits, topo)
     agree = agreement(fits)
-    print(f"{n_fits} fits queued per N\n")
+    print(f"{n_fits} fits queued per N")
+    print(
+        f"{topo['logical_cpus']} logical CPUs, {topo['physical_cores']} physical cores, "
+        f"{topo['threads_per_core']} threads/core\n"
+    )
     print("| workers | wall time | speed-up | loss matches N=1 (all) | (settled in both) |")
     print("|--:|--:|--:|--:|--:|")
     for n in sorted(wall):
