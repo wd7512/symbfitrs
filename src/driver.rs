@@ -150,7 +150,11 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     #[cfg(feature = "struct-init")]
     let struct_detected = data.x.len() == 1
         && c.variables.len() == 1
-        && c.struct_init.as_ref().is_some_and(|si| si.var == 0);
+        && c.struct_init.as_ref().is_some_and(|si| {
+            si.var == 0
+                && (crate::structinit::kind_is_proven(si.kind)
+                    || cfg!(feature = "struct-init-extended"))
+        });
     #[cfg(feature = "struct-init")]
     let struct_data = struct_detected.then(|| (data.x[0].clone(), data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
@@ -749,7 +753,8 @@ mod tests {
         // Proven kinds: the 0.01 pre-gate alone decides, at any work.
         assert!(!stage_allows(peak, 0.005, 1.0, 128, 4));
         assert!(!stage_allows(peak, 0.01, 1.0, 128, 4));
-        assert!(stage_allows(peak, 0.5, 1.0, 128, 4));
+        assert!(!stage_allows(peak, 0.5, 1.0, 128, 4));
+        assert!(stage_allows(peak, 0.7, 1.0, 128, 4));
         assert!(stage_allows(peak, f64::NAN, 1.0, 128, 4));
         assert!(!stage_allows(peak, 0.0, 0.0, 128, 4));
         assert!(stage_allows(peak, 1e-30, 0.0, 128, 4));

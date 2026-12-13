@@ -2903,6 +2903,36 @@ pub(crate) fn y_variance(y_eff: &[f64]) -> f64 {
     y_eff.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / m as f64
 }
 
+/// Width guard: every fitted peak width in `theta` (effective width,
+/// `exp(theta_w)` for log-widths) must be finite and at most
+/// `STRUCT_INIT_MAX_WIDTH_FRAC` of the `sx` range. A degenerate broad
+/// candidate can have lower initial loss yet send LM into a deadline
+/// crawl (measured on panel-v4 XPS); rejecting it leaves `theta0`
+/// untouched. Non-peak kinds have no width index and always pass.
+fn width_guard_ok(si: &StructInit, theta: &[f64], sx: &[f64]) -> bool {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &v in sx {
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    let range = hi - lo;
+    if !(range > 0.0 && range.is_finite()) {
+        return true;
+    }
+    let limit = crate::constants::STRUCT_INIT_MAX_WIDTH_FRAC * range;
+    let ok = |idx: usize, log: bool| match theta.get(idx) {
+        Some(&w) => {
+            let eff = if log { w.exp() } else { w.abs() };
+            eff.is_finite() && eff <= limit
+        }
+        None => false,
+    };
+    if si.width != usize::MAX && !ok(si.width, false) {
+        return false;
+    }
+    si.peaks.iter().all(|t| ok(t.width, t.width_log))
+}
+
 /// Fit-time structural start: run the estimator behind [`stage_allows`] and
 /// replace `theta0` only when the candidate is finite and beats the start
 /// loss (the loss guard). Extended kinds additionally require feature
@@ -2938,6 +2968,9 @@ pub(crate) fn apply_struct_start(
             let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
+    }
+    if !width_guard_ok(si, &cand, sx) {
+        return;
     }
     let sse_cand = prob.residual(&cand, &mut buf);
     let loss_cand = prob.loss(sse_cand);
@@ -6621,6 +6654,41 @@ mod tests {
             assert_eq!(s.peaks.len(), k, "{expr}");
             assert!(s.peaks.iter().all(|t| t.width_log && t.pv_mix.is_some()));
         }
+    }
+
+    #[test]
+    fn width_guard_rejects_degenerate_broad_candidates() {
+        // Exported XPS gaussian k=1 (suite order b, slope, h0, c0, w0):
+        // log-width exp(w) must stay within 0.25 * range.
+        let s = compile(
+            "b + h0*exp(-(-c0 + x)**2*exp(-2*w0)*log(2)) + slope*x",
+            &["x".to_string()],
+            Some(&[
+                "b".to_string(),
+                "slope".to_string(),
+                "h0".to_string(),
+                "c0".to_string(),
+                "w0".to_string(),
+            ]),
+        )
+        .unwrap()
+        .struct_init
+        .expect("xps exported gaussian k=1");
+        let sx: Vec<f64> = (0..9).map(|i| -1.0 + i as f64 / 4.0).collect(); // range 2.0
+        let mut cand = vec![0.0; 5];
+        cand[4] = 0.4f64.ln(); // width 0.4 <= 0.5 limit
+        assert!(width_guard_ok(&s, &cand, &sx));
+        cand[4] = 0.6f64.ln(); // width 0.6 > 0.5 limit: degenerate broad peak
+        assert!(!width_guard_ok(&s, &cand, &sx));
+        cand[4] = f64::NAN;
+        assert!(!width_guard_ok(&s, &cand, &sx));
+        // Legacy bare-width kind: negative widths read by magnitude.
+        let s = init_of("a/(1+((x-b)/c)**2)+d").expect("lorentzian");
+        let mut cand = vec![0.0; 4];
+        cand[2] = -0.2; // |width| 0.2 <= 0.5 on range 2.0
+        assert!(width_guard_ok(&s, &cand, &sx));
+        cand[2] = 0.9;
+        assert!(!width_guard_ok(&s, &cand, &sx));
     }
 
     #[test]
