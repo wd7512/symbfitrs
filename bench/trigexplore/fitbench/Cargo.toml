@@ -27,6 +27,7 @@ erfcxfast = ["symbfitrs/erfcx-fast"]
 andrsn = ["symbfitrs/anderson"]
 sqnorm = ["symbfitrs/square-normal"]
 fusedsincos = ["symbfitrs/fused-sincos"]
+structinit = ["symbfitrs/struct-init"]
 phase-stop = ["symbfitrs/phase-stop"]
 mixedprec-refine = ["symbfitrs/mixedprec-refine"]
 

@@ -11,6 +11,7 @@
 //! * [`driver`]   single fits and threaded batches of (expression, data) jobs
 //! * `spectral`   data-driven ESPRIT/Prony start estimates (feature `spectral-init`)
 //! * `lininit`    generic black-box linearisation starts (feature `lin-init`)
+//! * `structinit` structural peak-model starts (feature `struct-init`)
 
 pub mod constants;
 pub mod driver;
@@ -26,6 +27,8 @@ pub mod fastmath;
 pub mod solvers;
 #[cfg(feature = "spectral-init")]
 pub mod spectral;
+#[cfg(feature = "struct-init")]
+pub mod structinit;
 pub mod special;
 pub mod tape;
 pub mod trig;

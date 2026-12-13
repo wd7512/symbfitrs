@@ -198,7 +198,40 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     #[cfg(feature = "lin-init")]
     let lin_data = (options.linear_init && p >= crate::constants::LIN_INIT_MIN_P)
         .then(|| (data.y.clone(), data.w.clone()));
+    // Structural peak start (feature `struct-init`): automatic when the
+    // compiled model was recognised as a lorentzian/gaussian/pseudo-voigt;
+    // the candidate is estimated from the single data column here (before
+    // the problem consumes the data) and applied under the loss guard below,
+    // with estimator time charged to the same t0 deadline.
+    #[cfg(feature = "struct-init")]
+    let struct_candidate = if data.x.len() == 1
+        && c.variables.len() == 1
+        && c.struct_init.as_ref().is_some_and(|si| si.var == 0)
+    {
+        c.struct_init.as_ref().and_then(|si| {
+            crate::structinit::estimate(si, &theta0, &data.x[0], &data.y, data.w.as_deref())
+        })
+    } else {
+        None
+    };
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    #[cfg(feature = "struct-init")]
+    if let Some(mut cand) = struct_candidate {
+        if let Some(o) = &opts {
+            for (i, v) in cand.iter_mut().enumerate() {
+                let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+                *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+            }
+        }
+        let mut buf = vec![0.0; prob.m];
+        let sse_cand = prob.residual(&cand, &mut buf);
+        let loss_cand = prob.loss(sse_cand);
+        let sse_p0 = prob.residual(&theta0, &mut buf);
+        let loss_p0 = prob.loss(sse_p0);
+        if cand.iter().all(|v| v.is_finite()) && loss_cand.is_finite() && loss_cand < loss_p0 {
+            theta0 = cand;
+        }
+    }
     #[cfg(feature = "lin-init")]
     let lin_candidate = lin_data
         .as_ref()
@@ -498,5 +531,40 @@ mod tests {
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());
         assert!((r[2].as_ref().unwrap().params[2] - 5.0).abs() < 1e-8);
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
+    fn struct_init_far_lorentzian_converges_in_few_steps() {
+        let truth = [2.0, 0.5, 0.08, 0.2];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] / (1.0 + ((xi - truth[1]) / truth[2]).powi(2)) + truth[3])
+            .collect();
+        let c = compile("a/(1 + (-b + x)**2/c**2) + d", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.85, 0.9, 0.11, 0.0]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
     }
 }

@@ -64,7 +64,7 @@ fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
 /// A hash-consed expression DAG over `n_vars` data variables and `n_params` parameters.
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
-    nodes: Vec<Node>,
+    pub(crate) nodes: Vec<Node>,
     memo: HashMap<Node, Id>,
     #[cfg(feature = "alg-simplify")]
     alg_rewrites: u32,
@@ -821,6 +821,8 @@ pub struct Compiled {
     /// over (j, k) with j ≤ k); `None` when `p > HESSIAN_MAX_PARAMS`. Only with `hessian`.
     #[cfg(feature = "hessian")]
     pub fhj: Option<Arc<Program>>,
+    #[cfg(feature = "struct-init")]
+    pub(crate) struct_init: Option<crate::structinit::StructInit>,
 }
 
 #[cfg(feature = "hessian")]
@@ -907,6 +909,8 @@ pub fn compile(
     });
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
+    #[cfg(feature = "struct-init")]
+    let struct_init = crate::structinit::detect(&g, f);
     Ok(Compiled {
         f: Arc::new(g.program(&[f])),
         fj: Arc::new(g.program(&fj_out)),
@@ -914,6 +918,8 @@ pub fn compile(
         sep: sep.map(Arc::new),
         #[cfg(feature = "hessian")]
         fhj,
+        #[cfg(feature = "struct-init")]
+        struct_init,
         params,
         variables: variables.to_vec(),
         linear,

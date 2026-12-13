@@ -45,6 +45,7 @@ erfcx-fast = []
 anderson = []
 square-normal = []
 fused-sincos = []
+struct-init = []
 
 [dependencies]
 nalgebra = "0.35"
