@@ -118,6 +118,140 @@ fn fill_rates(have: &[f64], k: usize) -> Vec<f64> {
     rates
 }
 
+/// SSE of the least-squares fit `a * f(x) + c` to `y`, from sufficient
+/// statistics (`syy = Σy²`, `sy = Σy` supplied by the caller). `f64::INFINITY`
+/// when the basis is (near-)constant so the 2x2 solve is singular.
+fn affine_sse<F: Fn(f64) -> f64>(x: &[f64], y: &[f64], syy: f64, sy: f64, f: F) -> f64 {
+    let m = x.len() as f64;
+    let (mut sf, mut sff, mut sfy) = (0.0, 0.0, 0.0);
+    for (&xi, &yi) in x.iter().zip(y) {
+        let v = f(xi);
+        sf += v;
+        sff += v * v;
+        sfy += v * yi;
+    }
+    let det = m * sff - sf * sf;
+    if !(det > 0.0) {
+        return f64::INFINITY;
+    }
+    let a = (m * sfy - sf * sy) / det;
+    let c = (sff * sy - sf * sfy) / det;
+    (syy - a * sfy - c * sy).max(0.0)
+}
+
+/// Cheap `k == 1` frequency estimate (no Hankel SVD): count zero crossings
+/// of the demeaned signal for a first estimate (`b ≈ π·crossings/span`),
+/// bracket it to ±1.5 alias periods, coarse-scan 7 points there, then
+/// golden-section refine (12 iterations) on the 1-D linear-least-squares
+/// residual `‖y − a·sin(bx) − c‖²`. Total ~22 residual evaluations of
+/// length `m`; each evaluation generates `sin(b·x_i)` by the uniform-grid
+/// recurrence `s_{i+1} = 2cos(bh)·s_i − s_{i−1}` (one sincos per evaluation,
+/// then flops only — scalar libm `sin` per point costs ~4x the target).
+/// Accepted only if the refined fit's relative RMS residual is below 1%
+/// (clean sinusoids refine to ~0.1%; exponential data fits poorly and is
+/// rejected so the caller falls back to [`prony_rates`]).
+fn esprit_k1(x: &[f64], y: &[f64], h: f64) -> Option<Vec<f64>> {
+    let m = y.len();
+    if m < 8 {
+        return None;
+    }
+    let mean = y.iter().sum::<f64>() / m as f64;
+    let var = y.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / m as f64;
+    let span = x[m - 1] - x[0];
+    if !(var > 0.0) || !(span > 0.0) {
+        return None;
+    }
+    let mut crossings = 0usize;
+    let mut prev = 0.0f64;
+    for &v in y {
+        let s = v - mean;
+        if s != 0.0 {
+            if prev != 0.0 && (s < 0.0) != (prev < 0.0) {
+                crossings += 1;
+            }
+            prev = s;
+        }
+    }
+    if crossings == 0 {
+        return None;
+    }
+    let b_zc = PI * crossings as f64 / span;
+    let half = 1.5 * PI / span;
+    let lo = (b_zc - half).max(0.2);
+    let hi = (b_zc + half).min(4.0 * PI + 0.5);
+    if hi <= lo {
+        return None;
+    }
+    let syy: f64 = y.iter().map(|v| v * v).sum();
+    let sy: f64 = y.iter().sum();
+    // Residual via recurrence-generated sin values (uniform grid, spacing h).
+    let resid = |b: f64| -> f64 {
+        let (s0, c0) = (b * x[0]).sin_cos();
+        let (sb, cb) = (b * h).sin_cos();
+        let two_cos = 2.0 * cb;
+        let (mut s_prev, mut s_cur) = (s0, s0 * cb + c0 * sb);
+        let (mut sf, mut sff, mut sfy) = (s0, s0 * s0, s0 * y[0]);
+        sf += s_cur;
+        sff += s_cur * s_cur;
+        sfy += s_cur * y[1];
+        for &yi in &y[2..] {
+            let s_next = two_cos * s_cur - s_prev;
+            sf += s_next;
+            sff += s_next * s_next;
+            sfy += s_next * yi;
+            s_prev = s_cur;
+            s_cur = s_next;
+        }
+        let mf = m as f64;
+        let det = mf * sff - sf * sf;
+        if !(det > 0.0) {
+            return f64::INFINITY;
+        }
+        let a = (mf * sfy - sf * sy) / det;
+        let c = (sff * sy - sf * sfy) / det;
+        (syy - a * sfy - c * sy).max(0.0)
+    };
+    const GRID: usize = 7;
+    let step = (hi - lo) / (GRID - 1) as f64;
+    let (mut best_i, mut best_v) = (0usize, f64::INFINITY);
+    for i in 0..GRID {
+        let v = resid(lo + step * i as f64);
+        if v < best_v {
+            best_v = v;
+            best_i = i;
+        }
+    }
+    let (mut a, mut b) = (
+        (lo + step * best_i.saturating_sub(1) as f64).max(lo),
+        (lo + step * (best_i + 1).min(GRID - 1) as f64).min(hi),
+    );
+    let gr = (5.0f64.sqrt() - 1.0) / 2.0;
+    let (mut c, mut d) = (b - gr * (b - a), a + gr * (b - a));
+    let (mut fc, mut fd) = (resid(c), resid(d));
+    for _ in 0..12 {
+        if fc < fd {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - gr * (b - a);
+            fc = resid(c);
+        } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + gr * (b - a);
+            fd = resid(d);
+        }
+    }
+    let b_best = 0.5 * (a + b);
+    let rel = (resid(b_best) / m as f64).sqrt() / var.sqrt();
+    if rel < 1e-2 {
+        Some(vec![b_best])
+    } else {
+        None
+    }
+}
+
 /// Estimate `k` angular frequencies of an undamped sinusoid mixture
 /// `y[t] = sum_i a_i sin(b_i x[t])` (+ optional constant) on a uniform grid
 /// via ESPRIT: truncate the Hankel matrix SVD to the rank-`2k` signal
@@ -134,9 +268,12 @@ fn fill_rates(have: &[f64], k: usize) -> Vec<f64> {
 /// spurious tight root) — so the caller can fall back to
 /// [`prony_rates`]. Accepted frequencies beyond `k` are truncated;
 /// missing slots are grid-filled. Returns `k` frequencies sorted
-/// ascending.
+/// ascending. `k == 1` takes the cheap [`esprit_k1`] path (no SVD).
 pub fn esprit_frequencies(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
     let h = uniform_step(x, y, k)?;
+    if k == 1 {
+        return esprit_k1(x, y, h);
+    }
     let m = y.len();
     let ord = 2 * k;
     if m < ord + 2 {
@@ -220,6 +357,50 @@ fn exp_mse(x: &[f64], y: &[f64], rates: &[f64]) -> f64 {
     sse / m as f64
 }
 
+/// Cheap `k == 1` rate estimate (no recurrence SVD): first differences of
+/// `a·r^t + c` are themselves geometric with the same ratio `r = e^{−bh}`
+/// (the constant cancels), so `r` is the least-squares ratio of successive
+/// differences. Accepted only if the implied `a·exp(−bx) + c` least-squares
+/// fit has relative RMS residual below 1% (sinusoid data is rejected).
+fn prony_k1(x: &[f64], y: &[f64], h: f64) -> Option<Vec<f64>> {
+    let m = y.len();
+    if m < 8 {
+        return None;
+    }
+    let mean = y.iter().sum::<f64>() / m as f64;
+    let var = y.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / m as f64;
+    if !(var > 0.0) {
+        return None;
+    }
+    let (mut num, mut den) = (0.0, 0.0);
+    let mut prev_d = y[1] - y[0];
+    for t in 1..m - 1 {
+        let d = y[t + 1] - y[t];
+        num += d * prev_d;
+        den += prev_d * prev_d;
+        prev_d = d;
+    }
+    if !(den > 0.0) {
+        return None;
+    }
+    let r = num / den;
+    if !(r > 0.02 && r < 1.0) {
+        return None;
+    }
+    let b = -r.ln() / h;
+    if !(0.01..50.0).contains(&b) {
+        return None;
+    }
+    let syy: f64 = y.iter().map(|v| v * v).sum();
+    let sy: f64 = y.iter().sum();
+    let rel = (affine_sse(x, y, syy, sy, |xi| (-b * xi).exp()) / m as f64).sqrt() / var.sqrt();
+    if rel < 1e-2 {
+        Some(vec![b])
+    } else {
+        None
+    }
+}
+
 /// Estimate `k` decay rates of `y[t] = sum_i a_i exp(-b_i x[t])` on a
 /// uniform grid via Prony's method: the samples satisfy an order-`k`
 /// linear recurrence; solve for its coefficients by least squares on a
@@ -235,9 +416,12 @@ fn exp_mse(x: &[f64], y: &[f64], rates: &[f64]) -> f64 {
 /// fallback, this returns `None` when no stride is feasible or no stride
 /// yields a valid root, so the caller can keep its own start (e.g. on
 /// sinusoid data, whose roots are complex pairs). Returns `k` rates sorted
-/// ascending.
+/// ascending. `k == 1` takes the cheap [`prony_k1`] path (no SVD).
 pub fn prony_rates(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
-    uniform_step(x, y, k)?;
+    let h = uniform_step(x, y, k)?;
+    if k == 1 {
+        return prony_k1(x, y, h);
+    }
     let mut best: Option<(f64, Vec<f64>, usize, usize)> = None; // (mse, rates, valid, stride)
 
     for &stride in &[1usize, 2, 4, 8] {
@@ -341,6 +525,36 @@ mod tests {
             .collect();
         let est = prony_rates(&x, &y, 3).expect("clean exp mixture");
         assert_close_sorted(&est, &rates);
+    }
+
+    #[test]
+    fn esprit_k1_recovers_single_frequency_and_rejects_exp() {
+        let x = linspace(64, 0.0, 1.0);
+        for &b in &[1.0f64, 2.5, 6.0, 12.0] {
+            let y: Vec<f64> = x.iter().map(|&xi| 1.3 * (b * xi).sin() + 0.4).collect();
+            let est = esprit_frequencies(&x, &y, 1).expect("clean single sin");
+            assert!((est[0] - b).abs() < 1e-2, "b={b} est={}", est[0]);
+        }
+        let y: Vec<f64> = x.iter().map(|&xi| 1.2 * (-2.0 * xi).exp() + 0.3).collect();
+        assert!(
+            esprit_frequencies(&x, &y, 1).is_none(),
+            "exp data must be rejected"
+        );
+    }
+
+    #[test]
+    fn prony_k1_recovers_single_rate_and_rejects_sin() {
+        let x = linspace(64, 0.0, 1.0);
+        for &b in &[0.5f64, 2.0, 5.0] {
+            let y: Vec<f64> = x.iter().map(|&xi| 0.9 * (-b * xi).exp() + 0.2).collect();
+            let est = prony_rates(&x, &y, 1).expect("clean single exp");
+            assert!((est[0] - b).abs() < 1e-6, "b={b} est={}", est[0]);
+        }
+        let y: Vec<f64> = x.iter().map(|&xi| (6.0 * xi).sin()).collect();
+        assert!(
+            prony_rates(&x, &y, 1).is_none(),
+            "sin data must be rejected"
+        );
     }
 
     #[test]

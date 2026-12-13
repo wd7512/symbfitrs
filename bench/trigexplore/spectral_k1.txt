@@ -1,0 +1,19 @@
+== K=1 cheap spectral path at p=2 (driver-emulated, estimator time charged) ==
+seeds 101..=110, 15 reps, budgets 5/25 ms; gate: loss<=1e-16 AND param err<=1e-4
+
+sin: estimator med cost esprit 3.25 us (Some 20/20, med|err| 8.1e-4), prony 0.50 us (Some 0/20, med|err| NaN)
+sin budget    5ms near: default medwall   0.0076ms steps    4 gate 10/10 | spec medwall   0.0091ms steps    3 gate 10/10 | ratio-of-medians 0.84x median-ratio 0.83x total-ratio 0.85x rescues 0 losses 0
+sin budget    5ms far : default medwall   0.0096ms steps    6 gate 7/10 | spec medwall   0.0088ms steps    3 gate 10/10 | ratio-of-medians 1.09x median-ratio 1.13x total-ratio 1.38x rescues 3 losses 0
+sin budget    5ms ALL: total-ratio 1.11x median-ratio 0.87x rescues 3 losses 0 (n=20)
+sin budget   25ms near: default medwall   0.0068ms steps    4 gate 10/10 | spec medwall   0.0081ms steps    3 gate 10/10 | ratio-of-medians 0.84x median-ratio 0.83x total-ratio 0.83x rescues 0 losses 0
+sin budget   25ms far : default medwall   0.0085ms steps    6 gate 7/10 | spec medwall   0.0074ms steps    3 gate 10/10 | ratio-of-medians 1.15x median-ratio 1.09x total-ratio 1.37x rescues 3 losses 0
+sin budget   25ms ALL: total-ratio 1.09x median-ratio 0.86x rescues 3 losses 0 (n=20)
+
+exp: estimator med cost esprit 2.26 us (Some 0/20, med|err| NaN), prony 0.36 us (Some 20/20, med|err| 2.8e-14)
+exp budget    5ms near: default medwall   0.0045ms steps    4 gate 10/10 | spec medwall   0.0042ms steps    0 gate 10/10 | ratio-of-medians 1.08x median-ratio 1.08x total-ratio 1.04x rescues 0 losses 0
+exp budget    5ms far : default medwall   0.0049ms steps    5 gate 10/10 | spec medwall   0.0039ms steps    0 gate 10/10 | ratio-of-medians 1.25x median-ratio 1.25x total-ratio 1.25x rescues 0 losses 0
+exp budget    5ms ALL: total-ratio 1.15x median-ratio 1.09x rescues 0 losses 0 (n=20)
+exp budget   25ms near: default medwall   0.0042ms steps    4 gate 10/10 | spec medwall   0.0039ms steps    0 gate 10/10 | ratio-of-medians 1.09x median-ratio 1.08x total-ratio 1.05x rescues 0 losses 0
+exp budget   25ms far : default medwall   0.0048ms steps    5 gate 10/10 | spec medwall   0.0039ms steps    0 gate 10/10 | ratio-of-medians 1.25x median-ratio 1.24x total-ratio 1.24x rescues 0 losses 0
+exp budget   25ms ALL: total-ratio 1.14x median-ratio 1.09x rescues 0 losses 0 (n=20)
+
