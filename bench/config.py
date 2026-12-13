@@ -17,6 +17,11 @@ SUITES = [
     "sagefit_spb",
     "synthetic_scale",
     "stringer2019_gratings",
+    "soil_retention",
+    "ecoli_growth",
+    "xps_spectra",
+    "pstr_investment",
+    "impedance",
 ]
 MAX_THETA_P = 128  # store parameters in records only for models up to this size
 
