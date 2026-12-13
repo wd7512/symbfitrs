@@ -30,27 +30,6 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
-    /// Linearisation start (opt-in, default `false`): the driver first
-    /// inspects the compiled model's output register structurally
-    /// (`lininit::structural_gate`): only a literal link
-    /// (identity/tanh/sin/exp/sigmoid) of an affine-in-parameters argument
-    /// is eligible at all — a black-box affinity check alone false-accepted
-    /// on `sin_mixture` p=32 (zero Jacobian at 0 plus sigmoid clamp collapse
-    /// scored residual exactly 0.0 and lost 9 strict solves; see `lininit`
-    /// module docs). For an eligible model the driver probes the model and
-    /// its Jacobian at `0` plus the model at one fixed pseudo-random point
-    /// below `LIN_INIT_PROBES_FULL_P` parameters (three at/above it; see
-    /// `lininit::affinity_probe_count`); if the structural link inverse
-    /// (`g^{-1}`) makes the probed values affine in the parameters below
-    /// 1e-10 on every probe, it solves that linear system for a candidate
-    /// start and uses it only when its initial loss is at most
-    /// `LIN_INIT_ACCEPT_RATIO` (1e-6) times the current start's loss.
-    /// Ineligible models keep `p0` without spending probe evaluations:
-    /// below `LIN_INIT_MIN_P` parameters, and purely linear models
-    /// (every parameter linear, no nonlinear parameters) at any `p` —
-    /// the linear route already solves those exactly (see
-    /// `lin_init_eligible`).
-    pub linear_init: bool,
 }
 
 impl Default for FitOptions {
@@ -66,22 +45,23 @@ impl FitOptions {
             record_history,
             lower: None,
             upper: None,
-            linear_init: false,
         }
     }
 }
 
-/// Lin-init eligibility: the probe runs only when the caller asked for
-/// it, `p` clears `LIN_INIT_MIN_P`, and the model has at least one
-/// nonlinear parameter. A purely linear model (`n_linear == p`, no
-/// nonlinear parameters) is solved exactly by the VarPro/linear route
-/// in `fit` regardless of the start, so probing it only wastes the
-/// Jacobian/probe evaluations (measured 3.62x slower on purely linear
-/// PSTR problems, panel v4). The structural gate alone does not skip
-/// this case — an affine program passes it as `Only(Identity)` — hence
-/// the check here, before any probe is spent.
-fn lin_init_eligible(linear_init: bool, p: usize, n_linear: usize) -> bool {
-    linear_init && p >= crate::constants::LIN_INIT_MIN_P && n_linear < p
+/// Default-on lin-init eligibility: the probe runs only when `p` clears
+/// `LIN_INIT_MIN_P` and the model has at least one nonlinear parameter.
+/// A purely linear model (`n_linear == p`, no nonlinear parameters) is
+/// solved exactly by the VarPro/linear route in `fit` regardless of the
+/// start, so probing it only wastes the Jacobian/probe evaluations
+/// (measured 3.62x slower on purely linear PSTR problems, panel v4).
+/// The structural gate alone does not skip this case — an affine program
+/// passes it as `Only(Identity)` — hence the check here, before any
+/// probe is spent. Models below the `p` gate never pay even the gate
+/// walk's probe evaluations (the walk itself is in `apply_lin_start`,
+/// reached only when this returns true).
+fn lin_init_eligible(p: usize, n_linear: usize) -> bool {
+    p >= crate::constants::LIN_INIT_MIN_P && n_linear < p
 }
 
 /// Clamp `theta` into the bound box in `opts` (no-op when unbounded).
@@ -210,18 +190,21 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
     // returns it. Unbounded fits skip the pass.
     clamp_to_bounds(&mut theta0, &opts);
-    // Linearisation start (opt-in): retain targets/weights (the probe runs
-    // through the bound problem below, see `lininit`; the problem binds
-    // every data column, so there is no variable-count gate). Probe time
-    // comes out of the fit budget via the same t0 deadline. Gated:
-    // `p < LIN_INIT_MIN_P` keeps the caller's start untouched, because the
-    // probe overhead dominates the sub-0.2 ms fits those small models
-    // finish in (see `constants`); and a purely linear model
-    // (`c.linear.len() == p`, no nonlinear parameters) keeps it untouched
-    // at every `p`, because VarPro/the linear route already solves it
-    // exactly — see `lin_init_eligible`.
-    let lin_data = lin_init_eligible(options.linear_init, p, c.linear.len())
-        .then(|| (data.y.clone(), data.w.clone()));
+    // Linearisation start (default-on, guard-scoped): retain
+    // targets/weights (the probe runs through the bound problem below,
+    // see `lininit`; the problem binds every data column, so there is
+    // no variable-count gate). Probe time comes out of the fit budget
+    // via the same t0 deadline. Gated: `p < LIN_INIT_MIN_P` keeps the
+    // caller's start untouched, because the probe overhead dominates
+    // the sub-0.2 ms fits those small models finish in (see
+    // `constants`); and a purely linear model (`c.linear.len() == p`,
+    // no nonlinear parameters) keeps it untouched at every `p`, because
+    // VarPro/the linear route already solves it exactly — see
+    // `lin_init_eligible`. Inside the gate the structural link gate
+    // rejects every non-link-shaped program before any probe eval, and
+    // the 1e-6 loss guard rejects weak candidates.
+    let lin_data =
+        lin_init_eligible(p, c.linear.len()).then(|| (data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     apply_lin_start(&mut prob, c, &mut theta0, &opts, lin_data.as_ref());
     let mut tr = Tracker::new(
@@ -372,22 +355,15 @@ mod tests {
     }
 
     #[test]
-    fn linear_init_defaults_off() {
-        assert!(!FitOptions::default().linear_init);
-        assert!(!FitOptions::new(5.0, false).linear_init);
-    }
-
-    #[test]
     fn lin_init_eligible_skips_purely_linear_and_small_models() {
         // p >= LIN_INIT_MIN_P with a nonlinear parameter: eligible.
-        assert!(lin_init_eligible(true, 16, 15));
-        assert!(lin_init_eligible(true, 99, 0));
+        assert!(lin_init_eligible(16, 15));
+        assert!(lin_init_eligible(99, 0));
         // Purely linear (c.linear.len() == p): never probe.
-        assert!(!lin_init_eligible(true, 16, 16));
-        assert!(!lin_init_eligible(true, 99, 99));
-        // Below the p gate or not requested: never probe.
-        assert!(!lin_init_eligible(true, 15, 0));
-        assert!(!lin_init_eligible(false, 99, 0));
+        assert!(!lin_init_eligible(16, 16));
+        assert!(!lin_init_eligible(99, 99));
+        // Below the p gate: never probe (probe overhead dominates).
+        assert!(!lin_init_eligible(15, 0));
     }
 
     #[test]
@@ -428,7 +404,6 @@ mod tests {
                 },
                 &FitOptions {
                     budget_ms: 100.0,
-                    linear_init: true,
                     ..FitOptions::default()
                 },
             )

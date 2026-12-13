@@ -9,7 +9,7 @@
 //! * [`fit`]      variable projection + LM with its structural degenerate cases
 //! * [`expr`]     expression strings → tapes (parsing, differentiation, linear detection)
 //! * [`driver`]   single fits and threaded batches of (expression, data) jobs
-//! * `lininit`    generic black-box linearisation starts (opt-in)
+//! * `lininit`    generic black-box linearisation starts (default-on, guard-scoped)
 
 pub mod constants;
 pub mod driver;

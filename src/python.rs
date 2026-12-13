@@ -113,7 +113,6 @@ impl Model {
                     record_history: history,
                     lower,
                     upper,
-                    linear_init: false,
                 },
             )
         })

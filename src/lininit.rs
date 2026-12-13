@@ -1,5 +1,5 @@
-//! Generic black-box linearisation starts (opt-in prototype; the driver
-//! runs it only when `FitOptions::linear_init` is set).
+//! Generic black-box linearisation starts (default-on in the driver,
+//! guard-scoped: see `driver::lin_init_eligible` and the module notes below).
 //!
 //! Some models have the form `f(theta) = g(A theta + z0)` for an invertible
 //! scalar link `g` applied elementwise and a static design `A` the caller
@@ -934,7 +934,6 @@ mod tests {
                 },
                 &FitOptions {
                     budget_ms: 1000.0,
-                    linear_init: true,
                     ..FitOptions::default()
                 },
             )
@@ -991,7 +990,7 @@ mod tests {
         // p=16 (>= LIN_INIT_MIN_P) with three variable columns: the probe
         // must recover theta through Problem::residual/jacobian on all
         // columns (no single-column assumption), and the driver with
-        // linear_init on must accept it end-to-end from a far start.
+        // the default-on lin-init must accept it end-to-end from a far start.
         let p = 16usize;
         let m = 128usize;
         let triples: Vec<(f64, f64, f64)> = (0..p)
@@ -1050,7 +1049,6 @@ mod tests {
                 },
                 &FitOptions {
                     budget_ms: 1000.0,
-                    linear_init: true,
                     ..FitOptions::default()
                 },
             )
@@ -1083,7 +1081,6 @@ mod tests {
                 },
                 &FitOptions {
                     budget_ms: 1000.0,
-                    linear_init: true,
                     ..FitOptions::default()
                 },
             )
@@ -1333,7 +1330,6 @@ mod tests {
                 },
                 &FitOptions {
                     budget_ms: 1000.0,
-                    linear_init: true,
                     ..FitOptions::default()
                 },
             )

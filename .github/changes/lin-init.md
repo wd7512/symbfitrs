@@ -1,1 +1,1 @@
-Add opt-in linearisation starts (`linear_init`, p >= 16) for link-affine models; off by default.
+Add default-on guarded linearisation starts (p >= 16, not purely linear) for link-affine models.
