@@ -71,3 +71,43 @@ At 100 ms symbfitrs reached loose targets on 22/26 starts and strict on 21/26;
 all 12 fixed-loss starts reached loose targets. The run predates #236; its
 reference/competitive reporting is the existing harness, not the deferred new
 reporting protocol. Full smoke artifact: [16647077300](https://github.com/wd7512/symbfitrs/actions/runs/49045163756/artifacts/16647077300).
+
+
+## Full hosted validation
+
+[Run 49046112404](https://github.com/wd7512/symbfitrs/actions/runs/49046112404),
+head `89dec8e5`, passed both actual full-pilot runners and smoke.
+[Artifact 16647910230](https://github.com/wd7512/symbfitrs/actions/runs/49046112404/artifacts/16647910230)
+was downloaded and inspected: 700/700 Python records, 1300/1300 combined
+records, unique (problem, start, solver) keys, no skipped exports.
+All 225 original frequency points were eligible and retained (72 Samsung,
+72 LG, 81 Bayreuth); 25 problems, 50 starts per solver, 26 configurations.
+Full Python invocation 145.99 s, fitter invocation 24.46 s, including reporting.
+
+At 1000 ms, existing harness pooled success (not the deferred #236 scoring):
+
+| Solver | Loose | Strict |
+|---|---:|---:|
+| symbfitrs | 76% | 76% |
+| minpack_rs_patient | 82% | 82% |
+| gslrs_lmaccel | 80% | 80% |
+| ceres_rs_dogleg | 84% | 74% |
+| scipy_lm | 82% | 74% |
+| varpro_rs | 30% | 30% |
+
+From the combined raw records, symbfitrs strict success was 24/24 fixed
+starts and 14/26 competitive starts; all 50 returned converged status.
+Convergence is not synonymous with meeting the strict reference.
+VarPro-only baselines cannot handle the 24 purely linear and 2 fully
+nonlinear starts (26 unsupported records each); optx_gauss_newton had
+10 nonfinite/misshapen outcomes. All are retained in the denominator
+under the existing harness. Competitive references are best-found,
+not certified, and differ between the Python-only and combined roster.
+
+The subsequent `fcb4b16` test-only correction has hosted test evidence
+(312 passed, 49 skipped; format was the only failing check in
+[49046625011](https://github.com/wd7512/symbfitrs/actions/runs/49046625011)).
+The final cleanup changes only test formatting, documentation and removal
+of the temporary full-pilot workflow step; it does not change any
+benchmark inputs, starts, equations, objectives, solver settings or budgets.
+The full-pilot artifact therefore remains applicable to the numerical suite.

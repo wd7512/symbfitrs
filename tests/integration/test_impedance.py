@@ -80,8 +80,8 @@ def test_source_errors(tmp_path):
     for rows, match in (
         (["1,2,3"] * 32, "duplicate"),
         ([f"{j},2,3" for j in range(32)], "nonpositive"),
-        ([f"{j+1},0,0" for j in range(32)], "zero impedance"),
-        ([f"{j+1},nan,3" for j in range(32)], "nonfinite"),
+        ([f"{j + 1},0,0" for j in range(32)], "zero impedance"),
+        ([f"{j + 1},nan,3" for j in range(32)], "nonfinite"),
     ):
         raw = ("f,ec_re,ec_im\n" + "\n".join(rows)).encode()
         with pytest.raises(ValueError, match=match):
