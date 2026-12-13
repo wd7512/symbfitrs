@@ -676,6 +676,11 @@ tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
   a grid-alias basin. Shifted-seed robustness is only weakly positive
   (9/20 vs 8/20) - exact LM also alias-fails most shifted seeds - so this is
   a measured prototype win, not a production guarantee.
+- **LM damping-schedule sweep**: the shipped schedule already is Nielsen's
+  (rho-cubic accept, doubling reject growth). No variant reaches 2x on the
+  crawl class (best 1.24x geomean, far 0.96x, few-step regressions to ~2x);
+  best few-step variant 1.04x. Reject-side knobs are inert (rejections are
+  ~0.1% of crawl evaluations); tau "wins" are seed luck with gate flips.
 - **Other NIST structural starts** (Gauss1-3, Hahn1, ENSO-ESPRIT,
   Bennett5): negative - class-total 0.203x and gates 12/12 -> 8/12; the
   slowest NIST problems are already at their optimum or trap the
