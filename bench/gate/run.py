@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -285,13 +286,23 @@ def verdict(test, outcome):
     return "fail"
 
 
+def stage_inputs(stage: str, exp: Experiment):
+    """Prepare both pinned workloads before starting any quality or timing workers."""
+    if exp.native or exp.portable_timing:
+        cases = stage_cases(stage) if exp.native else portable_stage_cases(stage)
+        return cases, cases["timed"]
+    # Portable construction already runs in a separate interpreter. Overlap its
+    # startup and case generation with native construction, then join before fitting.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        portable = executor.submit(portable_stage_cases, stage)
+        timed = stage_cases(stage)["timed"]
+        return portable.result(), timed
+
+
 def decide(args, log=print) -> dict:
     exp = Experiment.parse(getattr(args, "experiment", None))
-    load = stage_cases if exp.native else portable_stage_cases
-    cases = load(args.stage)
+    cases, timed = stage_inputs(args.stage, exp)
     frontier = cases["frontier"]
-    native = cases if exp.native else stage_cases(args.stage)
-    timed = cases["timed"] if exp.portable_timing else native["timed"]
     cand_python = args.base_python if exp.same_binary else args.cand_python
     summary = {
         "stage": args.stage,
