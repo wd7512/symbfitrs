@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      SUITES: nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings
+      SUITES: nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings soil_retention ecoli_growth xps_spectra pstr_investment impedance
       THREAD_SUITES: nist_strd fitbenchmarking synthetic_scale stringer2019_gratings
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -71,6 +71,8 @@ jobs:
         run: uv run --no-sync python -c "from matplotlib import font_manager as f; print(f.findfont('Inter', fallback_to_default=False))"
       - name: Prepare bundled datasets
         run: uv run --offline --no-sync -m bench.prepare
+      - name: Fetch PSTR pilot data (fetched-only, SHA-256 pinned, never bundled)
+        run: uv run --no-sync python -m bench.fetch_pstr
       - name: Suites, one core (native and through the package)
         run: |
           for s in $SUITES; do
@@ -144,4 +146,5 @@ jobs:
             docs/benchmark-*.png
             docs/benchmark-manifest.json
             results/
+            !results/pstr_investment*/**
           if-no-files-found: warn
