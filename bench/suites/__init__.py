@@ -8,6 +8,7 @@ from ..experiment import (
     EcoliGrowthDataset,
     ExperimentConfig,
     FitBenchmarkingDataset,
+    ImpedanceDataset,
     MghDataset,
     NistDataset,
     PstrDataset,
@@ -22,6 +23,7 @@ from ..problem import Problem
 from . import (
     ecoli_growth,
     fitbenchmarking,
+    impedance,
     mgh,
     nist,
     pstr_investment,
@@ -47,6 +49,7 @@ def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Prob
         SoilRetentionDataset: soil_retention.build,
         PstrDataset: pstr_investment.build,
         XpsDataset: xps_spectra.build,
+        ImpedanceDataset: impedance.build,
     }
     problems: list[Problem] = []
     for ds in cfg.datasets:

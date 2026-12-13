@@ -9,7 +9,7 @@
 //! PART 1 (decisive): for sinmix p=50 m=200, sinmix p=8 m=64 (VarPro) and
 //! coupled_tanh p=99 m=396 (NOT separable -- Full route, no Phi; timed as the
 //! LmFactor gram(J) analog), build Phi/J at a typical (near) theta via
-//! `Problem::separable` / `Problem::jacobian*` (public API) and time,
+//! `Problem::separable_target` / `Problem::jacobian*` (public API) and time,
 //! separately: sep tape (Bound eval + copy-out), gram(Phi) replicating the
 //! src/linalg.rs loop verbatim, Cholesky factor+solve (or, when the
 //! production pivot gate rejects the Normal path, the discarded attempt +
@@ -274,8 +274,8 @@ fn run_varpro(label: &str, case: &Case) -> f64 {
 
     let mut phi = DMatrix::zeros(m, k);
     let mut cvec = vec![0.0f64; m];
-    prob.separable(&theta, &mut cvec, &mut phi);
-    let target = DVector::from_iterator(m, (0..m).map(|i| prob.y_eff[i] - cvec[i]));
+    prob.separable_target(&theta, &mut cvec, &mut phi);
+    let target = DVector::from(cvec.clone());
     let gvec = phi.tr_mul(&target);
     let gram0 = gram(&phi);
 
@@ -333,7 +333,7 @@ fn run_varpro(label: &str, case: &Case) -> f64 {
         phi_b[(0, 0)] + c_b[0]
     });
     let t_sep_prob = bench_best(|| {
-        prob.separable(&theta, &mut cvec, &mut phi);
+        prob.separable_target(&theta, &mut cvec, &mut phi);
         phi[(0, 0)] + cvec[0]
     });
     let t_gram = bench_best(|| {
@@ -351,7 +351,7 @@ fn run_varpro(label: &str, case: &Case) -> f64 {
 
     let mut rows: Vec<(&'static str, f64, bool)> = vec![
         ("sep tape (Bound eval+copy)", t_sep_bound, true),
-        ("sep via Problem::separable (alt)", t_sep_prob, false),
+        ("sep via Problem::separable_target (alt)", t_sep_prob, false),
         ("gram(Phi) [replica]", t_gram, true),
         ("Phi^T r", t_trmul_r, true),
         ("fj_nonlin (Problem::jacobian_nonlinear)", t_fjnl, true),
@@ -819,7 +819,7 @@ fn run_proto(label: &str, case: &Case, is_sin: bool, gram_share: f64) {
     let theta = case.p0.clone();
     let mut phi = DMatrix::zeros(m, k);
     let mut cvec = vec![0.0f64; m];
-    prob.separable(&theta, &mut cvec, &mut phi);
+    prob.separable_target(&theta, &mut cvec, &mut phi);
     let direct = gram(&phi);
     let b_true: Vec<f64> = (0..k).map(|i| theta[2 * i + 1]).collect();
     println!("{label} proto: m={m} k={k} h={h:.6} b range [{:.3},{:.3}]",

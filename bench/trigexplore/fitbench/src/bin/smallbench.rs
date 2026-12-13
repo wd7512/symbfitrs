@@ -601,9 +601,9 @@ fn main() {
             let mut cvec = vec![0.0; m];
 
             let t_sep = if k > 0 {
-                prob.separable(&case.p0, &mut cvec, &mut phi);
+                prob.separable_target(&case.p0, &mut cvec, &mut phi);
                 best_ns(calls, 7, || {
-                    prob.separable(&case.p0, &mut cvec, &mut phi);
+                    prob.separable_target(&case.p0, &mut cvec, &mut phi);
                     black_box(phi[(0, 0)]);
                 })
             } else {
@@ -833,7 +833,7 @@ fn main() {
                     match which {
                         "sep" => {
                             let (mut cc, mut pp) = (vec![0.0; m], DMatrix::zeros(m, k));
-                            fp.separable(&case.p0, &mut cc, &mut pp);
+                            fp.separable_target(&case.p0, &mut cc, &mut pp);
                             black_box(pp[(0, 0)]);
                         }
                         "jacnl" => {
