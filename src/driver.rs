@@ -84,6 +84,55 @@ fn lin_init_eligible(linear_init: bool, p: usize, n_linear: usize) -> bool {
     linear_init && p >= crate::constants::LIN_INIT_MIN_P && n_linear < p
 }
 
+/// Clamp `theta` into the bound box in `opts` (no-op when unbounded).
+fn clamp_to_bounds(theta: &mut [f64], opts: &Option<Opts>) {
+    if let Some(o) = opts {
+        for (i, v) in theta.iter_mut().enumerate() {
+            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+        }
+    }
+}
+
+/// Linearisation start (`lin-init`): probe the bound problem for a
+/// candidate start under the model's structural gate, then replace
+/// `theta0` with it only when the loss guard passes — clamp into any
+/// bound box, candidate finite, strictly better than the start, and
+/// better by the hardened relative margin `LIN_INIT_ACCEPT_RATIO` (a
+/// merely-better initial loss is not enough evidence of a better
+/// basin: the measured sin_mixture false accept beat far starts by
+/// factors of only 0.12..0.91 in loss; genuine coupled_tanh candidates
+/// improve by ~21 or more orders of magnitude). The start loss is
+/// computed here (this block's own eval), not shared with any
+/// pre-gate. `lin` is `None` for ineligible fits, which keep `theta0`
+/// untouched without probe evals.
+fn apply_lin_start(
+    prob: &mut Problem,
+    c: &CompiledModel,
+    theta0: &mut Vec<f64>,
+    opts: &Option<Opts>,
+    lin: Option<&(Vec<f64>, Option<Vec<f64>>)>,
+) {
+    let Some((y, w)) = lin else { return };
+    let gate = crate::lininit::structural_gate(&c.f);
+    let Some(mut cand) = crate::lininit::linearised_start_gated(prob, y, w.as_deref(), gate) else {
+        return;
+    };
+    clamp_to_bounds(&mut cand, opts);
+    let mut buf = vec![0.0; prob.m];
+    let sse_cand = prob.residual(&cand, &mut buf);
+    let loss_cand = prob.loss(sse_cand);
+    let sse_p0 = prob.residual(theta0, &mut buf);
+    let loss_p0 = prob.loss(sse_p0);
+    if cand.iter().all(|v| v.is_finite())
+        && loss_cand.is_finite()
+        && loss_cand < loss_p0
+        && loss_cand <= crate::constants::LIN_INIT_ACCEPT_RATIO * loss_p0
+    {
+        *theta0 = cand;
+    }
+}
+
 /// Validate the bounds once per fit and hand them to the solver.
 fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
@@ -160,12 +209,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .transpose()?;
     // A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
     // returns it. Unbounded fits skip the pass.
-    if let Some(o) = &opts {
-        for (i, v) in theta0.iter_mut().enumerate() {
-            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-        }
-    }
+    clamp_to_bounds(&mut theta0, &opts);
     // Linearisation start (opt-in): retain targets/weights (the probe runs
     // through the bound problem below, see `lininit`; the problem binds
     // every data column, so there is no variable-count gate). Probe time
@@ -179,43 +223,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     let lin_data = lin_init_eligible(options.linear_init, p, c.linear.len())
         .then(|| (data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    let lin_candidate = lin_data.as_ref().and_then(|(y, w)| {
-        crate::lininit::linearised_start_gated(
-            &mut prob,
-            y,
-            w.as_deref(),
-            crate::lininit::structural_gate(&c.f),
-        )
-    });
-    // Loss guard: clamp the candidate into any bound box, then accept it
-    // only if finite, strictly better than the start it would replace, and
-    // better by the hardened relative margin `LIN_INIT_ACCEPT_RATIO` — a
-    // merely-better initial loss is not enough evidence that the candidate
-    // sits in a better basin (the measured sin_mixture false accept beat
-    // far starts by factors of only 0.12..0.91 in loss; genuine
-    // coupled_tanh candidates improve by >= ~21 orders of magnitude). One
-    // residual each; otherwise theta0 is kept untouched. The start loss is
-    // computed here (this block's own eval), not shared with any pre-gate.
-    if let Some(mut cand) = lin_candidate {
-        if let Some(o) = &opts {
-            for (i, v) in cand.iter_mut().enumerate() {
-                let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-                *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-            }
-        }
-        let mut buf = vec![0.0; prob.m];
-        let sse_cand = prob.residual(&cand, &mut buf);
-        let loss_cand = prob.loss(sse_cand);
-        let sse_p0 = prob.residual(&theta0, &mut buf);
-        let loss_p0 = prob.loss(sse_p0);
-        if cand.iter().all(|v| v.is_finite())
-            && loss_cand.is_finite()
-            && loss_cand < loss_p0
-            && loss_cand <= crate::constants::LIN_INIT_ACCEPT_RATIO * loss_p0
-        {
-            theta0 = cand;
-        }
-    }
+    apply_lin_start(&mut prob, c, &mut theta0, &opts, lin_data.as_ref());
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         prob.inv_scale,
