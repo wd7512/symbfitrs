@@ -2,6 +2,7 @@
 
 import io
 import urllib.error
+from email.message import Message
 from unittest.mock import Mock
 
 import pytest
@@ -25,7 +26,9 @@ def test_transient_errors_retry_with_limit(monkeypatch):
 
 def test_permanent_failure_and_wrong_digest_stop_immediately(tmp_path, monkeypatch):
     monkeypatch.setattr(fetch_pstr, "ROOT", tmp_path)
-    request = Mock(side_effect=urllib.error.HTTPError(fetch_pstr.URL, 403, "Forbidden", {}, None))
+    request = Mock(
+        side_effect=urllib.error.HTTPError(fetch_pstr.URL, 403, "Forbidden", Message(), None)
+    )
     monkeypatch.setattr(fetch_pstr.urllib.request, "urlopen", request)
     with pytest.raises(urllib.error.HTTPError):
         fetch_pstr.main()
