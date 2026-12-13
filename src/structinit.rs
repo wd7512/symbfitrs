@@ -3,16 +3,26 @@
 //!
 //! Detection walks the compiled expression graph from the output node and
 //! recognises exactly six whole-model shapes, up to a bare parameter
-//! baseline term and an overall sign on each term:
+//! baseline term (or, for multi-peak models, an affine `b + slope·x`
+//! background) and an overall sign on each term:
 //!
 //! * lorentzian: `±a / D ± d` (or `a * (1/D)`), where `D` is `k + α·(x−b)²/c²`
 //!   with `k > 0`, or the unnormalised `(x−b)² + c²`;
 //! * gaussian: `±a · exp(−α·(x−b)²/c²) ± d`;
 //! * pseudo-voigt: a gaussian term plus a lorentzian term sharing the same
 //!   centre `b`, width `c` and variable, plus an optional baseline.
-//! * multi-peak: a sum of 2-3 gaussian and/or lorentzian terms (any mix,
-//!   terms in any order) sharing one variable, each with its own centre,
-//!   width and amplitude parameter indices, plus an optional baseline;
+//! * multi-peak: a sum of 1-3 gaussian and/or lorentzian terms (any mix,
+//!   terms in any order) sharing one variable, plus an optional baseline
+//!   (bare or affine). Terms may share a width parameter index, and a
+//!   centre may be linked to another term's centre as `base + K` (constant
+//!   `K`, e.g. `π`) or `base + θ` (offset parameter), with the difference
+//!   optionally wrapped (`wrap(x−base−K)`, the Stringer double-gaussian
+//!   form); a width may be a log-width (`(x−b)/exp(w)`, the XPS form); a
+//!   term may be a sum-type pseudo-Voigt `h·(r·L + (1−r)·G)` sharing centre
+//!   and width between its two components (the XPS form). Every other
+//!   index (amplitudes, mix/offset parameters, baseline, slope) must be
+//!   distinct, and two terms may not have the identical centre expression
+//!   (that is the legacy pseudo-Voigt case, which stays its own kind);
 //! * am_carrier: `a·(1 + b·cos(c·x))·sin(d·x)` (any product order, constant
 //!   envelope term `K` in place of `1`, signed coefficients, an optional
 //!   baseline), with `cos` and `sin` sharing the same variable;
@@ -82,16 +92,32 @@ pub enum StructKind {
     MultiPeak,
 }
 
-/// One term of a `MultiPeak` sum: its own centre/width/amplitude indices.
-/// The fitted basis coefficient `E` maps back as `theta[amp.0] = amp.1 * E`
+/// One term of a `MultiPeak` sum. The effective centre is
+/// `theta[centre] + centre_offset + theta[centre_offset_param]` (the offset
+/// terms are `0`/`None` unless this term's centre is linked to the base
+/// parameter), optionally wrapped: a wrapped term's difference is
+/// `wrap(x − effective centre)` instead of `x − effective centre`. The
+/// width parameter may be shared with other terms; with `width_log` the
+/// effective width is `exp(theta[width])`, else `theta[width]` itself. The
+/// fitted basis coefficient `E` maps back as `theta[amp.0] = amp.1 * E`
 /// (the term contributes `amp.1 * theta[amp.0] * basis(x)`), where `basis`
-/// is the gaussian or lorentzian shape named by `is_gauss`.
+/// is the gaussian or lorentzian shape named by `is_gauss`. With
+/// `pv_mix = Some(r)` the term is instead the sum-type pseudo-Voigt
+/// `amp.1 * theta[amp.0] * (theta[r] * L + (1 − theta[r]) * G)`: the joint
+/// solve returns separate gaussian/lorentzian coefficients `E_G`, `E_L`
+/// and the estimator maps back `theta[amp.0] = amp.1 * (E_G + E_L)` and
+/// `theta[r] = E_L / (E_G + E_L)`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MultiPeakTerm {
     pub centre: usize,
+    pub centre_offset: f64,
+    pub centre_offset_param: Option<usize>,
+    pub centre_wrapped: bool,
     pub width: usize,
+    pub width_log: bool,
     pub amp: (usize, f64),
     pub is_gauss: bool,
+    pub pv_mix: Option<usize>,
     pub gauss_alpha: f64,
     pub lorentz_alpha: f64,
     pub lorentz_const: f64,
@@ -115,6 +141,10 @@ pub struct StructInit {
     pub gauss_amp: Option<(usize, f64)>,
     pub lorentz_amp: Option<(usize, f64)>,
     pub baseline: Option<(usize, f64)>,
+    /// `MultiPeak` only: affine-background slope `(index, sign)` for a
+    /// `slope·x` top-level term (the XPS `b + slope*x` form), on top of the
+    /// optional bare-parameter `baseline` intercept.
+    pub baseline_slope: Option<(usize, f64)>,
     /// `MultiPeak` only: the 2-3 peak terms in expression order (empty for
     /// every other kind, whose peaks live in the legacy fields above).
     pub peaks: Vec<MultiPeakTerm>,
@@ -188,79 +218,139 @@ fn var(g: &Graph, id: u32) -> Option<u32> {
     }
 }
 
-/// `(variable, centre)` for a difference node equal to `±(x − b)`.
-fn parse_diff(g: &Graph, id: u32) -> Option<(u32, usize)> {
-    match node(g, id)? {
-        GNode::Bin(Bin::Sub, a, b) => {
-            if let (Some(v), Some(c)) = (var(g, a), param(g, b)) {
-                Some((v, c))
-            } else if let (Some(c), Some(v)) = (param(g, a), var(g, b)) {
-                Some((v, c))
-            } else {
-                None
-            }
-        }
-        GNode::Bin(Bin::Add, a, b) => {
-            if let (Some(v), Some(c)) = (var(g, a), param_or_neg_only(g, b)) {
-                Some((v, c))
-            } else if let (Some(c), Some(v)) = (param_or_neg_only(g, a), var(g, b)) {
-                Some((v, c))
-            } else {
-                None
-            }
-        }
-        GNode::Un(Un::Neg, a) => parse_diff(g, a),
-        _ => None,
-    }
+/// A centre expression inside a peak difference: the effective centre is
+/// `θ[base] + offset_const + θ[offset_param]`, the difference may be
+/// wrapped (`wrap(x − centre)`), and the whole difference may be negated
+/// (irrelevant once squared, as in every accepted use).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CentreExpr {
+    var: u32,
+    base: usize,
+    offset_const: f64,
+    offset_param: Option<usize>,
+    wrapped: bool,
 }
 
-/// Centre from a syntactic `−b` node only (for `x + (−b)`).
-fn param_or_neg_only(g: &Graph, id: u32) -> Option<usize> {
+/// `(base, offset_const, offset_param)` for a centre-sum node: a bare
+/// parameter (`θ_b`), `θ_b + K` / `K + θ_b`, or `θ_b + θ_q` (either order),
+/// all with coefficient exactly 1.
+fn parse_centre_sum(g: &Graph, id: u32) -> Option<(usize, f64, Option<usize>)> {
+    if let Some(p) = param(g, id) {
+        return Some((p, 0.0, None));
+    }
+    if let GNode::Bin(Bin::Add, a, b) = node(g, id)? {
+        for (x_side, y_side) in [(a, b), (b, a)] {
+            if let (Some(p), Some(k)) =
+                (param(g, x_side), konst(g, y_side).filter(|k| k.is_finite()))
+            {
+                return Some((p, k, None));
+            }
+            if let (Some(p), Some(q)) = (param(g, x_side), param(g, y_side)) {
+                return Some((p, 0.0, Some(q)));
+            }
+        }
+    }
+    None
+}
+
+/// Centre sum under a syntactic negation (for `x + (−centre)`).
+fn parse_centre_neg(g: &Graph, id: u32) -> Option<(usize, f64, Option<usize>)> {
     match node(g, id) {
-        Some(GNode::Un(Un::Neg, p)) => param(g, p),
+        Some(GNode::Un(Un::Neg, p)) => parse_centre_sum(g, p),
         _ => None,
     }
 }
 
-/// `(variable, centre, signed α)` for `α·(x−b)²` with a constant α.
-fn parse_powdiff_signed(g: &Graph, id: u32) -> Option<(u32, usize, f64)> {
+/// [`CentreExpr`] for a difference node equal to `±(x − centre)` or
+/// `±wrap(x − centre)`, where the centre is a [`parse_centre_sum`] possibly
+/// extended by a constant/parameter subtraction chain (`x − θ_b − K`,
+/// `x − θ_b − θ_q`). A subtraction applied *after* a `wrap(...)` (the
+/// `wrap(x−m) − d` form) is a different basis and bails.
+fn parse_diff_linked(g: &Graph, id: u32) -> Option<CentreExpr> {
     match node(g, id)? {
-        GNode::PowI(inner, 2) => {
-            let (v, c) = parse_diff(g, inner)?;
-            Some((v, c, 1.0))
-        }
-        GNode::Un(Un::Neg, a) => {
-            let (v, c, al) = parse_powdiff_signed(g, a)?;
-            Some((v, c, -al))
-        }
-        GNode::Bin(Bin::Mul, a, b) => {
-            if let Some(k) = konst(g, a).filter(|k| k.is_finite() && *k != 0.0) {
-                let (v, c, al) = parse_powdiff_signed(g, b)?;
-                Some((v, c, k * al))
-            } else if let Some(k) = konst(g, b).filter(|k| k.is_finite() && *k != 0.0) {
-                let (v, c, al) = parse_powdiff_signed(g, a)?;
-                Some((v, c, k * al))
-            } else {
-                None
+        GNode::Un(Un::Wrap, a) => {
+            let mut ce = parse_diff_linked(g, a)?;
+            if ce.wrapped {
+                return None;
             }
+            ce.wrapped = true;
+            Some(ce)
         }
-        _ => None,
-    }
-}
-
-/// `(width parameter, factor)` for a denominator `c²` or `k·c²` (`k > 0`).
-fn parse_width_sq_den(g: &Graph, id: u32) -> Option<(usize, f64)> {
-    match node(g, id)? {
-        GNode::PowI(p, 2) => Some((param_or_neg(g, p)?, 1.0)),
-        GNode::Bin(Bin::Mul, a, b) => {
-            if let Some(k) = konst(g, a).filter(|k| k.is_finite() && *k > 0.0) {
-                if let GNode::PowI(p, 2) = node(g, b)? {
-                    return Some((param_or_neg(g, p)?, k));
+        GNode::Un(Un::Neg, a) => parse_diff_linked(g, a),
+        GNode::Bin(Bin::Sub, a, b) => {
+            if let (Some(v), Some((base, off, offp))) =
+                (var(g, a), parse_centre_sum(g, b))
+            {
+                return Some(CentreExpr {
+                    var: v,
+                    base,
+                    offset_const: off,
+                    offset_param: offp,
+                    wrapped: false,
+                });
+            }
+            if let (Some(v), Some((base, off, offp))) =
+                (var(g, b), parse_centre_sum(g, a))
+            {
+                return Some(CentreExpr {
+                    var: v,
+                    base,
+                    offset_const: off,
+                    offset_param: offp,
+                    wrapped: false,
+                });
+            }
+            // Chain: a difference minus a constant or parameter.
+            let mut ce = parse_diff_linked(g, a)?;
+            if ce.wrapped {
+                return None;
+            }
+            if let Some(k) = konst(g, b).filter(|k| k.is_finite()) {
+                ce.offset_const += k;
+                return Some(ce);
+            }
+            if let Some(q) = param(g, b) {
+                if ce.offset_param.is_none() {
+                    ce.offset_param = Some(q);
+                    return Some(ce);
                 }
             }
-            if let Some(k) = konst(g, b).filter(|k| k.is_finite() && *k > 0.0) {
-                if let GNode::PowI(p, 2) = node(g, a)? {
-                    return Some((param_or_neg(g, p)?, k));
+            None
+        }
+        GNode::Bin(Bin::Add, a, b) => {
+            if let (Some(v), Some((base, off, offp))) =
+                (var(g, a), parse_centre_neg(g, b))
+            {
+                return Some(CentreExpr {
+                    var: v,
+                    base,
+                    offset_const: off,
+                    offset_param: offp,
+                    wrapped: false,
+                });
+            }
+            if let (Some(v), Some((base, off, offp))) =
+                (var(g, b), parse_centre_neg(g, a))
+            {
+                return Some(CentreExpr {
+                    var: v,
+                    base,
+                    offset_const: off,
+                    offset_param: offp,
+                    wrapped: false,
+                });
+            }
+            // Chain: a difference plus a constant (centre shifts down).
+            for (d_side, k_side) in [(a, b), (b, a)] {
+                if let (Some(mut ce), Some(k)) = (
+                    parse_diff_linked(g, d_side),
+                    konst(g, k_side).filter(|k| k.is_finite()),
+                ) {
+                    if ce.wrapped {
+                        return None;
+                    }
+                    ce.offset_const -= k;
+                    return Some(ce);
                 }
             }
             None
@@ -269,70 +359,137 @@ fn parse_width_sq_den(g: &Graph, id: u32) -> Option<(usize, f64)> {
     }
 }
 
-/// `(variable, centre, width)` for `(x−b)/c`.
-fn parse_ratio(g: &Graph, id: u32) -> Option<(u32, usize, usize)> {
+/// `(centre, signed α)` for `α·(x−b)²` with a constant α.
+fn parse_powdiff_signed(g: &Graph, id: u32) -> Option<(CentreExpr, f64)> {
     match node(g, id)? {
-        GNode::Bin(Bin::Div, a, b) => {
-            let (v, c) = parse_diff(g, a)?;
-            Some((v, c, param_or_neg(g, b)?))
+        GNode::PowI(inner, 2) => {
+            let ce = parse_diff_linked(g, inner)?;
+            Some((ce, 1.0))
+        }
+        GNode::Un(Un::Neg, a) => {
+            let (ce, al) = parse_powdiff_signed(g, a)?;
+            Some((ce, -al))
+        }
+        GNode::Bin(Bin::Mul, a, b) => {
+            if let Some(k) = konst(g, a).filter(|k| k.is_finite() && *k != 0.0) {
+                let (ce, al) = parse_powdiff_signed(g, b)?;
+                Some((ce, k * al))
+            } else if let Some(k) = konst(g, b).filter(|k| k.is_finite() && *k != 0.0) {
+                let (ce, al) = parse_powdiff_signed(g, a)?;
+                Some((ce, k * al))
+            } else {
+                None
+            }
         }
         _ => None,
     }
 }
 
-/// `(variable, centre, width, signed α)` for `α·(x−b)²/c²`. A negative α is
-/// how a gaussian exponent presents; a lorentzian denominator needs α > 0.
-fn parse_quad_signed(g: &Graph, id: u32) -> Option<(u32, usize, usize, f64)> {
+/// `(width parameter, is_log_width)` for a bare/negated parameter or
+/// `exp(θ)` (the XPS log-width form; a negated exponential bails).
+fn parse_width_param(g: &Graph, id: u32) -> Option<(usize, bool)> {
+    match node(g, id)? {
+        GNode::Un(Un::Exp, p) => param_or_neg(g, p).map(|i| (i, true)),
+        _ => param_or_neg(g, id).map(|i| (i, false)),
+    }
+}
+
+/// `(width parameter, factor, is_log_width)` for a denominator `c²` or
+/// `k·c²` (`k > 0`), with `c` a bare or `exp(·)` width parameter.
+fn parse_width_sq_den(g: &Graph, id: u32) -> Option<(usize, f64, bool)> {
+    match node(g, id)? {
+        GNode::PowI(p, 2) => {
+            let (w, log) = parse_width_param(g, p)?;
+            Some((w, 1.0, log))
+        }
+        GNode::Bin(Bin::Mul, a, b) => {
+            if let Some(k) = konst(g, a).filter(|k| k.is_finite() && *k > 0.0) {
+                if let GNode::PowI(p, 2) = node(g, b)? {
+                    let (w, log) = parse_width_param(g, p)?;
+                    return Some((w, k, log));
+                }
+            }
+            if let Some(k) = konst(g, b).filter(|k| k.is_finite() && *k > 0.0) {
+                if let GNode::PowI(p, 2) = node(g, a)? {
+                    let (w, log) = parse_width_param(g, p)?;
+                    return Some((w, k, log));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// `(centre, width parameter, is_log_width)` for `(x−b)/c`.
+fn parse_ratio(g: &Graph, id: u32) -> Option<(CentreExpr, usize, bool)> {
+    match node(g, id)? {
+        GNode::Bin(Bin::Div, a, b) => {
+            let ce = parse_diff_linked(g, a)?;
+            let (w, log) = parse_width_param(g, b)?;
+            Some((ce, w, log))
+        }
+        _ => None,
+    }
+}
+
+/// `(centre, width parameter, is_log_width, signed α)` for `α·(x−b)²/c²`.
+/// A negative α is how a gaussian exponent presents; a lorentzian
+/// denominator needs α > 0.
+fn parse_quad_signed(g: &Graph, id: u32) -> Option<(CentreExpr, usize, bool, f64)> {
     match node(g, id)? {
         GNode::PowI(inner, 2) => {
-            let (v, c, w) = parse_ratio(g, inner)?;
-            Some((v, c, w, 1.0))
+            let (ce, w, log) = parse_ratio(g, inner)?;
+            Some((ce, w, log, 1.0))
         }
         GNode::Un(Un::Neg, a) => {
-            let (v, c, w, al) = parse_quad_signed(g, a)?;
-            Some((v, c, w, -al))
+            let (ce, w, log, al) = parse_quad_signed(g, a)?;
+            Some((ce, w, log, -al))
         }
         GNode::Bin(Bin::Mul, a, b) => {
             if let Some(k) = konst(g, a).filter(|k| k.is_finite() && *k != 0.0) {
-                let (v, c, w, al) = parse_quad_signed(g, b)?;
-                Some((v, c, w, k * al))
+                let (ce, w, log, al) = parse_quad_signed(g, b)?;
+                Some((ce, w, log, k * al))
             } else if let Some(k) = konst(g, b).filter(|k| k.is_finite() && *k != 0.0) {
-                let (v, c, w, al) = parse_quad_signed(g, a)?;
-                Some((v, c, w, k * al))
+                let (ce, w, log, al) = parse_quad_signed(g, a)?;
+                Some((ce, w, log, k * al))
             } else {
                 None
             }
         }
         GNode::Bin(Bin::Div, a, b) => {
-            let (v, c, al) = parse_powdiff_signed(g, a)?;
-            let (w, factor) = parse_width_sq_den(g, b)?;
-            Some((v, c, w, al / factor))
+            let (ce, al) = parse_powdiff_signed(g, a)?;
+            let (w, factor, log) = parse_width_sq_den(g, b)?;
+            Some((ce, w, log, al / factor))
         }
         _ => None,
     }
 }
 
-/// `(variable, centre, width, α, const, unnormalised)` for a lorentzian
+/// `(centre, width, is_log_width, α, const, unnormalised)` for a lorentzian
 /// denominator: `const + α·(x−b)²/c²`, or `(x−b)² + c²` when unnormalised.
-fn parse_lorentz_denom(g: &Graph, id: u32) -> Option<(u32, usize, usize, f64, f64, bool)> {
+fn parse_lorentz_denom(
+    g: &Graph,
+    id: u32,
+) -> Option<(CentreExpr, usize, bool, f64, f64, bool)> {
     if let GNode::Bin(Bin::Add, a, b) = node(g, id)? {
         for (k_side, q_side) in [(a, b), (b, a)] {
             if let Some(k) = konst(g, k_side).filter(|k| k.is_finite() && *k > 0.0) {
-                if let Some((v, c, w, al)) = parse_quad_signed(g, q_side) {
+                if let Some((ce, w, log, al)) = parse_quad_signed(g, q_side) {
                     if al.is_finite() && al > 0.0 {
-                        return Some((v, c, w, al, k, false));
+                        return Some((ce, w, log, al, k, false));
                     }
                 }
             }
         }
         // Unnormalised: (x−b)² + c², in either operand order.
         for (d_side, w_side) in [(a, b), (b, a)] {
-            if let (Some((v, c, al)), Some(w)) = (
+            if let (Some((ce, al)), Some(w)) = (
                 parse_powdiff_signed(g, d_side),
                 parse_width_sq_den(g, w_side),
             ) {
                 if al == 1.0 && w.1 == 1.0 {
-                    return Some((v, c, w.0, 1.0, 1.0, true));
+                    return Some((ce, w.0, w.2, 1.0, 1.0, true));
                 }
             }
         }
@@ -343,13 +500,63 @@ fn parse_lorentz_denom(g: &Graph, id: u32) -> Option<(u32, usize, usize, f64, f6
 struct ParsedTerm {
     var: u32,
     centre: usize,
+    centre_offset: f64,
+    centre_offset_param: Option<usize>,
+    centre_wrapped: bool,
     width: usize,
+    width_log: bool,
     gauss_amp: Option<(usize, f64)>,
     lorentz_amp: Option<(usize, f64)>,
+    pv_mix: Option<usize>,
     gauss_alpha: f64,
     lorentz_alpha: f64,
     lorentz_const: f64,
     lorentz_unnorm: bool,
+}
+
+fn term_from_ce(
+    ce: CentreExpr,
+    width: usize,
+    width_log: bool,
+    gauss_alpha: f64,
+    lorentz_alpha: f64,
+    lorentz_const: f64,
+    lorentz_unnorm: bool,
+) -> ParsedTerm {
+    ParsedTerm {
+        var: ce.var,
+        centre: ce.base,
+        centre_offset: ce.offset_const,
+        centre_offset_param: ce.offset_param,
+        centre_wrapped: ce.wrapped,
+        width,
+        width_log,
+        gauss_amp: None,
+        lorentz_amp: None,
+        pv_mix: None,
+        gauss_alpha,
+        lorentz_alpha,
+        lorentz_const,
+        lorentz_unnorm,
+    }
+}
+
+/// Whether two parsed terms have the identical centre expression.
+fn same_centre(a: &ParsedTerm, b: &ParsedTerm) -> bool {
+    a.var == b.var
+        && a.centre == b.centre
+        && a.centre_offset == b.centre_offset
+        && a.centre_offset_param == b.centre_offset_param
+        && a.centre_wrapped == b.centre_wrapped
+}
+
+/// The plain legacy form: bare centre, bare width, single component.
+fn term_is_bare(t: &ParsedTerm) -> bool {
+    t.pv_mix.is_none()
+        && !t.width_log
+        && !t.centre_wrapped
+        && t.centre_offset == 0.0
+        && t.centre_offset_param.is_none()
 }
 
 fn gauss_term(g: &Graph, id: u32) -> Option<ParsedTerm> {
@@ -358,21 +565,11 @@ fn gauss_term(g: &Graph, id: u32) -> Option<ParsedTerm> {
         GNode::Un(Un::Exp, a) => a,
         _ => return None,
     };
-    let (v, c, w, al) = parse_quad_signed(g, arg)?;
+    let (ce, w, log, al) = parse_quad_signed(g, arg)?;
     if !(al.is_finite() && al < 0.0) {
         return None;
     }
-    Some(ParsedTerm {
-        var: v,
-        centre: c,
-        width: w,
-        gauss_amp: None,
-        lorentz_amp: None,
-        gauss_alpha: -al,
-        lorentz_alpha: 1.0,
-        lorentz_const: 1.0,
-        lorentz_unnorm: false,
-    })
+    Some(term_from_ce(ce, w, log, -al, 1.0, 1.0, false))
 }
 
 fn lorentz_term(g: &Graph, id: u32) -> Option<ParsedTerm> {
@@ -384,18 +581,85 @@ fn lorentz_term(g: &Graph, id: u32) -> Option<ParsedTerm> {
     if konst(g, num) != Some(1.0) {
         return None;
     }
-    let (v, c, w, al, k, unnorm) = parse_lorentz_denom(g, den)?;
-    Some(ParsedTerm {
-        var: v,
-        centre: c,
-        width: w,
-        gauss_amp: None,
-        lorentz_amp: None,
-        gauss_alpha: 1.0,
-        lorentz_alpha: al,
-        lorentz_const: k,
-        lorentz_unnorm: unnorm,
-    })
+    let (ce, w, log, al, k, unnorm) = parse_lorentz_denom(g, den)?;
+    Some(term_from_ce(ce, w, log, 1.0, al, k, unnorm))
+}
+
+/// `θ_r` for a syntactic `1 − θ_r` node.
+fn parse_one_minus_param(g: &Graph, id: u32) -> Option<usize> {
+    match node(g, id)? {
+        GNode::Bin(Bin::Sub, a, b) if konst(g, a) == Some(1.0) => param(g, b),
+        _ => None,
+    }
+}
+
+/// Sum-type pseudo-Voigt basis `r·L + (1−r)·G` under an amplitude
+/// parameter: `θ_amp · (θ_r·L + (1−θ_r)·G)` (either addend order, both
+/// entering with a `+` sign), with `L`/`G` sharing variable, centre
+/// expression and width. Returns the merged term with `pv_mix = Some(r)`.
+fn pv_sum_term(g: &Graph, id: u32, amp_idx: usize, sign: f64) -> Option<ParsedTerm> {
+    let mut terms: Vec<(u32, f64)> = Vec::new();
+    collect_terms(g, id, 1.0, &mut terms);
+    if terms.len() != 2 {
+        return None;
+    }
+    let mut gt: Option<(usize, ParsedTerm)> = None;
+    let mut lt: Option<(usize, ParsedTerm)> = None;
+    for (tid, tsign) in terms {
+        if tsign != 1.0 {
+            return None;
+        }
+        let mut matched = false;
+        if let GNode::Bin(Bin::Mul, a, b) = node(g, tid)? {
+            for (c_side, b_side) in [(a, b), (b, a)] {
+                if let Some(r) = param(g, c_side) {
+                    if let Some(t) = lorentz_term(g, b_side) {
+                        if lt.is_some() {
+                            return None;
+                        }
+                        lt = Some((r, t));
+                        matched = true;
+                    }
+                }
+                if let Some(r) = parse_one_minus_param(g, c_side) {
+                    if let Some(t) = gauss_term(g, b_side) {
+                        if gt.is_some() {
+                            return None;
+                        }
+                        gt = Some((r, t));
+                        matched = true;
+                    }
+                }
+            }
+        } else if let GNode::Bin(Bin::Div, a, b) = node(g, tid)? {
+            // `θ_r / D` lorentzian addend.
+            if let (Some(r), Some(den)) = (param(g, a), parse_lorentz_denom(g, b)) {
+                let t = term_from_ce(den.0, den.1, den.2, 1.0, den.3, den.4, den.5);
+                if lt.is_some() {
+                    return None;
+                }
+                lt = Some((r, t));
+                matched = true;
+            }
+        }
+        if !matched {
+            return None;
+        }
+    }
+    let (r_l, lt) = lt?;
+    let (r_g, gt) = gt?;
+    if r_l != r_g || !same_centre(&lt, &gt) || lt.width != gt.width || lt.width_log != gt.width_log
+    {
+        return None;
+    }
+    let mut t = gt;
+    t.lorentz_alpha = lt.lorentz_alpha;
+    t.lorentz_const = lt.lorentz_const;
+    t.lorentz_unnorm = lt.lorentz_unnorm;
+    t.gauss_amp = Some((amp_idx, sign));
+    t.lorentz_amp = Some((amp_idx, sign));
+    t.pv_mix = Some(r_l);
+    Some(t)
 }
 
 fn parse_term(g: &Graph, id: u32, sign: f64) -> Option<ParsedTerm> {
@@ -403,6 +667,9 @@ fn parse_term(g: &Graph, id: u32, sign: f64) -> Option<ParsedTerm> {
         GNode::Bin(Bin::Mul, a, b) => {
             for (p_side, basis_side) in [(a, b), (b, a)] {
                 if let Some(amp) = param(g, p_side) {
+                    if let Some(t) = pv_sum_term(g, basis_side, amp, sign) {
+                        return Some(t);
+                    }
                     if let Some(mut t) = gauss_term(g, basis_side) {
                         t.gauss_amp = Some((amp, sign));
                         return Some(t);
@@ -418,18 +685,26 @@ fn parse_term(g: &Graph, id: u32, sign: f64) -> Option<ParsedTerm> {
         GNode::Bin(Bin::Div, a, b) => {
             // `amp / D` directly.
             let amp = param(g, a)?;
-            let (v, c, w, al, k, unnorm) = parse_lorentz_denom(g, b)?;
-            Some(ParsedTerm {
-                var: v,
-                centre: c,
-                width: w,
-                gauss_amp: None,
-                lorentz_amp: Some((amp, sign)),
-                gauss_alpha: 1.0,
-                lorentz_alpha: al,
-                lorentz_const: k,
-                lorentz_unnorm: unnorm,
-            })
+            let (ce, w, log, al, k, unnorm) = parse_lorentz_denom(g, b)?;
+            let mut t = term_from_ce(ce, w, log, 1.0, al, k, unnorm);
+            t.lorentz_amp = Some((amp, sign));
+            Some(t)
+        }
+        _ => None,
+    }
+}
+
+/// `(parameter, variable)` for a `θ·x_var` product (either order).
+fn parse_param_times_var(g: &Graph, id: u32) -> Option<(usize, u32)> {
+    match node(g, id)? {
+        GNode::Bin(Bin::Mul | Bin::MulZ, a, b) => {
+            if let (Some(p), Some(v)) = (param(g, a), var(g, b)) {
+                Some((p, v))
+            } else if let (Some(p), Some(v)) = (param(g, b), var(g, a)) {
+                Some((p, v))
+            } else {
+                None
+            }
         }
         _ => None,
     }
@@ -905,6 +1180,7 @@ fn detect_trig(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
             gauss_amp: None,
             lorentz_amp: None,
             baseline,
+            baseline_slope: None,
             peaks: Vec::new(),
             gauss_alpha: 1.0,
             lorentz_alpha: 1.0,
@@ -940,6 +1216,7 @@ fn detect_trig(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
             gauss_amp: None,
             lorentz_amp: None,
             baseline,
+            baseline_slope: None,
             peaks: Vec::new(),
             gauss_alpha: 1.0,
             lorentz_alpha: 1.0,
@@ -968,7 +1245,8 @@ fn detect_trig(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
 pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
     let mut terms: Vec<(u32, f64)> = Vec::new();
     collect_terms(g, f, 1.0, &mut terms);
-    if terms.is_empty() || terms.len() > 4 {
+    // At most 3 peaks plus a bare baseline and an affine slope term.
+    if terms.is_empty() || terms.len() > 5 {
         return None;
     }
     if let Some(s) = detect_trig(g, &terms) {
@@ -976,6 +1254,7 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
     }
     let mut peak_terms: Vec<ParsedTerm> = Vec::new();
     let mut baseline: Option<(usize, f64)> = None;
+    let mut slope: Option<(usize, f64, u32)> = None;
     for (id, sign) in terms {
         if let Some(p) = param(g, id) {
             if baseline.is_some() {
@@ -984,15 +1263,25 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
             baseline = Some((p, sign));
             continue;
         }
+        if let Some((p, v)) = parse_param_times_var(g, id) {
+            if slope.is_some() {
+                return None;
+            }
+            slope = Some((p, sign, v));
+            continue;
+        }
         let t = parse_term(g, id, sign)?;
         match (t.gauss_amp, t.lorentz_amp) {
             (Some(_), None) | (None, Some(_)) => {}
+            (Some(_), Some(_)) if t.pv_mix.is_some() => {}
             _ => return None,
         }
-        if t.gauss_amp.is_some() && !(t.gauss_alpha.is_finite() && t.gauss_alpha > 0.0) {
+        if (t.gauss_amp.is_some() && t.pv_mix.is_none() || t.pv_mix.is_some())
+            && !(t.gauss_alpha.is_finite() && t.gauss_alpha > 0.0)
+        {
             return None;
         }
-        if t.lorentz_amp.is_some()
+        if (t.lorentz_amp.is_some() && t.pv_mix.is_none() || t.pv_mix.is_some())
             && !(t.lorentz_alpha.is_finite()
                 && t.lorentz_alpha > 0.0
                 && t.lorentz_const.is_finite()
@@ -1005,17 +1294,24 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
     if peak_terms.is_empty() {
         return None;
     }
-    // Pseudo-voigt stays the legacy shared-centre/width kind.
+    // Pseudo-voigt stays the legacy shared-centre/width kind (bare forms
+    // only, no affine background).
     let is_pseudo_voigt = peak_terms.len() == 2
+        && slope.is_none()
+        && peak_terms.iter().all(term_is_bare)
         && peak_terms[0].var == peak_terms[1].var
-        && peak_terms[0].centre == peak_terms[1].centre
+        && same_centre(&peak_terms[0], &peak_terms[1])
         && peak_terms[0].width == peak_terms[1].width
         && ((peak_terms[0].gauss_amp.is_some() && peak_terms[1].lorentz_amp.is_some())
             || (peak_terms[0].lorentz_amp.is_some() && peak_terms[1].gauss_amp.is_some()));
-    if peak_terms.len() >= 2 && !is_pseudo_voigt {
-        // Multi-peak sum: 2-3 terms, one shared variable, every index
-        // distinct (also bails on shared centres/widths, e.g. a
-        // pseudo-voigt with mismatched widths reusing one centre).
+    let single_bare = peak_terms.len() == 1 && slope.is_none() && term_is_bare(&peak_terms[0]);
+    if !is_pseudo_voigt && !single_bare {
+        // Multi-peak sum: 1-3 terms, one shared variable. Width indices
+        // and centre base indices may be shared (linked centres differ by
+        // their offset/wrapping); every other index — amplitudes, mix and
+        // offset parameters, baseline, slope — must be distinct from all
+        // the rest, and no two terms may share the identical centre
+        // expression.
         if peak_terms.len() > 3 {
             return None;
         }
@@ -1023,35 +1319,97 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
         if peak_terms.iter().any(|t| t.var != var) {
             return None;
         }
-        let mut idxs: Vec<usize> = Vec::new();
+        if let Some((_, _, sv)) = slope {
+            if sv != var {
+                return None;
+            }
+        }
+        for i in 0..peak_terms.len() {
+            for j in i + 1..peak_terms.len() {
+                if same_centre(&peak_terms[i], &peak_terms[j]) {
+                    return None;
+                }
+                if peak_terms[i].width == peak_terms[j].width
+                    && peak_terms[i].width_log != peak_terms[j].width_log
+                {
+                    return None;
+                }
+            }
+        }
+        let mut amps: Vec<usize> = Vec::new();
+        let mut widths: Vec<usize> = Vec::new();
+        let mut bases: Vec<usize> = Vec::new();
+        let mut extras: Vec<usize> = Vec::new();
         for t in &peak_terms {
-            idxs.push(t.centre);
-            idxs.push(t.width);
-            idxs.push(match (t.gauss_amp, t.lorentz_amp) {
-                (Some((idx, _)), None) => idx,
+            amps.push(match (t.gauss_amp, t.lorentz_amp) {
+                (Some((idx, _)), _) => idx,
                 (None, Some((idx, _))) => idx,
                 _ => return None,
             });
+            if !widths.contains(&t.width) {
+                widths.push(t.width);
+            }
+            if !bases.contains(&t.centre) {
+                bases.push(t.centre);
+            }
+            if let Some(r) = t.pv_mix {
+                extras.push(r);
+            }
+            if let Some(q) = t.centre_offset_param {
+                extras.push(q);
+            }
         }
+        // Each offset parameter may serve only one term.
+        {
+            let mut offs: Vec<usize> = peak_terms
+                .iter()
+                .filter_map(|t| t.centre_offset_param)
+                .collect();
+            let n_off = offs.len();
+            offs.sort_unstable();
+            offs.dedup();
+            if offs.len() != n_off {
+                return None;
+            }
+        }
+        let mut pools: Vec<Vec<usize>> =
+            vec![amps.clone(), widths.clone(), bases.clone(), extras.clone()];
         if let Some((idx, _)) = baseline {
-            idxs.push(idx);
+            pools.push(vec![idx]);
         }
-        if !indices_distinct(idxs) {
-            return None;
+        if let Some((idx, _, _)) = slope {
+            pools.push(vec![idx]);
         }
+        // Pools must be pairwise disjoint and internally duplicate-free
+        // (extras: mix params may not repeat either).
+        let mut seen: Vec<usize> = Vec::new();
+        for pool in &pools {
+            for &idx in pool {
+                if seen.contains(&idx) {
+                    return None;
+                }
+                seen.push(idx);
+            }
+        }
+        let baseline_slope = slope.map(|(idx, sign, _)| (idx, sign));
         let peaks: Vec<MultiPeakTerm> = peak_terms
             .iter()
             .map(|t| {
                 let is_gauss = t.gauss_amp.is_some();
                 MultiPeakTerm {
                     centre: t.centre,
+                    centre_offset: t.centre_offset,
+                    centre_offset_param: t.centre_offset_param,
+                    centre_wrapped: t.centre_wrapped,
                     width: t.width,
+                    width_log: t.width_log,
                     amp: if is_gauss {
                         t.gauss_amp.unwrap()
                     } else {
                         t.lorentz_amp.unwrap()
                     },
                     is_gauss,
+                    pv_mix: t.pv_mix,
                     gauss_alpha: t.gauss_alpha,
                     lorentz_alpha: t.lorentz_alpha,
                     lorentz_const: t.lorentz_const,
@@ -1067,6 +1425,7 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
             gauss_amp: None,
             lorentz_amp: None,
             baseline,
+            baseline_slope,
             peaks,
             gauss_alpha: 1.0,
             lorentz_alpha: 1.0,
@@ -1195,6 +1554,7 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
         gauss_amp,
         lorentz_amp,
         baseline,
+        baseline_slope: None,
         peaks: Vec::new(),
         gauss_alpha,
         lorentz_alpha,
@@ -1916,16 +2276,45 @@ fn estimate_chirp(
     }
 }
 
-fn multi_term_value(term: &MultiPeakTerm, x: f64, b: f64, c: f64) -> f64 {
-    let u = (x - b) / c;
-    if term.is_gauss {
-        (-term.gauss_alpha * u * u).exp()
-    } else if term.lorentz_unnorm {
-        let d = x - b;
+/// Basis values of one peak term at `x` for effective centre `b` and
+/// effective width `c`: one value, or two (gaussian then lorentzian) for a
+/// sum-type pseudo-Voigt term. Returns the count written into `out`.
+fn term_bases(term: &MultiPeakTerm, x: f64, b: f64, c: f64, out: &mut [f64; 2]) -> usize {
+    let d = if term.centre_wrapped {
+        crate::special::wrap(x - b)
+    } else {
+        x - b
+    };
+    let u = d / c;
+    let gauss = (-term.gauss_alpha * u * u).exp();
+    let lorentz = if term.lorentz_unnorm {
         1.0 / (d * d + c * c)
     } else {
         1.0 / (term.lorentz_const + term.lorentz_alpha * u * u)
+    };
+    if term.pv_mix.is_some() {
+        out[0] = gauss;
+        out[1] = lorentz;
+        2
+    } else if term.is_gauss {
+        out[0] = gauss;
+        1
+    } else {
+        out[0] = lorentz;
+        1
     }
+}
+
+/// Linear columns of a multi-peak model in solve order: per term its basis
+/// value(s) (two for a pseudo-Voigt sum term), then the baseline constant
+/// and the affine slope (`x`) when present.
+fn multi_column_count(init: &StructInit) -> usize {
+    init.peaks
+        .iter()
+        .map(|t| usize::from(t.pv_mix.is_some()) + 1)
+        .sum::<usize>()
+        + usize::from(init.baseline.is_some())
+        + usize::from(init.baseline_slope.is_some())
 }
 
 fn multi_amps_sse(
@@ -1933,26 +2322,36 @@ fn multi_amps_sse(
     xs: &[f64],
     ys: &[f64],
     ws: &[f64],
-    buf: &mut Vec<[f64; 4]>,
+    buf: &mut Vec<[f64; 8]>,
     centres: &[f64],
     widths: &[f64],
-) -> Option<([f64; 4], f64)> {
+) -> Option<([f64; 8], f64)> {
     let n = init.peaks.len();
-    let k = n + usize::from(init.baseline.is_some());
-    if !(2..=3).contains(&n) || k == 0 || k > 4 || centres.len() != n || widths.len() != n {
+    let k = multi_column_count(init);
+    if !(1..=3).contains(&n) || k == 0 || k > 8 || centres.len() != n || widths.len() != n {
         return None;
     }
     if buf.len() < xs.len() {
-        buf.resize(xs.len(), [0.0; 4]);
+        buf.resize(xs.len(), [0.0; 8]);
     }
-    let mut gram = [[0.0f64; 4]; 4];
-    let mut rhs = [0.0f64; 4];
+    let mut gram = [[0.0f64; 8]; 8];
+    let mut rhs = [0.0f64; 8];
     for i in 0..xs.len() {
+        let mut pos = 0usize;
+        let mut vals = [0.0f64; 2];
         for j in 0..n {
-            buf[i][j] = multi_term_value(&init.peaks[j], xs[i], centres[j], widths[j]);
+            let nb = term_bases(&init.peaks[j], xs[i], centres[j], widths[j], &mut vals);
+            for m in 0..nb {
+                buf[i][pos + m] = vals[m];
+            }
+            pos += nb;
         }
         if init.baseline.is_some() {
-            buf[i][n] = 1.0;
+            buf[i][pos] = 1.0;
+            pos += 1;
+        }
+        if init.baseline_slope.is_some() {
+            buf[i][pos] = xs[i];
         }
         let w = ws[i];
         for r in 0..k {
@@ -1962,7 +2361,7 @@ fn multi_amps_sse(
             }
         }
     }
-    let sol = solve_lin::<4>(gram, rhs, k)?;
+    let sol = solve_lin::<8>(gram, rhs, k)?;
     let mut sse = 0.0f64;
     for i in 0..xs.len() {
         let fit = (0..k).map(|r| sol[r] * buf[i][r]).sum::<f64>();
@@ -1979,7 +2378,7 @@ fn multi_amps_sse(
 /// Width parameter implied by a half-height crossing distance for `term`
 /// (the inverse of the conversion in the single-peak estimator).
 fn width_from_half_dist(term: &MultiPeakTerm, d: f64) -> f64 {
-    if term.is_gauss {
+    if term.is_gauss || term.pv_mix.is_some() {
         d * (term.gauss_alpha / std::f64::consts::LN_2).sqrt()
     } else if term.lorentz_unnorm {
         d
@@ -2078,22 +2477,74 @@ fn estimate_multi_peak(
     h: f64,
 ) -> Option<Vec<f64>> {
     let n = init.peaks.len();
-    if !(2..=3).contains(&n) {
+    if !(1..=3).contains(&n) {
         return None;
     }
     for term in &init.peaks {
-        let ok = if term.is_gauss {
-            term.gauss_alpha.is_finite() && term.gauss_alpha > 0.0
+        let gok = term.gauss_alpha.is_finite() && term.gauss_alpha > 0.0;
+        let lok = term.lorentz_alpha.is_finite()
+            && term.lorentz_alpha > 0.0
+            && term.lorentz_const.is_finite()
+            && term.lorentz_const > 0.0;
+        let ok = if term.pv_mix.is_some() {
+            gok && lok
+        } else if term.is_gauss {
+            gok
         } else {
-            term.lorentz_alpha.is_finite()
-                && term.lorentz_alpha > 0.0
-                && term.lorentz_const.is_finite()
-                && term.lorentz_const > 0.0
+            lok
         };
         if !ok {
             return None;
         }
     }
+    // Free centre bases, offset parameters and width groups (first
+    // appearance order); shared indices are searched once.
+    let mut bases: Vec<usize> = Vec::new();
+    let mut off_params: Vec<usize> = Vec::new();
+    let mut width_groups: Vec<usize> = Vec::new();
+    for term in &init.peaks {
+        if !bases.contains(&term.centre) {
+            bases.push(term.centre);
+        }
+        if let Some(q) = term.centre_offset_param {
+            if !off_params.contains(&q) {
+                off_params.push(q);
+            }
+        }
+        if !width_groups.contains(&term.width) {
+            width_groups.push(term.width);
+        }
+    }
+    // `theta0` must cover every index the candidate writes.
+    let idx_ok = |idx: usize| idx < theta0.len();
+    if !init.peaks.iter().all(|t| {
+        idx_ok(t.centre)
+            && idx_ok(t.width)
+            && idx_ok(t.amp.0)
+            && t.centre_offset_param.is_none_or(idx_ok)
+            && t.pv_mix.is_none_or(idx_ok)
+    }) || !init.baseline.is_none_or(|(i, _)| idx_ok(i))
+        || !init.baseline_slope.is_none_or(|(i, _)| idx_ok(i))
+    {
+        return None;
+    }
+    // Effective per-term centres/widths from free-variable state.
+    let expand = |base_vals: &[f64],
+                  off_vals: &[f64],
+                  width_vals: &[f64],
+                  centres: &mut [f64; 3],
+                  widths: &mut [f64; 3]| {
+        for (j, term) in init.peaks.iter().enumerate() {
+            let mut c = base_vals[bases.iter().position(|&b| b == term.centre).unwrap()]
+                + term.centre_offset;
+            if let Some(q) = term.centre_offset_param {
+                c += off_vals[off_params.iter().position(|&p| p == q).unwrap()];
+            }
+            centres[j] = c;
+            widths[j] =
+                width_vals[width_groups.iter().position(|&w| w == term.width).unwrap()];
+        }
+    };
     let m = xs.len();
     let mut ys_s = ys.to_vec();
     for i in 1..m - 1 {
@@ -2197,6 +2648,7 @@ fn estimate_multi_peak(
     let c_min = range * 1e-6;
     let w_lo = c_min.max(h * 0.1);
     let perms: Vec<Vec<usize>> = match n {
+        1 => vec![vec![0]],
         2 => vec![vec![0, 1], vec![1, 0]],
         _ => vec![
             vec![0, 1, 2],
@@ -2207,65 +2659,157 @@ fn estimate_multi_peak(
             vec![2, 1, 0],
         ],
     };
-    let mut buf: Vec<[f64; 4]> = vec![[0.0; 4]; xs_sub.len()];
-    let mut best: Option<(f64, [f64; 3], [f64; 3])> = None;
+    let mut buf: Vec<[f64; 8]> = vec![[0.0; 8]; xs_sub.len()];
+    // Offset parameters have no data-peak seed: start from the given start.
+    let off_seed: Vec<f64> = off_params
+        .iter()
+        .map(|&q| {
+            let v = theta0[q];
+            if v.is_finite() {
+                v
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let mut best: Option<(f64, [f64; 3], [f64; 3], [f64; 3])> = None;
     for perm in &perms {
-        let mut centres = [0.0f64; 3];
-        let mut widths = [0.0f64; 3];
+        let mut seeded_c = [0.0f64; 3];
+        let mut seeded_w = [0.0f64; 3];
         for j in 0..n {
             let (bc, bd) = data_peaks[perm[j]];
-            centres[j] = bc;
-            widths[j] = width_from_half_dist(&init.peaks[j], bd).clamp(w_lo, 2.0 * range);
+            seeded_c[j] = bc;
+            seeded_w[j] = width_from_half_dist(&init.peaks[j], bd).clamp(w_lo, 2.0 * range);
         }
-        if let Some((_, sse)) = multi_amps_sse(
-            init,
-            &xs_sub,
-            &ys_sub,
-            &ws_sub,
-            &mut buf,
-            &centres[..n],
-            &widths[..n],
-        ) {
-            // Tie-break toward the earliest (identity/sorted) assignment:
-            // swapping two gaussian terms (possibly with different alphas,
-            // absorbed by their widths) is an exact SSE tie, so a strict
-            // `<` would let rounding noise pick the swapped labelling.
-            if best.is_none_or(|(bs, _, _)| sse < bs * (1.0 - 1e-7)) {
-                best = Some((sse, centres, widths));
+        // Project the seeded centres onto the free base variables. Linked
+        // terms each vote for their group base (wrapped candidates first
+        // brought within one turn of the group's first candidate); every
+        // combination of per-group votes is scored, since averaging votes
+        // from a bogus fallback seed can poison an otherwise exact seed.
+        let mut group_cands: Vec<Vec<f64>> = Vec::new();
+        for &bidx in &bases {
+            let mut cands: Vec<f64> = Vec::new();
+            for (j, term) in init.peaks.iter().enumerate() {
+                if term.centre != bidx {
+                    continue;
+                }
+                let mut cand = seeded_c[j] - term.centre_offset;
+                if let Some(q) = term.centre_offset_param {
+                    cand -= off_seed[off_params.iter().position(|&p| p == q).unwrap()];
+                }
+                if term.centre_wrapped {
+                    if let Some(&first) = cands.first() {
+                        cand = first + crate::special::wrap(cand - first);
+                    }
+                }
+                cands.push(cand);
+            }
+            group_cands.push(cands);
+        }
+        let mut width_vals = [0.0f64; 3];
+        for (wi, &widx) in width_groups.iter().enumerate() {
+            let mut cands: Vec<f64> = Vec::new();
+            for (j, term) in init.peaks.iter().enumerate() {
+                if term.width == widx {
+                    cands.push(seeded_w[j]);
+                }
+            }
+            width_vals[wi] = cands.iter().sum::<f64>() / cands.len() as f64;
+        }
+        let off_vals: [f64; 3] = core::array::from_fn(|i| off_seed.get(i).copied().unwrap_or(0.0));
+        // Odometer over the per-group candidate combinations (at most
+        // 3^3 for three terms; singleton groups have one candidate).
+        let mut choice = vec![0usize; group_cands.len()];
+        loop {
+            let mut base_vals = [0.0f64; 3];
+            for (bi, cands) in group_cands.iter().enumerate() {
+                base_vals[bi] = cands[choice[bi]];
+            }
+            let (mut centres, mut widths) = ([0.0f64; 3], [0.0f64; 3]);
+            expand(&base_vals, &off_vals, &width_vals, &mut centres, &mut widths);
+            if let Some((_, sse)) = multi_amps_sse(
+                init,
+                &xs_sub,
+                &ys_sub,
+                &ws_sub,
+                &mut buf,
+                &centres[..n],
+                &widths[..n],
+            ) {
+                // Tie-break toward the earliest (identity/sorted) assignment:
+                // swapping two gaussian terms (possibly with different alphas,
+                // absorbed by their widths) is an exact SSE tie, so a strict
+                // `<` would let rounding noise pick the swapped labelling.
+                if best.is_none_or(|(bs, _, _, _)| sse < bs * (1.0 - 1e-7)) {
+                    best = Some((sse, base_vals, off_vals, width_vals));
+                }
+            }
+            let mut k = choice.len();
+            loop {
+                if k == 0 {
+                    break;
+                }
+                k -= 1;
+                choice[k] += 1;
+                if choice[k] < group_cands[k].len() {
+                    break;
+                }
+                choice[k] = 0;
+                if k == 0 {
+                    k = usize::MAX;
+                    break;
+                }
+            }
+            if k == usize::MAX {
+                break;
             }
         }
     }
-    let (mut best_sse, mut centres, mut widths) = best?;
+    let (mut best_sse, mut base_vals, mut off_vals, mut width_vals) = best?;
     let y_ss: f64 = ys_sub.iter().zip(&ws_sub).map(|(y, w)| w * y * y).sum();
     let stop_sse = y_ss * 1e-20;
     let tol = range * 1e-6;
-    let (mut steps_c, mut steps_w) = ([0.0f64; 3], [0.0f64; 3]);
-    for j in 0..n {
-        steps_c[j] = 0.02 * range;
-        steps_w[j] = 0.02 * range;
+    let (nb, no, nw) = (bases.len(), off_params.len(), width_groups.len());
+    let (mut steps_b, mut steps_o, mut steps_w) = ([0.0f64; 3], [0.0f64; 3], [0.0f64; 3]);
+    for s in steps_b[..nb].iter_mut() {
+        *s = 0.02 * range;
+    }
+    for s in steps_o[..no].iter_mut() {
+        *s = 0.02 * range;
+    }
+    for s in steps_w[..nw].iter_mut() {
+        *s = 0.02 * range;
     }
     let mut evals = 0usize;
     let max_evals = 520usize;
     'search: while evals < max_evals
         && best_sse > stop_sse
-        && (steps_c[..n].iter().chain(&steps_w[..n]).any(|s| *s > tol))
+        && (steps_b[..nb]
+            .iter()
+            .chain(&steps_o[..no])
+            .chain(&steps_w[..nw])
+            .any(|s| *s > tol))
     {
         let mut improved = false;
-        for dim in 0..2 * n {
+        for dim in 0..nb + no + nw {
             for sgn in [1.0f64, -1.0] {
                 if evals >= max_evals {
                     break 'search;
                 }
-                let (mut tc, mut tw) = (centres, widths);
-                if dim < n {
-                    tc[dim] += sgn * steps_c[dim];
+                let (mut tb, mut to, mut tw) = (base_vals, off_vals, width_vals);
+                if dim < nb {
+                    tb[dim] += sgn * steps_b[dim];
+                } else if dim < nb + no {
+                    to[dim - nb] += sgn * steps_o[dim - nb];
                 } else {
-                    tw[dim - n] += sgn * steps_w[dim - n];
-                    if !(tw[dim - n] > c_min) {
+                    tw[dim - nb - no] += sgn * steps_w[dim - nb - no];
+                    if !(tw[dim - nb - no] > c_min) {
                         continue;
                     }
                 }
-                if !tc[..n].iter().chain(&tw[..n]).all(|v| v.is_finite()) {
+                let (mut tc, mut twd) = ([0.0f64; 3], [0.0f64; 3]);
+                expand(&tb, &to, &tw, &mut tc, &mut twd);
+                if !tc[..n].iter().chain(&twd[..n]).all(|v| v.is_finite()) {
                     continue;
                 }
                 evals += 1;
@@ -2276,11 +2820,12 @@ fn estimate_multi_peak(
                     &ws_sub,
                     &mut buf,
                     &tc[..n],
-                    &tw[..n],
+                    &twd[..n],
                 ) {
                     if ns < best_sse {
-                        centres = tc;
-                        widths = tw;
+                        base_vals = tb;
+                        off_vals = to;
+                        width_vals = tw;
                         best_sse = ns;
                         improved = true;
                         break;
@@ -2289,21 +2834,52 @@ fn estimate_multi_peak(
             }
         }
         if !improved {
-            for j in 0..n {
-                steps_c[j] *= 0.5;
-                steps_w[j] *= 0.5;
+            for s in steps_b.iter_mut() {
+                *s *= 0.5;
+            }
+            for s in steps_o.iter_mut() {
+                *s *= 0.5;
+            }
+            for s in steps_w.iter_mut() {
+                *s *= 0.5;
             }
         }
     }
+    let (mut centres, mut widths) = ([0.0f64; 3], [0.0f64; 3]);
+    expand(&base_vals, &off_vals, &width_vals, &mut centres, &mut widths);
     let (sol, _) = multi_amps_sse(init, xs, ys, ws, &mut buf, &centres[..n], &widths[..n])?;
     let mut cand = theta0.to_vec();
+    let mut pos = 0usize;
     for (j, term) in init.peaks.iter().enumerate() {
-        cand[term.centre] = centres[j];
-        cand[term.width] = widths[j];
-        cand[term.amp.0] = term.amp.1 * sol[j];
+        if let Some(mix) = term.pv_mix {
+            let (eg, el) = (sol[pos], sol[pos + 1]);
+            let denom = eg + el;
+            if !(denom.is_finite() && denom != 0.0) {
+                return None;
+            }
+            cand[term.amp.0] = term.amp.1 * denom;
+            cand[mix] = el / denom;
+            pos += 2;
+        } else {
+            cand[term.amp.0] = term.amp.1 * sol[pos];
+            pos += 1;
+        }
+        cand[term.centre] = base_vals[bases.iter().position(|&b| b == term.centre).unwrap()];
+        if let Some(q) = term.centre_offset_param {
+            cand[q] = off_vals[off_params.iter().position(|&p| p == q).unwrap()];
+        }
+        cand[term.width] = if term.width_log {
+            widths[j].ln()
+        } else {
+            widths[j]
+        };
     }
     if let Some((idx, sign)) = init.baseline {
-        cand[idx] = sign * sol[n];
+        cand[idx] = sign * sol[pos];
+        pos += 1;
+    }
+    if let Some((idx, sign)) = init.baseline_slope {
+        cand[idx] = sign * sol[pos];
     }
     if cand.iter().all(|v| v.is_finite()) && widths[..n].iter().all(|w| *w > 0.0) {
         Some(cand)
@@ -2883,11 +3459,12 @@ mod tests {
             // Four peaks: over the 3-term cap.
             "a*exp(-((x-b)/c)**2)+d*exp(-((x-e)/f)**2)+g*exp(-((x-h)/i)**2)+k*exp(-((x-l)/m)**2)",
             "a*exp(-((x-b)/c)**2)+d*exp(-((x-e)/f)**2)+g*exp(-((x-h)/i)**2)+k*exp(-((x-l)/m)**2)+n",
-            // Shared width parameter: indices must be distinct per term.
-            "a*exp(-((x-b)/c)**2)+d*exp(-((x-e)/c)**2)+f",
-            // Shared centre parameter with mismatched widths (pseudo-voigt
-            // shape with different widths): reused index, bail.
+            // Identical centre expression with mismatched widths
+            // (pseudo-voigt shape with different widths): bail — only the
+            // legacy same-width pseudo-voigt may share a centre.
             "a*exp(-((x-b)/c)**2)+d/(1+((x-b)/e)**2)+f",
+            // Offset applied after wrap(): a different basis, bail.
+            "a*exp(-0.5*((wrap(x-b)-e)/c)**2)+d*exp(-0.5*((x-b)/c)**2)+f",
             // A non-peak term in the sum.
             "a*exp(-((x-b)/c)**2)+d*exp(-((x-e)/f)**2)+g*sin(h*x)",
             // Two identical-shape terms sharing a centre: degenerate, bail.
@@ -2985,6 +3562,247 @@ mod tests {
             .map(|&xi| truth[0] * (-((xi - truth[1]) / truth[2]).powi(2)).exp() + truth[3])
             .collect();
         let cand = estimate(&init, &[0.0, 0.0, 0.0, 0.0], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_shared_width_and_linked_const_centre() {
+        // Second centre is the first plus a constant; widths share one
+        // parameter. Params appear as a, m, s, d, b.
+        let s = init_of("a*exp(-0.5*((x-m)/s)**2)+d*exp(-0.5*((x-m-3.141592653589793)/s)**2)+b")
+            .expect("shared width, linked centre");
+        assert_eq!(s.kind, StructKind::MultiPeak);
+        assert_eq!(s.peaks.len(), 2);
+        assert_eq!((s.peaks[0].centre, s.peaks[0].width), (1, 2));
+        assert_eq!(s.peaks[0].centre_offset, 0.0);
+        assert_eq!(s.peaks[0].centre_offset_param, None);
+        assert!(!s.peaks[0].centre_wrapped && !s.peaks[0].width_log);
+        assert_eq!((s.peaks[1].centre, s.peaks[1].width), (1, 2));
+        assert!(close(s.peaks[1].centre_offset, std::f64::consts::PI));
+        assert_eq!(s.peaks[1].centre_offset_param, None);
+        assert_eq!(s.baseline, Some((4, 1.0)));
+        assert_eq!(s.baseline_slope, None);
+    }
+
+    #[test]
+    fn estimate_recovers_shared_width_linked_centre() {
+        let init = init_of("a*exp(-0.5*((x-m)/s)**2)+d*exp(-0.5*((x-m-3.141592653589793)/s)**2)+b")
+            .unwrap();
+        // a, m, s, d, b
+        let truth = [1.5, 0.30, 0.28, 1.1, 0.15];
+        let x: Vec<f64> = (0..256)
+            .map(|i| -std::f64::consts::PI + 2.0 * std::f64::consts::PI * i as f64 / 255.0)
+            .collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0] * (-0.5 * ((xi - truth[1]) / truth[2]).powi(2)).exp()
+                    + truth[3]
+                        * (-0.5 * ((xi - truth[1] - std::f64::consts::PI) / truth[2]).powi(2))
+                            .exp()
+                    + truth[4]
+            })
+            .collect();
+        let cand = estimate(&init, &[0.0; 5], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_and_recovers_wrapped_stringer_double_gaussian() {
+        // The exact Stringer form: shared width s, antipodal centre m+pi,
+        // both differences wrapped. Params appear (first-use order in the
+        // string, no explicit list) as b, a1, m, s, a2.
+        let pi = std::f64::consts::PI;
+        let expr = format!(
+            "b + a1*exp(-0.5*(wrap(x-m)/s)^2) + a2*exp(-0.5*(wrap(x-m-{pi:.17e})/s)^2)"
+        );
+        let s = init_of(&expr).expect("wrapped double gaussian");
+        assert_eq!(s.kind, StructKind::MultiPeak);
+        assert_eq!(s.peaks.len(), 2);
+        assert_eq!((s.peaks[0].centre, s.peaks[0].width), (2, 3));
+        assert_eq!((s.peaks[1].centre, s.peaks[1].width), (2, 3));
+        assert!(s.peaks[0].centre_wrapped && s.peaks[1].centre_wrapped);
+        assert!(close(s.peaks[1].centre_offset, pi));
+        assert_eq!(s.baseline, Some((0, 1.0)));
+        // b, a1, m, s, a2
+        let truth = [0.2, 2.0, 1.0, 0.4, 1.1];
+        let x: Vec<f64> = (0..256).map(|i| 2.0 * pi * i as f64 / 255.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[1]
+                        * (-0.5 * (crate::special::wrap(xi - truth[2]) / truth[3]).powi(2)).exp()
+                    + truth[4]
+                        * (-0.5
+                            * (crate::special::wrap(xi - truth[2] - pi) / truth[3]).powi(2))
+                            .exp()
+            })
+            .collect();
+        let cand = estimate(&s, &[0.0; 5], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_and_recovers_param_linked_centre() {
+        // centre2 = centre1 + θ_e (parenthesised centre-sum form).
+        // Params appear as a, m, s, d, e, b.
+        let s = init_of("a*exp(-0.5*((x-m)/s)**2)+d*exp(-0.5*((x-(m+e))/s)**2)+b")
+            .expect("param-linked centre");
+        assert_eq!(s.kind, StructKind::MultiPeak);
+        assert_eq!(s.peaks[1].centre, 1);
+        assert_eq!(s.peaks[1].centre_offset_param, Some(4));
+        assert_eq!((s.peaks[0].width, s.peaks[1].width), (2, 2));
+        // a, m, s, d, e, b
+        let truth = [1.5, 0.30, 0.075, 1.2, 0.38, 0.15];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0] * (-0.5 * ((xi - truth[1]) / truth[2]).powi(2)).exp()
+                    + truth[3] * (-0.5 * ((xi - truth[1] - truth[4]) / truth[2]).powi(2)).exp()
+                    + truth[5]
+            })
+            .collect();
+        let theta0 = [0.0, 0.0, 0.0, 0.0, 0.5, 0.0];
+        let cand = estimate(&s, &theta0, &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_and_recovers_xps_gaussian_affine_logwidth() {
+        // bench/suites/xps_spectra.py equation() gaussian form: affine
+        // background, log-widths. Params appear as b, slope, h0, c0, w0,
+        // h1, c1, w1.
+        let s = init_of(
+            "b + slope*x + h0*exp(-log(2)*((x-c0)/exp(w0))**2) + h1*exp(-log(2)*((x-c1)/exp(w1))**2)",
+        )
+        .expect("xps gaussian");
+        assert_eq!(s.kind, StructKind::MultiPeak);
+        assert_eq!(s.baseline, Some((0, 1.0)));
+        assert_eq!(s.baseline_slope, Some((1, 1.0)));
+        assert_eq!(s.peaks.len(), 2);
+        assert_eq!((s.peaks[0].centre, s.peaks[0].width), (3, 4));
+        assert_eq!((s.peaks[1].centre, s.peaks[1].width), (6, 7));
+        assert!(s.peaks[0].width_log && s.peaks[1].width_log);
+        assert!(close(s.peaks[0].gauss_alpha, std::f64::consts::LN_2));
+        // b, slope, h0, c0, w0, h1, c1, w1
+        let truth = [
+            0.1,
+            0.05,
+            1.5,
+            -0.4,
+            0.12f64.ln(),
+            1.2,
+            0.45,
+            0.15f64.ln(),
+        ];
+        let x: Vec<f64> = (0..161).map(|i| -1.0 + 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[1] * xi
+                    + truth[2]
+                        * (-std::f64::consts::LN_2
+                            * ((xi - truth[3]) / truth[4].exp()).powi(2))
+                        .exp()
+                    + truth[5]
+                        * (-std::f64::consts::LN_2
+                            * ((xi - truth[6]) / truth[7].exp()).powi(2))
+                        .exp()
+            })
+            .collect();
+        let cand = estimate(&s, &[0.0; 8], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_and_recovers_xps_lorentzian_affine_logwidth() {
+        // equation() lorentzian form at k=1. Params appear as b, slope,
+        // h0, c0, w0.
+        let s = init_of("b + slope*x + h0*1/(1+((x-c0)/exp(w0))**2)")
+            .expect("xps lorentzian");
+        assert_eq!(s.kind, StructKind::MultiPeak);
+        assert_eq!(s.peaks.len(), 1);
+        assert_eq!((s.peaks[0].centre, s.peaks[0].width), (3, 4));
+        assert!(s.peaks[0].width_log && !s.peaks[0].is_gauss);
+        assert_eq!(s.baseline_slope, Some((1, 1.0)));
+        // b, slope, h0, c0, w0
+        let truth = [0.1, 0.04, 1.4, 0.2, 0.13f64.ln()];
+        let x: Vec<f64> = (0..161).map(|i| -1.0 + 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let z = (xi - truth[3]) / truth[4].exp();
+                truth[0] + truth[1] * xi + truth[2] / (1.0 + z * z)
+            })
+            .collect();
+        let cand = estimate(&s, &[0.0; 5], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_and_recovers_xps_pseudo_voigt_sum_single_peak() {
+        // equation() pseudo_voigt form at k=1: h*(r*L + (1-r)*G) sharing
+        // centre/width. Params appear as b, slope, h0, r0, c0, w0.
+        let s = init_of(
+            "b + slope*x + h0*(r0*(1/(1+((x-c0)/exp(w0))**2))+(1-r0)*exp(-log(2)*((x-c0)/exp(w0))**2))",
+        )
+        .expect("xps pseudo-voigt");
+        assert_eq!(s.kind, StructKind::MultiPeak);
+        assert_eq!(s.peaks.len(), 1);
+        assert_eq!(s.peaks[0].amp, (2, 1.0));
+        assert_eq!(s.peaks[0].pv_mix, Some(3));
+        assert_eq!((s.peaks[0].centre, s.peaks[0].width), (4, 5));
+        assert!(s.peaks[0].width_log);
+        assert!(close(s.peaks[0].gauss_alpha, std::f64::consts::LN_2));
+        assert!(close(s.peaks[0].lorentz_alpha, 1.0) && close(s.peaks[0].lorentz_const, 1.0));
+        // b, slope, h0, r0, c0, w0
+        let truth = [0.1, 0.05, 1.5, 0.35, -0.1, 0.14f64.ln()];
+        let x: Vec<f64> = (0..161).map(|i| -1.0 + 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let z = (xi - truth[4]) / truth[5].exp();
+                truth[0]
+                    + truth[1] * xi
+                    + truth[2]
+                        * (truth[3] / (1.0 + z * z)
+                            + (1.0 - truth[3]) * (-std::f64::consts::LN_2 * z * z).exp())
+            })
+            .collect();
+        let cand = estimate(&s, &[0.0; 6], &x, &y, None).expect("estimate");
         for (got, want) in cand.iter().zip(truth) {
             assert!(
                 (got - want).abs() < 5e-3,

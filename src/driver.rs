@@ -615,6 +615,56 @@ mod tests {
 
     #[cfg(feature = "struct-init")]
     #[test]
+    fn struct_init_far_wrapped_double_gaussian_converges_in_few_steps() {
+        // Stringer double_gaussian form: shared width, antipodal centre
+        // m+pi, wrapped differences (bench/suites/stringer2019.py).
+        let pi = std::f64::consts::PI;
+        // First-appearance order in the expression string: b, a1, m, s, a2.
+        let truth = [0.2, 2.0, 1.0, 0.4, 1.1];
+        let x: Vec<f64> = (0..256).map(|i| 2.0 * pi * i as f64 / 255.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[1]
+                        * (-0.5 * (crate::special::wrap(xi - truth[2]) / truth[3]).powi(2)).exp()
+                    + truth[4]
+                        * (-0.5
+                            * (crate::special::wrap(xi - truth[2] - pi) / truth[3]).powi(2))
+                            .exp()
+            })
+            .collect();
+        let expr = format!(
+            "b + a1*exp(-0.5*(wrap(x-m)/s)^2) + a2*exp(-0.5*(wrap(x-m-{pi:.17e})/s)^2)"
+        );
+        let c = compile(&expr, &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.05, 0.7, 2.4, 0.9, 0.6]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
     fn struct_init_far_am_carrier_converges_in_few_steps() {
         // Frontier case shapes/am_carrier/0/far (truth/p0 from the gate
         // workload, as embedded in shapesfrontier.rs).
