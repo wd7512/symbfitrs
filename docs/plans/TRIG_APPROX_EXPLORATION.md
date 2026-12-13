@@ -645,6 +645,21 @@ tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
 - **Damped-sinusoid start (ExpDecayOsc/Muon)**: start 576x better at init but
   0.94x wall (LM still crawls 29 valley steps; estimator 0.76 ms of a 1.95 ms
   fit, ceiling 2.57x). am_carrier frontier rescue 0/9 -> 9/9 reconfirmed.
+- **Cheap small-m Prony + kind routing** (`src/spectral.rs`): a single-stride
+  Prony for m<=64 (estimator 8.2 -> 1.5 us) plus an O(m) shape check
+  (sign changes after an ends-median baseline <=2 and direction changes <=1)
+  that sends exp-like data to Prony before ESPRIT. NIST Lanczos1-3 at the
+  driver level: 0.78x -> **2.70x total-wall / 2.69x median** (every case
+  >=2.37x, gates unchanged); sin mixtures keep bit-identical starts.
+- **ENSO profile-likelihood start**: profile the two free frequencies with
+  the annual harmonic and amplitudes solved exactly (Schur complement,
+  closed-form geometric-sum Gram blocks, 3-iteration Newton polish).
+  Estimator 26 us; pooled wall 0.242 -> 0.084 ms = **2.88x**, gates
+  unchanged (single problem, 2 records; oracle ceiling 6.08x).
+- **Other NIST structural starts** (Gauss1-3, Hahn1, ENSO-ESPRIT,
+  Bennett5): negative - class-total 0.203x and gates 12/12 -> 8/12; the
+  slowest NIST problems are already at their optimum or trap the
+  linearisation.
 - **Square-normal LM path for MGH** (Normal equations + pivot guard for
   square Jacobians, refine always on square): SVD factorisation is 12-18x
   more expensive; 2.5-3.3x fit speedup on the 9 timed cases whose gate
