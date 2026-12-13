@@ -670,6 +670,12 @@ tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
   rescues with ~1.5x median overhead and nothing credible on XPS/soil at
   25 ms; spectral is inapplicable (no mixture layouts). PSTR skipped
   (fetched-only).
+- **Dogleg with a 3*delta0 radius-growth cap**: near 27.9x and far 78.7x
+  median, both gate-PASS (gate parity with exact LM; far time-to-target
+  13.4 -> 0.77 ms). Std dogleg's second doubling to 4*delta0 steered far into
+  a grid-alias basin. Shifted-seed robustness is only weakly positive
+  (9/20 vs 8/20) - exact LM also alias-fails most shifted seeds - so this is
+  a measured prototype win, not a production guarantee.
 - **Other NIST structural starts** (Gauss1-3, Hahn1, ENSO-ESPRIT,
   Bennett5): negative - class-total 0.203x and gates 12/12 -> 8/12; the
   slowest NIST problems are already at their optimum or trap the
