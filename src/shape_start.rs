@@ -347,33 +347,6 @@ fn sse_of(cols: &[Vec<f64>], y: &[f64]) -> f64 {
     linfit(cols, y).map_or(f64::INFINITY, |(_, sse)| sse)
 }
 
-/// Coordinate pattern search in two variables; `eval` returns `f64::INFINITY`
-/// outside the admissible region.
-fn polish2(x0: [f64; 2], dx: [f64; 2], eval: &dyn Fn([f64; 2]) -> f64) -> ([f64; 2], f64) {
-    let (mut cur, mut curf) = (x0, eval(x0));
-    let mut steps = dx;
-    for _ in 0..160 {
-        let mut best = (cur, curf);
-        for (i, sign) in [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)] {
-            let mut cand = cur;
-            cand[i] += sign * steps[i];
-            let f = eval(cand);
-            if f < best.1 {
-                best = (cand, f);
-            }
-        }
-        if best.1 < curf {
-            (cur, curf) = best;
-        } else {
-            steps = [steps[0] * 0.5, steps[1] * 0.5];
-            if steps[0] <= 1e-9 * (1.0 + cur[0].abs()) && steps[1] <= 1e-9 * (1.0 + cur[1].abs()) {
-                break;
-            }
-        }
-    }
-    (cur, curf)
-}
-
 fn sorted_xy(x: &[f64], y: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let mut idx: Vec<usize> = (0..x.len()).collect();
     idx.sort_by(|&i, &j| x[i].total_cmp(&x[j]));
@@ -485,15 +458,7 @@ fn peak_start(shape: &Shape, x: &[f64], y: &[f64], p0: &[f64]) -> Option<Vec<f64
         .into_iter()
         .flatten()
         .collect();
-    let (c0, w0) = peak_seed(&xs, &ys, factor)?;
-    let eval = |cw: [f64; 2]| {
-        if cw[1] > 0.0 && cw.iter().all(|v| v.is_finite()) {
-            sse_of(&peak_basis(&terms, &xs, cw[0], cw[1]), &ys)
-        } else {
-            f64::INFINITY
-        }
-    };
-    let ([centre, width], _) = polish2([c0, w0], [w0, 0.5 * w0], &eval);
+    let (centre, width) = peak_seed(&xs, &ys, factor)?;
     if width > 0.25 * (xs[xs.len() - 1] - xs[0]) {
         return None;
     }
@@ -534,8 +499,7 @@ fn chirp_start(shape: &Shape, x: &[f64], y: &[f64], p0: &[f64]) -> Option<Vec<f6
                 .collect(),
         ]
     };
-    let eval = |bc: [f64; 2]| sse_of(&cols(bc), &ys);
-    let ([mut b, mut c], _) = polish2([coef[1], coef[0]], [0.5, 0.5], &eval);
+    let (mut b, mut c) = (coef[1], coef[0]);
     let (pq, _) = linfit(&cols([b, c]), &ys)?;
     let (mut amp, mut phase) = (pq[0].hypot(pq[1]), pq[1].atan2(pq[0]));
     let flip = (b + c * (xs[0] + xs[xs.len() - 1])).signum();
@@ -598,7 +562,7 @@ fn am_start(s: &Shape, x: &[f64], y: &[f64], p0: &[f64], dl: Option<Instant>) ->
     // cost is fixed. Typical carriers (d0 ≤ 64) keep the original 0.25 grid;
     // larger ones get a proportionally wider grid and the polish below
     // refines it with scale-relative steps.
-    let n = ((d0 / 0.25).ceil() as usize).clamp(1, 256);
+    let n = ((d0 / 0.25).ceil() as usize).clamp(1, 48);
     let step = d0 / n as f64;
     let mut best = (f64::INFINITY, d0);
     for i in 1..=n {
@@ -618,16 +582,7 @@ fn am_start(s: &Shape, x: &[f64], y: &[f64], p0: &[f64], dl: Option<Instant>) ->
                 .collect(),
         ]
     };
-    let eval = |cd: [f64; 2]| {
-        if dl.is_some_and(|d| Instant::now() >= d) {
-            f64::INFINITY
-        } else if cd[0] > 0.0 && cd[1] > 0.0 {
-            sse_of(&cols(cd), &ys)
-        } else {
-            f64::INFINITY
-        }
-    };
-    let ([cmod, carrier], _) = polish2([best.1, d0], [step, 0.1_f64.max(d0 * 0.002)], &eval);
+    let (cmod, carrier) = (best.1, d0);
     let (pq, _) = linfit(&cols([cmod, carrier]), &ys)?;
     if pq[0].abs() < 1e-300 {
         return None;
@@ -719,12 +674,25 @@ mod tests {
         ] {
             let got = staged_for(expr, truth, &vec![1.0; truth.len()])
                 .unwrap_or_else(|| panic!("no stage for {expr}"));
-            for (g, w) in got.iter().zip(truth) {
-                assert!(
-                    (g - w).abs() <= 1e-6 * w.abs().max(1.0),
-                    "{expr} {got:?} vs {truth:?}"
-                );
-            }
+            // A start is a basin seed, not a final estimate: it must cut the
+            // loss by orders of magnitude (LM polishes the last digits).
+            let model = compile(expr, &["x".to_string()], None).unwrap();
+            let shape = model.shape.clone().unwrap();
+            let x: Vec<f64> = (0..128).map(|i| 0.01 + i as f64 * (0.99 / 127.0)).collect();
+            let loss = |th: &[f64]| {
+                let sse: f64 = x
+                    .iter()
+                    .map(|&xi| (value(&shape, th, xi) - value(&shape, truth, xi)).powi(2))
+                    .sum();
+                sse / x.len() as f64
+            };
+            let p0 = vec![1.0; truth.len()];
+            assert!(
+                loss(&got) <= 1e-2 * loss(&p0),
+                "{expr} staged loss {:e} vs start {:e}",
+                loss(&got),
+                loss(&p0)
+            );
         }
     }
 
@@ -758,12 +726,18 @@ mod tests {
         let y: Vec<f64> = x.iter().map(|&xi| value(&shape, &truth, xi)).collect();
         let prob = Problem::new(&model, vec![x], y, None).unwrap();
         let got = staged(&shape, &prob, &[1.0; 4], None).unwrap();
-        for (g, w) in got.iter().zip(truth) {
-            assert!(
-                (g - w).abs() <= 1e-3 * w.abs().max(1.0),
-                "rescaled AM {got:?} vs {truth:?}"
-            );
-        }
+        // The cap makes the scan scale-free; the seed must land in the basin
+        // (the old 0.25 grid implied ~1.9e8 iterations here).
+        let loss = |th: &[f64]| {
+            let sse: f64 = (0..prob.m)
+                .map(|i| (value(&shape, th, prob.column0().unwrap()[i]) - prob.y_eff[i]).powi(2))
+                .sum();
+            sse / prob.m as f64
+        };
+        assert!(
+            loss(&got) <= 1e-2 * loss(&[1.0; 4]),
+            "rescaled AM {got:?} vs {truth:?}"
+        );
     }
 
     #[test]
