@@ -64,6 +64,16 @@ fn lin_init_eligible(p: usize, n_linear: usize) -> bool {
     p >= crate::constants::LIN_INIT_MIN_P && n_linear < p
 }
 
+/// Default-on spectral eligibility: a structurally detected mixture
+/// (cached on the compiled model at compile time, so non-mixtures pay
+/// nothing per fit), `p` in the calibrated estimator window, and a
+/// single data column (the estimators read one uniform grid).
+fn spectral_eligible(c: &CompiledModel, p: usize, n_cols: usize) -> bool {
+    n_cols == 1
+        && (crate::constants::SPECTRAL_MIN_P..=crate::constants::SPECTRAL_MAX_P).contains(&p)
+        && c.spectral.is_some()
+}
+
 /// Clamp `theta` into the bound box in `opts` (no-op when unbounded).
 fn clamp_to_bounds(theta: &mut [f64], opts: &Option<Opts>) {
     if let Some(o) = opts {
@@ -203,10 +213,22 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // `lin_init_eligible`. Inside the gate the structural link gate
     // rejects every non-link-shaped program before any probe eval, and
     // the 1e-6 loss guard rejects weak candidates.
-    let lin_data =
-        lin_init_eligible(p, c.linear.len()).then(|| (data.y.clone(), data.w.clone()));
+    let lin_data = lin_init_eligible(p, c.linear.len()).then(|| (data.y.clone(), data.w.clone()));
+    // Spectral start (default-on, structurally detected mixtures only;
+    // see `spectral_eligible`): inputs cloned before the problem
+    // consumes the data, estimator charged to the same t0 deadline.
+    let spectral_data = spectral_eligible(c, p, data.x.len()).then(|| {
+        (
+            data.x[0].clone(),
+            data.y.clone(),
+            c.spectral.clone().unwrap(),
+        )
+    });
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     apply_lin_start(&mut prob, c, &mut theta0, &opts, lin_data.as_ref());
+    if let Some((sx, sy, idx)) = &spectral_data {
+        crate::spectral::apply_spectral_start(&mut prob, &mut theta0, &opts, sx, sy, idx);
+    }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         prob.inv_scale,
@@ -507,5 +529,116 @@ mod tests {
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());
         assert!((r[2].as_ref().unwrap().params[2] - 5.0).abs() < 1e-8);
+    }
+
+    #[test]
+    fn spectral_seed_accepted_for_detected_sin_mixture() {
+        // y = sin(5x) + 0.7*sin(9x) under a0*sin(b0*x)+a1*sin(b1*x):
+        // far freq starts are seeded by the estimator (program-order
+        // assignment) and converge in a handful of steps to the truth.
+        let x: Vec<f64> = (0..128).map(|i| i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| (5.0 * xi).sin() + 0.7 * (9.0 * xi).sin())
+            .collect();
+        let names: Vec<String> = ["a0", "a1", "b0", "b1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let c = compile("a0*sin(b0*x) + a1*sin(b1*x)", &["x".into()], Some(&names)).unwrap();
+        assert_eq!(c.spectral, Some(vec![2, 3]));
+        let r = c
+            .fit(
+                Data {
+                    x: vec![x],
+                    y,
+                    w: None,
+                    p0: Some(vec![1.0, 1.0, 1.0, 2.0]),
+                },
+                &FitOptions {
+                    budget_ms: 1000.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(r.status, "converged", "{r:?}");
+        let mut pairs = [(r.params[0], r.params[2]), (r.params[1], r.params[3])];
+        pairs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        assert!((pairs[0].0 - 1.0).abs() < 1e-6, "{r:?}");
+        assert!((pairs[0].1 - 5.0).abs() < 1e-6, "{r:?}");
+        assert!((pairs[1].0 - 0.7).abs() < 1e-6, "{r:?}");
+        assert!((pairs[1].1 - 9.0).abs() < 1e-6, "{r:?}");
+        assert!(r.steps <= 20, "seeded start: {r:?}");
+    }
+
+    #[test]
+    fn spectral_program_order_beats_scrambled_p0_order() {
+        // Two-term exp mixture, truth rates ascending in term order but
+        // the far start's rate order scrambled: the program-order
+        // assignment (not the p0-sorted one) must win the loss guard.
+        let x: Vec<f64> = (0..64).map(|i| i as f64 / 63.0).collect();
+        let truth = [1.2, 0.8, 0.7, 3.1]; // a0, a1, b0, b1
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (-truth[2] * xi).exp() + truth[1] * (-truth[3] * xi).exp())
+            .collect();
+        let names: Vec<String> = ["a0", "a1", "b0", "b1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let c = compile("a0*exp(-b0*x) + a1*exp(-b1*x)", &["x".into()], Some(&names)).unwrap();
+        assert_eq!(c.spectral, Some(vec![2, 3]));
+        let r = c
+            .fit(
+                Data {
+                    x: vec![x],
+                    y,
+                    w: None,
+                    // Rates swapped relative to truth order.
+                    p0: Some(vec![1.0, 1.0, 3.5, 0.4]),
+                },
+                &FitOptions {
+                    budget_ms: 1000.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(r.status, "converged", "{r:?}");
+        assert!(r.loss < 1e-20, "{r:?}");
+        // Term order is a symmetry: either (amp, rate) pairing may be
+        // returned, but the two fitted pairs must be the truth pairs.
+        let mut pairs = [(r.params[0], r.params[2]), (r.params[1], r.params[3])];
+        pairs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        assert!((pairs[0].0 - truth[0]).abs() < 1e-5, "{r:?}");
+        assert!((pairs[0].1 - truth[2]).abs() < 1e-5, "{r:?}");
+        assert!((pairs[1].0 - truth[1]).abs() < 1e-5, "{r:?}");
+        assert!((pairs[1].1 - truth[3]).abs() < 1e-5, "{r:?}");
+    }
+
+    #[test]
+    fn spectral_never_fires_on_xps_width_or_phase_models() {
+        // Structural exclusion at compile time (zero per-fit cost): the
+        // XPS Gaussian width grammar and phase-shifted sinusoids carry
+        // no spectral indices, so their fits start from p0 untouched.
+        let xps = compile(
+            "b + h0*exp(-(-c0 + x)**2*exp(-2*w0)*log(2)) + slope*x",
+            &["x".into()],
+            Some(&[
+                "b".into(),
+                "slope".into(),
+                "h0".into(),
+                "c0".into(),
+                "w0".into(),
+            ]),
+        )
+        .unwrap();
+        assert!(xps.spectral.is_none());
+        let phase = compile("a*sin(b*x + c) + d", &["x".into()], None).unwrap();
+        assert!(phase.spectral.is_none());
+        assert!(!spectral_eligible(&xps, 5, 1));
+        let mix = compile("a*sin(b*x) + c*sin(d*x)", &["x".into()], None).unwrap();
+        assert!(spectral_eligible(&mix, 2, 1));
+        assert!(!spectral_eligible(&mix, 11, 1));
+        assert!(!spectral_eligible(&mix, 2, 2));
     }
 }

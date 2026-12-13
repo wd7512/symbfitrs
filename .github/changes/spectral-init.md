@@ -1,0 +1,1 @@
+Add default-on spectral starts for structurally detected mixture models (ESPRIT/Prony frequency/rate seeding, p in [2,10], loss-guarded); non-mixtures including XPS widths are excluded at compile time.

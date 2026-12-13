@@ -619,6 +619,11 @@ pub struct Compiled {
     pub(crate) fj_nonlin: Option<Arc<Program>>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Arc<Program>>,
+    /// Spectral-mixture parameter indices (program order) when the `f`
+    /// program parses as a sum of same-kind Sin/Exp mixture terms
+    /// (`spectral::detect_mixture`, computed once at compile time);
+    /// `None` for every non-mixture model.
+    pub(crate) spectral: Option<Vec<usize>>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -680,14 +685,17 @@ pub fn compile(
     };
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
+    let f_prog = g.program(&[f]);
+    let spectral = crate::spectral::detect_mixture(&f_prog);
     Ok(Compiled {
-        f: Arc::new(g.program(&[f])),
+        f: Arc::new(f_prog),
         fj: Arc::new(g.program(&fj_out)),
         fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
         sep: sep.map(Arc::new),
         params,
         variables: variables.to_vec(),
         linear,
+        spectral,
     })
 }
 

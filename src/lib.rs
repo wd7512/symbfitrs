@@ -10,6 +10,7 @@
 //! * [`expr`]     expression strings → tapes (parsing, differentiation, linear detection)
 //! * [`driver`]   single fits and threaded batches of (expression, data) jobs
 //! * `lininit`    generic black-box linearisation starts (default-on, guard-scoped)
+//! * [`spectral`] data-driven ESPRIT/Prony starts for detected mixtures
 
 pub mod constants;
 pub mod driver;
@@ -22,6 +23,7 @@ pub mod problem;
 mod python;
 pub mod solvers;
 pub mod special;
+pub mod spectral;
 pub mod tape;
 pub mod tracker;
 

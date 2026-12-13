@@ -26,13 +26,14 @@ TOP_LEVEL = {
 }
 BUDGETS = {
     "src/lib.rs": 40,
-    "src/constants.rs": 30,
+    "src/constants.rs": 32,
     "src/special.rs": 70,
     "src/fit.rs": 112,
     "src/tracker.rs": 150,
     "src/python.rs": 220,
     "src/problem.rs": 250,
     "src/driver.rs": 260,
+    "src/spectral.rs": 810,
     "src/linalg.rs": 320,
     "src/lininit.rs": 580,
     "src/tape.rs": 380,
