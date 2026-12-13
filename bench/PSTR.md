@@ -62,3 +62,18 @@ the two groups separately and never pooled. Run
 fetching; see PR #233 for validation tables. No solver, gate, smoke or chart
 changes; the PSTR paper's two-threshold sharp specification of Hansen (1999)
 is not reproduced.
+
+**Panel-v4 candidate (fetched-only, experiment branch).** The consolidated
+panel-v4 upgrade evaluates this suite for gate eligibility alongside the other
+empirical suites, but the licensing position above is unchanged and still
+outstanding: the archive states no licence, redistribution permission has not
+been sought/granted, and the data are **not bundled** in this repository or in
+any fixture. Gate/smoke/chart jobs on the experiment branch fetch the
+SHA-256-pinned archive in-job (`bench.fetch_pstr`, fail-closed) and convert it
+locally; the converted panel never enters git. Promotion into any publicly
+distributed benchmark (bundled fixture, release charts artifact containing the
+data, or a distributed panel naming redistributed cases) remains blocked until
+written permission from the rights holders is obtained — the repository owner
+is contacting them separately. Until then this suite's panel-vs-pilot status
+must be read as "measured fetched-only; eligibility evaluated, distribution
+pending permission".

@@ -43,6 +43,8 @@ jobs:
         run: uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
       - name: Prepare bundled datasets
         run: uv run --offline --no-sync -m bench.prepare
+      - name: Fetch PSTR pilot data (fetched-only, SHA-256 pinned, never bundled)
+        run: uv run --no-sync python -m bench.fetch_pstr
       - name: Suites (native and through the package)
         env:
           SYMBFITRS_CERES: "1"
@@ -58,5 +60,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: benchmark-smoke
-          path: results/smoke_*/
+          # Keep transformed PSTR inputs on the runner.
+          path: |
+            results/smoke_*/
+            !results/smoke_pstr_investment*/**
           if-no-files-found: warn
