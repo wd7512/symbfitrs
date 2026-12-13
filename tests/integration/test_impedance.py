@@ -41,7 +41,8 @@ def test_measured_impedance():
             f, _ = read_source(ROOT / "rlc_circuit.json")
             r, inductance, c = np.exp(pb.starts["estimate"])
             w = 2 * np.pi * f
-            z = (r + 1j * w * inductance) / (1 + 1j * w * c * (r + 1j * w * l))
+            branch_impedance = r + 1j * w * inductance
+            z = branch_impedance / (1 + 1j * w * c * branch_impedance)
             np.testing.assert_allclose(
                 pb.model.predict(pb.starts["estimate"]), np.r_[z.real, z.imag], atol=1e-12
             )
