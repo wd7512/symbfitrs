@@ -175,8 +175,44 @@ fn staged_start(
     }
 }
 
+type TanhGate = Option<(f64, Vec<f64>, Option<Vec<f64>>)>;
+
+// Tanh start for structurally `s * tanh(affine)` models, guarded by the
+// actual-model loss before it can replace the caller's start.
+fn try_tanh_start(
+    prob: &mut Problem,
+    theta0: &mut Vec<f64>,
+    opts: &Option<Opts>,
+    gate: &TanhGate,
+    dl: Option<Instant>,
+) {
+    let Some((sign, y, w)) = gate else { return };
+    let Some(mut cand) = crate::tanh_init::start(prob, y, w.as_deref(), *sign, dl) else {
+        return;
+    };
+    clamp_start(&mut cand, opts);
+    let mut buf = vec![0.0; prob.m];
+    let sc = prob.residual(&cand, &mut buf);
+    let s0 = prob.residual(theta0, &mut buf);
+    let (lc, l0) = (prob.loss(sc), prob.loss(s0));
+    if cand.iter().all(|v| v.is_finite())
+        && lc.is_finite()
+        && lc < l0
+        && lc <= crate::tanh_init::ACCEPT_RATIO * l0
+    {
+        *theta0 = cand;
+    }
+}
+
 fn p0_error(got: usize, p: usize) -> String {
     format!("p0 has {got} values, the model has {p} parameters")
+}
+
+fn new_tracker(options: &FitOptions, t0: Instant, inv_scale: f64) -> Tracker {
+    let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
+    let mut tr = Tracker::new(left, inv_scale);
+    tr.record_history = options.record_history;
+    tr
 }
 
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
@@ -195,8 +231,14 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // out of the same budget via the tracker deadline below.
     let spec_data = ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some())
         .then(|| (data.x[0].clone(), data.y.clone()));
+    // Tanh start gate: enough parameters, not purely linear, and the output
+    // structurally `±tanh(affine)` before any clone or probe happens.
+    let tanh_gate = (p >= crate::tanh_init::MIN_P && c.linear.len() < p)
+        .then(|| crate::tanh_init::root_sign(&c.f))
+        .flatten()
+        .map(|sign| (sign, data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    // The estimator shares this budget via the fit deadline.
+    // The estimators share this budget via the fit deadline.
     let deadline = fit_deadline(t0, options.budget_ms);
     if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
         let start = crate::spectral::Start {
@@ -207,12 +249,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         };
         crate::spectral::apply(&mut prob, &mut theta0, start);
     }
+    try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
     staged_start(c, &mut prob, &mut theta0, &opts, deadline);
-    let mut tr = Tracker::new(
-        options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
-        prob.inv_scale,
-    );
-    tr.record_history = options.record_history;
+    let mut tr = new_tracker(options, t0, prob.inv_scale);
     let status = catch_unwind(AssertUnwindSafe(|| match &opts {
         Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
         None => fit(&mut prob, &theta0, &mut tr),

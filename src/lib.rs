@@ -22,6 +22,7 @@ pub(crate) mod shape_start;
 pub mod solvers;
 pub mod special;
 pub mod spectral;
+mod tanh_init;
 pub mod tape;
 pub mod tracker;
 
