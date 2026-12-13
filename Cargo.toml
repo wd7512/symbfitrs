@@ -41,6 +41,8 @@ spectral-init = []
 alg-simplify = []
 dogleg = []
 lin-init = []
+erfcx-fast = []
+anderson = []
 
 [dependencies]
 nalgebra = "0.35"

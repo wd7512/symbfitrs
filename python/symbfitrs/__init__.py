@@ -143,25 +143,27 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self._params[i] for i in self._core.linear]
 
+    # fmt: off
     def fit(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, linear_init: bool = False, spectral_init: list[int] | None = None
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
-        unbounded, and lo == hi fixes a parameter.
+        unbounded, and lo == hi fixes a parameter. `linear_init`/`spectral_init` are prototype Rust-feature options; a truthy value without its feature raises ValueError.
         """
         lower, upper = (None, None) if bounds is None else _bounds(self._params, bounds)
         data = _args(self._variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
+        return _result(self._core.fit(data, float(budget_ms), False, lower, upper, linear_init=linear_init, spectral_init=spectral_init))
 
     def fit_with_history(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, linear_init: bool = False, spectral_init: list[int] | None = None
     ) -> FitResult:
-        """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
+        """Fit, record elapsed times and strictly improving losses, allow `bounds`, accept `linear_init`/`spectral_init` as in `fit`."""
         lower, upper = (None, None) if bounds is None else _bounds(self._params, bounds)
         data = _args(self._variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), True, lower, upper))
+        return _result(self._core.fit(data, float(budget_ms), True, lower, upper, linear_init=linear_init, spectral_init=spectral_init))
+    # fmt: on
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self._variables)]

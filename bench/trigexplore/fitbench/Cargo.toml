@@ -23,6 +23,8 @@ spectralinit = ["symbfitrs/spectral-init"]
 algsimp = ["symbfitrs/alg-simplify"]
 doglegf = ["symbfitrs/dogleg"]
 lininit = ["symbfitrs/lin-init"]
+erfcxfast = ["symbfitrs/erfcx-fast"]
+andrsn = ["symbfitrs/anderson"]
 phase-stop = ["symbfitrs/phase-stop"]
 mixedprec-refine = ["symbfitrs/mixedprec-refine"]
 

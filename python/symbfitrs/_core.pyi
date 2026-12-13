@@ -21,6 +21,9 @@ class Model:
         history: bool,
         lower: list[float] | None = None,
         upper: list[float] | None = None,
+        *,
+        linear_init: bool = False,
+        spectral_init: list[int] | None = None,
     ) -> RawResult: ...
     def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
 

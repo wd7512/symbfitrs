@@ -99,7 +99,7 @@ impl Model {
         })
     }
 
-    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None))]
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, *, linear_init=false, spectral_init=None))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
@@ -109,10 +109,34 @@ impl Model {
         history: bool,
         lower: Option<Vec<f64>>,
         upper: Option<Vec<f64>>,
+        linear_init: bool,
+        spectral_init: Option<Vec<usize>>,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         let mut options = FitOptions::new(budget_ms, history);
         (options.lower, options.upper) = (lower, upper);
+        // The kwargs exist in every build so the Python wrapper can pass them unconditionally; a
+        // truthy value without its feature is an error rather than a silently ignored option.
+        #[cfg(feature = "spectral-init")]
+        {
+            options.spectral_init = spectral_init;
+        }
+        #[cfg(not(feature = "spectral-init"))]
+        if spectral_init.as_ref().is_some_and(|v| !v.is_empty()) {
+            return Err(PyValueError::new_err(
+                "spectral_init requires the 'spectral-init' feature (build with --features spectral-init)",
+            ));
+        }
+        #[cfg(feature = "lin-init")]
+        {
+            options.linear_init = linear_init;
+        }
+        #[cfg(not(feature = "lin-init"))]
+        if linear_init {
+            return Err(PyValueError::new_err(
+                "linear_init requires the 'lin-init' feature (build with --features lin-init)",
+            ));
+        }
         py.detach(|| self.0.fit(d, &options))
             .map(out)
             .map_err(PyValueError::new_err)

@@ -110,6 +110,28 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
     let mut lag_rho = 1.0f64;
     #[cfg(feature = "lag-jac")]
     let mut lag_rel_step = f64::INFINITY;
+    #[cfg(feature = "anderson")]
+    let anderson_cfg = AndersonCfg::from_env();
+    #[cfg(feature = "anderson")]
+    let mut anderson_hist_x: Vec<DVector<f64>> = Vec::new();
+    #[cfg(feature = "anderson")]
+    let mut anderson_hist_g: Vec<DVector<f64>> = Vec::new();
+    #[cfg(feature = "anderson")]
+    let mut anderson_reject_streak = 0usize;
+    #[cfg(feature = "anderson")]
+    let mut anderson_cooldown_left = 0usize;
+    #[cfg(feature = "anderson")]
+    let mut anderson_since_attempt = 0usize;
+    #[cfg(feature = "anderson")]
+    let mut anderson_block_start: Option<DVector<f64>> = None;
+    #[cfg(feature = "anderson")]
+    let mut anderson_block_len = 0usize;
+    #[cfg(feature = "anderson")]
+    let mut anderson_just_accepted = false;
+    #[cfg(feature = "anderson")]
+    let mut xa = DVector::zeros(n);
+    #[cfg(feature = "anderson")]
+    let mut ra = DVector::zeros(m);
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
@@ -251,6 +273,25 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
                     lag_retry = true;
                     break (0.0, sse);
                 }
+                // Prototype sweep ANDERSON_RETRY_TINY: a tiny first step
+                // right after an Anderson jump is evidence about damping
+                // mismatch at the landing point, not convergence (lag-jac
+                // retries exact the same way); retry once with fresh
+                // damping before accepting the tiny-step exit.
+                #[cfg(feature = "anderson")]
+                if anderson_cfg.retry_tiny && anderson_just_accepted {
+                    anderson_just_accepted = false;
+                    #[cfg(not(feature = "dogleg"))]
+                    {
+                        damping.lambda = -1.0;
+                        damping.initialize(o.tau, scale);
+                    }
+                    #[cfg(feature = "dogleg")]
+                    {
+                        trust.radius = 0.0;
+                    }
+                    continue;
+                }
                 return Ok(Status::Converged);
             }
             for i in 0..n {
@@ -391,6 +432,167 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
         }
         f.tracker().steps += 1;
         progressed = true;
+        // Anderson acceleration (`anderson` only): extrapolate the accepted
+        // LM fixed-point sequence `(x_i, G(x_i))` held in the history (after
+        // the swap above, `xt` is the pre-step iterate and `x` its image).
+        // The proposal is judged by the exact LM rule (finite, strictly
+        // smaller SSE at one extra residual evaluation); a rejected proposal
+        // does not move `x`. Bounded runs never extrapolate (the candidate
+        // could leave the box and the clipped map is not the smooth map the
+        // least squares assumes). An accepted jump does not increment
+        // `tracker.steps` (that counts LM steps; Anderson accepts are in
+        // `ANDERSON_ACCEPTS` and every evaluation, accepted or not, is in
+        // `nfev`).
+        #[cfg(feature = "anderson")]
+        if !BOUNDED && !small_f {
+            anderson_just_accepted = false;
+            // Prototype sweep ANDERSON_SPAN>1 stores pseudo-pairs
+            // (x_t, x_{t+span}) of the span-step map instead of per-step
+            // pairs, so history differences span macroscopic movement.
+            let pushed = if anderson_cfg.span <= 1 {
+                anderson_hist_x.push(xt.clone());
+                anderson_hist_g.push(x.clone());
+                true
+            } else {
+                if anderson_block_start.is_none() {
+                    anderson_block_start = Some(xt.clone());
+                }
+                anderson_block_len += 1;
+                if anderson_block_len >= anderson_cfg.span {
+                    anderson_hist_x.push(anderson_block_start.take().expect("block start"));
+                    anderson_hist_g.push(x.clone());
+                    anderson_block_len = 0;
+                    true
+                } else {
+                    false
+                }
+            };
+            if anderson_hist_x.len() > anderson_cfg.k_max {
+                anderson_hist_x.remove(0);
+                anderson_hist_g.remove(0);
+            }
+            if anderson_cooldown_left > 0 {
+                anderson_cooldown_left -= 1;
+            }
+            anderson_since_attempt += 1;
+            let eligible = pushed
+                && anderson_cooldown_left == 0
+                && f.tracker().steps >= anderson_cfg.min_steps
+                && anderson_since_attempt >= anderson_cfg.every
+                && anderson_hist_x.len() >= anderson_cfg.min_pairs;
+            if eligible {
+                match anderson_candidate(
+                    &anderson_hist_x,
+                    &anderson_hist_g,
+                    &d,
+                    &anderson_cfg,
+                ) {
+                    Some(cand) => {
+                        anderson_since_attempt = 0;
+                        ANDERSON_ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        xa.copy_from(&cand);
+                        let sse_before = sse;
+                        let sse_a = f.residual(&xa, &mut ra)?;
+                        if sse_a.is_finite() && sse_a < sse {
+                            // Damping follows the extrapolated step's own
+                            // rho: its reduction predicted by the last scaled
+                            // Jacobian `js` at the pre-step iterate (the model
+                            // is only a damping heuristic; acceptance above
+                            // was exact). Unusable prediction (pred <= 0 or
+                            // non-finite) resets lambda/radius to restart
+                            // damping where the jump landed; `keep` leaves
+                            // the LM step's update untouched.
+                            #[cfg(not(feature = "dogleg"))]
+                            match anderson_cfg.lambda_mode {
+                                AndersonLambda::Keep => {}
+                                AndersonLambda::Reset => damping.lambda = -1.0,
+                                AndersonLambda::Rho => {
+                                    let jump = (&xa - &x).component_mul(&d);
+                                    let jd = &js * &jump;
+                                    let pred_extra =
+                                        -2.0 * r.dot(&jd) - jd.norm_squared();
+                                    if pred_extra > 0.0 && pred_extra.is_finite() {
+                                        damping.accept((sse_before - sse_a) / pred_extra);
+                                    } else {
+                                        damping.lambda = -1.0;
+                                    }
+                                }
+                            }
+                            #[cfg(feature = "dogleg")]
+                            match anderson_cfg.lambda_mode {
+                                AndersonLambda::Keep => {}
+                                AndersonLambda::Reset => trust.radius = 0.0,
+                                AndersonLambda::Rho => {
+                                    let jump = (&xa - &x).component_mul(&d);
+                                    let jd = &js * &jump;
+                                    let pred_extra =
+                                        -2.0 * r.dot(&jd) - jd.norm_squared();
+                                    if pred_extra > 0.0 && pred_extra.is_finite() {
+                                        trust.accept(
+                                            (sse_before - sse_a) / pred_extra,
+                                            jump.norm(),
+                                        );
+                                    } else {
+                                        trust.radius = 0.0;
+                                    }
+                                }
+                            }
+                            std::mem::swap(&mut x, &mut xa);
+                            std::mem::swap(&mut r, &mut ra);
+                            sse = sse_a;
+                            f.accept();
+                            #[cfg(feature = "sketch-trial")]
+                            {
+                                sketch_cur = None;
+                            }
+                            #[cfg(feature = "lag-jac")]
+                            {
+                                lag_force_exact = true;
+                            }
+                            ANDERSON_ACCEPTS
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            // The extrapolated point breaks the LM-map
+                            // sequence: pairs spanning it are invalid.
+                            // (Prototype sweep ANDERSON_KEEP_HIST keeps them:
+                            // each pair is a valid (x, G(x)) sample on its
+                            // own, and immediate re-extrapolation is then
+                            // possible without a rebuild window.)
+                            if !anderson_cfg.keep_hist {
+                                anderson_hist_x.clear();
+                                anderson_hist_g.clear();
+                            }
+                            anderson_block_start = None;
+                            anderson_block_len = 0;
+                            anderson_reject_streak = 0;
+                            anderson_just_accepted = true;
+                        } else {
+                            ANDERSON_REJECTS
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            // Restore trial state a rejected evaluation may
+                            // have overwritten (VarPro's stored projection):
+                            // re-evaluating the accepted iterate and accepting
+                            // it is the identity on every solver.
+                            f.trial_restore(&x, &mut ra)?;
+                            anderson_reject_streak += 1;
+                            if anderson_reject_streak >= anderson_cfg.max_rejects {
+                                anderson_hist_x.clear();
+                                anderson_hist_g.clear();
+                                anderson_block_start = None;
+                                anderson_block_len = 0;
+                                anderson_reject_streak = 0;
+                                anderson_cooldown_left = anderson_cfg.cooldown;
+                            }
+                        }
+                    }
+                    None => {
+                        // The LS solve itself was the attempt's cost: pace
+                        // further solves by EVERY from here too.
+                        anderson_since_attempt = 0;
+                        ANDERSON_SKIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
+        }
         if small_f && !use_lag {
             return Ok(Status::Converged);
         }
@@ -587,6 +789,20 @@ pub trait SketchTrial {
     ) -> Option<f64> {
         None
     }
+
+    /// Undo the trial state of a rejected Anderson evaluation (`anderson`
+    /// only): restoring the accepted iterate is the identity for solvers
+    /// without pending-trial state (the default), while VarPro overrides it
+    /// to re-evaluate at `x` and accept, because a rejected evaluation
+    /// overwrites the stored projection its Jacobian reads.
+    #[cfg(feature = "anderson")]
+    fn trial_restore(
+        &mut self,
+        _x: &DVector<f64>,
+        _r: &mut DVector<f64>,
+    ) -> crate::tracker::Res<f64> {
+        Ok(0.0)
+    }
 }
 
 impl SketchTrial for super::full::FullLsq<'_> {
@@ -613,8 +829,20 @@ impl SketchTrial for super::full::FullLsq<'_> {
     }
 }
 
-/// VarPro: no screening in v1 (see the trait docs); defaults apply.
-impl SketchTrial for super::varpro::VarPro<'_> {}
+/// VarPro: no screening in v1 (see the trait docs); defaults apply, except
+/// the Anderson trial restore, which must refresh the stored projection.
+impl SketchTrial for super::varpro::VarPro<'_> {
+    #[cfg(feature = "anderson")]
+    fn trial_restore(
+        &mut self,
+        x: &DVector<f64>,
+        r: &mut DVector<f64>,
+    ) -> crate::tracker::Res<f64> {
+        let sse = Lsq::residual(self, x, r)?;
+        self.accept();
+        Ok(sse)
+    }
+}
 
 /// Conservative sketch-reject predicate (`sketch-trial`). A trial is rejected
 /// without a full evaluation only if both hold:
@@ -829,7 +1057,7 @@ mod tests {
         assert!(!sketch_reject(1e30, sub_cur, 0.0, m, m_sub));
     }
 
-    #[cfg(any(feature = "lag-jac", feature = "dogleg"))]
+    #[cfg(any(feature = "lag-jac", feature = "dogleg", feature = "anderson"))]
     struct ExpStub {
         tr: Tracker,
         ts: Vec<f64>,
@@ -837,7 +1065,7 @@ mod tests {
         jac_calls: usize,
     }
 
-    #[cfg(any(feature = "lag-jac", feature = "dogleg"))]
+    #[cfg(any(feature = "lag-jac", feature = "dogleg", feature = "anderson"))]
     impl Lsq for ExpStub {
         fn dims(&self) -> (usize, usize) {
             (2, self.ts.len())
@@ -867,7 +1095,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "lag-jac", feature = "dogleg"))]
+    #[cfg(any(feature = "lag-jac", feature = "dogleg", feature = "anderson"))]
     impl SketchTrial for ExpStub {}
 
     #[cfg(feature = "lag-jac")]
@@ -961,6 +1189,164 @@ mod tests {
         let theta = stub.tr.best_theta.expect("a best point was recorded");
         assert!(theta[0].abs() <= 1e-8, "theta {theta:?} not at the floor");
     }
+
+    #[cfg(feature = "anderson")]
+    #[test]
+    fn anderson_extrapolation_is_exact_on_an_affine_map() {
+        // G(x) = x* + Q (x - x*) is the local model of a crawl: Anderson
+        // with enough pairs minimises ||sum alpha_i (G(x_i) - x_i)|| at zero,
+        // and every zero-residual alpha mixture gives sum alpha_i G(x_i) =
+        // x* exactly. Scalar rate 0.99 (alphas of order 100) and a 2-D
+        // diagonal map with rates 0.9/0.5.
+        let cfg = AndersonCfg::from_env();
+        for q in [0.9f64, 0.99] {
+            let (mut xs, mut gs) = (Vec::new(), Vec::new());
+            for i in 0..4 {
+                xs.push(DVector::from_vec(vec![2.0 * q.powi(i as i32)]));
+                gs.push(DVector::from_vec(vec![2.0 * q.powi(i as i32 + 1)]));
+            }
+            let cand = anderson_candidate(&xs, &gs, &DVector::from_vec(vec![1.0]), &cfg)
+                .expect("geometric history extrapolates");
+            assert!(cand[0].abs() <= 1e-9, "q={q}: candidate {cand:?} != 0");
+        }
+        let star = [1.0f64, -2.0];
+        let rates = [0.9f64, 0.5];
+        let (mut xs, mut gs) = (Vec::new(), Vec::new());
+        for i in 0..5 {
+            xs.push(DVector::from_vec(vec![
+                star[0] + 3.0 * rates[0].powi(i as i32),
+                star[1] - 1.0 * rates[1].powi(i as i32),
+            ]));
+            gs.push(DVector::from_vec(vec![
+                star[0] + 3.0 * rates[0].powi(i as i32 + 1),
+                star[1] - 1.0 * rates[1].powi(i as i32 + 1),
+            ]));
+        }
+        let cand = anderson_candidate(
+            &xs,
+            &gs,
+            &DVector::from_vec(vec![1.0, 1.0]),
+            &cfg,
+        )
+        .expect("2-D affine history extrapolates");
+        assert!(
+            (cand[0] - star[0]).abs() <= 1e-8 && (cand[1] - star[1]).abs() <= 1e-8,
+            "candidate {cand:?} != {star:?}"
+        );
+    }
+
+    #[cfg(feature = "anderson")]
+    #[test]
+    fn anderson_exp_fit_matches_the_lm_loss_without_oscillation() {
+        // Same exponential fit as the lag-jac/dogleg tests: plain LM reaches
+        // best loss <= 1e-20 at the truth. With Anderson active the fit must
+        // reach the same loss (same ftol/xtol rules, acceptance always on
+        // true residuals, so the loss sequence cannot oscillate) at the
+        // truth, in a bounded number of LM steps. (This fit converges in
+        // 7 LM steps, below the MIN_STEPS gate, so it checks the untouched
+        // path; the Rosenbrock test below exercises triggered Anderson.)
+        let truth = [1.3f64, 0.7f64];
+        let ts: Vec<f64> = (0..60).map(|i| 3.0 * i as f64 / 59.0).collect();
+        let ys: Vec<f64> = ts.iter().map(|&t| truth[0] * (-truth[1] * t).exp()).collect();
+        let mut stub = ExpStub {
+            tr: Tracker::new(1000.0, 1.0),
+            ts,
+            ys,
+            jac_calls: 0,
+        };
+        let status = solve(
+            &mut stub,
+            &DVector::from_vec(vec![1.0, 1.1]),
+            &Opts::default(),
+        );
+        assert_eq!(status, Status::Converged, "jac_calls={}", stub.jac_calls);
+        assert!(
+            stub.tr.best_loss <= 1e-20,
+            "best loss {} above 1e-20",
+            stub.tr.best_loss
+        );
+        let theta = stub.tr.best_theta.expect("a best point was recorded");
+        assert!(
+            (theta[0] - truth[0]).abs() <= 1e-6 && (theta[1] - truth[1]).abs() <= 1e-6,
+            "theta {theta:?} != truth {truth:?}"
+        );
+        assert!(
+            stub.tr.steps <= 200,
+            "fit did not settle: steps={} jac_calls={}",
+            stub.tr.steps,
+            stub.jac_calls
+        );
+    }
+
+    // Rosenbrock residuals [1 - x, 10 (y - x^2)]: the curved-valley crawl
+    // LM is known for, used here to exercise Anderson end-to-end (the exp
+    // fit above converges in 7 LM steps, below the MIN_STEPS gate).
+    #[cfg(feature = "anderson")]
+    struct RosenbrockStub {
+        tr: Tracker,
+        jac_calls: usize,
+    }
+
+    #[cfg(feature = "anderson")]
+    impl Lsq for RosenbrockStub {
+        fn dims(&self) -> (usize, usize) {
+            (2, 2)
+        }
+        fn tracker(&mut self) -> &mut Tracker {
+            &mut self.tr
+        }
+        fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
+            r[0] = 1.0 - x[0];
+            r[1] = 10.0 * (x[1] - x[0] * x[0]);
+            let raw = r.norm_squared();
+            let sse = self.tr.timed(|| raw)?;
+            self.tr.record(x.as_slice(), sse);
+            Ok(sse)
+        }
+        fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+            self.tr.check()?;
+            self.jac_calls += 1;
+            j[(0, 0)] = -1.0;
+            j[(0, 1)] = 0.0;
+            j[(1, 0)] = -20.0 * x[0];
+            j[(1, 1)] = 10.0;
+            Ok(true)
+        }
+    }
+
+    #[cfg(feature = "anderson")]
+    impl SketchTrial for RosenbrockStub {}
+
+    #[cfg(feature = "anderson")]
+    #[test]
+    fn anderson_rosenbrock_valley_fit_converges_without_oscillation() {
+        let mut stub = RosenbrockStub {
+            tr: Tracker::new(1000.0, 1.0),
+            jac_calls: 0,
+        };
+        let status = solve(
+            &mut stub,
+            &DVector::from_vec(vec![-1.2, 1.0]),
+            &Opts::default(),
+        );
+        assert_eq!(status, Status::Converged, "jac_calls={}", stub.jac_calls);
+        assert!(
+            stub.tr.best_loss <= 1e-18,
+            "best loss {} above 1e-18",
+            stub.tr.best_loss
+        );
+        let theta = stub.tr.best_theta.expect("a best point was recorded");
+        assert!(
+            (theta[0] - 1.0).abs() <= 1e-6 && (theta[1] - 1.0).abs() <= 1e-6,
+            "theta {theta:?} != (1, 1)"
+        );
+        assert!(
+            stub.tr.steps <= 200,
+            "fit did not settle: steps={} jac_calls={}",
+            stub.tr.steps,
+            stub.jac_calls
+        );
+    }
 }
 
 // Lagged-Jacobian instrumentation and gradient refresh (lag-jac only), placed
@@ -1028,4 +1414,201 @@ fn lag_set_grad(fac: &mut LmFactor, grad: &DVector<f64>) -> bool {
             true
         }
     }
+}
+
+// Anderson acceleration (`anderson` only), placed after the test module like
+// the lag-jac helpers so default-build production lines are untouched.
+// Counters are process-global; benchmarks snapshot deltas around each case.
+#[cfg(feature = "anderson")]
+pub static ANDERSON_ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(feature = "anderson")]
+pub static ANDERSON_ACCEPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(feature = "anderson")]
+pub static ANDERSON_REJECTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(feature = "anderson")]
+pub static ANDERSON_SKIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How damping reacts to an accepted Anderson jump (see the call site).
+#[cfg(feature = "anderson")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AndersonLambda {
+    Rho,
+    Reset,
+    Keep,
+}
+
+/// Prototype knobs, from `constants` with env overrides for A/B sweeps
+/// (`ANDERSON_K`, `ANDERSON_MIN_PAIRS`, `ANDERSON_MIN_STEPS`,
+/// `ANDERSON_EVERY`, `ANDERSON_COOLDOWN`, `ANDERSON_MAX_REJECTS`,
+/// `ANDERSON_RANK_RTOL`, `ANDERSON_MAX_ALPHA`, `ANDERSON_MAX_JUMP`,
+/// `ANDERSON_PRED_RATIO`, `ANDERSON_LAMBDA=rho|reset|keep`,
+/// `ANDERSON_RELAX`, `ANDERSON_SPAN`, `ANDERSON_KEEP_HIST`,
+/// `ANDERSON_RETRY_TINY`; defaults are the constants plus relax=1,
+/// lambda=rho, span=1, keep-history/retry-tiny off). The env reads are
+/// sweep scaffolding for this feature-gated prototype only; a production
+/// version would take the constants as-is.
+#[cfg(feature = "anderson")]
+struct AndersonCfg {
+    k_max: usize,
+    min_pairs: usize,
+    min_steps: usize,
+    every: usize,
+    cooldown: usize,
+    max_rejects: usize,
+    rank_rtol: f64,
+    max_alpha_sum: f64,
+    max_jump_mult: f64,
+    pred_ratio: f64,
+    lambda_mode: AndersonLambda,
+    relax: f64,
+    keep_hist: bool,
+    span: usize,
+    retry_tiny: bool,
+}
+
+#[cfg(feature = "anderson")]
+fn anderson_env_usize(name: &str, def: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(def)
+}
+
+#[cfg(feature = "anderson")]
+fn anderson_env_f64(name: &str, def: f64) -> f64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(def)
+}
+
+#[cfg(feature = "anderson")]
+impl AndersonCfg {
+    fn from_env() -> Self {
+        use crate::constants::*;
+        let k_max = anderson_env_usize("ANDERSON_K", ANDERSON_K_MAX).clamp(2, 16);
+        let lambda_mode = match std::env::var("ANDERSON_LAMBDA").as_deref() {
+            Ok("reset") => AndersonLambda::Reset,
+            Ok("keep") => AndersonLambda::Keep,
+            _ => AndersonLambda::Rho,
+        };
+        AndersonCfg {
+            k_max,
+            min_pairs: anderson_env_usize("ANDERSON_MIN_PAIRS", ANDERSON_MIN_PAIRS)
+                .clamp(2, k_max),
+            min_steps: anderson_env_usize("ANDERSON_MIN_STEPS", ANDERSON_MIN_STEPS),
+            every: anderson_env_usize("ANDERSON_EVERY", ANDERSON_EVERY).max(1),
+            cooldown: anderson_env_usize("ANDERSON_COOLDOWN", ANDERSON_COOLDOWN),
+            max_rejects: anderson_env_usize("ANDERSON_MAX_REJECTS", ANDERSON_MAX_REJECTS).max(1),
+            rank_rtol: anderson_env_f64("ANDERSON_RANK_RTOL", ANDERSON_RANK_RTOL),
+            max_alpha_sum: anderson_env_f64("ANDERSON_MAX_ALPHA", ANDERSON_MAX_ALPHA_SUM),
+            max_jump_mult: anderson_env_f64("ANDERSON_MAX_JUMP", ANDERSON_MAX_JUMP_MULT),
+            pred_ratio: anderson_env_f64("ANDERSON_PRED_RATIO", ANDERSON_PRED_RATIO),
+            lambda_mode,
+            relax: anderson_env_f64("ANDERSON_RELAX", 1.0),
+            keep_hist: std::env::var("ANDERSON_KEEP_HIST").is_ok(),
+            span: anderson_env_usize("ANDERSON_SPAN", 1).max(1),
+            retry_tiny: std::env::var("ANDERSON_RETRY_TINY").is_ok(),
+        }
+    }
+}
+
+/// Anderson (type-II) candidate from the last `p` accepted-step pairs
+/// `(hist_x[i], hist_g[i] = G(hist_x[i]))`, oldest first, in the column-scaled
+/// metric `d`: eliminate `alpha_last = 1 - sum alpha_i` from
+/// `sum alpha_i = 1`, solve `min ||f_last + DF a||` with `DF` columns
+/// `f_i - f_last` (scaled fixed-point residuals `f_i = (G(x_i) - x_i) * d`)
+/// by truncated pseudoinverse of the Gram matrix, and mix
+/// `candidate = sum alpha_i G(x_i)`. Returns `None` (no evaluation spent)
+/// when the history is degenerate, the predicted fixed-point residual does
+/// not shrink enough, or the coefficients/jump exceed their caps.
+#[cfg(feature = "anderson")]
+fn anderson_candidate(
+    hist_x: &[DVector<f64>],
+    hist_g: &[DVector<f64>],
+    d: &DVector<f64>,
+    cfg: &AndersonCfg,
+) -> Option<DVector<f64>> {
+    let p = hist_x.len();
+    if p < cfg.min_pairs || hist_g.len() != p || p < 2 {
+        return None;
+    }
+    let n = d.len();
+    if hist_x.iter().chain(hist_g.iter()).any(|v| v.len() != n) {
+        return None;
+    }
+    // Scaled fixed-point residuals, oldest first.
+    let mut fs: Vec<DVector<f64>> = Vec::with_capacity(p);
+    for i in 0..p {
+        fs.push((&hist_g[i] - &hist_x[i]).component_mul(d));
+    }
+    if fs.iter().any(|v| !v.iter().all(|x| x.is_finite())) {
+        return None;
+    }
+    let f_last = &fs[p - 1];
+    let f_last_norm = f_last.norm();
+    if !(f_last_norm > 0.0 && f_last_norm.is_finite()) {
+        return None;
+    }
+    let c = p - 1;
+    let mut dfm = DMatrix::zeros(n, c);
+    for j in 0..c {
+        for i in 0..n {
+            dfm[(i, j)] = fs[j][i] - f_last[i];
+        }
+    }
+    let gram = dfm.tr_mul(&dfm);
+    let rhs = &dfm.tr_mul(f_last) * -1.0;
+    let svd = gram.svd(true, true);
+    let Some(v_t) = &svd.v_t else { return None };
+    let sing = &svd.singular_values;
+    let smax = sing.iter().copied().fold(0.0f64, f64::max);
+    if !(smax > 0.0 && smax.is_finite()) || !sing.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    // Gram = V diag(sing) V^T (PSD), `v_t` rows are the eigenvectors:
+    // a = sum_{kept i} (v_i^T rhs / sing_i) v_i.
+    let tmp = v_t * &rhs;
+    let mut a: DVector<f64> = DVector::zeros(c);
+    for i in 0..c {
+        if sing[i] > cfg.rank_rtol * smax && sing[i] > 0.0 {
+            let coef = tmp[i] / sing[i];
+            for j in 0..c {
+                a[j] += v_t[(i, j)] * coef;
+            }
+        }
+    }
+    if !a.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    // Predicted fixed-point residual after mixing; spend no evaluation
+    // unless the model says it shrinks clearly.
+    let resid = f_last + &dfm * &a;
+    let pred_ratio_val = resid.norm() / f_last_norm;
+    if !(pred_ratio_val <= cfg.pred_ratio) {
+        return None;
+    }
+    let alpha_last: f64 = 1.0 - a.iter().sum::<f64>();
+    let alpha_sum: f64 = a.iter().map(|v| v.abs()).sum::<f64>() + alpha_last.abs();
+    if !(alpha_sum.is_finite() && alpha_sum <= cfg.max_alpha_sum) {
+        return None;
+    }
+    let mut cand = DVector::zeros(n);
+    for i in 0..c {
+        cand += &hist_g[i] * a[i];
+    }
+    cand += &hist_g[p - 1] * alpha_last;
+    if !cand.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    // Optional relaxation of the jump (prototype sweep): cand = g_last +
+    // relax * (mixed - g_last); relax=1 is plain type-II Anderson.
+    cand -= &hist_g[p - 1];
+    cand.scale_mut(cfg.relax);
+    cand += &hist_g[p - 1];
+    let jump_norm = (&cand - &hist_g[p - 1]).component_mul(d).norm();
+    if !(jump_norm > 0.0 && jump_norm <= cfg.max_jump_mult * f_last_norm) {
+        return None;
+    }
+    Some(cand)
 }

@@ -88,6 +88,64 @@ pub const SKETCH_MIN_M: usize = 1024;
 #[cfg(feature = "sketch-trial")]
 pub const SKETCH_MARGIN: f64 = 1.0;
 
+/// Anderson acceleration of the accepted-LM-step sequence (`anderson` only):
+/// after an accepted LM step the last pairs `(x_i, G(x_i))` (G = one LM step)
+/// are kept, and a constrained least-squares extrapolation
+/// `min ||sum alpha_i (G(x_i) - x_i)||` s.t. `sum alpha_i = 1` proposes
+/// `sum alpha_i G(x_i)`, accepted only on a strict true-SSE decrease (the LM
+/// rule). It targets many-step valley crawls (thousands of tiny steps); the
+/// `MIN_STEPS` gate keeps few-step fits on the untouched path. Safeguards:
+/// history cleared on an Anderson accept (the map sequence breaks) and on
+/// `MAX_REJECTS` consecutive rejects (plus a cooldown), coefficient/jump caps,
+/// Gram-eigenvalue truncation in the extrapolation solve, and no Anderson
+/// at all for bounded runs. On an accept, damping follows the extrapolated
+/// step's rho (Nielsen update on its model-predicted reduction), resetting
+/// lambda when that prediction is unusable; see `solvers::core`.
+#[cfg(feature = "anderson")]
+pub const ANDERSON_K_MAX: usize = 5;
+/// Pairs required before the first proposal (2 differences minimum).
+#[cfg(feature = "anderson")]
+pub const ANDERSON_MIN_PAIRS: usize = 3;
+/// Accepted LM steps before Anderson engages (few-step fits never reach it).
+#[cfg(feature = "anderson")]
+pub const ANDERSON_MIN_STEPS: usize = 16;
+/// Minimum accepted LM steps between extrapolation solves/evaluations
+/// (paces both attempts and safeguard skips, whose LS solve is the cost).
+#[cfg(feature = "anderson")]
+pub const ANDERSON_EVERY: usize = 8;
+/// Accepted steps suppressed after the reject-streak clear.
+#[cfg(feature = "anderson")]
+pub const ANDERSON_COOLDOWN: usize = 16;
+/// Consecutive rejected extrapolations that clear the history.
+#[cfg(feature = "anderson")]
+pub const ANDERSON_MAX_REJECTS: usize = 2;
+/// Gram eigenvalues below this fraction of the largest are truncated (the
+/// differences of a near-geometric crawl are almost collinear by design).
+#[cfg(feature = "anderson")]
+pub const ANDERSON_RANK_RTOL: f64 = 1e-12;
+/// Cap on `sum |alpha_i|`. Measured on the crawl cases: useful stationary
+/// extrapolations have `sum |alpha|` of order 1-20, while valley crawls
+/// demand 1e2-1e5 (near-unit contraction rate) and their candidates were
+/// uniformly SSE-uphill, so the cap turns them into no-evaluation skips.
+#[cfg(feature = "anderson")]
+pub const ANDERSON_MAX_ALPHA_SUM: f64 = 100.0;
+/// Cap on the extrapolated jump, as a multiple of the last scaled LM step.
+#[cfg(feature = "anderson")]
+pub const ANDERSON_MAX_JUMP_MULT: f64 = 1e4;
+/// Proposal skipped (no evaluation spent) unless the least-squares model
+/// predicts the fixed-point residual `||G(x)-x||` to shrink by at least this.
+#[cfg(feature = "anderson")]
+pub const ANDERSON_PRED_RATIO: f64 = 0.9;
+
+/// Spectral start gate (`spectral-init` only): the ESPRIT/Prony estimator
+/// runs only when the model has at most this many parameters. Measured on
+/// the compact synthetic suite (25 ms): p<=8 mixtures gain 6.5-28x and
+/// rescue wrong-basin starts, but estimator cost grows sharply with the
+/// number of declared frequencies/rates (p=99 median wall ~72 ms, budget
+/// blown, 0/20 solved). Larger models keep the caller's start unchanged.
+#[cfg(feature = "spectral-init")]
+pub const SPECTRAL_MAX_P: usize = 16;
+
 // Linear algebra (`linalg`).
 
 /// Singular values below this × σ_max × max(m, n) count as zero (rank cut-off).
