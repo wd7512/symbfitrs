@@ -531,18 +531,19 @@ a **fused SinCos instruction** for same-argument pairs in fj tapes
 (ceiling ~1.35× on A-type evals) and trivial-op block fusion only if real
 panel tapes contain long transcendental-free chains.
 
-### Updated ranking (gate-informed)
+### Updated ranking (gate-informed, final)
 
 | # | Idea | Status |
 |---|---|---|
-| 1 | tanh kernel via libm inner exp (fixup scan attached) | −9% in-tape, full accuracy; 17% of panel. Must not inherit fast-exp |
-| 2 | log1p rr9 + fused Log1p tape pattern | 2× sorted micro; needs in-crate prototype + pattern fusion; panel prevalence unmeasured |
-| 3 | Sortedness gate (bind-time mono bit → per-op kernel/libm) | Risk isolation for 1–2 & exp; captures shuffled frontier (Stringer 40%) |
-| 4 | exp deg-12 kernel | Parity sorted locally; x86 gate decides |
-| 5 | Fused SinCos tape instruction | ~1.35× ceiling on fj-type evals; small, targeted |
-| 6 | Relative ftol loosening beyond PR #200 | Param-safe; expected <1% (below speed bar) |
-| 7 | erf kernel | −19% in-tape but <0.5% of timed panel — demoted by audit |
-| — | Mixed-precision (both variants), phase floor, Bhaskara/cheap defaults, pow kernel (tape shape), LUTs, segment exp/sin, small-arg, Estrin trig | **Rejected on evidence above** |
+| 1 | **spectral-init** (window [2,10], constant-aware v2, K=1 fast path) | **2× CONFIRMED**: panel p8 6.87×/10.90×, p10 12–19× (bin), frontier +23 rescues, S parity. Panel+frontier S 1099→1122 with struct-init |
+| 2 | **lin-init + CGLS** (p≥16, structural gate, adaptive probes) | **2× CONFIRMED**: panel coupled_tanh p≥32 2.18×/2.09× (bin 2.9×), S parity, zero losses after hardening |
+| 3 | **struct-init** (peaks/am/chirp/multi-peak, shared-width forms) | **S +34 shapes frontier**; multi-peak wall **3.98× at m=5000** (2× from m≈2000); XPS strict +36 (k≤3) / +50 (k≥4); loss pre-gate keeps panel S |
+| 4 | erfcx-fast (Chebyshev/Padé) | BtB class 5.4× synthetic / 1.93× pooled real; ≤0.47% of panel |
+| 5 | square-normal LmFactor | MGH 2.5–3.3× on 9 timed cases (gate-perfect iterations only); ~0.9% panel weight |
+| 6 | order-policy (sortedness dispatch) | Risk isolation; 2.2× tape on shuffled sinmix but 1.04× fit (few-step class) |
+| 7 | exp kernel, tanh kernel, log1p, fused SinCos, pow (vector exponent) | Kernel wins without fit-level 2×; keep as library of measured kernels |
+
+Rejected with tight ceilings: mixed precision (both variants), phase floor, Bhaskara/cheap defaults, pow kernel in tape shape, LUTs (except cheap-erf), segment exp/sin, small-arg shortcuts, Estrin trig, Anderson, lagged Jacobian, dogleg, sketching, trivial-op fusion, parameter-SIMD, binding overhead (1.22×), grid recurrence, reparameterisation, multi-start, exact Hessian, algebraic simplification, closed-form Gram, fused blocks, stacking levers.
 
 ## Rounds 4-5: the 2x hunt (many mechanisms, two survivors)
 
