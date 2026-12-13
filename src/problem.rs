@@ -4,9 +4,9 @@
 //! For separable models f = Φ(β) α + c(β), the `sep` program outputs [c, Φ_0, …, Φ_{k-1}]
 //! (α set to zero), with α = θ[linear_idx], β = θ[nonlinear_idx].
 
-use std::sync::Arc;
 #[cfg(feature = "sketch-trial")]
 use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::Arc;
 
 use nalgebra::DMatrix;
 
@@ -141,7 +141,8 @@ impl Problem {
                     raw_y: raw_y
                         .as_ref()
                         .map(|y| (0..m).step_by(q).map(|i| y[i]).collect()),
-                    w: w.as_ref().map(|w| (0..m).step_by(q).map(|i| w[i]).collect()),
+                    w: w.as_ref()
+                        .map(|w| (0..m).step_by(q).map(|i| w[i]).collect()),
                     out: vec![0.0; m_sub],
                 })
         } else {
@@ -327,7 +328,10 @@ mod sketch_tests {
                 let (got, m_sub) = prob.sketch_sse(theta).expect("sketch tape bound");
                 assert_eq!(m_sub, (prob.m).div_ceil(q));
                 let rel = (got - want).abs() / want.max(1e-300);
-                assert!(rel < 1e-12, "weighted={weighted} sketch {got} vs rows {want}");
+                assert!(
+                    rel < 1e-12,
+                    "weighted={weighted} sketch {got} vs rows {want}"
+                );
             }
         }
     }
@@ -362,7 +366,10 @@ mod sketch_tests {
         );
         assert!(tr.best_loss <= 1e-16, "best loss {}", tr.best_loss);
         let theta = tr.best_theta.expect("a best point");
-        assert!((theta[0] - 0.8).abs() < 1e-6 && (theta[1] - 2.3).abs() < 1e-6, "{theta:?}");
+        assert!(
+            (theta[0] - 0.8).abs() < 1e-6 && (theta[1] - 2.3).abs() < 1e-6,
+            "{theta:?}"
+        );
     }
 }
 

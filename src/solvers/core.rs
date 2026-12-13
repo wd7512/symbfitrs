@@ -72,7 +72,11 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
     #[cfg(feature = "sketch-trial")]
     let mut sketch_cur: Option<f64> = f.sketch_sse(&x).map(|(s, _)| s);
     #[cfg(feature = "phase-stop")]
-    let (floor, ftol, xtol) = (crate::constants::PHASE_LOSS_FLOOR.max(o.loss_floor) / f.tracker().inv_scale, crate::constants::PHASE_FTOL, crate::constants::PHASE_XTOL);
+    let (floor, ftol, xtol) = (
+        crate::constants::PHASE_LOSS_FLOOR.max(o.loss_floor) / f.tracker().inv_scale,
+        crate::constants::PHASE_FTOL,
+        crate::constants::PHASE_XTOL,
+    );
     #[cfg(not(feature = "phase-stop"))]
     let (floor, ftol, xtol) = (o.loss_floor / f.tracker().inv_scale, o.ftol, o.xtol);
     let mut js = DMatrix::zeros(m, n);
@@ -175,7 +179,8 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
             if !f.jacobian(&x, &mut js)? {
                 return Ok(f.tracker().nonfinite_abort(progressed));
             }
-            let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
+            let Some(base) =
+                scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
             else {
                 return Ok(f.tracker().nonfinite_abort(progressed));
             };
@@ -197,8 +202,7 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
                 None
             };
             let jsr0 = selected.as_ref().unwrap_or(&js);
-            let Some((scale0, fac0)) =
-                LmFactor::new(jsr0, &r, selected.is_none().then_some(&grad))
+            let Some((scale0, fac0)) = LmFactor::new(jsr0, &r, selected.is_none().then_some(&grad))
             else {
                 return Ok(Status::Failure("factorisation failed".into()));
             };
@@ -246,11 +250,7 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
             dl_sd.copy_from(&dl_grad);
             dl_sd.scale_mut(-alpha);
             let initial = dl_sd.norm();
-            let initial = if initial > 0.0 {
-                initial
-            } else {
-                dl_gn.norm()
-            };
+            let initial = if initial > 0.0 { initial } else { dl_gn.norm() };
             trust.initialize(initial);
         }
         #[cfg(feature = "sketch-trial")]
@@ -483,12 +483,7 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
                 && anderson_since_attempt >= anderson_cfg.every
                 && anderson_hist_x.len() >= anderson_cfg.min_pairs;
             if eligible {
-                match anderson_candidate(
-                    &anderson_hist_x,
-                    &anderson_hist_g,
-                    &d,
-                    &anderson_cfg,
-                ) {
+                match anderson_candidate(&anderson_hist_x, &anderson_hist_g, &d, &anderson_cfg) {
                     Some(cand) => {
                         anderson_since_attempt = 0;
                         ANDERSON_ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -511,8 +506,7 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
                                 AndersonLambda::Rho => {
                                     let jump = (&xa - &x).component_mul(&d);
                                     let jd = &js * &jump;
-                                    let pred_extra =
-                                        -2.0 * r.dot(&jd) - jd.norm_squared();
+                                    let pred_extra = -2.0 * r.dot(&jd) - jd.norm_squared();
                                     if pred_extra > 0.0 && pred_extra.is_finite() {
                                         damping.accept((sse_before - sse_a) / pred_extra);
                                     } else {
@@ -527,13 +521,10 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
                                 AndersonLambda::Rho => {
                                     let jump = (&xa - &x).component_mul(&d);
                                     let jd = &js * &jump;
-                                    let pred_extra =
-                                        -2.0 * r.dot(&jd) - jd.norm_squared();
+                                    let pred_extra = -2.0 * r.dot(&jd) - jd.norm_squared();
                                     if pred_extra > 0.0 && pred_extra.is_finite() {
-                                        trust.accept(
-                                            (sse_before - sse_a) / pred_extra,
-                                            jump.norm(),
-                                        );
+                                        trust
+                                            .accept((sse_before - sse_a) / pred_extra, jump.norm());
                                     } else {
                                         trust.radius = 0.0;
                                     }
@@ -551,8 +542,7 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
                             {
                                 lag_force_exact = true;
                             }
-                            ANDERSON_ACCEPTS
-                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            ANDERSON_ACCEPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             // The extrapolated point breaks the LM-map
                             // sequence: pairs spanning it are invalid.
                             // (Prototype sweep ANDERSON_KEEP_HIST keeps them:
@@ -568,8 +558,7 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
                             anderson_reject_streak = 0;
                             anderson_just_accepted = true;
                         } else {
-                            ANDERSON_REJECTS
-                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            ANDERSON_REJECTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             // Restore trial state a rejected evaluation may
                             // have overwritten (VarPro's stored projection):
                             // re-evaluating the accepted iterate and accepting
@@ -704,8 +693,8 @@ impl TrustRegion {
 
     fn accept(&mut self, rho: f64, step_norm: f64) {
         if rho > crate::constants::DOGLEG_RHO_HIGH && step_norm >= 0.9 * self.radius {
-            self.radius =
-                (self.radius * crate::constants::DOGLEG_GROW).min(crate::constants::DOGLEG_RADIUS_MAX);
+            self.radius = (self.radius * crate::constants::DOGLEG_GROW)
+                .min(crate::constants::DOGLEG_RADIUS_MAX);
         } else if rho < crate::constants::DOGLEG_RHO_LOW {
             self.radius *= 0.5;
         }
@@ -728,12 +717,7 @@ impl TrustRegion {
 /// boundary point when the Cauchy point lies outside it, otherwise the
 /// point where the segment `sd -> gn` crosses the trust boundary.
 #[cfg(feature = "dogleg")]
-fn dogleg_step(
-    sd: &DVector<f64>,
-    gn: &DVector<f64>,
-    radius: f64,
-    out: &mut DVector<f64>,
-) {
+fn dogleg_step(sd: &DVector<f64>, gn: &DVector<f64>, radius: f64, out: &mut DVector<f64>) {
     if gn.norm() <= radius {
         out.copy_from(gn);
         return;
@@ -784,11 +768,7 @@ pub trait SketchTrial {
 
     /// Full SSE at `x` written into `r`, without `Tracker` timing/recording.
     /// Used only by the sketch verification counter (`SKETCH_VERIFY_REJECTS`).
-    fn full_sse_unrecorded(
-        &mut self,
-        _x: &DVector<f64>,
-        _r: &mut DVector<f64>,
-    ) -> Option<f64> {
+    fn full_sse_unrecorded(&mut self, _x: &DVector<f64>, _r: &mut DVector<f64>) -> Option<f64> {
         None
     }
 
@@ -817,11 +797,7 @@ impl SketchTrial for super::full::FullLsq<'_> {
         None
     }
 
-    fn full_sse_unrecorded(
-        &mut self,
-        _x: &DVector<f64>,
-        _r: &mut DVector<f64>,
-    ) -> Option<f64> {
+    fn full_sse_unrecorded(&mut self, _x: &DVector<f64>, _r: &mut DVector<f64>) -> Option<f64> {
         #[cfg(feature = "sketch-trial")]
         return Some(self.prob.residual(_x.as_slice(), _r.as_mut_slice()));
         #[cfg(not(feature = "sketch-trial"))]
@@ -1105,7 +1081,10 @@ mod tests {
     fn lagged_exp_fit_matches_truth_with_fewer_jacobians() {
         let truth = [1.3f64, 0.7f64];
         let ts: Vec<f64> = (0..60).map(|i| 3.0 * i as f64 / 59.0).collect();
-        let ys: Vec<f64> = ts.iter().map(|&t| truth[0] * (-truth[1] * t).exp()).collect();
+        let ys: Vec<f64> = ts
+            .iter()
+            .map(|&t| truth[0] * (-truth[1] * t).exp())
+            .collect();
         let mut stub = ExpStub {
             tr: Tracker::new(1000.0, 1.0),
             ts,
@@ -1145,7 +1124,10 @@ mod tests {
         // fresh Jacobian per iteration (no lagging under this feature).
         let truth = [1.3f64, 0.7f64];
         let ts: Vec<f64> = (0..60).map(|i| 3.0 * i as f64 / 59.0).collect();
-        let ys: Vec<f64> = ts.iter().map(|&t| truth[0] * (-truth[1] * t).exp()).collect();
+        let ys: Vec<f64> = ts
+            .iter()
+            .map(|&t| truth[0] * (-truth[1] * t).exp())
+            .collect();
         let mut stub = ExpStub {
             tr: Tracker::new(1000.0, 1.0),
             ts,
@@ -1224,13 +1206,8 @@ mod tests {
                 star[1] - 1.0 * rates[1].powi(i as i32 + 1),
             ]));
         }
-        let cand = anderson_candidate(
-            &xs,
-            &gs,
-            &DVector::from_vec(vec![1.0, 1.0]),
-            &cfg,
-        )
-        .expect("2-D affine history extrapolates");
+        let cand = anderson_candidate(&xs, &gs, &DVector::from_vec(vec![1.0, 1.0]), &cfg)
+            .expect("2-D affine history extrapolates");
         assert!(
             (cand[0] - star[0]).abs() <= 1e-8 && (cand[1] - star[1]).abs() <= 1e-8,
             "candidate {cand:?} != {star:?}"
@@ -1249,7 +1226,10 @@ mod tests {
         // path; the Rosenbrock test below exercises triggered Anderson.)
         let truth = [1.3f64, 0.7f64];
         let ts: Vec<f64> = (0..60).map(|i| 3.0 * i as f64 / 59.0).collect();
-        let ys: Vec<f64> = ts.iter().map(|&t| truth[0] * (-truth[1] * t).exp()).collect();
+        let ys: Vec<f64> = ts
+            .iter()
+            .map(|&t| truth[0] * (-truth[1] * t).exp())
+            .collect();
         let mut stub = ExpStub {
             tr: Tracker::new(1000.0, 1.0),
             ts,
@@ -1496,8 +1476,7 @@ impl AndersonCfg {
         };
         AndersonCfg {
             k_max,
-            min_pairs: anderson_env_usize("ANDERSON_MIN_PAIRS", ANDERSON_MIN_PAIRS)
-                .clamp(2, k_max),
+            min_pairs: anderson_env_usize("ANDERSON_MIN_PAIRS", ANDERSON_MIN_PAIRS).clamp(2, k_max),
             min_steps: anderson_env_usize("ANDERSON_MIN_STEPS", ANDERSON_MIN_STEPS),
             every: anderson_env_usize("ANDERSON_EVERY", ANDERSON_EVERY).max(1),
             cooldown: anderson_env_usize("ANDERSON_COOLDOWN", ANDERSON_COOLDOWN),

@@ -229,13 +229,23 @@ fn affine_states(prog: &Program) -> Vec<u8> {
     for (i, op) in prog.ops.iter().enumerate() {
         // Operands refer to earlier registers by construction; anything
         // else is treated as non-affine rather than trusted.
-        let at = |r: u32| if (r as usize) < i { st[r as usize] } else { OTHER };
+        let at = |r: u32| {
+            if (r as usize) < i {
+                st[r as usize]
+            } else {
+                OTHER
+            }
+        };
         st[i] = match *op {
             Op::Const(_) | Op::Var(_) => STATIC,
             Op::Param(_) => AFFINE,
             Op::Un(Un::Neg, a) => at(a),
             Op::Un(_, a) => {
-                if at(a) == STATIC { STATIC } else { OTHER }
+                if at(a) == STATIC {
+                    STATIC
+                } else {
+                    OTHER
+                }
             }
             Op::PowI(a, n) => match (at(a), n) {
                 (_, 0) => STATIC,
@@ -268,7 +278,11 @@ fn affine_states(prog: &Program) -> Vec<u8> {
                         _ => OTHER,
                     },
                     _ => {
-                        if sa == STATIC && sb == STATIC { STATIC } else { OTHER }
+                        if sa == STATIC && sb == STATIC {
+                            STATIC
+                        } else {
+                            OTHER
+                        }
                     }
                 }
             }
@@ -442,9 +456,8 @@ pub fn solve_ls_chol(a: &DMatrix<f64>, b: &[f64]) -> Option<Vec<f64>> {
                 dmin = dmin.min(d);
                 dmax = dmax.max(d);
             }
-            let pivot_ok = dmax > 0.0
-                && dmin > 0.0
-                && (dmin / dmax) * (dmin / dmax) >= PIVOT_RATIO_SQ_MIN;
+            let pivot_ok =
+                dmax > 0.0 && dmin > 0.0 && (dmin / dmax) * (dmin / dmax) >= PIVOT_RATIO_SQ_MIN;
             if pivot_ok {
                 let theta: Vec<f64> = chol.solve(&rhs).iter().copied().collect();
                 if theta.iter().all(|v| v.is_finite()) {
@@ -455,15 +468,16 @@ pub fn solve_ls_chol(a: &DMatrix<f64>, b: &[f64]) -> Option<Vec<f64>> {
     }
     // Truncated-SVD fallback (rank-deficient or ill-conditioned Gram).
     let svd = a.clone().svd(true, true);
-    let smax = svd
-        .singular_values
-        .iter()
-        .cloned()
-        .fold(0.0f64, f64::max);
+    let smax = svd.singular_values.iter().cloned().fold(0.0f64, f64::max);
     if !smax.is_finite() || smax <= 0.0 {
         return None;
     }
-    let theta: Vec<f64> = svd.solve(&bv, smax * SVD_RANK_REL).ok()?.iter().copied().collect();
+    let theta: Vec<f64> = svd
+        .solve(&bv, smax * SVD_RANK_REL)
+        .ok()?
+        .iter()
+        .copied()
+        .collect();
     theta.iter().all(|v| v.is_finite()).then_some(theta)
 }
 
@@ -555,7 +569,11 @@ pub fn solve_ls_cgls(a: &DMatrix<f64>, b: &[f64]) -> Option<CglsOutcome> {
         return None;
     }
     if gamma == 0.0 {
-        return Some(CglsOutcome { theta, iterations: 0, rel_normal_residual: 0.0 });
+        return Some(CglsOutcome {
+            theta,
+            iterations: 0,
+            rel_normal_residual: 0.0,
+        });
     }
     let s0_norm = gamma.sqrt();
     let mut dir = s.clone();
@@ -591,7 +609,11 @@ pub fn solve_ls_cgls(a: &DMatrix<f64>, b: &[f64]) -> Option<CglsOutcome> {
         let norm_new = gamma_new.sqrt();
         let rel = norm_new / s0_norm;
         if rel <= CGLS_TOL_REL {
-            return Some(CglsOutcome { theta, iterations: iter, rel_normal_residual: rel });
+            return Some(CglsOutcome {
+                theta,
+                iterations: iter,
+                rel_normal_residual: rel,
+            });
         }
         if norm_new > CGLS_STAGNATION_RATIO * prev_norm {
             stagnant += 1;
@@ -646,11 +668,7 @@ fn solve_ls(a: &DMatrix<f64>, b: &[f64]) -> Option<Vec<f64>> {
 /// `f` program, which is what makes a false accept on a non-link-affine
 /// model (the measured `sin_mixture` p=32 sigmoid collapse, where every
 /// probe residual is exactly 0.0) impossible on the fit path.
-pub fn linearised_start(
-    prob: &mut Problem,
-    y: &[f64],
-    w: Option<&[f64]>,
-) -> Option<Vec<f64>> {
+pub fn linearised_start(prob: &mut Problem, y: &[f64], w: Option<&[f64]>) -> Option<Vec<f64>> {
     linearised_start_gated(prob, y, w, LinkGate::Any)
 }
 
@@ -765,8 +783,7 @@ pub fn linearised_start_gated(
                 if dead[i] {
                     continue;
                 }
-                let pred: f64 =
-                    (0..p).map(|j| a[(i, j)] * theta_probe[j]).sum::<f64>() + z0[i];
+                let pred: f64 = (0..p).map(|j| a[(i, j)] * theta_probe[j]).sum::<f64>() + z0[i];
                 let d = z_probe[i] - pred;
                 diff_sq += d * d;
                 norm_sq += z_probe[i] * z_probe[i];
@@ -805,7 +822,9 @@ mod tests {
     use crate::expr::Compiled;
 
     fn linspace(n: usize, lo: f64, hi: f64) -> Vec<f64> {
-        (0..n).map(|i| lo + (hi - lo) * i as f64 / (n - 1) as f64).collect()
+        (0..n)
+            .map(|i| lo + (hi - lo) * i as f64 / (n - 1) as f64)
+            .collect()
     }
 
     /// `link(sum_k t_k cos(k pi x) / sqrt(p))` with the bin-suite spacing.
@@ -897,7 +916,10 @@ mod tests {
             let (model, x, y) = coupled(link, truth);
             let cand = candidate(&model, &x, &y)
                 .unwrap_or_else(|| panic!("{link} link must pass affinity"));
-            assert!(max_err(&cand, truth) < 1e-6, "{link}: {cand:?} vs {truth:?}");
+            assert!(
+                max_err(&cand, truth) < 1e-6,
+                "{link}: {cand:?} vs {truth:?}"
+            );
         }
     }
 
@@ -908,9 +930,18 @@ mod tests {
         // and exact data still gives the exact candidate.
         let truth = [0.4, -1.1, 0.9, 0.2, -0.6];
         let (model, x, y) = coupled("tanh", &truth);
-        let w: Vec<f64> = (0..y.len()).map(|i| if i == 7 { 0.0 } else { 0.5 + (i % 5) as f64 * 0.31 }).collect();
+        let w: Vec<f64> = (0..y.len())
+            .map(|i| {
+                if i == 7 {
+                    0.0
+                } else {
+                    0.5 + (i % 5) as f64 * 0.31
+                }
+            })
+            .collect();
         let mut prob = Problem::new(&model, vec![x], y.clone(), Some(w.clone())).unwrap();
-        let cand = linearised_start_gated(&mut prob, &y, Some(&w), structural_gate(&model.f)).expect("weighted tanh candidate");
+        let cand = linearised_start_gated(&mut prob, &y, Some(&w), structural_gate(&model.f))
+            .expect("weighted tanh candidate");
         assert!(max_err(&cand, &truth) < 1e-6, "cand {cand:?} vs {truth:?}");
     }
 
@@ -932,7 +963,9 @@ mod tests {
             })
             .collect();
         let mut rng = ProbeRng(0xC0FF_EE12_3456_789A);
-        let cols: Vec<Vec<f64>> = (0..3).map(|_| (0..m).map(|_| rng.unit()).collect()).collect();
+        let cols: Vec<Vec<f64>> = (0..3)
+            .map(|_| (0..m).map(|_| rng.unit()).collect())
+            .collect();
         let truth: Vec<f64> = (0..p).map(|_| 1.6 * rng.unit() - 0.8).collect();
         let sqrtp = (p as f64).sqrt();
         let terms: Vec<String> = (0..p)
@@ -955,9 +988,15 @@ mod tests {
                 z.tanh()
             })
             .collect();
-        let model = compile(&expr, &["x".to_string(), "y".to_string(), "z".to_string()], Some(&names)).unwrap();
+        let model = compile(
+            &expr,
+            &["x".to_string(), "y".to_string(), "z".to_string()],
+            Some(&names),
+        )
+        .unwrap();
         let mut prob = Problem::new(&model, cols.clone(), y.clone(), None).unwrap();
-        let cand = linearised_start_gated(&mut prob, &y, None, structural_gate(&model.f)).expect("multivariate tanh link passes affinity");
+        let cand = linearised_start_gated(&mut prob, &y, None, structural_gate(&model.f))
+            .expect("multivariate tanh link passes affinity");
         assert!(max_err(&cand, &truth) < 1e-6, "cand {cand:?} vs {truth:?}");
 
         let r = model
@@ -1037,15 +1076,31 @@ mod tests {
         let sqrtp = (p as f64).sqrt();
         let a = DMatrix::<f64>::from_fn(m, p, |i, k| (pi * k as f64 * x[i]).cos() / sqrtp);
         let truth: Vec<f64> = (0..p).map(|k| ((k % 7) as f64 - 3.0) * 0.3).collect();
-        let b: Vec<f64> = (0..m).map(|i| (0..p).map(|k| a[(i, k)] * truth[k]).sum()).collect();
+        let b: Vec<f64> = (0..m)
+            .map(|i| (0..p).map(|k| a[(i, k)] * truth[k]).sum())
+            .collect();
         let out = solve_ls_cgls(&a, &b).expect("CGLS converges on the cos design");
-        assert!(out.iterations <= (4 * p).min(CGLS_MAX_ITER_CAP), "iters {}", out.iterations);
-        assert!(out.rel_normal_residual <= CGLS_TOL_REL, "rel {}", out.rel_normal_residual);
+        assert!(
+            out.iterations <= (4 * p).min(CGLS_MAX_ITER_CAP),
+            "iters {}",
+            out.iterations
+        );
+        assert!(
+            out.rel_normal_residual <= CGLS_TOL_REL,
+            "rel {}",
+            out.rel_normal_residual
+        );
         assert!(max_err(&out.theta, &truth) < 1e-8, "CGLS theta vs truth");
         let chol = solve_ls_chol(&a, &b).expect("Cholesky path solves");
-        assert!(max_err(&out.theta, &chol) < 1e-8, "CGLS theta vs Cholesky theta");
+        assert!(
+            max_err(&out.theta, &chol) < 1e-8,
+            "CGLS theta vs Cholesky theta"
+        );
         let dispatched = solve_ls(&a, &b).expect("dispatcher solves");
-        assert!(max_err(&dispatched, &truth) < 1e-8, "dispatched theta vs truth");
+        assert!(
+            max_err(&dispatched, &truth) < 1e-8,
+            "dispatched theta vs truth"
+        );
     }
 
     #[test]
@@ -1060,11 +1115,19 @@ mod tests {
         let sqrtp = (p as f64).sqrt();
         let a = DMatrix::<f64>::from_fn(m, p, |i, k| (pi * k as f64 * x[i]).cos() / sqrtp);
         let truth: Vec<f64> = (0..p).map(|k| ((k % 7) as f64 - 3.0) * 0.3).collect();
-        let b: Vec<f64> = (0..m).map(|i| (0..p).map(|k| a[(i, k)] * truth[k]).sum()).collect();
+        let b: Vec<f64> = (0..m)
+            .map(|i| (0..p).map(|k| a[(i, k)] * truth[k]).sum())
+            .collect();
         let dispatched = solve_ls(&a, &b).expect("dispatcher solves at p=16");
         let cgls = solve_ls_cgls(&a, &b).expect("CGLS converges at p=16");
-        assert_eq!(dispatched, cgls.theta, "p=16 dispatch must take the CGLS branch");
-        assert!(max_err(&dispatched, &truth) < 1e-8, "dispatched theta vs truth at p=16");
+        assert_eq!(
+            dispatched, cgls.theta,
+            "p=16 dispatch must take the CGLS branch"
+        );
+        assert!(
+            max_err(&dispatched, &truth) < 1e-8,
+            "dispatched theta vs truth at p=16"
+        );
     }
 
     /// Suite-shape sin mixture (layout [a0..a15, b0..b15]) compiled model.
@@ -1108,9 +1171,7 @@ mod tests {
         // Gated driver path: low count below the full-probe threshold,
         // full count at/above it. Black-box `Any` (no structural gate)
         // always pays the full count; `NoLink` never probes at all.
-        use crate::constants::{
-            LIN_INIT_PROBES_FULL, LIN_INIT_PROBES_FULL_P, LIN_INIT_PROBES_LOW,
-        };
+        use crate::constants::{LIN_INIT_PROBES_FULL, LIN_INIT_PROBES_FULL_P, LIN_INIT_PROBES_LOW};
         assert_eq!(LIN_INIT_PROBES_FULL_P, 64);
         assert_eq!(LIN_INIT_PROBES_LOW, 1);
         assert_eq!(LIN_INIT_PROBES_FULL, 3);

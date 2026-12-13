@@ -389,9 +389,7 @@ fn parse_diff_linked(g: &Graph, id: u32) -> Option<CentreExpr> {
         }
         GNode::Un(Un::Neg, a) => parse_diff_linked(g, a),
         GNode::Bin(Bin::Sub, a, b) => {
-            if let (Some(v), Some((base, off, offp))) =
-                (var(g, a), parse_centre_sum(g, b))
-            {
+            if let (Some(v), Some((base, off, offp))) = (var(g, a), parse_centre_sum(g, b)) {
                 return Some(CentreExpr {
                     var: v,
                     base,
@@ -400,9 +398,7 @@ fn parse_diff_linked(g: &Graph, id: u32) -> Option<CentreExpr> {
                     wrapped: false,
                 });
             }
-            if let (Some(v), Some((base, off, offp))) =
-                (var(g, b), parse_centre_sum(g, a))
-            {
+            if let (Some(v), Some((base, off, offp))) = (var(g, b), parse_centre_sum(g, a)) {
                 return Some(CentreExpr {
                     var: v,
                     base,
@@ -429,9 +425,7 @@ fn parse_diff_linked(g: &Graph, id: u32) -> Option<CentreExpr> {
             None
         }
         GNode::Bin(Bin::Add, a, b) => {
-            if let (Some(v), Some((base, off, offp))) =
-                (var(g, a), parse_centre_neg(g, b))
-            {
+            if let (Some(v), Some((base, off, offp))) = (var(g, a), parse_centre_neg(g, b)) {
                 return Some(CentreExpr {
                     var: v,
                     base,
@@ -440,9 +434,7 @@ fn parse_diff_linked(g: &Graph, id: u32) -> Option<CentreExpr> {
                     wrapped: false,
                 });
             }
-            if let (Some(v), Some((base, off, offp))) =
-                (var(g, b), parse_centre_neg(g, a))
-            {
+            if let (Some(v), Some((base, off, offp))) = (var(g, b), parse_centre_neg(g, a)) {
                 return Some(CentreExpr {
                     var: v,
                     base,
@@ -579,10 +571,7 @@ fn parse_quad_signed(g: &Graph, id: u32) -> Option<(CentreExpr, usize, bool, f64
 
 /// `(centre, width, is_log_width, α, const, unnormalised)` for a lorentzian
 /// denominator: `const + α·(x−b)²/c²`, or `(x−b)² + c²` when unnormalised.
-fn parse_lorentz_denom(
-    g: &Graph,
-    id: u32,
-) -> Option<(CentreExpr, usize, bool, f64, f64, bool)> {
+fn parse_lorentz_denom(g: &Graph, id: u32) -> Option<(CentreExpr, usize, bool, f64, f64, bool)> {
     if let GNode::Bin(Bin::Add, a, b) = node(g, id)? {
         for (k_side, q_side) in [(a, b), (b, a)] {
             if let Some(k) = konst(g, k_side).filter(|k| k.is_finite() && *k > 0.0) {
@@ -1394,10 +1383,7 @@ fn parse_affine_arg(g: &Graph, id: u32) -> Option<AffineArg> {
     let (var_id, centre, centre_coef, scale) = diff?;
     let (rate_idx, rate_is_exp, exp_coef) = rate?;
     let rate_coef = coef * scale;
-    if !(rate_coef.is_finite()
-        && rate_coef != 0.0
-        && centre_coef.is_finite()
-        && centre_coef != 0.0)
+    if !(rate_coef.is_finite() && rate_coef != 0.0 && centre_coef.is_finite() && centre_coef != 0.0)
     {
         return None;
     }
@@ -1627,48 +1613,64 @@ fn detect_growth(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
         Some(p) => p,
         None => parse_logistic_main(g, id, sign)?,
     };
-    let (kind, growth_b, growth_c, growth_rate, growth_rate_is_exp, growth_rate_coef, growth_exp_coef, growth_centre, growth_centre_coef, growth_outer_coef, idxs) =
-        match &parsed.form {
-            GrowthForm::GompertzShapes { b_idx, b_coef, c_idx, c_coef } => (
-                StructKind::Gompertz,
-                Some((*b_idx, *b_coef)),
-                Some((*c_idx, *c_coef)),
-                None,
-                false,
-                1.0,
-                1.0,
-                None,
-                1.0,
-                1.0,
-                vec![parsed.amp_idx, *b_idx, *c_idx, baseline.0],
-            ),
-            GrowthForm::GompertzNested { affine, outer_coef } => (
-                StructKind::Gompertz,
-                None,
-                None,
-                Some(affine.rate),
-                affine.rate_is_exp,
-                affine.rate_coef,
-                affine.exp_coef,
-                Some(affine.centre),
-                affine.centre_coef,
-                *outer_coef,
-                vec![parsed.amp_idx, affine.rate, affine.centre, baseline.0],
-            ),
-            GrowthForm::Logistic { affine } => (
-                StructKind::Logistic,
-                None,
-                None,
-                Some(affine.rate),
-                affine.rate_is_exp,
-                affine.rate_coef,
-                affine.exp_coef,
-                Some(affine.centre),
-                affine.centre_coef,
-                1.0,
-                vec![parsed.amp_idx, affine.rate, affine.centre, baseline.0],
-            ),
-        };
+    let (
+        kind,
+        growth_b,
+        growth_c,
+        growth_rate,
+        growth_rate_is_exp,
+        growth_rate_coef,
+        growth_exp_coef,
+        growth_centre,
+        growth_centre_coef,
+        growth_outer_coef,
+        idxs,
+    ) = match &parsed.form {
+        GrowthForm::GompertzShapes {
+            b_idx,
+            b_coef,
+            c_idx,
+            c_coef,
+        } => (
+            StructKind::Gompertz,
+            Some((*b_idx, *b_coef)),
+            Some((*c_idx, *c_coef)),
+            None,
+            false,
+            1.0,
+            1.0,
+            None,
+            1.0,
+            1.0,
+            vec![parsed.amp_idx, *b_idx, *c_idx, baseline.0],
+        ),
+        GrowthForm::GompertzNested { affine, outer_coef } => (
+            StructKind::Gompertz,
+            None,
+            None,
+            Some(affine.rate),
+            affine.rate_is_exp,
+            affine.rate_coef,
+            affine.exp_coef,
+            Some(affine.centre),
+            affine.centre_coef,
+            *outer_coef,
+            vec![parsed.amp_idx, affine.rate, affine.centre, baseline.0],
+        ),
+        GrowthForm::Logistic { affine } => (
+            StructKind::Logistic,
+            None,
+            None,
+            Some(affine.rate),
+            affine.rate_is_exp,
+            affine.rate_coef,
+            affine.exp_coef,
+            Some(affine.centre),
+            affine.centre_coef,
+            1.0,
+            vec![parsed.amp_idx, affine.rate, affine.centre, baseline.0],
+        ),
+    };
     if !indices_distinct(idxs) {
         return None;
     }
@@ -1902,9 +1904,7 @@ fn parse_voigt_quad(g: &Graph, id: u32) -> Option<(u32, usize)> {
         GNode::Bin(Bin::Mul, a, b) => {
             for (p_side, e_side) in [(a, b), (b, a)] {
                 if let GNode::PowI(inner, 2) = node(g, p_side)? {
-                    if let (Some(xv), Some(t)) =
-                        (var(g, inner), parse_exp_two_param(g, e_side))
-                    {
+                    if let (Some(xv), Some(t)) = (var(g, inner), parse_exp_two_param(g, e_side)) {
                         return Some((xv, t));
                     }
                 }
@@ -2867,7 +2867,11 @@ pub fn estimate_voigt(
     {
         return None;
     }
-    let (xi, ui, vi) = (init.var as usize, init.voigt_u as usize, init.voigt_v as usize);
+    let (xi, ui, vi) = (
+        init.var as usize,
+        init.voigt_u as usize,
+        init.voigt_v as usize,
+    );
     if xi >= cols.len() || ui >= cols.len() || vi >= cols.len() {
         return None;
     }
@@ -4180,9 +4184,9 @@ fn multi_assignment_many(
                 centres.push(data_peaks[d].0);
                 let mut widths: Vec<f64> = pairs.iter().map(|&(pt, pd)| seeded_w[pt][pd]).collect();
                 widths.push(seeded_w[j][d]);
-                if let Some(sse) = multi_subset_sse(
-                    init, xs_sub, ys_sub, ws_sub, buf, &terms, &centres, &widths,
-                ) {
+                if let Some(sse) =
+                    multi_subset_sse(init, xs_sub, ys_sub, ws_sub, buf, &terms, &centres, &widths)
+                {
                     if sse < best_sse {
                         best_sse = sse;
                         best_pair = Some((j, d));
@@ -4330,8 +4334,7 @@ fn estimate_multi_peak(
                 c += off_vals[off_params.iter().position(|&p| p == q).unwrap()];
             }
             centres[j] = c;
-            widths[j] =
-                width_vals[width_groups.iter().position(|&w| w == term.width).unwrap()];
+            widths[j] = width_vals[width_groups.iter().position(|&w| w == term.width).unwrap()];
         }
     };
     let m = xs.len();
@@ -4423,7 +4426,9 @@ fn estimate_multi_peak(
     let seed_mults: Vec<f64> = if n <= 3 {
         vec![0.9, -0.9, 1.8, -1.8, 2.7, -2.7, 3.6, -3.6]
     } else {
-        (1..=12).flat_map(|i| [0.9 * i as f64, -0.9 * i as f64]).collect()
+        (1..=12)
+            .flat_map(|i| [0.9 * i as f64, -0.9 * i as f64])
+            .collect()
     };
     while data_peaks.len() < n {
         if n > 3 {
@@ -4509,7 +4514,14 @@ fn estimate_multi_peak(
         }
     } else {
         vec![multi_assignment_many(
-            init, &xs_sub, &ys_sub, &ws_sub, &mut buf, &data_peaks, w_lo, range,
+            init,
+            &xs_sub,
+            &ys_sub,
+            &ws_sub,
+            &mut buf,
+            &data_peaks,
+            w_lo,
+            range,
         )?]
     };
     // Offset parameters have no data-peak seed: start from the given start.
@@ -4585,9 +4597,14 @@ fn estimate_multi_peak(
             for (bi, cands) in group_cands.iter().enumerate() {
                 base_vals[bi] = cands[choice[bi]];
             }
-            let (mut centres, mut widths) =
-                ([0.0f64; MULTI_PEAK_MAX], [0.0f64; MULTI_PEAK_MAX]);
-            expand(&base_vals, &off_vals, &width_vals, &mut centres, &mut widths);
+            let (mut centres, mut widths) = ([0.0f64; MULTI_PEAK_MAX], [0.0f64; MULTI_PEAK_MAX]);
+            expand(
+                &base_vals,
+                &off_vals,
+                &width_vals,
+                &mut centres,
+                &mut widths,
+            );
             if let Some((_, sse)) = multi_amps_sse(
                 init,
                 &xs_sub,
@@ -4685,10 +4702,7 @@ fn estimate_multi_peak(
                     let active = if is_width_chunk {
                         steps_w[..nw].iter().any(|s| *s > tol)
                     } else {
-                        steps_b[..nb]
-                            .iter()
-                            .chain(&steps_o[..no])
-                            .any(|s| *s > tol)
+                        steps_b[..nb].iter().chain(&steps_o[..no]).any(|s| *s > tol)
                     };
                     if !active {
                         continue;
@@ -4780,7 +4794,13 @@ fn estimate_multi_peak(
         }
     }
     let (mut centres, mut widths) = ([0.0f64; MULTI_PEAK_MAX], [0.0f64; MULTI_PEAK_MAX]);
-    expand(&base_vals, &off_vals, &width_vals, &mut centres, &mut widths);
+    expand(
+        &base_vals,
+        &off_vals,
+        &width_vals,
+        &mut centres,
+        &mut widths,
+    );
     let (sol, _) = multi_amps_sse(init, xs, ys, ws, &mut buf, &centres[..n], &widths[..n])?;
     let mut cand = theta0.to_vec();
     let mut pos = 0usize;
@@ -5536,8 +5556,7 @@ mod tests {
             .map(|&xi| {
                 truth[0] * (-0.5 * ((xi - truth[1]) / truth[2]).powi(2)).exp()
                     + truth[3]
-                        * (-0.5 * ((xi - truth[1] - std::f64::consts::PI) / truth[2]).powi(2))
-                            .exp()
+                        * (-0.5 * ((xi - truth[1] - std::f64::consts::PI) / truth[2]).powi(2)).exp()
                     + truth[4]
             })
             .collect();
@@ -5556,9 +5575,8 @@ mod tests {
         // both differences wrapped. Params appear (first-use order in the
         // string, no explicit list) as b, a1, m, s, a2.
         let pi = std::f64::consts::PI;
-        let expr = format!(
-            "b + a1*exp(-0.5*(wrap(x-m)/s)^2) + a2*exp(-0.5*(wrap(x-m-{pi:.17e})/s)^2)"
-        );
+        let expr =
+            format!("b + a1*exp(-0.5*(wrap(x-m)/s)^2) + a2*exp(-0.5*(wrap(x-m-{pi:.17e})/s)^2)");
         let s = init_of(&expr).expect("wrapped double gaussian");
         assert_eq!(s.kind, StructKind::MultiPeak);
         assert_eq!(s.peaks.len(), 2);
@@ -5577,8 +5595,7 @@ mod tests {
                     + truth[1]
                         * (-0.5 * (crate::special::wrap(xi - truth[2]) / truth[3]).powi(2)).exp()
                     + truth[4]
-                        * (-0.5
-                            * (crate::special::wrap(xi - truth[2] - pi) / truth[3]).powi(2))
+                        * (-0.5 * (crate::special::wrap(xi - truth[2] - pi) / truth[3]).powi(2))
                             .exp()
             })
             .collect();
@@ -5640,16 +5657,7 @@ mod tests {
         assert!(s.peaks[0].width_log && s.peaks[1].width_log);
         assert!(close(s.peaks[0].gauss_alpha, std::f64::consts::LN_2));
         // b, slope, h0, c0, w0, h1, c1, w1
-        let truth = [
-            0.1,
-            0.05,
-            1.5,
-            -0.4,
-            0.12f64.ln(),
-            1.2,
-            0.45,
-            0.15f64.ln(),
-        ];
+        let truth = [0.1, 0.05, 1.5, -0.4, 0.12f64.ln(), 1.2, 0.45, 0.15f64.ln()];
         let x: Vec<f64> = (0..161).map(|i| -1.0 + 2.0 * i as f64 / 160.0).collect();
         let y: Vec<f64> = x
             .iter()
@@ -5657,13 +5665,11 @@ mod tests {
                 truth[0]
                     + truth[1] * xi
                     + truth[2]
-                        * (-std::f64::consts::LN_2
-                            * ((xi - truth[3]) / truth[4].exp()).powi(2))
-                        .exp()
+                        * (-std::f64::consts::LN_2 * ((xi - truth[3]) / truth[4].exp()).powi(2))
+                            .exp()
                     + truth[5]
-                        * (-std::f64::consts::LN_2
-                            * ((xi - truth[6]) / truth[7].exp()).powi(2))
-                        .exp()
+                        * (-std::f64::consts::LN_2 * ((xi - truth[6]) / truth[7].exp()).powi(2))
+                            .exp()
             })
             .collect();
         let cand = estimate(&s, &[0.0; 8], &x, &y, None).expect("estimate");
@@ -5679,8 +5685,7 @@ mod tests {
     fn detects_and_recovers_xps_lorentzian_affine_logwidth() {
         // equation() lorentzian form at k=1. Params appear as b, slope,
         // h0, c0, w0.
-        let s = init_of("b + slope*x + h0*1/(1+((x-c0)/exp(w0))**2)")
-            .expect("xps lorentzian");
+        let s = init_of("b + slope*x + h0*1/(1+((x-c0)/exp(w0))**2)").expect("xps lorentzian");
         assert_eq!(s.kind, StructKind::MultiPeak);
         assert_eq!(s.peaks.len(), 1);
         assert_eq!((s.peaks[0].centre, s.peaks[0].width), (3, 4));
@@ -5751,9 +5756,7 @@ mod tests {
         for k in [4usize, 6, 8] {
             let mut expr = "b + slope*x".to_string();
             for j in 0..k {
-                expr.push_str(&format!(
-                    " + h{j}*exp(-log(2)*((x-c{j})/exp(w{j}))**2)"
-                ));
+                expr.push_str(&format!(" + h{j}*exp(-log(2)*((x-c{j})/exp(w{j}))**2)"));
             }
             let s = init_of(&expr).expect("xps gaussian k>=4");
             assert_eq!(s.kind, StructKind::MultiPeak, "{expr}");
@@ -5761,7 +5764,10 @@ mod tests {
             assert_eq!(s.baseline, Some((0, 1.0)));
             assert_eq!(s.baseline_slope, Some((1, 1.0)));
             for (j, t) in s.peaks.iter().enumerate() {
-                assert_eq!((t.amp.0, t.centre, t.width), (2 + 3 * j, 3 + 3 * j, 4 + 3 * j));
+                assert_eq!(
+                    (t.amp.0, t.centre, t.width),
+                    (2 + 3 * j, 3 + 3 * j, 4 + 3 * j)
+                );
                 assert!(t.is_gauss && t.width_log && t.pv_mix.is_none());
                 assert_eq!(t.centre_offset_param, None);
             }
@@ -5793,9 +5799,7 @@ mod tests {
         let k = 4usize;
         let mut expr = "b + slope*x".to_string();
         for j in 0..k {
-            expr.push_str(&format!(
-                " + h{j}*exp(-log(2)*((x-c{j})/exp(w{j}))**2)"
-            ));
+            expr.push_str(&format!(" + h{j}*exp(-log(2)*((x-c{j})/exp(w{j}))**2)"));
         }
         let s = init_of(&expr).expect("xps gaussian k=4");
         // b, slope, then (h, c, w) per peak.
@@ -5833,9 +5837,7 @@ mod tests {
         let k = 8usize;
         let mut expr = "b + slope*x".to_string();
         for j in 0..k {
-            expr.push_str(&format!(
-                " + h{j}*exp(-log(2)*((x-c{j})/exp(w{j}))**2)"
-            ));
+            expr.push_str(&format!(" + h{j}*exp(-log(2)*((x-c{j})/exp(w{j}))**2)"));
         }
         let s = init_of(&expr).expect("xps gaussian k=8");
         let mut truth = vec![0.08, -0.04];
@@ -5991,7 +5993,11 @@ mod tests {
         assert_eq!(s.growth_amp, Some((1, 1.0)));
         assert_eq!(s.growth_rate, Some(2));
         assert!(s.growth_rate_is_exp);
-        assert!(close(s.growth_rate_coef, std::f64::consts::LN_10), "{}", s.growth_rate_coef);
+        assert!(
+            close(s.growth_rate_coef, std::f64::consts::LN_10),
+            "{}",
+            s.growth_rate_coef
+        );
         assert_eq!(s.growth_centre, Some(3));
         // Nested gompertz with a bare (non-exp) inner rate.
         let s = init_of("b + a*exp(-exp(-k*(x-c)))").expect("nested bare-rate gompertz");
@@ -6043,10 +6049,7 @@ mod tests {
         // ~91% of its range, so the extrapolated asymptotes carry the
         // error (the driver test below polishes to the exact truth).
         for ((got, want), tol) in cand.iter().zip(truth).zip([0.15, 0.75, 0.55, 0.02]) {
-            assert!(
-                (got - want).abs() < tol,
-                "cand {cand:?} vs truth {truth:?}"
-            );
+            assert!((got - want).abs() < tol, "cand {cand:?} vs truth {truth:?}");
         }
     }
 
@@ -6061,10 +6064,7 @@ mod tests {
             .collect();
         let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
         for ((got, want), tol) in cand.iter().zip(truth).zip([0.15, 0.75, 0.55, 0.02]) {
-            assert!(
-                (got - want).abs() < tol,
-                "cand {cand:?} vs truth {truth:?}"
-            );
+            assert!((got - want).abs() < tol, "cand {cand:?} vs truth {truth:?}");
         }
     }
 
@@ -6076,10 +6076,7 @@ mod tests {
         let x: Vec<f64> = (0..161).map(|i| 12.0 * i as f64 / 160.0).collect();
         let y: Vec<f64> = x
             .iter()
-            .map(|&xi| {
-                truth[0]
-                    + truth[1] * (-((-truth[2].exp()) * (xi - truth[3])).exp()).exp()
-            })
+            .map(|&xi| truth[0] + truth[1] * (-((-truth[2].exp()) * (xi - truth[3])).exp()).exp())
             .collect();
         let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
         for (got, want) in cand.iter().zip(truth) {
@@ -6102,10 +6099,7 @@ mod tests {
         let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
         // Truncated window (24%-80% of the range): start accuracy only.
         for ((got, want), tol) in cand.iter().zip(truth).zip([0.25, 0.25, 0.1, 0.15]) {
-            assert!(
-                (got - want).abs() < tol,
-                "cand {cand:?} vs truth {truth:?}"
-            );
+            assert!((got - want).abs() < tol, "cand {cand:?} vs truth {truth:?}");
         }
     }
 
@@ -6117,10 +6111,7 @@ mod tests {
         let x: Vec<f64> = (0..161).map(|i| 12.0 * i as f64 / 160.0).collect();
         let y: Vec<f64> = x
             .iter()
-            .map(|&xi| {
-                truth[0]
-                    + truth[1] / (1.0 + (-truth[2].exp() * (xi - truth[3])).exp())
-            })
+            .map(|&xi| truth[0] + truth[1] / (1.0 + (-truth[2].exp() * (xi - truth[3])).exp()))
             .collect();
         let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
         for (got, want) in cand.iter().zip(truth) {
@@ -6144,9 +6135,7 @@ mod tests {
             .map(|&xi| {
                 truth[0]
                     + truth[1]
-                        / (1.0
-                            + (std::f64::consts::LN_10 * truth[2].exp() * (xi - truth[3]))
-                                .exp())
+                        / (1.0 + (std::f64::consts::LN_10 * truth[2].exp() * (xi - truth[3])).exp())
             })
             .collect();
         let cand = estimate(&init, &[0.0; 4], &x, &y, None).expect("estimate");
@@ -6245,7 +6234,9 @@ mod tests {
         };
         let truth = [0.04, 0.03, 0.010, 0.006, 4.0, 9.0];
         let n = 72usize;
-        let xs: Vec<f64> = (0..n).map(|i| (-13.0 + 13.0 * i as f64 / (n - 1) as f64).exp()).collect();
+        let xs: Vec<f64> = (0..n)
+            .map(|i| (-13.0 + 13.0 * i as f64 / (n - 1) as f64).exp())
+            .collect();
         let mut cols: Vec<Vec<f64>> = vec![Vec::new(), Vec::new(), Vec::new()];
         let mut y: Vec<f64> = Vec::new();
         for (side, ui, vi) in [(0usize, 1.0, 0.0), (1usize, 0.0, 1.0)] {
@@ -6263,14 +6254,14 @@ mod tests {
         }
         // Zero start: the grid seed must carry the estimate.
         let cand = estimate_voigt(&init, &[0.0; 6], &cols, &y, None).expect("voigt estimate");
-        let (mut got_taus, mut want_taus) = (
-            vec![cand[4], cand[5]],
-            vec![truth[4], truth[5]],
-        );
+        let (mut got_taus, mut want_taus) = (vec![cand[4], cand[5]], vec![truth[4], truth[5]]);
         got_taus.sort_by(|a, b| a.partial_cmp(b).unwrap());
         want_taus.sort_by(|a, b| a.partial_cmp(b).unwrap());
         for (got, want) in got_taus.iter().zip(&want_taus) {
-            assert!((got - want).abs() < 0.25, "taus {cand:?} vs truth {truth:?}");
+            assert!(
+                (got - want).abs() < 0.25,
+                "taus {cand:?} vs truth {truth:?}"
+            );
         }
         assert!((cand[0] - truth[0]).abs() < 5e-3, "cand {cand:?}");
         assert!((cand[1] - truth[1]).abs() < 5e-3, "cand {cand:?}");
@@ -6280,12 +6271,10 @@ mod tests {
     fn estimate_voigt_rejects_non_selector_columns() {
         let init = init_of3("a0*(u - v*x*exp(t0))/(x**2*exp(2*t0) + 1) + ell*v*x + r0*u").unwrap();
         let m = 32usize;
-        let xs: Vec<f64> = (0..m).map(|i| (-6.0 + 6.0 * i as f64 / (m - 1) as f64).exp()).collect();
-        let cols = vec![
-            xs.clone(),
-            vec![0.5; m],
-            vec![0.5; m],
-        ];
+        let xs: Vec<f64> = (0..m)
+            .map(|i| (-6.0 + 6.0 * i as f64 / (m - 1) as f64).exp())
+            .collect();
+        let cols = vec![xs.clone(), vec![0.5; m], vec![0.5; m]];
         let y = vec![0.1; m];
         assert!(estimate_voigt(&init, &[0.0; 4], &cols, &y, None).is_none());
     }

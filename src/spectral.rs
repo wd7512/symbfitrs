@@ -96,12 +96,17 @@ fn uniform_step(x: &[f64], y: &[f64], k: usize) -> Option<f64> {
 /// [`W_LO`, `W_HI`], exactly as in the bench bin.
 fn fill_freqs(have: &[f64], k: usize) -> Vec<f64> {
     let mut out = have.to_vec();
-    let cand: Vec<f64> = (0..40).map(|i| W_LO + (W_HI - W_LO) * i as f64 / 39.0).collect();
+    let cand: Vec<f64> = (0..40)
+        .map(|i| W_LO + (W_HI - W_LO) * i as f64 / 39.0)
+        .collect();
     while out.len() < k {
         let mut best_c = cand[0];
         let mut best_d = f64::NEG_INFINITY;
         for &cv in &cand {
-            let d = out.iter().map(|&r| (cv - r).abs()).fold(f64::INFINITY, f64::min);
+            let d = out
+                .iter()
+                .map(|&r| (cv - r).abs())
+                .fold(f64::INFINITY, f64::min);
             if d > best_d {
                 best_d = d;
                 best_c = cv;
@@ -124,7 +129,10 @@ fn fill_rates(have: &[f64], k: usize) -> Vec<f64> {
             let mut best_c = cand[0];
             let mut best_d = f64::NEG_INFINITY;
             for &cv in &cand {
-                let d = rates.iter().map(|&r| (cv.ln() - r.ln()).abs()).fold(f64::INFINITY, f64::min);
+                let d = rates
+                    .iter()
+                    .map(|&r| (cv.ln() - r.ln()).abs())
+                    .fold(f64::INFINITY, f64::min);
                 if d > best_d {
                     best_d = d;
                     best_c = cv;
@@ -324,9 +332,9 @@ fn esprit_v1(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
     for i in 0..ord {
         let z = eig[i];
         let ang = z.im.atan2(z.re); // (-pi, pi]
-        // Plausibility filter (bench bin): true roots are on the unit
-        // circle with small positive angles. Reject off-circle scatter and
-        // the zero-angle roots of non-oscillatory signals.
+                                    // Plausibility filter (bench bin): true roots are on the unit
+                                    // circle with small positive angles. Reject off-circle scatter and
+                                    // the zero-angle roots of non-oscillatory signals.
         let f = ang / h;
         if ang > 1e-9 && (z.norm() - 1.0).abs() < 0.25 && (0.2..4.0 * PI + 0.5).contains(&f) {
             freqs.push(f);
@@ -473,7 +481,12 @@ fn exp_mse(x: &[f64], y: &[f64], rates: &[f64]) -> f64 {
         .iter()
         .zip(y)
         .map(|(&xi, &yi)| {
-            let r = yi - rates.iter().zip(&amps).map(|(&b, &amp)| amp * (-b * xi).exp()).sum::<f64>();
+            let r = yi
+                - rates
+                    .iter()
+                    .zip(&amps)
+                    .map(|(&b, &amp)| amp * (-b * xi).exp())
+                    .sum::<f64>();
             r * r
         })
         .sum();
@@ -678,10 +691,9 @@ pub fn exp_like(y: &[f64], k: usize) -> bool {
     if k < 2 || y.len() < 8 {
         return false;
     }
-    let (Some(crossings), Some(extrema)) = (
-        sign_changes_after_ends_median(y),
-        direction_changes(y),
-    ) else {
+    let (Some(crossings), Some(extrema)) =
+        (sign_changes_after_ends_median(y), direction_changes(y))
+    else {
         return false;
     };
     crossings <= SPECTRAL_EXP_LIKE_MAX_CROSSINGS && extrema <= SPECTRAL_EXP_LIKE_MAX_EXTREMA
@@ -764,9 +776,7 @@ pub fn prony_rates(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
         return prony_k1(x, y, h);
     }
     if x.len() <= crate::constants::PRONY_CHEAP_MAX_M {
-        if let Some((rates, valid)) =
-            prony_stride_rates(x, y, k, prony_cheap_stride(x.len(), k))
-        {
+        if let Some((rates, valid)) = prony_stride_rates(x, y, k, prony_cheap_stride(x.len(), k)) {
             if valid == k {
                 return Some(rates);
             }
@@ -800,7 +810,9 @@ mod tests {
     use super::*;
 
     fn linspace(n: usize, lo: f64, hi: f64) -> Vec<f64> {
-        (0..n).map(|i| lo + (hi - lo) * i as f64 / (n - 1) as f64).collect()
+        (0..n)
+            .map(|i| lo + (hi - lo) * i as f64 / (n - 1) as f64)
+            .collect()
     }
 
     fn assert_close_sorted(got: &[f64], want: &[f64]) {
@@ -817,7 +829,12 @@ mod tests {
         let freqs = [2.0, 5.0, 9.0];
         let y: Vec<f64> = x
             .iter()
-            .map(|&xi| amps.iter().zip(freqs).map(|(&a, b)| a * (b * xi).sin()).sum())
+            .map(|&xi| {
+                amps.iter()
+                    .zip(freqs)
+                    .map(|(&a, b)| a * (b * xi).sin())
+                    .sum()
+            })
             .collect();
         let est = esprit_frequencies(&x, &y, 3).expect("clean sin mixture");
         assert_close_sorted(&est, &freqs);
@@ -873,7 +890,12 @@ mod tests {
         let rates = [0.8, 2.5, 5.0];
         let y: Vec<f64> = x
             .iter()
-            .map(|&xi| amps.iter().zip(rates).map(|(&a, b)| a * (-b * xi).exp()).sum())
+            .map(|&xi| {
+                amps.iter()
+                    .zip(rates)
+                    .map(|(&a, b)| a * (-b * xi).exp())
+                    .sum()
+            })
             .collect();
         let est = prony_rates(&x, &y, 3).expect("clean exp mixture");
         assert_close_sorted(&est, &rates);
@@ -900,7 +922,12 @@ mod tests {
         let rates = [1.0, 3.0, 5.0];
         let y: Vec<f64> = x
             .iter()
-            .map(|&xi| amps.iter().zip(rates).map(|(&a, b)| a * (-b * xi).exp()).sum())
+            .map(|&xi| {
+                amps.iter()
+                    .zip(rates)
+                    .map(|(&a, b)| a * (-b * xi).exp())
+                    .sum()
+            })
             .collect();
         let est = prony_rates(&x, &y, 3).expect("clean Lanczos-like exp mixture");
         assert_close_sorted(&est, &rates);
@@ -913,7 +940,12 @@ mod tests {
         let rates = [0.5, 1.2, 2.5, 4.0, 5.5];
         let y: Vec<f64> = x
             .iter()
-            .map(|&xi| amps.iter().zip(rates).map(|(&a, b)| a * (-b * xi).exp()).sum())
+            .map(|&xi| {
+                amps.iter()
+                    .zip(rates)
+                    .map(|(&a, b)| a * (-b * xi).exp())
+                    .sum()
+            })
             .collect();
         let est = prony_rates(&x, &y, 5).expect("clean k=5 exp mixture");
         for (g, w) in est.iter().zip(&rates) {
@@ -975,7 +1007,9 @@ mod tests {
         assert_eq!(direction_changes(&mono), Some(0));
         assert!(exp_like(&mono, 3));
         // Alternating signal: many of both.
-        let alt: Vec<f64> = (0..24).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        let alt: Vec<f64> = (0..24)
+            .map(|i| if i % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
         assert_eq!(direction_changes(&alt), Some(22));
         assert!(!exp_like(&alt, 3));
         // The k == 1 gate: routing never selects Prony-first there.
@@ -999,7 +1033,12 @@ mod tests {
         let rates = [1.0, 3.0, 5.0];
         let y: Vec<f64> = x
             .iter()
-            .map(|&xi| amps.iter().zip(rates).map(|(&a, b)| a * (-b * xi).exp()).sum())
+            .map(|&xi| {
+                amps.iter()
+                    .zip(rates)
+                    .map(|(&a, b)| a * (-b * xi).exp())
+                    .sum()
+            })
             .collect();
         assert!(exp_like(&y, 3), "clean exp mixture must route to Prony");
         let est = spectral_estimate(&x, &y, 3).expect("routed exp estimate");
@@ -1015,7 +1054,12 @@ mod tests {
         let freqs = [2.0, 5.0, 9.0, 11.5];
         let y: Vec<f64> = x
             .iter()
-            .map(|&xi| amps.iter().zip(freqs).map(|(&a, b)| a * (b * xi).sin()).sum())
+            .map(|&xi| {
+                amps.iter()
+                    .zip(freqs)
+                    .map(|(&a, b)| a * (b * xi).sin())
+                    .sum()
+            })
             .collect();
         assert!(!exp_like(&y, 4), "sin mixture must not route to Prony");
         assert_eq!(prony_first(&x, &y, 4), None);
@@ -1028,7 +1072,10 @@ mod tests {
     fn non_uniform_or_too_small_returns_none() {
         // Quadratic grid: spacing grows 60x across the range.
         let x: Vec<f64> = (0..64).map(|i| (i as f64 / 63.0).powi(2)).collect();
-        let y: Vec<f64> = x.iter().map(|&xi| (2.0 * xi).sin() + (-1.5 * xi).exp()).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| (2.0 * xi).sin() + (-1.5 * xi).exp())
+            .collect();
         assert!(esprit_frequencies(&x, &y, 3).is_none());
         assert!(prony_rates(&x, &y, 3).is_none());
 

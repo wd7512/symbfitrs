@@ -474,7 +474,8 @@ fn log1p_operand(prog: &Program, i: usize) -> Option<u32> {
     let Op::Bin(Bin::Add, a, b) = prog.ops[add as usize] else {
         return None;
     };
-    let is_one = |r: u32| matches!(prog.ops[r as usize], Op::Const(c) if c.to_bits() == 1.0f64.to_bits());
+    let is_one =
+        |r: u32| matches!(prog.ops[r as usize], Op::Const(c) if c.to_bits() == 1.0f64.to_bits());
     if is_one(a) {
         Some(b)
     } else if is_one(b) {
@@ -963,9 +964,21 @@ fn run_trivial_tile(buf: &mut [f64], ins: Instr, m: usize, s: usize, e: usize) {
         22 => binary_tile(buf, out, args, w, s, e, |x, y| x + y),
         23 => binary_tile(buf, out, args, w, s, e, |x, y| x - y),
         24 => binary_tile(buf, out, args, w, s, e, |x, y| x * y),
-        25 => binary_tile(buf, out, args, w, s, e, |x, y| {
-            if x == 0.0 { 0.0 } else { x * y }
-        }),
+        25 => binary_tile(
+            buf,
+            out,
+            args,
+            w,
+            s,
+            e,
+            |x, y| {
+                if x == 0.0 {
+                    0.0
+                } else {
+                    x * y
+                }
+            },
+        ),
         26 => binary_tile(buf, out, args, w, s, e, |x, y| x / y),
         _ => unreachable!(),
     }
@@ -1003,8 +1016,7 @@ fn order_kernel_mode(vars: &[Vec<f64>], m: usize) -> bool {
             i += stride;
         }
         let strict = asc + desc;
-        strict > 0
-            && (asc.max(desc) as f64 / strict as f64) < ORDER_POLICY_MONO_THRESHOLD
+        strict > 0 && (asc.max(desc) as f64 / strict as f64) < ORDER_POLICY_MONO_THRESHOLD
     })
 }
 
@@ -1819,8 +1831,7 @@ mod tests {
                     outputs.push(vec![5]);
                 }
                 let prog = Program { ops, outputs };
-                let mut b =
-                    Bound::new(Arc::new(prog), &[x.to_vec()], x.len(), 1).unwrap();
+                let mut b = Bound::new(Arc::new(prog), &[x.to_vec()], x.len(), 1).unwrap();
                 assert!(
                     b.instrs.iter().any(|ins| ins.tag == 32),
                     "no fused Log1p instr (reversed={reversed} interleaved={interleaved})"
@@ -1900,10 +1911,7 @@ mod tests {
         let c = crate::expr::compile("a/(1+b*x^2)+c*x+d", &["x".to_string()], None).unwrap();
         let mut probe = Bound::new(c.f.clone(), std::slice::from_ref(&x), m, 4).unwrap();
         assert!(
-            probe
-                .plan
-                .iter()
-                .any(|seg| matches!(seg, Plan::Fused(..))),
+            probe.plan.iter().any(|seg| matches!(seg, Plan::Fused(..))),
             "expected a fused run in the rational f tape, plan={:?}",
             probe.plan
         );
@@ -1911,7 +1919,11 @@ mod tests {
         assert_bit_identical(
             c.f.clone(),
             std::slice::from_ref(&x),
-            &[&[1.3, 0.7, 0.4, 0.2], &[0.8, 1.1, -0.3, 0.5], &[2.0, 0.1, 0.9, -1.0]],
+            &[
+                &[1.3, 0.7, 0.4, 0.2],
+                &[0.8, 1.1, -0.3, 0.5],
+                &[2.0, 0.1, 0.9, -1.0],
+            ],
         );
         assert_bit_identical(
             c.fj.clone(),
@@ -1952,13 +1964,21 @@ mod tests {
             "paired Sin/Cos tags must be consumed, instrs={:?}",
             b.instrs
         );
-        assert_eq!(b.n_dynamic_ops(), 4, "Param+Mul+fused(Sin,Cos)+Mul gradient = 4, was 5 unfused");
+        assert_eq!(
+            b.n_dynamic_ops(),
+            4,
+            "Param+Mul+fused(Sin,Cos)+Mul gradient = 4, was 5 unfused"
+        );
         for theta in [0.7, 2.3, -1.1] {
             b.eval(&[theta]);
             let mut got = vec![0.0; x.len()];
             b.output_into(0, &mut got);
             for (i, &xi) in x.iter().enumerate() {
-                assert_eq!(got[i].to_bits(), (theta * xi).sin().to_bits(), "sin lane {i}");
+                assert_eq!(
+                    got[i].to_bits(),
+                    (theta * xi).sin().to_bits(),
+                    "sin lane {i}"
+                );
             }
             b.output_into(1, &mut got);
             for (i, &xi) in x.iter().enumerate() {
@@ -2010,11 +2030,7 @@ mod tests {
             std::slice::from_ref(&x),
             &[&[0.7], &[2.3], &[-1.1]],
         );
-        assert_bit_identical(
-            c.fj.clone(),
-            std::slice::from_ref(&x),
-            &[&[0.7], &[2.3]],
-        );
+        assert_bit_identical(c.fj.clone(), std::slice::from_ref(&x), &[&[0.7], &[2.3]]);
     }
 
     /// `order-policy`: a shuffled Var column (sampled mono ~0.5) flips the
@@ -2098,12 +2114,9 @@ mod tests {
         }
         for (i, &xi) in shuf.iter().enumerate() {
             let (a_sin, a_cos, a_exp) = (theta[0] * xi, theta[1] * xi, -theta[2] * xi);
-            for (k, (got, arg)) in [
-                (outs[0][i], a_sin),
-                (outs[1][i], a_cos),
-            ]
-            .iter()
-            .enumerate()
+            for (k, (got, arg)) in [(outs[0][i], a_sin), (outs[1][i], a_cos)]
+                .iter()
+                .enumerate()
             {
                 let exact = if k == 0 { arg.sin() } else { arg.cos() };
                 if crate::trig::trig_needs_fixup(*arg) {
@@ -2113,7 +2126,10 @@ mod tests {
                         assert_eq!(got.to_bits(), exact.to_bits(), "fixup lane {i} arg={arg}");
                     }
                 } else {
-                    assert!((got - exact).abs() < 1e-12, "kernel lane {i} arg={arg}: {got} vs {exact}");
+                    assert!(
+                        (got - exact).abs() < 1e-12,
+                        "kernel lane {i} arg={arg}: {got} vs {exact}"
+                    );
                 }
             }
             let exact = a_exp.exp();
@@ -2140,8 +2156,16 @@ mod tests {
                 "no kernel bit on exact bound: {instrs:?}"
             );
             for (i, &xi) in col.iter().enumerate() {
-                assert_eq!(outs[0][i].to_bits(), (theta[0] * xi).sin().to_bits(), "sin lane {i}");
-                assert_eq!(outs[1][i].to_bits(), (theta[1] * xi).cos().to_bits(), "cos lane {i}");
+                assert_eq!(
+                    outs[0][i].to_bits(),
+                    (theta[0] * xi).sin().to_bits(),
+                    "sin lane {i}"
+                );
+                assert_eq!(
+                    outs[1][i].to_bits(),
+                    (theta[1] * xi).cos().to_bits(),
+                    "cos lane {i}"
+                );
                 assert_eq!(
                     outs[2][i].to_bits(),
                     (-theta[2] * xi).exp().to_bits(),
@@ -2154,7 +2178,11 @@ mod tests {
         let (km, instrs, outs) = eval(&small);
         assert!(!km && instrs.iter().all(|ins| ins.tag & 64 == 0));
         for (i, &xi) in small.iter().enumerate() {
-            assert_eq!(outs[0][i].to_bits(), (theta[0] * xi).sin().to_bits(), "small sin {i}");
+            assert_eq!(
+                outs[0][i].to_bits(),
+                (theta[0] * xi).sin().to_bits(),
+                "small sin {i}"
+            );
         }
     }
 }

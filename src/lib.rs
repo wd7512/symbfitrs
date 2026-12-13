@@ -16,22 +16,22 @@
 pub mod constants;
 pub mod driver;
 pub mod expr;
+pub mod fastmath;
 pub mod fit;
+pub mod linalg;
 #[cfg(feature = "lin-init")]
 pub mod lininit;
-pub mod linalg;
 pub mod problem;
 #[cfg(feature = "python")]
 mod python;
-pub mod fastmath;
 pub mod solvers;
+pub mod special;
 #[cfg(feature = "spectral-init")]
 pub mod spectral;
 #[cfg(feature = "struct-init")]
 pub mod structinit;
-pub mod special;
 pub mod tape;
-pub mod trig;
 pub mod tracker;
+pub mod trig;
 
 pub use driver::{compile, fit_many, CompiledModel as Model, Data, FitJob, FitOptions, FitResult};

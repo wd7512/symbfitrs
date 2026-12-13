@@ -301,7 +301,9 @@ mod tests {
     use super::*;
 
     fn grid(lo: f64, hi: f64, n: usize) -> Vec<f64> {
-        (0..n).map(|i| lo + (hi - lo) * i as f64 / (n - 1) as f64).collect()
+        (0..n)
+            .map(|i| lo + (hi - lo) * i as f64 / (n - 1) as f64)
+            .collect()
     }
 
     #[test]
@@ -352,8 +354,16 @@ mod tests {
         // also holds on a libm where sin_cos differs by an ulp.
         for x in grid(-1000.0, 1000.0, 20_001) {
             let (s, c) = sincos_eval(x);
-            assert!((s - sin_eval(x)).abs() <= 1e-12, "sin x={x} {s} vs {}", sin_eval(x));
-            assert!((c - cos_eval(x)).abs() <= 1e-12, "cos x={x} {c} vs {}", cos_eval(x));
+            assert!(
+                (s - sin_eval(x)).abs() <= 1e-12,
+                "sin x={x} {s} vs {}",
+                sin_eval(x)
+            );
+            assert!(
+                (c - cos_eval(x)).abs() <= 1e-12,
+                "cos x={x} {c} vs {}",
+                cos_eval(x)
+            );
         }
     }
 

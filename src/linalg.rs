@@ -359,9 +359,8 @@ fn factor32(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Factor> {
     }
     let a32 = DMatrix::<f32>::from_fn(m, n, |i, j| a[(i, j)] as f32);
     let b32 = DVector::from_iterator(m, b.iter().map(|&x| x as f32));
-    let cast_v = |v: &DMatrix<f32>| {
-        DMatrix::<f64>::from_fn(v.nrows(), v.ncols(), |i, j| v[(i, j)] as f64)
-    };
+    let cast_v =
+        |v: &DMatrix<f32>| DMatrix::<f64>::from_fn(v.nrows(), v.ncols(), |i, j| v[(i, j)] as f64);
     let (s32, v32, g32): (DVector<f32>, DMatrix<f32>, DVector<f32>) = if m > n {
         let qr = a32.clone().qr();
         let r = qr.r();
@@ -450,8 +449,7 @@ impl LmFactor {
                         match grad {
                             Some(g) => scratch.gbuf[..n].copy_from_slice(g.as_slice()),
                             None => {
-                                let mut gv =
-                                    DVectorViewMut::from_slice(&mut scratch.gbuf[..n], n);
+                                let mut gv = DVectorViewMut::from_slice(&mut scratch.gbuf[..n], n);
                                 a.tr_mul_to(b, &mut gv);
                             }
                         }
@@ -934,12 +932,8 @@ mod tests {
             6,
             3,
             &[
-                10.0, 0.1, 0.01,
-                10.0, -0.1, 0.02,
-                10.0, 0.1, -0.03,
-                10.0, -0.1, 0.01,
-                10.0, 0.1, -0.02,
-                10.0, -0.1, 0.01,
+                10.0, 0.1, 0.01, 10.0, -0.1, 0.02, 10.0, 0.1, -0.03, 10.0, -0.1, 0.01, 10.0, 0.1,
+                -0.02, 10.0, -0.1, 0.01,
             ],
         );
         let b = DVector::from_vec(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);

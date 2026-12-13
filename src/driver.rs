@@ -215,7 +215,8 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
                 if let Some(o) = &opts {
                     for &i in idx {
                         let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-                        theta0[i] = theta0[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+                        theta0[i] =
+                            theta0[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
                     }
                 }
             }
@@ -245,8 +246,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         && c.variables.len() == 1
         && c.struct_init.as_ref().is_some_and(|si| si.var == 0);
     #[cfg(feature = "struct-init")]
-    let struct_data =
-        struct_detected.then(|| (data.x[0].clone(), data.y.clone(), data.w.clone()));
+    let struct_data = struct_detected.then(|| (data.x[0].clone(), data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     #[cfg(feature = "struct-init")]
     let (struct_candidate, struct_loss_p0) = match &struct_data {
@@ -259,9 +259,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             let cand = if struct_pregate_skip(loss_p0, scale, work) {
                 None
             } else {
-                c.struct_init.as_ref().and_then(|si| {
-                    crate::structinit::estimate(si, &theta0, sx, sy, sw.as_deref())
-                })
+                c.struct_init
+                    .as_ref()
+                    .and_then(|si| crate::structinit::estimate(si, &theta0, sx, sy, sw.as_deref()))
             };
             (cand, Some(loss_p0))
         }
@@ -695,14 +695,12 @@ mod tests {
                     + truth[1]
                         * (-0.5 * (crate::special::wrap(xi - truth[2]) / truth[3]).powi(2)).exp()
                     + truth[4]
-                        * (-0.5
-                            * (crate::special::wrap(xi - truth[2] - pi) / truth[3]).powi(2))
+                        * (-0.5 * (crate::special::wrap(xi - truth[2] - pi) / truth[3]).powi(2))
                             .exp()
             })
             .collect();
-        let expr = format!(
-            "b + a1*exp(-0.5*(wrap(x-m)/s)^2) + a2*exp(-0.5*(wrap(x-m-{pi:.17e})/s)^2)"
-        );
+        let expr =
+            format!("b + a1*exp(-0.5*(wrap(x-m)/s)^2) + a2*exp(-0.5*(wrap(x-m-{pi:.17e})/s)^2)");
         let c = compile(&expr, &["x".into()], None).unwrap();
         let data = Data {
             x: vec![x],
@@ -905,17 +903,9 @@ mod tests {
         let x: Vec<f64> = (0..161).map(|i| 12.0 * i as f64 / 160.0).collect();
         let y: Vec<f64> = x
             .iter()
-            .map(|&xi| {
-                truth[0]
-                    + truth[1] * (-((-truth[2].exp()) * (xi - truth[3])).exp()).exp()
-            })
+            .map(|&xi| truth[0] + truth[1] * (-((-truth[2].exp()) * (xi - truth[3])).exp()).exp())
             .collect();
-        let c = compile(
-            "b + a*exp(-exp(-exp(s)*(x-c)))",
-            &["x".into()],
-            None,
-        )
-        .unwrap();
+        let c = compile("b + a*exp(-exp(-exp(s)*(x-c)))", &["x".into()], None).unwrap();
         let data = Data {
             x: vec![x],
             y,

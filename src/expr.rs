@@ -270,9 +270,7 @@ impl Graph {
                     }
                     return None;
                 }
-                if let (Some((sa, ua)), Some((sb, ub))) =
-                    (self.alg_trig2(a), self.alg_trig2(b))
-                {
+                if let (Some((sa, ua)), Some((sb, ub))) = (self.alg_trig2(a), self.alg_trig2(b)) {
                     if sa != sb && ua == ub && self.alg_allow("sin-cos", 7) {
                         return Some(self.c(1.0));
                     }
@@ -549,14 +547,7 @@ impl Graph {
 /// 7 sin-cos. Edit [`ALGSIMP_ENABLED`] (same names) to ablate one rule at a time.
 #[cfg(feature = "alg-simplify")]
 pub const ALGSIMP_RULES: [&str; 8] = [
-    "exp-mul",
-    "exp-div",
-    "log-add",
-    "log-sub",
-    "pow-mul",
-    "exp-log",
-    "log-exp",
-    "sin-cos",
+    "exp-mul", "exp-div", "log-add", "log-sub", "pow-mul", "exp-log", "log-exp", "sin-cos",
 ];
 
 /// Rules enabled by the prototype. Removing a name disables exactly that rule
@@ -1017,8 +1008,10 @@ mod tests {
         let c = compile("a*sin(b*x)", &vars(), None).unwrap();
         let prog = c.hessian_program().expect("p = 2 is within the gate");
         assert_eq!(prog.outputs.len(), 1 + 2 + 3); // f, ga, gb, haa, hab, hbb
-        // Above the gate there is no tape.
-        let wide: Vec<String> = (0..HESSIAN_MAX_PARAMS + 1).map(|i| format!("p{i}*x")).collect();
+                                                   // Above the gate there is no tape.
+        let wide: Vec<String> = (0..HESSIAN_MAX_PARAMS + 1)
+            .map(|i| format!("p{i}*x"))
+            .collect();
         let big = compile(&wide.join(" + "), &vars(), None).unwrap();
         assert!(big.hessian_program().is_none());
 
@@ -1033,7 +1026,10 @@ mod tests {
             assert!((base[2][i] - th[0] * xi * co).abs() < 1e-14, "∂b at {i}");
             assert!(base[3][i].abs() < 1e-15, "∂²aa at {i}");
             assert!((base[4][i] - xi * co).abs() < 1e-14, "∂²ab at {i}");
-            assert!((base[5][i] + th[0] * xi * xi * s).abs() < 1e-14, "∂²bb at {i}");
+            assert!(
+                (base[5][i] + th[0] * xi * xi * s).abs() < 1e-14,
+                "∂²bb at {i}"
+            );
         }
         // Central differences of the fj gradients, wrt each parameter.
         let p = th.len();
