@@ -23,6 +23,7 @@ pub struct VarPro<'a> {
     theta: Vec<f64>,
     phi: DMatrix<f64>,
     dnl: DMatrix<f64>,
+    tmp: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
 }
@@ -34,6 +35,7 @@ impl<'a> VarPro<'a> {
             theta: vec![0.0; p],
             phi: DMatrix::zeros(m, k),
             dnl: DMatrix::zeros(m, p - k),
+            tmp: DMatrix::zeros(k, p - k),
             trial: None,
             current: None,
             prob,
@@ -127,9 +129,10 @@ impl Lsq for VarPro<'_> {
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
             Projection::Normal(chol) => {
-                let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
+                self.phi.tr_mul_to(&self.dnl, &mut self.tmp);
+                chol.solve_mut(&mut self.tmp);
                 j.copy_from(&self.dnl);
-                j.gemm(-1.0, &self.phi, &xtd, 1.0);
+                j.gemm(-1.0, &self.phi, &self.tmp, 1.0);
             }
             Projection::Svd(fac, keep) => {
                 let Some(u) = fac.u() else {

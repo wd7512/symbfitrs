@@ -210,7 +210,9 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
             }
         }
         let jsr = selected.as_ref().unwrap_or(&js);
-        let xs_norm = x.component_mul(&d).norm();
+        delta.copy_from(&x);
+        delta.component_mul_assign(&d);
+        let xs_norm = delta.norm();
         #[cfg(not(feature = "dogleg"))]
         damping.initialize(o.tau, scale);
         #[cfg(feature = "dogleg")]
