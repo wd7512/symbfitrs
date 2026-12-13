@@ -26,6 +26,16 @@
 //! own start. Missing slots (roots rejected by the validity filters below)
 //! are filled from a fixed deterministic grid farthest-first, as in the
 //! exploration bench bin this code is adapted from.
+//!
+//! The sinusoid estimator is constant-aware (v2): a constant term is a
+//! rank-1 Hankel component (pole at `z = 1`), so on odd-`p` (constant-
+//! bearing) mixtures the rank-`2k` ESPRIT subspace is misspecified and its
+//! frequencies collapse (window sweep: errors ~0.25-0.47 at p=5/7). V2
+//! scores the plain estimate plus ESPRIT on the first difference (which
+//! deletes the constant pole exactly) and its demeaned refinement by the
+//! joint `[sin, cos, 1]` least-squares residual, keeping the best; clean
+//! constant-free signals take an early exit at the v1 estimate. See
+//! [`esprit_frequencies`].
 
 use std::f64::consts::PI;
 
@@ -252,28 +262,22 @@ fn esprit_k1(x: &[f64], y: &[f64], h: f64) -> Option<Vec<f64>> {
     }
 }
 
-/// Estimate `k` angular frequencies of an undamped sinusoid mixture
-/// `y[t] = sum_i a_i sin(b_i x[t])` (+ optional constant) on a uniform grid
-/// via ESPRIT: truncate the Hankel matrix SVD to the rank-`2k` signal
-/// subspace, solve the shift invariance `U1 * Phi = U2` by least squares,
-/// and read frequencies off the eigenvalue angles (`b = angle / h`).
-///
-/// Roots must sit near the unit circle (`| |z| - 1 | < 0.25`) with
-/// implied frequency in `[0.2, 4*pi + 0.5]` to be accepted; roots
-/// of a decaying exponential (real, inside the circle, angle ~0) are
-/// rejected there. If at most half of the expected roots pass the tighter
-/// unit-circle check (`< 0.1`) this returns `None` rather than mostly
-/// grid-filled guesses — a minority passing is consistent with off-signal
-/// scatter (measured: 1 of 5 seeds of a clean exp mixture produced a
-/// spurious tight root) — so the caller can fall back to
-/// [`prony_rates`]. Accepted frequencies beyond `k` are truncated;
-/// missing slots are grid-filled. Returns `k` frequencies sorted
-/// ascending. `k == 1` takes the cheap [`esprit_k1`] path (no SVD).
-pub fn esprit_frequencies(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
+/// V1 ESPRIT core for `k >= 2`: truncate the Hankel matrix SVD to the
+/// rank-`2k` signal subspace, solve the shift invariance `U1 * Phi = U2`
+/// by least squares, and read frequencies off the eigenvalue angles
+/// (`b = angle / h`). Roots must sit near the unit circle
+/// (`| |z| - 1 | < 0.25`) with implied frequency in `[0.2, 4*pi + 0.5]`
+/// to be accepted; roots of a decaying exponential (real, inside the
+/// circle, angle ~0) are rejected there. If at most half of the expected
+/// roots pass the tighter unit-circle check (`< 0.1`) this returns `None`
+/// rather than mostly grid-filled guesses — a minority passing is
+/// consistent with off-signal scatter (measured: 1 of 5 seeds of a clean
+/// exp mixture produced a spurious tight root) — so the caller can fall
+/// back to [`prony_rates`]. Accepted frequencies beyond `k` are
+/// truncated; missing slots are grid-filled. Returns `k` frequencies
+/// sorted ascending.
+fn esprit_v1(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
     let h = uniform_step(x, y, k)?;
-    if k == 1 {
-        return esprit_k1(x, y, h);
-    }
     let m = y.len();
     let ord = 2 * k;
     if m < ord + 2 {
@@ -333,6 +337,117 @@ pub fn esprit_frequencies(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
     let mut freqs = fill_freqs(&freqs, k);
     freqs.sort_by(|a, b| a.partial_cmp(b).unwrap());
     Some(freqs)
+}
+
+/// Joint linear least squares of `y` on `[sin(f_j x), cos(f_j x)]_j + 1`;
+/// returns `(constant coefficient, residual MSE)`. The sin+cos basis spans
+/// `a*sin(bx + c)` at any phase, so this estimates a constant term without
+/// knowing phases/amplitudes, and the MSE scores a candidate frequency
+/// set on the original signal.
+fn ls_sin_cos_const(x: &[f64], y: &[f64], freqs: &[f64]) -> (f64, f64) {
+    let m = x.len();
+    let ncol = 2 * freqs.len() + 1;
+    let mut a = DMatrix::<f64>::zeros(m, ncol.max(1));
+    for (j, &w) in freqs.iter().enumerate() {
+        for i in 0..m {
+            a[(i, 2 * j)] = (w * x[i]).sin();
+            a[(i, 2 * j + 1)] = (w * x[i]).cos();
+        }
+    }
+    for i in 0..m {
+        a[(i, ncol - 1)] = 1.0;
+    }
+    let sol = solve_ls(&a, y);
+    let sse: f64 = (0..m)
+        .map(|i| {
+            let fit: f64 = (0..ncol).map(|j| a[(i, j)] * sol[j]).sum();
+            let r = y[i] - fit;
+            r * r
+        })
+        .sum();
+    (sol[ncol - 1], sse / m as f64)
+}
+
+/// Demean refinement: LS-estimate the constant at the current frequencies,
+/// subtract it, and re-run the v1 core ESPRIT on the demeaned signal
+/// (two iterations). Keeps the last good frequencies if a re-run returns
+/// `None`. Deliberately calls [`esprit_v1`], not the public v2 entry
+/// point, so it cannot recurse.
+fn demean_iterate(x: &[f64], y: &[f64], k: usize, mut f: Vec<f64>) -> Vec<f64> {
+    for _ in 0..2 {
+        let d = ls_sin_cos_const(x, y, &f).0;
+        let yd: Vec<f64> = y.iter().map(|v| v - d).collect();
+        match esprit_v1(x, &yd, k) {
+            Some(f2) => f = f2,
+            None => break,
+        }
+    }
+    f
+}
+
+/// Constant-aware (v2) estimate of `k` angular frequencies of an undamped
+/// sinusoid mixture `y[t] = sum_i a_i sin(b_i x[t])` (+ optional constant,
+/// any phase per term) on a uniform grid. Candidates:
+///
+/// 1. the v1 ESPRIT estimate on `y` ([`esprit_v1`], rank-`2k`);
+/// 2. ESPRIT on the first difference `dy[i] = y[i+1] - y[i]` (grid step
+///    `h` unchanged): differencing deletes a constant pole at `z = 1`
+///    exactly and leaves every oscillatory pole `e^{+-i b h}` unchanged,
+///    restoring a clean rank-`2k` Hankel problem;
+/// 3. demean iterations of (2): LS-estimate the constant at those
+///    frequencies on the original `y`, subtract it, and re-run the v1
+///    core on the demeaned signal ([`demean_iterate`], two rounds).
+///
+/// Each candidate is scored by the joint `[sin(b_i x), cos(b_i x), 1]`
+/// linear-least-squares residual MSE on the original `y`
+/// ([`ls_sin_cos_const`]); the best wins (ties keep the earlier candidate
+/// in the order v1, demeaned-diff, diff). Early exit: if the v1
+/// candidate's residual is `<= 1e-14 * mean(y^2)` it is returned
+/// immediately — clean constant-free signals (where v1 is already exact
+/// to numerical precision) keep the v1 cost (one Hankel SVD + one small
+/// LS) and the v1 values bit-for-bit. Returns `None` iff every candidate
+/// is `None` (e.g. exponential data, where all ESPRIT candidates reject
+/// the real roots, leaving the [`prony_rates`] fallback unchanged).
+/// `k == 1` keeps the cheap [`esprit_k1`] path, whose affine LS residual
+/// already absorbs a constant.
+pub fn esprit_frequencies(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
+    let h = uniform_step(x, y, k)?;
+    if k == 1 {
+        return esprit_k1(x, y, h);
+    }
+    let mut best: Option<(f64, Vec<f64>)> = None;
+    let consider = |cand: Option<Vec<f64>>, best: &mut Option<(f64, Vec<f64>)>| {
+        if let Some(f) = cand {
+            let (_, mse) = ls_sin_cos_const(x, y, &f);
+            let better = match best {
+                None => true,
+                Some((bm, _)) => mse < *bm,
+            };
+            if better {
+                *best = Some((mse, f));
+            }
+        }
+    };
+    let v1 = esprit_v1(x, y, k);
+    // Early exit: v1 already explains y to numerical precision (clean
+    // constant-free signals keep v1 cost/quality); constant-bearing and
+    // phase-offset signals sit orders of magnitude above this.
+    if let Some(f) = &v1 {
+        let (_, mse) = ls_sin_cos_const(x, y, f);
+        let scale = y.iter().map(|v| v * v).sum::<f64>() / y.len() as f64;
+        if mse <= 1e-14 * scale {
+            return Some(f.clone());
+        }
+    }
+    consider(v1, &mut best);
+    let yd: Vec<f64> = y.windows(2).map(|w| w[1] - w[0]).collect();
+    let d = esprit_v1(&x[..x.len() - 1], &yd, k);
+    if let Some(df) = &d {
+        let dr = demean_iterate(x, y, k, df.clone());
+        consider(Some(dr), &mut best);
+    }
+    consider(d, &mut best);
+    best.map(|(_, f)| f)
 }
 
 /// Mean squared residual of the exponential-amplitude least-squares fit at
@@ -509,6 +624,49 @@ mod tests {
         let y: Vec<f64> = x
             .iter()
             .map(|&xi| amps.iter().zip(freqs).map(|(&a, b)| a * (b * xi).sin()).sum())
+            .collect();
+        let est = esprit_frequencies(&x, &y, 3).expect("clean sin mixture");
+        assert_close_sorted(&est, &freqs);
+    }
+
+    #[test]
+    fn esprit_recovers_sin_frequencies_with_large_constant_odd_k() {
+        // Odd k means an odd model p = 2k+1 with a trailing constant, the
+        // case the rank-2k v1 truncation collapses on (a constant is a
+        // rank-1 pole at z=1 on top of the rank-2k oscillatory part).
+        // The constant-aware v2 candidates (difference + demean) must
+        // still recover the frequencies to < 1e-6, even when the constant
+        // dwarfs the oscillation.
+        let x = linspace(64, 0.0, 1.0);
+        for &(amps, freqs, c) in &[
+            (&[1.0, -0.7, 1.3][..], &[2.0, 5.0, 9.0][..], 7.5f64), // k=3, p=7
+            (&[0.9, -1.2][..], &[3.5, 10.0][..], -6.0),            // k=2, p=5
+            (&[1.0, -0.7, 1.3, 0.8][..], &[2.0, 5.0, 9.0, 11.5][..], 12.0), // k=4, p=9
+        ] {
+            let y: Vec<f64> = x
+                .iter()
+                .map(|&xi| {
+                    c + amps
+                        .iter()
+                        .zip(freqs.iter())
+                        .map(|(&a, b)| a * (b * xi).sin())
+                        .sum::<f64>()
+                })
+                .collect();
+            let est = esprit_frequencies(&x, &y, freqs.len()).expect("sin mixture + constant");
+            assert_close_sorted(&est, freqs);
+        }
+        // Clean constant-free signal still recovers (v2 early-exit path).
+        let amps = [1.0, -0.7, 1.3];
+        let freqs = [2.0, 5.0, 9.0];
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                amps.iter()
+                    .zip(freqs)
+                    .map(|(&a, b)| a * (b * xi).sin())
+                    .sum()
+            })
             .collect();
         let est = esprit_frequencies(&x, &y, 3).expect("clean sin mixture");
         assert_close_sorted(&est, &freqs);
