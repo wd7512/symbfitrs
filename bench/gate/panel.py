@@ -30,7 +30,7 @@ import math
 from pathlib import Path
 
 from .quality import FINISHED, solved
-from .workload import build_compact_workload, canonical
+from .workload import build_compact_v4_workload, build_compact_workload, canonical
 
 PANEL_DIR = Path(__file__).resolve().parents[1] / "panel"
 PANEL_FILE = PANEL_DIR / "panel-v3.json"
@@ -61,8 +61,15 @@ def _spaced(items, cap):
     return [items[int(k * len(items) / cap)] for k in range(cap)]
 
 
-def select(cases: list[dict], runs: list[list[dict]]) -> dict:
-    """Panel, STC subset, frontier and repeats from per-run quality records."""
+def select(cases, runs, caps=None, stc_all=(), stc_suite_global=()):
+    """Panel, STC subset, frontier and repeats from per-run quality records.
+
+    ``caps`` optionally overrides the per-stratum cap by group prefix (first id
+    component) for panel-v4 candidate designs; ``stc_all`` prefixes contribute every
+    panel case to STC (reproducers); ``stc_suite_global`` prefixes take their STC
+    subset as every STC_STEP-th case of the whole suite instead of per stratum
+    (empirical suites with many small strata). Defaults reproduce panel v2/v3 exactly.
+    """
     for run in runs:
         if [r["id"] for r in run] != [c["id"] for c in cases]:
             raise ValueError("evidence records do not match the workload case list")
@@ -78,13 +85,20 @@ def select(cases: list[dict], runs: list[list[dict]]) -> dict:
             slowest[case["id"]] = max(r["time_ms"] for r in records)
         elif quick and not any(outcomes):
             frontier.append(case["id"])
+    caps = caps or {}
     panel, stc = [], []
     for key, ids in eligible.items():
-        kept = ids if key.split("/")[0] in WHOLE_GROUPS else _spaced(ids, STRATUM_CAP)
+        prefix = key.split("/")[0]
+        cap = caps.get(prefix, STRATUM_CAP)
+        kept = ids if prefix in WHOLE_GROUPS and prefix not in caps else _spaced(ids, cap)
         panel.extend(kept)
-        stc.extend(kept[::STC_STEP])
+        stc.extend(kept if prefix in stc_all else kept[::STC_STEP])
     order = {case["id"]: i for i, case in enumerate(cases)}
     panel.sort(key=order.__getitem__)
+    stc.sort(key=order.__getitem__)
+    for suite in stc_suite_global:
+        in_suite = [cid for cid in panel if cid.split("/")[0] == suite]
+        stc = [cid for cid in stc if cid.split("/")[0] != suite] + in_suite[::STC_STEP]
     stc.sort(key=order.__getitem__)
     repeats = {
         cid: max(1, min(MAX_REPEATS, math.ceil(MEASURE_MS / max(slowest[cid], 1e-3))))
@@ -139,7 +153,10 @@ def _evidence(args):
     """Fit the workload with an installed build ``runs`` times (quality records)."""
     from .workers import ask, worker, write_cases
 
-    cases = build_compact_workload()
+    cases = (
+        build_compact_v4_workload() if getattr(args, "workload", "compact") == "v4"
+        else build_compact_workload()
+    )
     path = write_cases(cases, args.out.with_suffix(".cases.json"))
     runs = []
     with worker(args.python, path) as proc:
@@ -186,6 +203,7 @@ def main(argv=None):
     ev = sub.add_parser("evidence", help="record quality runs of one installed build")
     ev.add_argument("--python", required=True, help="the build's venv interpreter")
     ev.add_argument("--runs", type=int, default=3)
+    ev.add_argument("--workload", choices=("compact", "v4"), default="compact")
     ev.add_argument("--mult", type=float, default=1.0, help="deadline multiple of the budget")
     ev.add_argument("--out", type=Path, required=True)
     bd = sub.add_parser("build", help="write panel-v3.json from evidence files")

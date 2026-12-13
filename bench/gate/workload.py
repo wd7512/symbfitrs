@@ -41,6 +41,13 @@ STATUSES = {"converged", "stalled", "deadline", "failure"}
 # weighted/linear-cancellation.
 WORKLOAD_SHA256 = "da7f0dda8afc24267e00f0cf6f36dce9b4ef6a0feaf4b3012d42666ba7128a57"
 COMPACT_SHA256 = "b7ae027ae40328549406041e4bce4da91718375db642f37efaeba44ea1caa892"
+# Panel-v4 candidate workload (experiment branch): the compact pool plus compact pools
+# for the promoted empirical suites (soil, E. coli, XPS, physics/impedance in-tree
+# fixtures; PSTR fetched-only — the pinned archive is downloaded and converted in-job
+# by bench.fetch_pstr, SHA-256 fail-closed, never bundled, pending redistribution
+# permission; see bench/PSTR.md). Pinned separately; the v3 builder above is untouched
+# until/unless a panel-v4 activation is approved.
+COMPACT_V4_SHA256 = "421b919cee82c6e4ff0eb923cf0108395e271f16159b1c96ace025c84349f7e0"
 
 
 @dataclass
@@ -236,7 +243,7 @@ def _weighted_reproducers():
     )
 
 
-def _cases(*, compact=False):
+def _cases(*, compact=False, empirical_compact=False):
     cases, _ = _synthetic_panel(SYNTHETIC_CASES)
     cases.extend(_reproducers())
     cases.extend(_weighted_reproducers())
@@ -245,6 +252,9 @@ def _cases(*, compact=False):
     for suite in ("synthetic_scale", "fitbenchmarking", "stringer2019_gratings"):
         directory = CONFIG_DIR / "compact" if compact and suite != "fitbenchmarking" else CONFIG_DIR
         cases.extend(_suite(suite, 25.0, directory))
+    if empirical_compact:
+        for suite in ("soil_retention", "ecoli_growth", "xps_spectra", "pstr_investment", "impedance"):
+            cases.extend(_suite(suite, 25.0, CONFIG_DIR / "compact"))
     return cases
 
 
@@ -285,6 +295,16 @@ def build_compact_workload() -> list[dict]:
         raise ValueError("duplicate compact workload case id")
     if canonical(rows) != COMPACT_SHA256:
         raise ValueError("the compact workload changed: verify its inputs before re-pinning")
+    return rows
+
+
+def build_compact_v4_workload() -> list[dict]:
+    """Panel-v4 candidate workload: compact pool plus promoted empirical compact pools."""
+    rows = [asdict(case) for case in _cases(compact=True, empirical_compact=True)]
+    if len({r["id"] for r in rows}) != len(rows):
+        raise ValueError("duplicate compact v4 workload case id")
+    if canonical(rows) != COMPACT_V4_SHA256:
+        raise ValueError("the compact v4 workload changed: verify its inputs before re-pinning")
     return rows
 
 
