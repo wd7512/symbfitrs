@@ -544,6 +544,35 @@ panel tapes contain long transcendental-free chains.
 | 7 | erf kernel | −19% in-tape but <0.5% of timed panel — demoted by audit |
 | — | Mixed-precision (both variants), phase floor, Bhaskara/cheap defaults, pow kernel (tape shape), LUTs, segment exp/sin, small-arg, Estrin trig | **Rejected on evidence above** |
 
+## Rounds 4-5: the 2x hunt (many mechanisms, two survivors)
+
+Objective: find changes that produce ~2x on a subset of problems. Class-level
+results (Apple M5 Pro, generic aarch64; all bins under bench/trigexplore/):
+
+### Confirmed 2x (class-level)
+
+| Mechanism | Class | Measured |
+|---|---|---|
+| **Spectral starts** (ESPRIT for sin, Prony for exp mixtures; `spectral-init`, `src/spectral.rs`, gated to p<=16 via `SPECTRAL_MAX_P`) | mixtures p<=16 | **compact synthetic suite: 10.19x total-wall, 6.65x time-to-strict-target, S +6 (294->300 implied), 0 losses; p=8 alone 12.56x total / 12.5x median (exp 22x, sin 7x, best case 84.5x)**; bin-level 20-47x on K=4/5 crawls; 4 sin-far p2 wrong-basin rescues |
+| **Linearisation init** (`lin-init`, `src/lininit.rs`; black-box link inversion + affinity check + LS + loss guard) | coupled_tanh p>=32 (and sin/exp/sigmoid p32 at 1.7-1.9x) | **suite 2.12x total-wall, median 1.63x, S unchanged**; bin-level pooled 2.21x at both budgets, gate 30/30; known-D ceiling 3.05x |
+
+### Class-level 2x but panel-invisible
+
+- `erfcx-fast` (`src/special.rs`, Chebyshev/Pade instead of the 80-term CF): BackToBackExponential fit 5.4x with identical steps, but that subset is <=0.47% of the timed panel (panel-geomean effect <=0.8%, below the 1% bar).
+- Multigrid ladder (bin): 2.2-3.9x on large-m few-step fits but only 38% of the proposed class, and the crawl win was seed luck (median 0.97x over 10 seeds).
+
+### Negative with tight ceilings (all measured)
+
+Grid recurrences (ceiling 1.6-1.8x before step noise), reparameterisation (1.00x; ordered-gap 0.26x), multi-start (S-raiser only), exact-Hessian Newton (crawl 0.013x), sketch trial screening (reject ratio below break-even), trivial-op fusion (~1.0x), row permutation for libm fast paths (segment 2x only in an unconfirmed regime; fit <=1.25x), intra-fit parallelism (gate pins 1 CPU), fast-log/log1p (in-tape <=0x), lagged Jacobian (best 1.31x), dogleg (loses the far case's gate), phase-stop (no floor satisfies param_tol), mixed precision + refinement (floor is singular-value truncation), Anderson acceleration (0 step reduction at gate-passing configs), algebraic simplification (0/595 suite expressions affected), closed-form Gram (3-6% share), parameter-SIMD (CSE already shares), binding overhead (1.22x, not 2x), segment-table hybrids (rejected except cheap-erf), stacking levers (saturation: lin-init alone dominates).
+
+### Lessons that transfer
+
+1. Structural initialisation beats evaluation speed: it removes steps instead of making steps faster.
+2. Any kernel with a per-element libm fallback branch scalarises the tape loop (1.5 -> 3.0 ns/elem); use branchless kernels + a fixup scan.
+3. Sorted arguments are libm's best case; benchmark both sorted and shuffled.
+4. Gate targets are 1e-16 loss + parameter tolerance (824/1065 timed cases): loss-only early stops are unsafe.
+5. Cheap phases (f32, coarse kernels, lagging) fail on parameter accuracy in flat valleys, not on loss.
+
 ## Reproduction
 
 ```bash

@@ -25,6 +25,7 @@ doglegf = ["symbfitrs/dogleg"]
 lininit = ["symbfitrs/lin-init"]
 erfcxfast = ["symbfitrs/erfcx-fast"]
 andrsn = ["symbfitrs/anderson"]
+sqnorm = ["symbfitrs/square-normal"]
 phase-stop = ["symbfitrs/phase-stop"]
 mixedprec-refine = ["symbfitrs/mixedprec-refine"]
 

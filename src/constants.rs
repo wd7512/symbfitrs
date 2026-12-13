@@ -138,11 +138,15 @@ pub const ANDERSON_MAX_JUMP_MULT: f64 = 1e4;
 pub const ANDERSON_PRED_RATIO: f64 = 0.9;
 
 /// Spectral start gate (`spectral-init` only): the ESPRIT/Prony estimator
-/// runs only when the model has at most this many parameters. Measured on
-/// the compact synthetic suite (25 ms): p<=8 mixtures gain 6.5-28x and
-/// rescue wrong-basin starts, but estimator cost grows sharply with the
-/// number of declared frequencies/rates (p=99 median wall ~72 ms, budget
-/// blown, 0/20 solved). Larger models keep the caller's start unchanged.
+/// runs only when the parameter count is in [SPECTRAL_MIN_P, SPECTRAL_MAX_P].
+/// Measured on the compact synthetic suite (25 ms): p=8 mixtures gain
+/// 6.5-28x and rescue wrong-basin starts; p=2 fits finish in ~0.005 ms, so
+/// the ~0.02 ms estimator is pure overhead there (median wall 0.20x); and
+/// estimator cost grows sharply with the number of declared
+/// frequencies/rates above the window (p=99 median wall ~72 ms, budget
+/// blown, 0/20 solved). Models outside the window keep the caller's start.
+#[cfg(feature = "spectral-init")]
+pub const SPECTRAL_MIN_P: usize = 6;
 #[cfg(feature = "spectral-init")]
 pub const SPECTRAL_MAX_P: usize = 16;
 

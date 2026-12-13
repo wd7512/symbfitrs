@@ -163,13 +163,14 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // and override only those start entries, keeping the rest from p0. The
     // expression is not inspected, so a model mixing both kinds in one
     // index list is unsupported; both estimators returning None (e.g.
-    // non-uniform grid) leaves theta0 unchanged, as does `p` above
-    // `SPECTRAL_MAX_P` (estimator cost grows too fast beyond it; see
+    // non-uniform grid) leaves theta0 unchanged, as does `p` outside
+    // [SPECTRAL_MIN_P, SPECTRAL_MAX_P] (below it the estimator overhead
+    // dwarfs trivial fits; above it estimator cost grows too fast; see
     // `constants`). Estimator time comes out of the fit budget (the
     // deadline starts at t0 above).
     #[cfg(feature = "spectral-init")]
     if let Some(idx) = &options.spectral_init {
-        let gated = p <= crate::constants::SPECTRAL_MAX_P;
+        let gated = p >= crate::constants::SPECTRAL_MIN_P && p <= crate::constants::SPECTRAL_MAX_P;
         if data.x.len() == 1 && gated && !idx.is_empty() && idx.iter().all(|&i| i < p) {
             let est = crate::spectral::esprit_frequencies(&data.x[0], &data.y, idx.len())
                 .or_else(|| crate::spectral::prony_rates(&data.x[0], &data.y, idx.len()));

@@ -43,6 +43,7 @@ dogleg = []
 lin-init = []
 erfcx-fast = []
 anderson = []
+square-normal = []
 
 [dependencies]
 nalgebra = "0.35"
