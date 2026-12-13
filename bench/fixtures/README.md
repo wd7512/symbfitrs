@@ -113,7 +113,9 @@ uv run python -m bench run pstr_investment --fitter
 The fetcher verifies the pinned archive SHA-256 and converts `invest.txt`
 (565 firms x 15 years) locally; the loader builds the 1974-1987 lagged panel
 (16 slopes, 8 firm folds, linear vs smooth-transition models). Observational
-data, opt-in pilot only.
+data. Fetched-only: never bundled here — panel-v4 work evaluates it for gate
+eligibility from the in-job pinned fetch, with redistribution permission still
+outstanding (see `bench/PSTR.md`).
 
 ## E. coli growth curves
 
@@ -153,10 +155,3 @@ surveys and Auger blocks excluded — see `bench/XPS.md`). The pilot samples
 peak counts (1, 2, 3, 4, 6, 8; 5–34 parameters) with two starts each —
 126 problems, 252 fits per solver. References are best-found losses. This
 is not a calibrated gate or release chart suite.
-
-## Measured impedance (physics pilot)
-
-See [impedance source credits and CC BY 4.0 terms](impedance/README.md) and
-[model and validation notes](../IMPEDANCE.md). The three small raw files are
-bundled with their separate data licence, so smoke and local runs need no
-network. Run `uv run python -m bench run impedance --fitter --no-plot`.
