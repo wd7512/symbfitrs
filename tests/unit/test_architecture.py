@@ -34,6 +34,7 @@ BUDGETS = {
     "src/problem.rs": 250,
     "src/driver.rs": 260,
     "src/linalg.rs": 320,
+    "src/lininit.rs": 580,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,

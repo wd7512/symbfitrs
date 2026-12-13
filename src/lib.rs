@@ -9,12 +9,14 @@
 //! * [`fit`]      variable projection + LM with its structural degenerate cases
 //! * [`expr`]     expression strings → tapes (parsing, differentiation, linear detection)
 //! * [`driver`]   single fits and threaded batches of (expression, data) jobs
+//! * `lininit`    generic black-box linearisation starts (opt-in)
 
 pub mod constants;
 pub mod driver;
 pub mod expr;
 pub mod fit;
 pub mod linalg;
+pub mod lininit;
 pub mod problem;
 #[cfg(feature = "python")]
 mod python;
