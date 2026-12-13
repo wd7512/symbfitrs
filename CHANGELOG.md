@@ -3,6 +3,14 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.3.3 (2026-12-13)
+
+- Weighted residuals are formed as `w * (f - y)` rather than `w * f - w * y`, so
+  large weights and targets no longer cancel (or overflow in the scaled terms)
+  before the residual is taken; the projected-target residual also reuses its
+  buffer. Fits with extreme weights now report the loss the model actually
+  achieves. Ordinary fits are unchanged to round-off.
+
 ## 0.3.2 (2026-12-12)
 
 - The default relative loss and step tolerances (`ftol` and `xtol`) changed
