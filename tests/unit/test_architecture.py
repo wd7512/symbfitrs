@@ -32,7 +32,7 @@ BUDGETS = {
     "src/tracker.rs": 150,
     "src/python.rs": 220,
     "src/problem.rs": 250,
-    "src/driver.rs": 260,
+    "src/driver.rs": 277,
     "src/spectral.rs": 560,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,

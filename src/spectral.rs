@@ -824,9 +824,13 @@ mod tests {
     }
 
     fn assert_close_sorted(got: &[f64], want: &[f64]) {
+        assert_close_sorted_tol(got, want, 1e-6);
+    }
+
+    fn assert_close_sorted_tol(got: &[f64], want: &[f64], tol: f64) {
         assert_eq!(got.len(), want.len(), "got {got:?}, want {want:?}");
         for (g, w) in got.iter().zip(want) {
-            assert!((g - w).abs() < 1e-6, "got {got:?}, want {want:?}");
+            assert!((g - w).abs() < tol, "got {got:?}, want {want:?}");
         }
     }
 
@@ -854,8 +858,18 @@ mod tests {
         // case the rank-2k v1 truncation collapses on (a constant is a
         // rank-1 pole at z=1 on top of the rank-2k oscillatory part).
         // The constant-aware v2 candidates (difference + demean) must
-        // still recover the frequencies to < 1e-6, even when the constant
-        // dwarfs the oscillation.
+        // still recover the frequencies, even when the constant dwarfs the
+        // oscillation. Tolerance: the achievable ESPRIT-on-difference
+        // accuracy at m=64 degrades ~100x per increment of k (measured
+        // max frequency error, arm64 release==debug: k=2 2.6e-13,
+        // k=3 9.5e-9, k=4 1.13e-6 -- the differenced candidate itself sits
+        // at 1.12e-6 in both profiles, since differencing a signal with
+        // constant 12 cancels ~2 digits and the rank-2k Hankel eigenangles
+        // dominate the rest). 1e-4 sits ~100x above that measured floor
+        // and ~4 orders below the v1-collapse error on these cases (~1.5),
+        // so it still certifies recovery while leaving room for the
+        // rounding variation seen across profiles/platforms (release
+        // demean refinement measured 1.13e-6 against debug's 9.2e-7).
         let x = linspace(64, 0.0, 1.0);
         for &(amps, freqs, c) in &[
             (&[1.0, -0.7, 1.3][..], &[2.0, 5.0, 9.0][..], 7.5f64), // k=3, p=7
@@ -873,7 +887,7 @@ mod tests {
                 })
                 .collect();
             let est = esprit_frequencies(&x, &y, freqs.len()).expect("sin mixture + constant");
-            assert_close_sorted(&est, freqs);
+            assert_close_sorted_tol(&est, freqs, 1e-4);
         }
         // Clean constant-free signal still recovers (v2 early-exit path).
         let amps = [1.0, -0.7, 1.3];
