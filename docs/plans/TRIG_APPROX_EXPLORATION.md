@@ -581,6 +581,16 @@ ignored at no accuracy cost) but not for phase-offset K=5 or noisy data; the
 constant-aware estimator v2 fixes K=3 phase frequencies only. Details in the
 "Rounds 4-5" section above and issue #237.
 
+Additional results in the same window: the K=1 fast estimators (`esprit_k1`
+zero-crossing bracket + golden section on a recurrence-based 1-D LS, 1.7 us;
+`prony_k1` first-difference ratio, 0.3 us) flipped the p=2 row from 0.25x to
+1.37x, so `SPECTRAL_MIN_P` is now 2 (class [2,16]: 12.26x total-wall, 6.11x
+time-to-target, 80/80 strict, S 294->300 implied, 0 losses). The lin-init
+probe was extended to multi-variable data (no false accepts; scaled
+multivariate link-affine designs reach 2.46-7.53x, but as-authored panel
+models are p<16 and not link-affine). Fused SinCos was rejected: real fj
+tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
+
 ### Lessons that transfer
 
 1. Structural initialisation beats evaluation speed: it removes steps instead of making steps faster.

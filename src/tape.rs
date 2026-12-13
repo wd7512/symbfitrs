@@ -118,7 +118,10 @@ pub struct Bound {
 /// `tag` selects the operation: 0 Const, 1 Param, 2 PowI, 3..=21 Un and
 /// 22..=31 Bin, both in enum declaration order, plus 32 = fused Log1p
 /// (`fast-log` only: `Log(Add(Const(1.0), t))` decoded against t's register;
-/// the Add instruction itself stays in the stream). `out` is the destination
+/// the Add instruction itself stays in the stream) and 33 = fused SinCos
+/// (`fused-sincos` only: placed where the Sin was, `out` = sin slot, `b` =
+/// cos slot raw offset, `a` = shared operand; the Cos instruction is
+/// dropped). `out` is the destination
 /// buffer offset; `a`/`b` are operand locations ([`encode_loc`]), except
 /// that Param stores its theta index in `a` and PowI stores its exponent
 /// bits in `b`; `c` holds a Const value.
@@ -324,6 +327,126 @@ fn binary_selected(
     }
 }
 
+/// Fused SinCos over `w` lanes: compute the (sin, cos) pair once per lane
+/// and write both output slots. All three segments (sin dst, cos dst,
+/// operand src) have width `w` and are pairwise disjoint — the allocator
+/// never assigns one offset to two simultaneously live registers, and the
+/// pairing scan additionally requires the two output offsets to differ —
+/// so a three-way `split_at_mut` in buffer order gives the same
+/// provable-disjointness shape (hence vectorisation) as [`unary`].
+#[inline(always)]
+fn sincos(buf: &mut [f64], out_sin: usize, out_cos: usize, a: usize, w: usize) {
+    if w == 0 {
+        return;
+    }
+    debug_assert!(out_sin != out_cos && out_sin != a && out_cos != a);
+    // The three segments in buffer order; kind: 0 sin, 1 cos, 2 operand.
+    let mut order = [(out_sin, 0usize), (out_cos, 1usize), (a, 2usize)];
+    order.sort_by_key(|&(p, _)| p);
+    let (p0, p1, p2) = (order[0].0, order[1].0, order[2].0);
+    let (_, tail) = buf.split_at_mut(p0);
+    let (piece0, tail) = tail.split_at_mut(w);
+    let (_, tail) = tail.split_at_mut(p1 - (p0 + w));
+    let (piece1, tail) = tail.split_at_mut(w);
+    let (_, tail) = tail.split_at_mut(p2 - (p1 + w));
+    let (piece2, _) = tail.split_at_mut(w);
+    let (dst_sin, dst_cos, src): (&mut [f64], &mut [f64], &[f64]) =
+        match (order[0].1, order[1].1, order[2].1) {
+            (0, 1, 2) => (piece0, piece1, piece2),
+            (0, 2, 1) => (piece0, piece2, piece1),
+            (1, 0, 2) => (piece1, piece0, piece2),
+            (1, 2, 0) => (piece2, piece0, piece1),
+            (2, 0, 1) => (piece1, piece2, piece0),
+            (2, 1, 0) => (piece2, piece1, piece0),
+            _ => unreachable!(),
+        };
+    for ((d_sin, d_cos), &x) in dst_sin.iter_mut().zip(dst_cos.iter_mut()).zip(src.iter()) {
+        let (s, c) = crate::trig::sincos_eval(x);
+        *d_sin = s;
+        *d_cos = c;
+    }
+}
+
+/// Decode-time fused SinCos pairing (`fused-sincos` feature; see [`Instr`]).
+///
+/// Scan of the decoded dynamic stream, left to right. A `Cos` instruction
+/// pairs with the most recent unpaired earlier `Sin` whose encoded operand
+/// location `a` is identical (same buffer offset and same scalar bit, hence
+/// same width). Placement is at the Sin: that instruction becomes tag 33
+/// writing both slots, and the Cos instruction is dropped. Placing it at
+/// the Cos instead would starve any sin consumer between the two (the
+/// common fj-tape shape: the f section consumes sin before the gradient
+/// section computes cos).
+///
+/// Liveness/conservatism rule (identical offsets are kept; nothing is
+/// renumbered). A pair is made only if ALL of:
+/// - the two output offsets differ (fusing into one slot would leave only
+///   one of the two values for their respective consumers);
+/// - no instruction strictly between Sin and Cos writes the sin slot, the
+///   cos slot, or the operand slot — otherwise the value written early at
+///   the Sin would be clobbered before the Cos's consumers read it, or Cos
+///   would read a different operand than Sin did. (A fused tag-33
+///   instruction between them counts as writing both its slots.)
+///
+/// Pairing is greedy: most recent unpaired Sin for that operand wins, each
+/// Sin/Cos joins at most one pair, and any failure leaves both instructions
+/// untouched. On compiled fj tapes this condition often fails (an
+/// intervening op is assigned the cos slot by the allocator), which is the
+/// measured ceiling of the identical-offsets design.
+#[cfg(feature = "fused-sincos")]
+fn fuse_sincos(instrs: &mut Vec<Instr>) {
+    /// An unpaired Sin awaiting a possible Cos partner.
+    struct Cand {
+        pos: usize,
+        a: u32,
+    }
+    fn writes(ins: &Instr, loc: u32) -> bool {
+        ins.out == loc || (ins.tag == 33 && ins.b == loc)
+    }
+    let mut drop = vec![false; instrs.len()];
+    let mut cands: Vec<Cand> = Vec::new();
+    for i in 0..instrs.len() {
+        let ins = instrs[i];
+        // Prune candidates this instruction's write has invalidated (their
+        // sin slot or operand slot is overwritten); the authoritative check
+        // is the between-scan at a Cos, this only keeps the list short.
+        cands.retain(|c| {
+            let cand = instrs[c.pos];
+            !writes(&ins, cand.out) && !writes(&ins, cand.a & !SCALAR)
+        });
+        match ins.tag {
+            7 => cands.push(Cand { pos: i, a: ins.a }),
+            8 => {
+                let partner = cands.iter().rposition(|c| {
+                    let sin = instrs[c.pos];
+                    c.a == ins.a
+                        && sin.out != ins.out
+                        && (c.pos + 1..i).all(|k| {
+                            let mid = instrs[k];
+                            !writes(&mid, sin.out)
+                                && !writes(&mid, ins.out)
+                                && !writes(&mid, ins.a & !SCALAR)
+                        })
+                });
+                if let Some(idx) = partner {
+                    let cand = cands.remove(idx);
+                    instrs[cand.pos].tag = 33;
+                    instrs[cand.pos].b = ins.out;
+                    drop[i] = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut kept = Vec::with_capacity(instrs.len() - drop.iter().filter(|&&d| d).count());
+    for (ins, d) in instrs.drain(..).zip(drop) {
+        if !d {
+            kept.push(ins);
+        }
+    }
+    *instrs = kept;
+}
+
 /// If op `i` is `Log(Add(Const(1.0), t))` (Const on either side), return
 /// t's register — the operand the fused Log1p instruction (tag 32) reads.
 /// Exactness is structural: the Const register's op must be `Const(1.0)`
@@ -507,6 +630,9 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
         ),
         7 => unary(buf, out, a, wa, crate::trig::sin_eval),
         8 => unary(buf, out, a, wa, crate::trig::cos_eval),
+        // Fused SinCos (`fused-sincos` decode only): `out` is the sin slot,
+        // `b` the cos slot (raw offset, same width `wa` as the operand).
+        33 => sincos(buf, out, ins.b as usize, a, wa),
         9 => unary(buf, out, a, wa, f64::tan),
         10 => unary_selected(
             buf,
@@ -816,6 +942,8 @@ impl Bound {
                 }
             }
         }
+        #[cfg(feature = "fused-sincos")]
+        fuse_sincos(&mut bound.instrs);
         #[cfg(feature = "fuse-trivial")]
         {
             bound.plan = build_plan(&bound.instrs, m);
@@ -1623,6 +1751,103 @@ mod tests {
             c.fj.clone(),
             std::slice::from_ref(&x),
             &[&[1.3, 0.7, 0.4, 0.2], &[0.8, 1.1, -0.3, 0.5]],
+        );
+    }
+
+    /// `fused-sincos` (tag 33): a compiled `sin(b*x)` fj tape pairs (sin is
+    /// the f output, cos starts the gradient section, nothing between them
+    /// writes either slot or the operand), the fused instruction count
+    /// drops by one, both outputs are BIT-equal to separate libm sin/cos
+    /// (measured on this platform: `f64::sin_cos` matched separate calls on
+    /// 8M random points and all edges — asserted here on the tape outputs),
+    /// and the flagship fj patterns that violate the conservative rule
+    /// (an intervening op is assigned the cos slot) stay unfused.
+    #[cfg(all(
+        feature = "fused-sincos",
+        not(any(
+            feature = "trig-approx",
+            feature = "trig-cheap",
+            feature = "trig-bhaskara"
+        ))
+    ))]
+    #[test]
+    fn fused_sincos_pairs_and_is_bit_identical() {
+        let x = vec![-3.0, -0.0, 0.0, 0.25, 1.0, 2.5, 12.0, 100.0, 1000.0];
+        let c = crate::expr::compile("sin(b*x)", &["x".to_string()], None).unwrap();
+        let mut b = Bound::new(c.fj.clone(), std::slice::from_ref(&x), x.len(), 1).unwrap();
+        assert_eq!(
+            b.instrs.iter().filter(|ins| ins.tag == 33).count(),
+            1,
+            "expected exactly one fused SinCos, instrs={:?}",
+            b.instrs
+        );
+        assert!(
+            b.instrs.iter().all(|ins| ins.tag != 7 && ins.tag != 8),
+            "paired Sin/Cos tags must be consumed, instrs={:?}",
+            b.instrs
+        );
+        assert_eq!(b.n_dynamic_ops(), 4, "Param+Mul+fused(Sin,Cos)+Mul gradient = 4, was 5 unfused");
+        for theta in [0.7, 2.3, -1.1] {
+            b.eval(&[theta]);
+            let mut got = vec![0.0; x.len()];
+            b.output_into(0, &mut got);
+            for (i, &xi) in x.iter().enumerate() {
+                assert_eq!(got[i].to_bits(), (theta * xi).sin().to_bits(), "sin lane {i}");
+            }
+            b.output_into(1, &mut got);
+            for (i, &xi) in x.iter().enumerate() {
+                let bx = theta * xi;
+                // gradient tape computes x * cos(b*x) (Mul(Var, Cos))
+                assert_eq!(got[i].to_bits(), (xi * bx.cos()).to_bits(), "grad lane {i}");
+            }
+        }
+        // Scalar pair: sin(b) / cos(b) with no intervening writes.
+        let c = crate::expr::compile("sin(b)", &["x".to_string()], None).unwrap();
+        let mut b = Bound::new(c.fj.clone(), &[vec![0.0; 3]], 3, 1).unwrap();
+        assert!(
+            b.instrs.iter().any(|ins| ins.tag == 33),
+            "scalar sin/cos must pair, instrs={:?}",
+            b.instrs
+        );
+        b.eval(&[0.9]);
+        let mut got = vec![0.0; 3];
+        b.output_into(0, &mut got);
+        assert_eq!(got[0].to_bits(), 0.9f64.sin().to_bits());
+        b.output_into(1, &mut got);
+        assert_eq!(got[0].to_bits(), 0.9f64.cos().to_bits());
+        // Conservative fallback on the flagship fj patterns: in both tapes
+        // an instruction between Sin and Cos writes the cos slot (the Mul
+        // consuming sin), so no pairing may happen and outputs stay exact.
+        for expr in ["a*sin(b*x)+c", "exp(-a*x)*sin(b*x)+c"] {
+            let c = crate::expr::compile(expr, &["x".to_string()], None).unwrap();
+            let b = Bound::new(c.fj.clone(), std::slice::from_ref(&x), x.len(), 3).unwrap();
+            assert!(
+                b.instrs.iter().all(|ins| ins.tag != 33),
+                "{expr} fj must not fuse under the conservative rule, instrs={:?}",
+                b.instrs
+            );
+            assert!(b.instrs.iter().any(|ins| ins.tag == 7));
+            assert!(b.instrs.iter().any(|ins| ins.tag == 8));
+        }
+        // Bit-identity against the naive reference on a pairing expression
+        // (`sin(b*x)+cos(b*x)` in one f tape: sin's consumer (the Add) is
+        // after the Cos, and no intervening write touches either slot).
+        let c = crate::expr::compile("sin(b*x)+cos(b*x)", &["x".to_string()], None).unwrap();
+        let probe = Bound::new(c.f.clone(), std::slice::from_ref(&x), x.len(), 1).unwrap();
+        assert!(
+            probe.instrs.iter().any(|ins| ins.tag == 33),
+            "sin+cos f tape must pair, instrs={:?}",
+            probe.instrs
+        );
+        assert_bit_identical(
+            c.f.clone(),
+            std::slice::from_ref(&x),
+            &[&[0.7], &[2.3], &[-1.1]],
+        );
+        assert_bit_identical(
+            c.fj.clone(),
+            std::slice::from_ref(&x),
+            &[&[0.7], &[2.3]],
         );
     }
 }

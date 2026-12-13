@@ -44,6 +44,7 @@ lin-init = []
 erfcx-fast = []
 anderson = []
 square-normal = []
+fused-sincos = []
 
 [dependencies]
 nalgebra = "0.35"

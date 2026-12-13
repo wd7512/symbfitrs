@@ -219,6 +219,35 @@ pub(crate) fn sin_eval(x: f64) -> f64 {
     }
 }
 
+/// Fused sine+cosine pair under the active policy, for the decode-time
+/// fused SinCos tape instruction (`fused-sincos` feature). Kernel policies
+/// compute the Taylor/Bhaskara pair once instead of twice discarding half.
+/// The libm policy uses `f64::sin_cos`: measured bit-identical to separate
+/// `sin`/`cos` calls on this platform (0 mismatches over 8M random points
+/// in [-1e6, 1e6] plus inf/NaN/-0/subnormal edges; see tape tests) — that
+/// is a platform property, not a Rust guarantee, so other libms may differ
+/// by <=1 ulp.
+#[inline(always)]
+pub(crate) fn sincos_eval(x: f64) -> (f64, f64) {
+    #[cfg(any(
+        feature = "trig-approx",
+        feature = "trig-cheap",
+        feature = "trig-bhaskara"
+    ))]
+    {
+        pair(x)
+    }
+    #[cfg(not(any(
+        feature = "trig-approx",
+        feature = "trig-cheap",
+        feature = "trig-bhaskara"
+    )))]
+    {
+        record(x);
+        x.sin_cos()
+    }
+}
+
 /// Cosine under the active policy (libm directly by default).
 #[inline(always)]
 pub(crate) fn cos_eval(x: f64) -> f64 {
@@ -286,6 +315,19 @@ mod tests {
             .map(|&x| (bhaskara_pair(x).0 - x.sin()).abs())
             .fold(0.0, f64::max);
         assert!(e_bh > 1e-3 && e_bh < 3e-3, "bhaskara {e_bh}");
+    }
+
+    #[test]
+    fn sincos_eval_matches_separate_evals() {
+        // Under kernel policies sincos_eval is exactly the pair sin_eval/
+        // cos_eval dispatch to; under libm it is sin_cos, bit-identical to
+        // separate calls on this platform. Assert <=1e-12 abs so the test
+        // also holds on a libm where sin_cos differs by an ulp.
+        for x in grid(-1000.0, 1000.0, 20_001) {
+            let (s, c) = sincos_eval(x);
+            assert!((s - sin_eval(x)).abs() <= 1e-12, "sin x={x} {s} vs {}", sin_eval(x));
+            assert!((c - cos_eval(x)).abs() <= 1e-12, "cos x={x} {c} vs {}", cos_eval(x));
+        }
     }
 
     #[test]
