@@ -23,11 +23,11 @@ reproducer (`weighted/linear-cancellation`), admitted by the same eligibility ru
 evidence from the corrected build; see ``source.addition`` in the panel file. The v2
 file is kept for history.
 
-Panel v4 (experiment branch candidate) is built fresh from hosted evidence on
+Panel v4 is built fresh from hosted evidence on
 the v4 workload (see ``docs/how-to/how-to-change-the-panel.md``): per-group
 stratum caps in ``PANEL_CAPS``, all reproducers forced into STC, and empirical
-suites taking their STC subset suite-globally. Not yet owner-approved for
-activation on ``dev``.
+suites taking their STC subset suite-globally. See the calibration record for
+activation criteria.
 """
 
 import argparse
@@ -48,7 +48,7 @@ STRATUM_CAP = 64
 STC_STEP = 10
 MEASURE_MS = 4.0
 MAX_REPEATS = 200
-# Panel-v4 candidate selection (see source.rule in panel-v4.json).
+# Panel-v4 selection (see source.rule in panel-v4.json).
 PANEL_CAPS = {
     "synthetic": 40,
     "shapes": 12,

@@ -177,4 +177,4 @@ Defer the full chart sweep to release preparation.
 - [x] Reproduce resolved pins on multiple CPUs and regenerate from six evidence files.
 - [x] Record caps and compare v3 and v4 coverage by stratum.
 - [x] Verify the pre-release gate against the published 0.3.2 wheel.
-- [ ] Owner review of timing, spread, replay sensitivity and activation.
+- [x] Owner review of timing, spread and replay sensitivity. Activation is conditional on passing required checks and the final setup comparison.

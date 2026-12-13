@@ -1,11 +1,9 @@
-# Panel v4 calibration (experiment — not yet approved for activation)
+# Panel v4 calibration
 
-Status: **draft**. Panel v4 is evaluated on the experiment branch
-`panel-v4-experiment`; `dev` remains on panel v3. Nothing here activates a
-panel or changes calibrated thresholds. This note records the evidence and
-the decision procedure from `docs/how-to/how-to-change-the-panel.md`
-(panel-v4 section); measured A/A and pre-release numbers are filled in as
-the batches complete.
+Panel v4 is the activation candidate in #243. The final candidate
+**D2-rebuilt-trim** preserves D2-rebuilt membership and reduces timing
+repeats. No gate threshold changes are proposed. See [the final paired
+comparison](#final-paired-comparison) and [the per-stratum counts](#coverage-by-stratum).
 
 ## What v4 is
 
@@ -52,7 +50,7 @@ yields its 16 linear cases.
 ## Measured A/A — round 1 (repeats lesson)
 
 Hosted A/A batches (10 jobs/stage to pass caps, identical builds; v3 dev
-`2fef4be`, A′′ `baba4a1`, D2 `45ba5e4`; records in `panel-v4-aa.json`):
+`2fef4be`, A′′ `baba4a1`, D2 `45ba5e4`; records in `panel-v4-aa-round1.json`):
 
 | Panel | Stage | Per-pass median | Quality median | Pooled SD | Identity replay |
 |---|---|---:|---:|---:|---|
@@ -139,22 +137,227 @@ from evidence fit times (+6 s).
   eligible cases; reproducers all in STC; NIST/MGH/FitBenchmarking whole
   groups retained.
 
-## Recommendation
+## Final paired comparison
 
-**Adopt D2-rebuilt** (caps synthetic 40 / shapes 12 / compact_scale 16 /
-soil 20 / ecoli 20 / xps 6; impedance and PSTR uncapped beyond eligibility;
-suite-global STC step 15; reproducers all in STC; weighted via addition):
-CPU-matched measured runtime +4% LTC / ~+6% STC vs v3, sensitivity intact
-at current thresholds, all five empirical suites represented (impedance
-46 timed, PSTR 16 exact-reference linear, soil 40, E. coli 40, XPS 71).
-A′′ measured slower (round-1 repeats) with no coverage advantage that
-survives the runtime budget. Outstanding before activation: two further
-pre-release samples for D2r (in progress), and the PSTR redistribution
-permission (fetched-only operation is unaffected).
+The owner approved activation subject to green required checks and a final
+setup comparison within 5%. The target is parity with v3. Retain all existing
+thresholds, including the STC and LTC floors of 0.006 and 0.0048.
+D2-rebuilt-trim keeps the same 1,016 timed cases, 117 short-check cases,
+227 frontier cases and 23 short-check frontier cases. For each measurement
+with n fits, remove floor(n / 6) fits except for regression reproducers.
+This preserves every measurement of five fits or fewer. Every timed case
+retains equal weight. One STC pass uses 37,272 fits instead of 43,460,
+and LTC uses 306,516 instead of 364,792.
 
-## Activation
+[Twenty paired jobs](https://github.com/wd7512/symbfitrs/actions/runs/49095085425)
+ran both panels on the same host, alternating which panel ran first.
+Four CPU models were represented, including nine EPYC 7763 hosts. The
+first six jobs also compared pre-release runs. Each ratio below is the
+median of v4/v3 ratios calculated separately on each runner. Wall time
+includes case generation and process startup inside the gate command.
+It excludes dependency installation, the source download and wheel builds.
 
-Not proposed until the measurements above are recorded and reviewed.
-Landing then follows the how-to ladder as separate owner-approved PRs
-(smoke/fixtures → charts → workload → activation), with this note completed
-(pins, per-stratum counts, threshold keep/change decision).
+| Measurement | Pairs | v3 median | v4 median | Paired change |
+|---|---:|---:|---:|---:|
+| STC pass | 20 | 1.627 s | 1.510 s | −7.0% |
+| LTC pass | 20 | 14.217 s | 12.977 s | −8.9% |
+| STC wall, 30 passes before concurrent setup | 20 | 90.5 s | 96.5 s | +11.4% |
+| LTC wall, 16 passes before concurrent setup | 20 | 288.5 s | 264.5 s | −8.7% |
+| Pre-release wall | 6 | 310 s | 263.5 s | −15.4% |
+| Pre-release internal timer | 6 | 271.94 s | 237.12 s | −13.2% |
+| STC wall, four passes with concurrent setup | 10 | 46.5 s | 33 s | −23.5% |
+
+The initial STC wall time exceeded budget even though the passes were
+faster. The PR gate now overlaps native case generation with generation
+in the separate portable interpreter. Both must complete and verify their
+pins before the first fit. The [four-pass check](https://github.com/wd7512/symbfitrs/actions/runs/49096196239)
+was faster on all ten machines. The [30-pass confirmation](https://github.com/wd7512/symbfitrs/actions/runs/49097872846)
+checks the same setup at the pass limit.
+
+### Sensitivity
+
+Replay the stored records with `uv run --no-sync python -m docs.calibration.replay_panel_v4`.
+The script adds log(1 + shift) to each observed log speed ratio before
+replaying the policy. These are simulations on measured data. No cases
+were lost and each version had a single quality signature across stages.
+
+| A/A source | Stage | Within-job pooled SD | Identical accepted | −1% detected |
+|---|---|---:|---:|---:|
+| Paired v3 | STC | 0.00602 | 20/20 | 15/20 |
+| Paired v4 | STC | 0.00520 | 18/20 | 20/20 |
+| Paired v3 | LTC | 0.00545 | 19/20 | 20/20 |
+| Paired v4 | LTC | 0.00427 | 19/20 | 20/20 |
+| [Standard v3](https://github.com/wd7512/symbfitrs/actions/runs/49096756959) | STC | 0.00541 | 10/10 | 10/10 |
+| [Standard v4](https://github.com/wd7512/symbfitrs/actions/runs/49096752140) | STC | 0.00580 | 10/10 | 10/10 |
+| [Standard v4](https://github.com/wd7512/symbfitrs/actions/runs/49097132056) | LTC | 0.00491 | 10/10 | 10/10 |
+
+The paired STC means moved in opposite directions (v3 +0.357%, v4 −0.222%).
+Two v4 jobs falsely rejected identical builds, and one LTC job reached
+the pass cap without a decision. The standard workflow's STC means were
++0.071% and +0.070%. The cause of the difference is unresolved. The
+standard LTC spread was 2.3% above the configured floor, while the paired
+spread was below it. The policy uses the larger of the squared floor and sample
+variance. Retain the current policy and review
+future false rejections. Ten independent jobs cannot establish a 5%
+error rate precisely.
+
+On the standard v4 LTC runs, the pooled speed test passed 0 of 120
+unchanged three-runner combinations, 79 of 120 at +0.5% and all 120 at
++1% and +2%. The combinations overlap. The ordinary report workflow
+[completed on the pre-bump branch](https://github.com/wd7512/symbfitrs/actions/runs/49095939119)
+using its previous-tag rule. A separate [0.3.2 comparison](https://github.com/wd7512/symbfitrs/actions/runs/49096479642)
+explicitly selected the published 0.3.2 wheel and passed the 3,343-case
+pre-release gate. No version or release selection rule changed on dev.
+
+The [final reconstruction and SVD cross-check](https://github.com/wd7512/symbfitrs/actions/runs/49096564794)
+verified all eight investment and twelve impedance fixed references.
+Conditional-start residual norms agreed to relative error below 8e−16.
+The full panel file has SHA-256
+`ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa`.
+
+## Reproduction and provenance
+
+The [hosted reconstruction](https://github.com/wd7512/symbfitrs/actions/runs/49095114120)
+recreated both timing allocations byte for byte. Download the three
+`panel-v4-evidence-<run>-<index>` artifacts from each of runs 49051382094 and
+49051834318 into `records/<run>/<artifact>/`. Preserve the original bytes of
+each `ev-v4.json`. The evidence hash covers the concatenation in sorted path
+order, first by run ID and then by index. A different input order in the
+original experiment produced a different provenance hash with identical
+membership, timing repeats and case digests. The generator now includes
+the candidate name in the serialized file.
+
+Run this in a clean checkout with the locked dependencies installed.
+
+```bash
+uv run --offline --no-sync -m bench.prepare
+uv run --no-sync python -m bench.fetch_pstr
+uv run --no-sync python -m bench.gate.panel build records/*/*/ev-v4.json \
+  --source "$(jq -r .source.build bench/panel/panel-v4.json)"
+git diff --exit-code -- bench/panel/panel-v4.json
+uv run --no-sync python -m pytest -q tests/unit/test_gate_panel.py
+```
+
+| Resolved data | SHA-256 |
+|---|---|
+| Workload | `421b919cee82c6e4ff0eb923cf0108395e271f16159b1c96ace025c84349f7e0` |
+| LTC | `82d28333a6bfa30782f0cf9e280fea1b38af3ce3f970a1af42a5750c3b1561a6` |
+| STC | `317f7e77c8088ab78d467faf4c8821d2bbb183e325730d1a693f166b7dac721a` |
+| Frontier | `ed3d00fbd7a32348053c483b176c4f48f29e55a233de6ad0d7b7095a66c37703` |
+
+### Diagnosing variance and setup time
+
+In [the ten D2r LTC runs](https://github.com/wd7512/symbfitrs/actions/runs/49052457802),
+one job accounts for 41.4% of the sum of within-job variances. All ten jobs
+remain in the analysis. Centering the per-case log ratios within each job,
+the covariance of each suite's contribution with the total pass score,
+divided by score variance, attributed 45.4% to synthetic cases, 14.5% to
+shapes and 1.6% to XPS. This includes shared runner effects. It does not
+identify a causal source of noise. XPS had 31 cases with at most two repeats,
+but its per-case RMS deviation was only 0.0189 versus 0.0274 for synthetic.
+
+The LTC quality signature needs only the pinned STC membership. Reading
+the IDs avoids building the same portable workload twice. Pre-release now
+builds a single native workload and reuses it for timing, batch throughput
+and the sign test. Quality still uses the separate portable workload.
+Compare wall time as well as pass time since case generation falls outside
+the pass timer.
+
+### Deployment and data handling
+
+The preparation sequence above is shared by the smoke, charts, PR gate and
+pre-release workflows. Only the verified source conversion runs on the host.
+A missing or changed dataset blocks evaluation. The benchmark never silently
+drops the PSTR cases. Both PSTR working directories are excluded from smoke
+and chart artifacts because the fitter exports transformed observations.
+If redistribution is authorized later, verify that offline restoration
+reproduces the CSV and all four resolved digests before removing the fetch.
+The [isolated restoration trial](https://github.com/wd7512/symbfitrs/actions/runs/49095236212)
+used the runner's own conversion without uploading the fixture.
+
+The stack promotes bundled data (#239), PSTR smoke (#240), the default
+suite list (#241), the candidate workload (#242), then the gate (#243).
+The full chart sweep is deferred to 0.3.3 preparation. To roll back the
+activation, revert the #243 merge, retaining the workload builder and
+benchmark suites. Confirm the v3 pins before resuming automated decisions.
+
+## Coverage by stratum
+
+| Stratum | v3 LTC | v4 LTC | v3 STC | v4 STC | v3 frontier | v4 frontier |
+|---|---:|---:|---:|---:|---:|---:|
+| `compact_scale/coupled_tanh_p2` | 20 | 16 | 2 | 2 | 0 | 0 |
+| `compact_scale/coupled_tanh_p32` | 20 | 16 | 2 | 2 | 0 | 0 |
+| `compact_scale/coupled_tanh_p64` | 20 | 16 | 2 | 2 | 0 | 0 |
+| `compact_scale/coupled_tanh_p8` | 20 | 16 | 2 | 2 | 0 | 0 |
+| `compact_scale/coupled_tanh_p99` | 16 | 16 | 2 | 2 | 0 | 0 |
+| `compact_scale/exp_mixture_p2` | 20 | 16 | 2 | 2 | 0 | 0 |
+| `compact_scale/exp_mixture_p32` | 0 | 0 | 0 | 0 | 19 | 18 |
+| `compact_scale/exp_mixture_p64` | 0 | 0 | 0 | 0 | 4 | 5 |
+| `compact_scale/exp_mixture_p8` | 8 | 8 | 1 | 1 | 9 | 10 |
+| `compact_scale/sin_mixture_p2` | 16 | 16 | 2 | 2 | 4 | 4 |
+| `compact_scale/sin_mixture_p32` | 0 | 0 | 0 | 0 | 20 | 20 |
+| `compact_scale/sin_mixture_p64` | 0 | 0 | 0 | 0 | 3 | 3 |
+| `compact_scale/sin_mixture_p8` | 8 | 8 | 1 | 1 | 10 | 10 |
+| `ecoli_growth/gompertz` | 0 | 20 | 0 | 1 | 0 | 0 |
+| `ecoli_growth/logistic` | 0 | 20 | 0 | 2 | 0 | 0 |
+| `fitbenchmarking` | 69 | 69 | 7 | 7 | 0 | 0 |
+| `impedance/fixed_rc1` | 0 | 4 | 0 | 1 | 0 | 0 |
+| `impedance/fixed_rc10` | 0 | 4 | 0 | 0 | 0 | 0 |
+| `impedance/fixed_rc2` | 0 | 4 | 0 | 0 | 0 | 0 |
+| `impedance/fixed_rc4` | 0 | 4 | 0 | 1 | 0 | 0 |
+| `impedance/fixed_rc6` | 0 | 4 | 0 | 0 | 0 | 0 |
+| `impedance/fixed_rc8` | 0 | 4 | 0 | 0 | 0 | 0 |
+| `impedance/free_rc1` | 0 | 2 | 0 | 0 | 0 | 2 |
+| `impedance/free_rc10` | 0 | 4 | 0 | 0 | 0 | 0 |
+| `impedance/free_rc2` | 0 | 4 | 0 | 0 | 0 | 0 |
+| `impedance/free_rc4` | 0 | 4 | 0 | 0 | 0 | 0 |
+| `impedance/free_rc6` | 0 | 3 | 0 | 1 | 0 | 1 |
+| `impedance/free_rc8` | 0 | 3 | 0 | 0 | 0 | 0 |
+| `impedance/parallel_rlc` | 0 | 2 | 0 | 1 | 0 | 0 |
+| `mgh` | 86 | 86 | 9 | 9 | 15 | 15 |
+| `nist` | 54 | 54 | 6 | 6 | 0 | 0 |
+| `pstr_investment/fixed_effects` | 0 | 16 | 0 | 2 | 0 | 0 |
+| `reproducer` | 6 | 6 | 1 | 6 | 0 | 0 |
+| `shapes/am_carrier` | 11 | 11 | 2 | 2 | 9 | 9 |
+| `shapes/chirp` | 13 | 12 | 2 | 2 | 7 | 7 |
+| `shapes/gompertz` | 20 | 12 | 2 | 2 | 0 | 0 |
+| `shapes/hill` | 19 | 12 | 2 | 2 | 1 | 1 |
+| `shapes/interaction` | 19 | 12 | 2 | 2 | 1 | 1 |
+| `shapes/lorentzian` | 12 | 12 | 2 | 2 | 8 | 8 |
+| `shapes/power_product` | 20 | 12 | 2 | 2 | 0 | 0 |
+| `shapes/pseudo_voigt` | 10 | 10 | 1 | 1 | 10 | 10 |
+| `shapes/ridge` | 20 | 12 | 2 | 2 | 0 | 0 |
+| `shapes/substrate_inhibition` | 20 | 12 | 2 | 2 | 0 | 0 |
+| `soil_retention/logistic` | 0 | 20 | 0 | 1 | 0 | 0 |
+| `soil_retention/van_genuchten` | 0 | 20 | 0 | 2 | 0 | 0 |
+| `stringer2019/double_gaussian` | 9 | 9 | 1 | 1 | 40 | 40 |
+| `stringer2019/idea_125` | 0 | 0 | 0 | 0 | 2 | 2 |
+| `stringer2019/idea_132` | 10 | 7 | 1 | 1 | 11 | 12 |
+| `stringer2019/idea_138` | 4 | 4 | 1 | 1 | 18 | 18 |
+| `stringer2019/idea_60` | 3 | 2 | 1 | 1 | 9 | 8 |
+| `stringer2019/paper` | 0 | 0 | 0 | 0 | 1 | 1 |
+| `synthetic/damped` | 64 | 40 | 7 | 4 | 0 | 0 |
+| `synthetic/exp` | 64 | 40 | 7 | 4 | 0 | 0 |
+| `synthetic/gaussian` | 64 | 40 | 7 | 4 | 0 | 0 |
+| `synthetic/linear` | 64 | 40 | 7 | 4 | 0 | 0 |
+| `synthetic/multivariate` | 64 | 40 | 7 | 4 | 0 | 0 |
+| `synthetic/power` | 64 | 40 | 7 | 4 | 0 | 0 |
+| `synthetic/rational` | 64 | 40 | 7 | 4 | 0 | 0 |
+| `synthetic/sigmoid` | 64 | 40 | 7 | 4 | 0 | 0 |
+| `weighted/linear-cancellation` | 1 | 1 | 1 | 1 | 0 | 0 |
+| `xps_spectra/gaussian_1` | 0 | 6 | 0 | 2 | 0 | 2 |
+| `xps_spectra/gaussian_2` | 0 | 6 | 0 | 2 | 0 | 3 |
+| `xps_spectra/gaussian_3` | 0 | 6 | 0 | 0 | 0 | 3 |
+| `xps_spectra/gaussian_4` | 0 | 6 | 0 | 0 | 0 | 1 |
+| `xps_spectra/gaussian_6` | 0 | 2 | 0 | 0 | 0 | 1 |
+| `xps_spectra/gaussian_8` | 0 | 1 | 0 | 0 | 0 | 0 |
+| `xps_spectra/lorentzian_1` | 0 | 6 | 0 | 0 | 0 | 2 |
+| `xps_spectra/lorentzian_2` | 0 | 6 | 0 | 0 | 0 | 3 |
+| `xps_spectra/lorentzian_3` | 0 | 6 | 0 | 0 | 0 | 3 |
+| `xps_spectra/lorentzian_4` | 0 | 6 | 0 | 0 | 0 | 0 |
+| `xps_spectra/lorentzian_6` | 0 | 2 | 0 | 0 | 0 | 0 |
+| `xps_spectra/pseudo_voigt_1` | 0 | 6 | 0 | 0 | 0 | 2 |
+| `xps_spectra/pseudo_voigt_2` | 0 | 6 | 0 | 0 | 0 | 2 |
+| `xps_spectra/pseudo_voigt_3` | 0 | 5 | 0 | 1 | 0 | 0 |
+| `xps_spectra/pseudo_voigt_4` | 0 | 1 | 0 | 0 | 0 | 0 |
+| **Total** | 1066 | 1016 | 119 | 117 | 201 | 227 |
