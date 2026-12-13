@@ -5,6 +5,17 @@
 //! gate-target verdict (loss <= 1e-16 AND param err <= 1e-4).
 //! Usage: cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --bin dogbench [--features doglegf]
 //! Env: DOGBENCH_ONLY=<substring> runs only matching cases.
+//! Dogleg variants are selected per process by the library env knobs
+//! (`DOGLEG_CAP_FACTOR`, `DOGLEG_GROW_CONSEC`, `DOGLEG_GROW_FACTOR`,
+//! `DOGLEG_VALLEY_MULT`, `DOGLEG_VALLEY_N`, `DOGLEG_VALLEY_MIN`,
+//! `DOGLEG_VALLEY_PRE`, `DOGLEG_TRACE`; see `src/solvers/core.rs`).
+//! Timed reps run without history (as before); three extra
+//! `record_history` reps per case give the median time-to-target
+//! `t@1e-16` (first history timestamp with loss <= 1e-16, `never` if the
+//! history never crosses), which separates "reaches the target faster"
+//! from "converges somewhere else faster".
+//! `DOGBENCH_SEED_SHIFT=<n>` shifts every mixture seed by `n` for
+//! seed-robustness sweeps (default 0 = the canonical cases).
 
 use std::time::Instant;
 
@@ -236,9 +247,29 @@ fn run_case(c: &Case) {
             .fold(0.0f64, f64::max)
     };
     let gate = last.loss <= 1e-16 && theta_err <= 1e-4;
+    // Time-to-target probes (separate history reps, untimed loop): median
+    // first-crossing time of 1e-16 in the recorded best-loss history.
+    let opts_hist = FitOptions { budget_ms: 120_000.0, record_history: true, ..Default::default() };
+    let mut t_targets: Vec<f64> = Vec::new();
+    for _ in 0..3 {
+        let r = model.fit(data(), &opts_hist).unwrap();
+        if let Some((_, t)) = r
+            .history_loss
+            .iter()
+            .zip(&r.history_ms)
+            .find(|(l, _)| **l <= 1e-16)
+        {
+            t_targets.push(*t);
+        }
+    }
+    let t_target = if t_targets.is_empty() {
+        "never".to_string()
+    } else {
+        format!("{:.3}", median(t_targets))
+    };
     println!(
-        "{:<38} {:<7} med {:9.3} ms (x{reps}) {:<10} loss {:12.5e} steps {:>5} nfev {:>5} max|dth| {:.2e} gate {}",
-        c.name, route, med, last.status, last.loss, last.steps, last.nfev, theta_err, if gate { "PASS" } else { "fail" }
+        "{:<38} {:<7} med {:9.3} ms (x{reps}) {:<10} loss {:12.5e} steps {:>5} nfev {:>5} max|dth| {:.2e} gate {} t@1e-16 {} ms",
+        c.name, route, med, last.status, last.loss, last.steps, last.nfev, theta_err, if gate { "PASS" } else { "fail" }, t_target
     );
 }
 
@@ -246,14 +277,44 @@ fn main() {
     let mode = if cfg!(feature = "doglegf") { "dogleg" } else { "exact(LM)" };
     println!("== dogbench mode: {mode} ==");
     println!("gate: loss<=1e-16 AND param-err<=1e-4 (pair-matched for mixtures). 2x class: many-step ill-conditioned fits (sinmix p=10 crawl near/far).");
+    let variant_env: Vec<String> = [
+        "DOGLEG_CAP_FACTOR",
+        "DOGLEG_GROW_CONSEC",
+        "DOGLEG_GROW_FACTOR",
+        "DOGLEG_RHO_HIGH",
+        "DOGLEG_RHO_LOW",
+        "DOGLEG_VALLEY_MULT",
+        "DOGLEG_VALLEY_N",
+        "DOGLEG_VALLEY_MIN",
+        "DOGLEG_VALLEY_PRE",
+        "DOGLEG_TRACE",
+        "DOGBENCH_SEED_SHIFT",
+    ]
+    .iter()
+    .filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={v}")))
+    .collect();
+    println!(
+        "variant env: {}",
+        if variant_env.is_empty() {
+            "(none: build defaults)".to_string()
+        } else {
+            variant_env.join(" ")
+        }
+    );
     let only = std::env::var("DOGBENCH_ONLY").unwrap_or_default();
+    // Seed robustness sweep: shift every mixture seed by this amount
+    // (default 0 = the canonical cases above).
+    let seed_shift: u64 = std::env::var("DOGBENCH_SEED_SHIFT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
     let cases = vec![
-        sin_mixture(10, true, 11),
-        sin_mixture(10, false, 12),
-        sin_mixture(50, true, 13),
-        sin_mixture(50, false, 14),
-        sin_mixture(99, true, 15),
-        exp_mixture(50, true, 16),
+        sin_mixture(10, true, 11 + seed_shift),
+        sin_mixture(10, false, 12 + seed_shift),
+        sin_mixture(50, true, 13 + seed_shift),
+        sin_mixture(50, false, 14 + seed_shift),
+        sin_mixture(99, true, 15 + seed_shift),
+        exp_mixture(50, true, 16 + seed_shift),
         {
             let x = linspace(5000, 0.0, 10.0);
             let tt = vec![0.8, 2.3, 0.4];

@@ -71,6 +71,37 @@ pub const DOGLEG_SHRINK: f64 = 0.25;
 pub const DOGLEG_GROW: f64 = 2.0;
 #[cfg(feature = "dogleg")]
 pub const DOGLEG_RADIUS_MAX: f64 = 1e12;
+/// Radius-growth tuning (`dogleg` only, round-3 sweep; see
+/// `solvers::core::TrustRegion`). `DOGLEG_CAP_FACTOR` caps the radius at
+/// that multiple of the initial radius `Delta0` (the first Cauchy-point
+/// norm). Growth requires `DOGLEG_GROW_CONSEC` consecutive
+/// boundary-limited steps with `rho > DOGLEG_RHO_HIGH`. The valley guard
+/// (off when `DOGLEG_VALLEY_MULT == 0`) shrinks a trial whose scaled step
+/// exceeds `DOGLEG_VALLEY_MULT` times the median of the last
+/// `DOGLEG_VALLEY_WINDOW` accepted scaled step norms (once at least
+/// `DOGLEG_VALLEY_MIN_HIST` are recorded); `DOGLEG_VALLEY_PRE` selects
+/// checking before the trial evaluation (post-evaluation otherwise).
+///
+/// Measured default (dogbench, sinmix p=10 crawl class): standard
+/// unbounded growth reaches `4 * Delta0` on the far case in its first
+/// two steps and converges to a grid-alias point (loss 2.4e-15, param
+/// err 208, gate fail), while the near crawl never exceeds `2 * Delta0`.
+/// A cap of `3 * Delta0` leaves the near trajectory bit-identical
+/// (166 steps, gate PASS) and makes the far case gate-PASS in 145 steps;
+/// caps 1/1.5/2/2.5 also pass that far case but disturb more of the
+/// other dogbench cases, and a cap of 4 is identical to unbounded there.
+#[cfg(feature = "dogleg")]
+pub const DOGLEG_CAP_FACTOR: f64 = 3.0;
+#[cfg(feature = "dogleg")]
+pub const DOGLEG_GROW_CONSEC: usize = 1;
+#[cfg(feature = "dogleg")]
+pub const DOGLEG_VALLEY_MULT: f64 = 0.0;
+#[cfg(feature = "dogleg")]
+pub const DOGLEG_VALLEY_WINDOW: usize = 5;
+#[cfg(feature = "dogleg")]
+pub const DOGLEG_VALLEY_MIN_HIST: usize = 3;
+#[cfg(feature = "dogleg")]
+pub const DOGLEG_VALLEY_PRE: bool = false;
 
 /// Row-sketch screening (`sketch-trial` feature only): trial residuals are first
 /// evaluated on every `SKETCH_STRIDE`-th row (offset 0, no RNG) and a trial is

@@ -91,7 +91,7 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
     #[cfg(not(feature = "dogleg"))]
     let mut damping = Damping::default();
     #[cfg(feature = "dogleg")]
-    let mut trust = TrustRegion::default();
+    let mut trust = TrustRegion::with_cfg(DoglegCfg::from_env());
     #[cfg(feature = "dogleg")]
     let mut dl_gn = DVector::zeros(n);
     #[cfg(feature = "dogleg")]
@@ -321,6 +321,17 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
+            // Valley guard, pre-evaluation mode (`dogleg`): a trial step
+            // far larger than recent accepted steps shrinks the radius and
+            // is recomputed without spending a residual evaluation (and
+            // without the tracker recording the rejected point).
+            #[cfg(feature = "dogleg")]
+            if trust.valley_pre() && trust.valley_blocks(step.norm()) {
+                if trust.shrink() {
+                    return Ok(Status::Stalled);
+                }
+                continue;
+            }
             // Row-sketch screening (`sketch-trial`, Full route only via
             // `SketchTrial`): evaluate the strided subset first and reject
             // without a full evaluation only under the conservative
@@ -362,6 +373,18 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
             }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
+                // Valley guard, post-evaluation mode (`dogleg`): the trial
+                // improved but is far larger than recent accepted steps, so
+                // shrink and recompute a smaller step instead of accepting
+                // (the tracker has already recorded this trial; see
+                // `constants`).
+                #[cfg(feature = "dogleg")]
+                if !trust.valley_pre() && trust.valley_blocks(step.norm()) {
+                    if trust.shrink() {
+                        return Ok(Status::Stalled);
+                    }
+                    continue;
+                }
                 let rho = if clipped && pred <= 0.0 {
                     0.0
                 } else {
@@ -662,24 +685,118 @@ impl Damping {
     }
 }
 
+/// Dogleg radius-growth knobs (`dogleg` only): `constants` values with env
+/// overrides for the round-3 A/B sweep (`DOGLEG_CAP_FACTOR`,
+/// `DOGLEG_GROW_CONSEC`, `DOGLEG_GROW_FACTOR`, `DOGLEG_RHO_HIGH`,
+/// `DOGLEG_RHO_LOW`, `DOGLEG_VALLEY_MULT`, `DOGLEG_VALLEY_N`,
+/// `DOGLEG_VALLEY_MIN`, `DOGLEG_VALLEY_PRE`, `DOGLEG_TRACE`). Defaults are
+/// exactly the constants (standard dogleg at the shipped constants).
+#[cfg(feature = "dogleg")]
+struct DoglegCfg {
+    cap_factor: f64,
+    grow_consec: usize,
+    grow_factor: f64,
+    rho_high: f64,
+    rho_low: f64,
+    valley_mult: f64,
+    valley_window: usize,
+    valley_min_hist: usize,
+    valley_pre: bool,
+    trace: bool,
+}
+
+#[cfg(feature = "dogleg")]
+fn dogleg_env_f64(name: &str, def: f64) -> f64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(def)
+}
+
+#[cfg(feature = "dogleg")]
+fn dogleg_env_usize(name: &str, def: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(def)
+}
+
+#[cfg(feature = "dogleg")]
+impl Default for DoglegCfg {
+    fn default() -> Self {
+        use crate::constants::*;
+        Self {
+            cap_factor: DOGLEG_CAP_FACTOR,
+            grow_consec: DOGLEG_GROW_CONSEC,
+            grow_factor: DOGLEG_GROW,
+            rho_high: DOGLEG_RHO_HIGH,
+            rho_low: DOGLEG_RHO_LOW,
+            valley_mult: DOGLEG_VALLEY_MULT,
+            valley_window: DOGLEG_VALLEY_WINDOW,
+            valley_min_hist: DOGLEG_VALLEY_MIN_HIST,
+            valley_pre: DOGLEG_VALLEY_PRE,
+            trace: false,
+        }
+    }
+}
+
+#[cfg(feature = "dogleg")]
+impl DoglegCfg {
+    fn from_env() -> Self {
+        let mut cfg = Self::default();
+        cfg.cap_factor = dogleg_env_f64("DOGLEG_CAP_FACTOR", cfg.cap_factor);
+        cfg.grow_consec = dogleg_env_usize("DOGLEG_GROW_CONSEC", cfg.grow_consec).clamp(1, 16);
+        cfg.grow_factor = dogleg_env_f64("DOGLEG_GROW_FACTOR", cfg.grow_factor).max(1.0);
+        cfg.rho_high = dogleg_env_f64("DOGLEG_RHO_HIGH", cfg.rho_high);
+        cfg.rho_low = dogleg_env_f64("DOGLEG_RHO_LOW", cfg.rho_low);
+        cfg.valley_mult = dogleg_env_f64("DOGLEG_VALLEY_MULT", cfg.valley_mult);
+        cfg.valley_window = dogleg_env_usize("DOGLEG_VALLEY_N", cfg.valley_window).clamp(1, 16);
+        cfg.valley_min_hist =
+            dogleg_env_usize("DOGLEG_VALLEY_MIN", cfg.valley_min_hist).clamp(1, cfg.valley_window);
+        cfg.valley_pre = std::env::var("DOGLEG_VALLEY_PRE").is_ok_and(|v| v != "0")
+            || cfg.valley_pre && std::env::var("DOGLEG_VALLEY_PRE").is_err();
+        cfg.trace = std::env::var("DOGLEG_TRACE").is_ok();
+        cfg
+    }
+}
+
 /// Trust-region radius for the dogleg path (`dogleg` only), in the
 /// column-scaled step space. Persists across iterations like
 /// `Damping::lambda`; `radius == 0` means uninitialised (initialised from
-/// the first Cauchy-point norm).
+/// the first Cauchy-point norm, which also seeds the growth cap base
+/// `delta0`). Standard rule: grow 2x when `rho > DOGLEG_RHO_HIGH` at the
+/// boundary, halve on a poor accepted step, shrink 4x on a rejected trial.
 #[cfg(feature = "dogleg")]
 struct TrustRegion {
     radius: f64,
+    delta0: f64,
+    consec_good: usize,
+    recent_steps: Vec<f64>,
+    cfg: DoglegCfg,
 }
 
 #[cfg(feature = "dogleg")]
 impl Default for TrustRegion {
     fn default() -> Self {
-        Self { radius: 0.0 }
+        Self {
+            radius: 0.0,
+            delta0: 0.0,
+            consec_good: 0,
+            recent_steps: Vec::new(),
+            cfg: DoglegCfg::default(),
+        }
     }
 }
 
 #[cfg(feature = "dogleg")]
 impl TrustRegion {
+    fn with_cfg(cfg: DoglegCfg) -> Self {
+        Self {
+            cfg,
+            ..Self::default()
+        }
+    }
+
     fn initialize(&mut self, initial: f64) {
         if !(self.radius > 0.0 && self.radius.is_finite()) {
             self.radius = if initial > 0.0 && initial.is_finite() {
@@ -687,15 +804,82 @@ impl TrustRegion {
             } else {
                 1.0
             };
+            self.delta0 = self.radius;
+            self.consec_good = 0;
+            self.recent_steps.clear();
+        }
+    }
+
+    fn valley_pre(&self) -> bool {
+        self.cfg.valley_pre
+    }
+
+    /// Median of the recent accepted scaled step norms, if enough exist.
+    fn recent_median(&self) -> Option<f64> {
+        if self.recent_steps.len() < self.cfg.valley_min_hist || self.recent_steps.is_empty() {
+            return None;
+        }
+        let mut v = self.recent_steps.clone();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        Some(v[v.len() / 2])
+    }
+
+    /// Valley guard: true when the guard is on and `step_norm` exceeds
+    /// `valley_mult` times the median recent accepted step norm.
+    fn valley_blocks(&self, step_norm: f64) -> bool {
+        if self.cfg.valley_mult.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+            || !step_norm.is_finite()
+        {
+            return false;
+        }
+        match self.recent_median() {
+            Some(med) if med > 0.0 && med.is_finite() => {
+                let blocked = step_norm > self.cfg.valley_mult * med;
+                if blocked && self.cfg.trace {
+                    eprintln!(
+                        "[dogleg] valley-block step={step_norm:.6e} median={med:.6e} mult={:.3} hist={:?}",
+                        self.cfg.valley_mult, self.recent_steps
+                    );
+                }
+                blocked
+            }
+            _ => false,
         }
     }
 
     fn accept(&mut self, rho: f64, step_norm: f64) {
-        if rho > crate::constants::DOGLEG_RHO_HIGH && step_norm >= 0.9 * self.radius {
-            self.radius = (self.radius * crate::constants::DOGLEG_GROW)
-                .min(crate::constants::DOGLEG_RADIUS_MAX);
-        } else if rho < crate::constants::DOGLEG_RHO_LOW {
-            self.radius *= 0.5;
+        let before = self.radius;
+        if self.cfg.valley_mult > 0.0 || self.cfg.trace {
+            self.recent_steps.push(step_norm);
+            while self.recent_steps.len() > self.cfg.valley_window {
+                self.recent_steps.remove(0);
+            }
+        }
+        if rho > self.cfg.rho_high && step_norm >= 0.9 * self.radius {
+            self.consec_good += 1;
+            if self.consec_good >= self.cfg.grow_consec {
+                let cap = if self.delta0 > 0.0 && self.delta0.is_finite() {
+                    (self.delta0 * self.cfg.cap_factor).min(crate::constants::DOGLEG_RADIUS_MAX)
+                } else {
+                    crate::constants::DOGLEG_RADIUS_MAX
+                };
+                self.radius = (self.radius * self.cfg.grow_factor).min(cap);
+                self.consec_good = 0;
+            }
+        } else {
+            self.consec_good = 0;
+            if rho < self.cfg.rho_low {
+                self.radius *= 0.5;
+            }
+        }
+        if self.cfg.trace {
+            eprintln!(
+                "[dogleg] accept rho={rho:.4} step={step_norm:.6e} radius {before:.6e}->{:.6e} consec={} delta0={:.6e} med={:?}",
+                self.radius,
+                self.consec_good,
+                self.delta0,
+                self.recent_median()
+            );
         }
     }
 
@@ -705,7 +889,12 @@ impl TrustRegion {
     /// constant docs): dogleg steps never exceed the radius, so repeated
     /// shrinking reaches that check in O(log) trials.
     fn shrink(&mut self) -> bool {
+        let before = self.radius;
+        self.consec_good = 0;
         self.radius *= crate::constants::DOGLEG_SHRINK;
+        if self.cfg.trace {
+            eprintln!("[dogleg] shrink radius {before:.6e}->{:.6e}", self.radius);
+        }
         !(self.radius.is_finite() && self.radius > 0.0)
     }
 }
@@ -1157,6 +1346,77 @@ mod tests {
             stub.jac_calls,
             stub.tr.steps
         );
+    }
+
+    #[cfg(feature = "dogleg")]
+    #[test]
+    fn dogleg_radius_growth_is_capped_at_the_default_factor() {
+        // Default policy: radius may grow (2x per qualifying step) but
+        // never past DOGLEG_CAP_FACTOR * Delta0 (Delta0 = first radius).
+        let mut trust = TrustRegion::default();
+        trust.initialize(2.0);
+        assert_eq!(trust.delta0, 2.0);
+        trust.accept(0.9, 2.0);
+        assert_eq!(trust.radius, 4.0);
+        trust.accept(0.9, 4.0);
+        assert_eq!(trust.radius, 2.0 * crate::constants::DOGLEG_CAP_FACTOR);
+        trust.accept(0.9, trust.radius);
+        assert_eq!(trust.radius, 2.0 * crate::constants::DOGLEG_CAP_FACTOR);
+    }
+
+    #[cfg(feature = "dogleg")]
+    #[test]
+    fn dogleg_growth_needs_consecutive_good_boundary_steps() {
+        let cfg = DoglegCfg {
+            grow_consec: 2,
+            ..DoglegCfg::default()
+        };
+        let mut trust = TrustRegion::with_cfg(cfg);
+        trust.initialize(1.0);
+        trust.accept(0.9, 1.0);
+        assert_eq!(trust.radius, 1.0, "one good step must not grow yet");
+        trust.accept(0.9, 1.0);
+        assert_eq!(trust.radius, 2.0, "second consecutive good step grows");
+        // A non-boundary (or poor-rho) accepted step breaks the streak.
+        trust.accept(0.9, 2.0);
+        assert_eq!(trust.consec_good, 1);
+        trust.accept(0.5, 2.0);
+        assert_eq!(trust.consec_good, 0);
+        assert_eq!(trust.radius, 2.0);
+        // A rejected-trial shrink also breaks the streak.
+        trust.accept(0.9, 2.0);
+        assert_eq!(trust.consec_good, 1);
+        assert!(!trust.shrink());
+        assert_eq!(trust.consec_good, 0);
+        assert_eq!(trust.radius, 0.5);
+    }
+
+    #[cfg(feature = "dogleg")]
+    #[test]
+    fn dogleg_valley_guard_uses_the_median_recent_step() {
+        let cfg = DoglegCfg {
+            valley_mult: 4.0,
+            valley_window: 5,
+            valley_min_hist: 3,
+            ..DoglegCfg::default()
+        };
+        let mut trust = TrustRegion::with_cfg(cfg);
+        trust.initialize(1.0);
+        // Below the minimum history the guard never blocks.
+        trust.accept(0.5, 1.0);
+        trust.accept(0.5, 1.0);
+        assert!(!trust.valley_blocks(100.0));
+        trust.accept(0.5, 1.0);
+        assert_eq!(trust.recent_median(), Some(1.0));
+        assert!(!trust.valley_blocks(4.0));
+        assert!(trust.valley_blocks(4.01));
+        // Guard off by default.
+        let mut plain = TrustRegion::default();
+        plain.initialize(1.0);
+        for _ in 0..3 {
+            plain.accept(0.5, 1.0);
+        }
+        assert!(!plain.valley_blocks(1e9));
     }
 
     #[cfg(feature = "phase-stop")]
