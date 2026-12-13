@@ -5,8 +5,8 @@
 //! bench/trigexplore/micro/src/bin/fastmath.rs):
 //! * `fast-exp`:  Cody-Waite ln2 reduction + degree-12 Taylor exp (rel err ~3e-16).
 //! * `fast-pow`:  exp2(y*log2(x)) via atanh-series log2 (rel err ~2e-15, x > 0).
-//! * `fast-erf`:  erf/erfc via Taylor series (Estrin) on [0,2], Chebyshev-fit
-//!   erfcx polynomial on [2,6], Pade[8/8] erfcx beyond (abs err ~9e-16).
+//! * `fast-erf`:  erf/erfc via Taylor series (Estrin) on `[0,2]`, Chebyshev-fit
+//!   erfcx polynomial on `[2,6]`, Pade[8/8] erfcx beyond (abs err ~9e-16).
 //! * `fast-tanh`: tanh via the exp policy: sign(x)*(1-e)/(1+e), e = exp(-2|x|).
 //! * `fast-log`:  ln via split-HI/LO ln2 + 9-term atanh (abs err ~4e-16), and
 //!   log1p via the range-reduced rr9 kernel (atanh argument formed from x
@@ -16,7 +16,7 @@
 //! in bench/trigexplore/micro/src/bin/alias.rs). Lanes outside each kernel's
 //! domain (|x| huge for exp, x <= 0 for pow, non-finite for tanh/erf) may
 //! return finite garbage instead of the libm value, so the tape evaluator
-//! pairs each kernel with a separate fixup scan ([`exp_needs_fixup`] and
+//! pairs each kernel with a separate fixup scan (`exp_needs_fixup` and
 //! friends): the branchless kernel runs over all lanes first, then flagged
 //! lanes are recomputed with libm into their output slots. In-domain lanes
 //! match libm to kernel accuracy; flagged lanes match libm exactly.

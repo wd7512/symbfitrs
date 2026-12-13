@@ -801,12 +801,12 @@ pub struct Compiled {
     pub variables: Vec<String>,
     /// Parameters the model is jointly linear in (eliminated by variable projection).
     pub linear: Vec<usize>,
-    /// outputs: [f]
+    /// outputs: `[f]`
     pub f: Arc<Program>,
     /// outputs: [f, ∂f/∂θ_0, …]
     pub fj: Arc<Program>,
     pub(crate) fj_nonlin: Option<Arc<Program>>,
-    /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
+    /// outputs: `[c, Φ_0, …]` with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Arc<Program>>,
     /// outputs: [f, ∂f/∂θ_0, …, ∂²f/∂θ_0∂θ_0, ∂²f/∂θ_0∂θ_1, …] (upper triangle, row-major
     /// over (j, k) with j ≤ k); `None` when `p > HESSIAN_MAX_PARAMS`. Only with `hessian`.

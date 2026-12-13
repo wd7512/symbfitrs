@@ -215,7 +215,7 @@ pub const SPECTRAL_MAX_P: usize = 10;
 /// `loss(theta0) > SPECTRAL_PREGATE_RATIO * var(y_eff)` (one residual eval,
 /// shared with the struct-init pre-gate when both features are on).
 /// Calibrated on the compact synthetic suite (`validate_suite.py`, class
-/// p in [2,10], 80 cases): with `rv = loss(theta0)/var(y_eff)`, the six
+/// p in 2..=10, 80 cases): with `rv = loss(theta0)/var(y_eff)`, the six
 /// spectral-only strict rescues have rv >= 0.085 (median 2.5), while
 /// already-good near starts span rv 7.4e-4..0.81 (median 0.07). The tails
 /// overlap where it matters: exp-mixture p=8 cases whose loss already
@@ -264,7 +264,7 @@ pub const PRONY_CHEAP_MAX_M: usize = 64;
 /// estimators are already cheap O(m) paths that self-reject the wrong
 /// kind by fit residual, so there is no Hankel SVD to avoid there.
 ///
-/// Why both counts (bench bin `kindroute`, suite generators, x in [0,1]
+/// Why both counts (bench bin `kindroute`, suite generators, x in `[0,1]`
 /// resp. span 1.15, 200 seeds/cell): on a unit span the sinusoid mixture
 /// frequencies (<= 4*pi) produce only 1..5 baseline crossings -- about
 /// 30-40% of sin cases have a single crossing, inside the exp range -- so
