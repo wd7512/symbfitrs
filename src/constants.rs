@@ -88,7 +88,11 @@ pub const SPECTRAL_MAX_P: usize = 10;
 /// estimator win (8.9e-4) and 850x below the smallest rescued rv: the
 /// gate fires only on starts that already explain all but ~0.01% of the
 /// target variance, where no measured case needed the estimator. A
-/// non-finite loss at theta0 always runs the estimator.
+/// non-finite loss at theta0 always runs the estimator. The seeded
+/// candidate is then accepted only when finite with initial loss
+/// strictly below the caller's start loss (driver loss guard; measured
+/// on panel v4 XPS spectra with width indices declared, where the
+/// unconditional seed lost strict solves at up to ~250x slowdown).
 pub const SPECTRAL_PREGATE_RATIO: f64 = 1e-4;
 
 /// Cheap small-`m` Prony path: at or below this many

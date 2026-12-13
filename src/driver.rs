@@ -37,7 +37,11 @@ pub struct FitOptions {
     /// Prony) and overrides the corresponding start entries. The caller
     /// declares which parameters these are — the driver does not inspect
     /// the expression — and a model mixing both kinds in one list is not
-    /// supported. `None` (the default) leaves the start untouched.
+    /// supported. `None` (the default) leaves the start untouched. The
+    /// seeded candidate replaces the caller's start only when it is finite
+    /// and its initial loss is strictly below the caller's start loss
+    /// (see the loss guard in `fit_one`); a misdeclared index whose
+    /// estimate is garbage therefore keeps `p0` instead of poisoning it.
     pub spectral_init: Option<Vec<usize>>,
 }
 
@@ -131,6 +135,22 @@ fn spectral_pregate_skip(loss_p0: f64, scale: f64) -> bool {
         && loss_p0 <= crate::constants::SPECTRAL_PREGATE_RATIO * scale
 }
 
+/// Spectral loss-guard decision: the seeded candidate replaces the
+/// caller's start only when every candidate value and its initial loss
+/// are finite and that loss is strictly below the caller's start loss.
+/// A non-finite caller loss (the case the pre-gate always runs the
+/// estimator for) counts as beaten by any finite candidate loss.
+/// Measured need (panel v4): declaring XPS log-widths as spectral indices
+/// feeds ESPRIT/Prony frequencies into parameters they do not describe;
+/// without this guard the unconditional seed returned garbage, slowed
+/// fits up to ~250x and lost strict solves the default start reached,
+/// with no check that the seed was even an improvement.
+fn spectral_candidate_accepted(cand: &[f64], loss_cand: f64, loss_p0: f64) -> bool {
+    cand.iter().all(|v| v.is_finite())
+        && loss_cand.is_finite()
+        && (!loss_p0.is_finite() || loss_cand < loss_p0)
+}
+
 /// Variance of the (weighted) targets: the scale for the spectral-start
 /// pre-gate. Predicting the mean gives exactly this loss, so
 /// `loss(theta0) / var` reads as "fraction of target variance the start
@@ -206,21 +226,39 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         prob.loss(sse_p0)
     });
     // Spectral start (gated): run the estimator only when the
-    // pre-gate loss says the caller's start looks bad.
+    // pre-gate loss says the caller's start looks bad. Loss guard: the
+    // seeded candidate (estimator entries clamped into any bound box)
+    // replaces theta0 only when `spectral_candidate_accepted` holds —
+    // finite candidate and finite initial loss strictly below the
+    // caller's start loss (`pregate_loss_p0`; re-evaluated if somehow
+    // absent). Estimator time stays charged to the shared t0 deadline
+    // either way; a rejected candidate leaves theta0 untouched.
     if let Some((sx, sy, idx)) = &spectral_data {
         let skip = pregate_loss_p0
             .is_some_and(|loss_p0| spectral_pregate_skip(loss_p0, y_variance(&prob.y_eff)));
         if !skip {
             if let Some(est) = crate::spectral::spectral_estimate(sx, sy, idx.len()) {
+                let mut cand = theta0.clone();
                 for (&i, &v) in idx.iter().zip(&est) {
-                    theta0[i] = v;
+                    cand[i] = v;
                 }
                 if let Some(o) = &opts {
                     for &i in idx {
                         let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-                        theta0[i] =
-                            theta0[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+                        cand[i] =
+                            cand[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
                     }
+                }
+                let loss_p0 = pregate_loss_p0.unwrap_or_else(|| {
+                    let mut buf = vec![0.0; prob.m];
+                    let sse_p0 = prob.residual(&theta0, &mut buf);
+                    prob.loss(sse_p0)
+                });
+                let mut buf = vec![0.0; prob.m];
+                let sse_cand = prob.residual(&cand, &mut buf);
+                let loss_cand = prob.loss(sse_cand);
+                if spectral_candidate_accepted(&cand, loss_cand, loss_p0) {
+                    theta0 = cand;
                 }
             }
         }
@@ -487,6 +525,70 @@ mod tests {
         // Zero-variance targets: only an exactly-zero loss skips.
         assert!(spectral_pregate_skip(0.0, 0.0));
         assert!(!spectral_pregate_skip(1e-30, 0.0));
+    }
+
+    #[test]
+    fn spectral_candidate_guard_requires_strict_improvement() {
+        // Strictly better finite candidate: accept.
+        assert!(spectral_candidate_accepted(&[1.0, 2.0], 0.5, 1.0));
+        // Equal or worse: reject (the XPS-width harm case).
+        assert!(!spectral_candidate_accepted(&[1.0, 2.0], 1.0, 1.0));
+        assert!(!spectral_candidate_accepted(&[1.0, 2.0], 2.0, 1.0));
+        // Non-finite candidate value or loss: reject.
+        assert!(!spectral_candidate_accepted(&[1.0, f64::NAN], 0.5, 1.0));
+        assert!(!spectral_candidate_accepted(&[1.0, 2.0], f64::NAN, 1.0));
+        assert!(!spectral_candidate_accepted(
+            &[1.0, 2.0],
+            f64::INFINITY,
+            1.0
+        ));
+        // Non-finite caller loss (pre-gate always runs the estimator):
+        // any finite candidate beats it.
+        assert!(spectral_candidate_accepted(&[1.0, 2.0], 0.5, f64::NAN));
+        assert!(spectral_candidate_accepted(&[1.0, 2.0], 0.5, f64::INFINITY));
+    }
+
+    #[test]
+    fn spectral_guard_rejects_worse_seed_and_accepts_better_seed() {
+        // y = 1.3*sin(5x) + 0.4 under a*sin(b*x+c)+d.
+        let x: Vec<f64> = (0..64).map(|i| i as f64 / 63.0).collect();
+        let y: Vec<f64> = x.iter().map(|&xi| 1.3 * (5.0 * xi).sin() + 0.4).collect();
+        let c = compile("a*sin(b*x+c)+d", &["x".into()], None).unwrap();
+        let fit = |p0: Vec<f64>, spectral_init: Option<Vec<usize>>| {
+            c.fit(
+                Data {
+                    x: vec![x.clone()],
+                    y: y.clone(),
+                    w: None,
+                    p0: Some(p0),
+                },
+                &FitOptions {
+                    budget_ms: 1000.0,
+                    spectral_init,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap()
+        };
+        // Misdeclared index: the phase c is seeded with the estimated
+        // frequency (~5), a far worse start than p0's c=0 at b=4.5. The
+        // guard must keep p0, so the guarded fit is bit-identical to the
+        // default fit (same trajectory, steps and parameters).
+        let plain = fit(vec![1.0, 4.5, 0.0, 0.0], None);
+        let guarded = fit(vec![1.0, 4.5, 0.0, 0.0], Some(vec![2]));
+        assert_eq!(guarded.status, "converged", "{guarded:?}");
+        assert_eq!(guarded.params, plain.params);
+        assert_eq!(guarded.steps, plain.steps);
+        assert_eq!(guarded.nfev, plain.nfev);
+        // Correctly declared index: the frequency estimate (~5) beats the
+        // far start b=1 strictly and is accepted, converging to the truth
+        // in few steps.
+        let accepted = fit(vec![1.0, 1.0, 0.0, 0.0], Some(vec![1]));
+        assert_eq!(accepted.status, "converged", "{accepted:?}");
+        for (got, want) in accepted.params.iter().zip([1.3, 5.0, 0.0, 0.4]) {
+            assert!((got - want).abs() < 1e-6, "{accepted:?}");
+        }
+        assert!(accepted.steps <= 15, "seeded start: {accepted:?}");
     }
 
     #[test]
