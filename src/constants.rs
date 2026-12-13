@@ -145,12 +145,16 @@ pub const ANDERSON_PRED_RATIO: f64 = 0.9;
 /// median wall ratio) and keeps its wrong-basin rescues at ~unit wall
 /// ratio; estimator cost grows sharply with the number of declared
 /// frequencies/rates above the window (p=99 median wall ~72 ms with the
-/// full path, budget blown, 0/20 solved). Models outside the window keep
-/// the caller's start unchanged.
+/// full path, budget blown, 0/20 solved). The upper bound is 10, not 16: a
+/// window sweep (p=2..16, sin/exp mixtures) measured p8/p10 as strong 2x
+/// classes but p12 as a clean wall regression (ratio of medians 0.68-0.77,
+/// zero rescues, estimator freq error median 1.28) and p14/p16 as zero
+/// gate benefit (error > 1.2, p16 estimator refusals). Models outside the
+/// window keep the caller's start unchanged.
 #[cfg(feature = "spectral-init")]
 pub const SPECTRAL_MIN_P: usize = 2;
 #[cfg(feature = "spectral-init")]
-pub const SPECTRAL_MAX_P: usize = 16;
+pub const SPECTRAL_MAX_P: usize = 10;
 
 /// Linearisation-start gate (`lin-init` only): the probe runs only when the
 /// parameter count is at least `LIN_INIT_MIN_P`. Measured on panel v3
