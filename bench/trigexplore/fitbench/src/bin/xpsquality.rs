@@ -304,8 +304,9 @@ fn main() {
         "base"
     };
     println!(
-        "# xpsquality filter={filter} arm={arm} budget_ms={budget_ms} reps={reps} (structinit feature in this build: {})",
-        cfg!(feature = "structinit")
+        "# xpsquality filter={filter} arm={arm} budget_ms={budget_ms} reps={reps} (structinit feature in this build: {}, doglegf feature in this build: {})",
+        cfg!(feature = "structinit"),
+        cfg!(feature = "doglegf")
     );
     let cases = load_cases(&filter);
     println!("# {} cases", cases.len());
