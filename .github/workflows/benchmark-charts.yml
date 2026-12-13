@@ -146,4 +146,5 @@ jobs:
             docs/benchmark-*.png
             docs/benchmark-manifest.json
             results/
+            !results/pstr_investment*/**
           if-no-files-found: warn
