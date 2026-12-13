@@ -571,6 +571,50 @@ mod tests {
 
     #[cfg(feature = "struct-init")]
     #[test]
+    fn struct_init_far_two_peak_mixture_converges_in_few_steps() {
+        let truth = [1.5, 0.30, 0.07, 1.2, 0.68, 0.08, 0.15];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0] * (-((xi - truth[1]) / truth[2]).powi(2)).exp()
+                    + truth[3] / (1.0 + ((xi - truth[4]) / truth[5]).powi(2))
+                    + truth[6]
+            })
+            .collect();
+        let c = compile(
+            "a*exp(-((x-b)/c)**2) + d/(1+((x-e)/f)**2) + g",
+            &["x".into()],
+            None,
+        )
+        .unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![0.6, 0.62, 0.15, 0.8, 0.32, 0.17, 0.0]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
     fn struct_init_far_am_carrier_converges_in_few_steps() {
         // Frontier case shapes/am_carrier/0/far (truth/p0 from the gate
         // workload, as embedded in shapesfrontier.rs).
