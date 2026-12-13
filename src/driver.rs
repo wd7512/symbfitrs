@@ -30,6 +30,28 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Prototype (`spectral-init` feature): indices of the parameters that
+    /// are angular frequencies (inside `sin`/`cos`) or decay rates (inside
+    /// `exp(-b*x)`), in ascending order of the values expected. The fit
+    /// estimates those values from the data alone (ESPRIT, falling back to
+    /// Prony) and overrides the corresponding start entries. The caller
+    /// declares which parameters these are — the driver does not inspect
+    /// the expression — and a model mixing both kinds in one list is not
+    /// supported. `None` (the default) leaves the start untouched.
+    #[cfg(feature = "spectral-init")]
+    pub spectral_init: Option<Vec<usize>>,
+    /// Prototype (`lin-init` feature): generic black-box linearisation
+    /// start. For single-variable data the driver probes the model and
+    /// its Jacobian at `0` plus the model at one fixed pseudo-random
+    /// point; if some link
+    /// inverse (`g^{-1}`: identity/tanh/sin/exp/sigmoid) makes the probed
+    /// values affine in the parameters to 1e-8, it solves that linear
+    /// system for a candidate start and uses it only when its loss beats
+    /// the current start. The expression is never inspected; models that
+    /// are not link-affine keep `p0` (at the cost of the probes, charged
+    /// to the fit budget). Default `false`.
+    #[cfg(feature = "lin-init")]
+    pub linear_init: bool,
 }
 
 impl Default for FitOptions {
@@ -45,6 +67,10 @@ impl FitOptions {
             record_history,
             lower: None,
             upper: None,
+            #[cfg(feature = "spectral-init")]
+            spectral_init: None,
+            #[cfg(feature = "lin-init")]
+            linear_init: false,
         }
     }
 }
@@ -131,7 +157,64 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
     }
+    // Spectral start (prototype): the caller declared which parameters are
+    // frequencies/rates; estimate them from the single data column (ESPRIT
+    // for undamped sinusoids, Prony as fallback for decaying exponentials)
+    // and override only those start entries, keeping the rest from p0. The
+    // expression is not inspected, so a model mixing both kinds in one
+    // index list is unsupported; both estimators returning None (e.g.
+    // non-uniform grid) leaves theta0 unchanged. Estimator time comes out
+    // of the fit budget (the deadline starts at t0 above).
+    #[cfg(feature = "spectral-init")]
+    if let Some(idx) = &options.spectral_init {
+        if data.x.len() == 1 && !idx.is_empty() && idx.iter().all(|&i| i < p) {
+            let est = crate::spectral::esprit_frequencies(&data.x[0], &data.y, idx.len())
+                .or_else(|| crate::spectral::prony_rates(&data.x[0], &data.y, idx.len()));
+            if let Some(est) = est {
+                for (&i, &v) in idx.iter().zip(&est) {
+                    theta0[i] = v;
+                }
+                if let Some(o) = &opts {
+                    for &i in idx {
+                        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+                        theta0[i] = theta0[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+                    }
+                }
+            }
+        }
+    }
+    // Linearisation start (prototype): retain targets/weights (the probe
+    // runs through the bound problem below, see `lininit`). Probe time
+    // comes out of the fit budget via the same t0 deadline as the
+    // spectral estimator above.
+    #[cfg(feature = "lin-init")]
+    let lin_data = (options.linear_init && data.x.len() == 1 && p > 0)
+        .then(|| (data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    #[cfg(feature = "lin-init")]
+    let lin_candidate = lin_data
+        .as_ref()
+        .and_then(|(y, w)| crate::lininit::linearised_start(&mut prob, y, w.as_deref()));
+    // Loss guard: clamp the candidate into any bound box, then accept it
+    // only if finite and strictly better (one residual each) than the
+    // start it would replace — otherwise theta0 is kept untouched.
+    #[cfg(feature = "lin-init")]
+    if let Some(mut cand) = lin_candidate {
+        if let Some(o) = &opts {
+            for (i, v) in cand.iter_mut().enumerate() {
+                let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+                *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+            }
+        }
+        let mut buf = vec![0.0; prob.m];
+        let sse_cand = prob.residual(&cand, &mut buf);
+        let loss_cand = prob.loss(sse_cand);
+        let sse_p0 = prob.residual(&theta0, &mut buf);
+        let loss_p0 = prob.loss(sse_p0);
+        if cand.iter().all(|v| v.is_finite()) && loss_cand.is_finite() && loss_cand < loss_p0 {
+            theta0 = cand;
+        }
+    }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         prob.inv_scale,
@@ -250,6 +333,13 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "lin-init")]
+    #[test]
+    fn linear_init_defaults_off() {
+        assert!(!FitOptions::default().linear_init);
+        assert!(!FitOptions::new(5.0, false).linear_init);
+    }
+
     #[test]
     fn fits_an_exponential() {
         let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
@@ -275,6 +365,7 @@ mod tests {
             record_history: false,
             lower,
             upper,
+            ..FitOptions::default()
         }
     }
 

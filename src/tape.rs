@@ -109,12 +109,16 @@ pub struct Bound {
     instrs: Vec<Instr>, // parameter-dependent ops, pre-decoded, in order
     buf: Vec<f64>,
     m: usize,
+    #[cfg(feature = "fuse-trivial")]
+    plan: Vec<Plan>,
 }
 
 /// One parameter-dependent op, pre-decoded at bind time.
 ///
 /// `tag` selects the operation: 0 Const, 1 Param, 2 PowI, 3..=21 Un and
-/// 22..=31 Bin, both in enum declaration order. `out` is the destination
+/// 22..=31 Bin, both in enum declaration order, plus 32 = fused Log1p
+/// (`fast-log` only: `Log(Add(Const(1.0), t))` decoded against t's register;
+/// the Add instruction itself stays in the stream). `out` is the destination
 /// buffer offset; `a`/`b` are operand locations ([`encode_loc`]), except
 /// that Param stores its theta index in `a` and PowI stores its exponent
 /// bits in `b`; `c` holds a Const value.
@@ -320,6 +324,29 @@ fn binary_selected(
     }
 }
 
+/// If op `i` is `Log(Add(Const(1.0), t))` (Const on either side), return
+/// t's register — the operand the fused Log1p instruction (tag 32) reads.
+/// Exactness is structural: the Const register's op must be `Const(1.0)`
+/// bit-for-bit, so `log(1+t)` shapes from any other construction (a Param
+/// that happens to hold 1, a computed 0.5+0.5, ...) never fuse.
+#[cfg(feature = "fast-log")]
+fn log1p_operand(prog: &Program, i: usize) -> Option<u32> {
+    let Op::Un(Un::Log, add) = prog.ops[i] else {
+        return None;
+    };
+    let Op::Bin(Bin::Add, a, b) = prog.ops[add as usize] else {
+        return None;
+    };
+    let is_one = |r: u32| matches!(prog.ops[r as usize], Op::Const(c) if c.to_bits() == 1.0f64.to_bits());
+    if is_one(a) {
+        Some(b)
+    } else if is_one(b) {
+        Some(a)
+    } else {
+        None
+    }
+}
+
 fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, usize) {
     let args = |op: &Op| op.args().into_iter().flatten().map(|r| r as usize);
     let mut last = vec![usize::MAX; width.len()];
@@ -330,6 +357,21 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
     }
     for &r in prog.outputs.iter().flatten() {
         last[r as usize] = usize::MAX;
+    }
+    // Fused Log1p (tag 32) reads t at the Log step, one op after t's last
+    // *program* use (the Add). Extend t's live range to the Log so its slot
+    // is neither recycled by an intervening instruction nor chosen as the
+    // Log's own output slot (the eval-time-only alternative corrupts both
+    // ways — see the interleaved case in the fused tape test). The Add
+    // instruction and its register keep their ordinary last-use/release.
+    #[cfg(feature = "fast-log")]
+    for i in 0..prog.ops.len() {
+        if let Some(t) = log1p_operand(prog, i) {
+            let t = t as usize;
+            if last[t] != usize::MAX && i > last[t] {
+                last[t] = i;
+            }
+        }
     }
     let pool = |i| usize::from(width[i] != 1);
     // Each pool is a stack of dead registers. After the final use, last[r]
@@ -351,12 +393,23 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
                 last[r] = std::mem::replace(&mut free[pool(r)], r);
             }
         }
+        // Release the fused Log1p operand at the Log (its extended last use);
+        // the program op does not list t as an argument, so the loop above
+        // never releases it. Only fires at the final fused use.
+        #[cfg(feature = "fast-log")]
+        if let Some(t) = log1p_operand(prog, i) {
+            let t = t as usize;
+            if dynamic[t] && last[t] == i {
+                last[t] = std::mem::replace(&mut free[pool(t)], t);
+            }
+        }
     }
     (off, total)
 }
 
 /// Decode op `i` into an [`Instr`] using the resolved `off`/`width`.
-fn decode(op: &Op, i: usize, off: &[usize], width: &[usize]) -> Instr {
+/// `_prog` is only consulted for the fused-Log1p pattern (`fast-log`).
+fn decode(_prog: &Program, op: &Op, i: usize, off: &[usize], width: &[usize]) -> Instr {
     let mut ins = Instr {
         out: off[i] as u32,
         ..Default::default()
@@ -370,6 +423,17 @@ fn decode(op: &Op, i: usize, off: &[usize], width: &[usize]) -> Instr {
             ins.a = j;
         }
         Op::Un(u, a) => {
+            // Fused Log1p: same output slot, operand repointed at t; the Add
+            // instruction stays in the stream and still computes 1+t into
+            // its own slot for any other consumer (or nobody).
+            #[cfg(feature = "fast-log")]
+            if u == Un::Log {
+                if let Some(t) = log1p_operand(_prog, i) {
+                    ins.tag = 32;
+                    ins.a = encode_loc(off[t as usize], width[t as usize]);
+                    return ins;
+                }
+            }
             ins.tag = 3 + u as u8;
             ins.a = encode_loc(off[a as usize], width[a as usize]);
         }
@@ -419,7 +483,28 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
             f64::exp,
             cfg!(feature = "fast-exp"),
         ),
-        6 => unary(buf, out, a, wa, f64::ln),
+        6 => unary_selected(
+            buf,
+            out,
+            a,
+            wa,
+            crate::fastmath::ln_eval,
+            crate::fastmath::ln_needs_fixup,
+            f64::ln,
+            cfg!(feature = "fast-log"),
+        ),
+        // Fused Log1p (`fast-log` decode only): `a` is t's register, the Add
+        // already computed 1+t into its own slot earlier in the stream.
+        32 => unary_selected(
+            buf,
+            out,
+            a,
+            wa,
+            crate::fastmath::log1p_eval,
+            crate::fastmath::log1p_needs_fixup,
+            f64::ln_1p,
+            cfg!(feature = "fast-log"),
+        ),
         7 => unary(buf, out, a, wa, crate::trig::sin_eval),
         8 => unary(buf, out, a, wa, crate::trig::cos_eval),
         9 => unary(buf, out, a, wa, f64::tan),
@@ -485,6 +570,186 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
     }
 }
 
+// --- Tiled trivial-op fusion (feature `fuse-trivial`, prototype) --------
+// A *run* is a maximal sequence of consecutive fusable instructions in the
+// dynamic stream: tags 22..=26 (Add/Sub/Mul/MulZ/Div), 3 (Neg) and 2 (PowI
+// with |n| <= 4), restricted to vector-output instructions. Scalar-output
+// instructions (Param/Const loads and scalar arithmetic) break runs: they
+// execute whole-buffer via `run_one` in program order, so no scalar slot is
+// ever written inside a run. That makes tiling safe despite slot reuse —
+// vector writes are confined to the current tile's slice of a slot, and a
+// scalar operand read by any tile still holds its pre-run value for every
+// tile because nothing in the run writes scalar slots. (Writing a scalar
+// inside a tiled region would clobber that slot before later tiles read
+// it; breaking runs at every scalar writer avoids the hazard by
+// construction, at the cost of splitting at Param definitions whose slot
+// was recycled from a just-died parameter.) A run is fused only with at
+// least `MIN_FUSED_RUN` vector ops. Execution is tile-major, ops next,
+// elements innermost: each op's inner loop has exactly `run_one`'s shape
+// (same `split_at_mut`/`input` plumbing and closure), restricted to the
+// tile slice, so vectorisation and per-element arithmetic order — hence
+// every output bit — are preserved. Intermediates of one tile stay in L1
+// while the whole columns may not fit.
+
+/// Rows per fusion tile.
+#[cfg(feature = "fuse-trivial")]
+const FUSE_TILE: usize = 256;
+/// Minimum vector ops in a run for it to be fused instead of per-op.
+#[cfg(feature = "fuse-trivial")]
+const MIN_FUSED_RUN: usize = 2;
+
+/// Precomputed execution plan for [`Bound::eval`] under `fuse-trivial`:
+/// either one whole-buffer instruction or a fused run `instrs[start..end]`.
+#[cfg(feature = "fuse-trivial")]
+#[derive(Clone, Copy, Debug)]
+enum Plan {
+    One(usize),
+    Fused(usize, usize),
+}
+
+/// Whether instruction `ins` has a scalar (width-1) output, from the
+/// SCALAR bits of its operand locations (Param/Const are always scalar).
+#[cfg(feature = "fuse-trivial")]
+fn instr_out_scalar(ins: Instr) -> bool {
+    match ins.tag {
+        22..=31 => ins.a & SCALAR != 0 && ins.b & SCALAR != 0,
+        3..=21 | 32 => ins.a & SCALAR != 0,
+        2 => ins.a & SCALAR != 0,
+        _ => true,
+    }
+}
+
+#[cfg(feature = "fuse-trivial")]
+fn fusable(ins: Instr) -> bool {
+    let trivial = match ins.tag {
+        2 => (-4..=4).contains(&(ins.b as i32)),
+        3 | 22 | 23 | 24 | 25 | 26 => true,
+        _ => false,
+    };
+    trivial && !instr_out_scalar(ins)
+}
+
+#[cfg(feature = "fuse-trivial")]
+fn build_plan(instrs: &[Instr], m: usize) -> Vec<Plan> {
+    let mut plan = Vec::with_capacity(instrs.len());
+    if m <= 1 {
+        plan.extend((0..instrs.len()).map(Plan::One));
+        return plan;
+    }
+    let mut i = 0;
+    while i < instrs.len() {
+        if fusable(instrs[i]) {
+            let mut j = i + 1;
+            while j < instrs.len() && fusable(instrs[j]) {
+                j += 1;
+            }
+            if j - i >= MIN_FUSED_RUN {
+                plan.push(Plan::Fused(i, j));
+            } else {
+                for k in i..j {
+                    plan.push(Plan::One(k));
+                }
+            }
+            i = j;
+        } else {
+            plan.push(Plan::One(i));
+            i += 1;
+        }
+    }
+    plan
+}
+
+/// Tile form of [`unary`]: identical loop and closure, over rows `[s, e)`.
+/// The operand is a vector register (width == output width == `w`).
+#[cfg(feature = "fuse-trivial")]
+#[inline(always)]
+fn unary_tile(
+    buf: &mut [f64],
+    out: usize,
+    a: usize,
+    w: usize,
+    s: usize,
+    e: usize,
+    f: impl Fn(f64) -> f64,
+) {
+    let (pre, tail) = buf.split_at_mut(out);
+    let (dst, post) = tail.split_at_mut(w);
+    let src = input(pre, post, w, (a, w));
+    for (d, &v) in dst[s..e].iter_mut().zip(&src[s..e]) {
+        *d = f(v);
+    }
+}
+
+/// Tile form of [`binary`]: identical loop shapes and closure, over rows
+/// `[s, e)`; scalar operands broadcast from their single slot.
+#[cfg(feature = "fuse-trivial")]
+#[inline(always)]
+fn binary_tile(
+    buf: &mut [f64],
+    out: usize,
+    [(a, wa), (b, wb)]: [(usize, usize); 2],
+    w: usize,
+    s: usize,
+    e: usize,
+    f: impl Fn(f64, f64) -> f64,
+) {
+    let (pre, tail) = buf.split_at_mut(out);
+    let (dst, post) = tail.split_at_mut(w);
+    let dst = &mut dst[s..e];
+    let a = input(pre, post, w, (a, wa));
+    let b = input(pre, post, w, (b, wb));
+    match (wa == 1, wb == 1) {
+        (true, true) => dst[0] = f(a[0], b[0]),
+        (true, false) => {
+            let x = a[0];
+            for (d, &y) in dst.iter_mut().zip(&b[s..e]) {
+                *d = f(x, y);
+            }
+        }
+        (false, true) => {
+            let y = b[0];
+            for (d, &x) in dst.iter_mut().zip(&a[s..e]) {
+                *d = f(x, y);
+            }
+        }
+        (false, false) => {
+            for ((d, &x), &y) in dst.iter_mut().zip(&a[s..e]).zip(&b[s..e]) {
+                *d = f(x, y);
+            }
+        }
+    }
+}
+
+/// Execute one fusable instruction over rows `[s, e)` of its columns.
+/// The PowI arms replicate `run_one`'s closure match exactly.
+#[cfg(feature = "fuse-trivial")]
+#[inline(always)]
+fn run_trivial_tile(buf: &mut [f64], ins: Instr, m: usize, s: usize, e: usize) {
+    let out = ins.out as usize;
+    let (a, wa) = decode_loc(ins.a, m);
+    let (b, wb) = decode_loc(ins.b, m);
+    let args = [(a, wa), (b, wb)];
+    let w = wa.max(wb);
+    match ins.tag {
+        2 => match ins.b as i32 {
+            2 => unary_tile(buf, out, a, wa, s, e, |x| x * x),
+            3 => unary_tile(buf, out, a, wa, s, e, |x| x * x * x),
+            -1 => unary_tile(buf, out, a, wa, s, e, |x| 1.0 / x),
+            -2 => unary_tile(buf, out, a, wa, s, e, |x| 1.0 / (x * x)),
+            n => unary_tile(buf, out, a, wa, s, e, |x| x.powi(n)),
+        },
+        3 => unary_tile(buf, out, a, wa, s, e, |x| -x),
+        22 => binary_tile(buf, out, args, w, s, e, |x, y| x + y),
+        23 => binary_tile(buf, out, args, w, s, e, |x, y| x - y),
+        24 => binary_tile(buf, out, args, w, s, e, |x, y| x * y),
+        25 => binary_tile(buf, out, args, w, s, e, |x, y| {
+            if x == 0.0 { 0.0 } else { x * y }
+        }),
+        26 => binary_tile(buf, out, args, w, s, e, |x, y| x / y),
+        _ => unreachable!(),
+    }
+}
+
 impl Bound {
     /// Bind `prog` to data columns (each of length `m`); `n_params` checks parameter indices.
     pub fn new(
@@ -530,12 +795,14 @@ impl Bound {
             instrs: Vec::with_capacity(n),
             buf: vec![0.0; total],
             m,
+            #[cfg(feature = "fuse-trivial")]
+            plan: Vec::new(),
         };
         for (i, &dynamic) in is_dyn.iter().enumerate() {
             // Decode in the same traversal that evaluates static registers.
             let op = &bound.program.ops[i];
             if dynamic {
-                bound.instrs.push(decode(op, i, &bound.off, &bound.width));
+                bound.instrs.push(decode(&bound.program, op, i, &bound.off, &bound.width));
             } else {
                 match *op {
                     Op::Var(j) => {
@@ -543,11 +810,15 @@ impl Bound {
                         bound.buf[o..o + m].copy_from_slice(&vars[j as usize][..m]);
                     }
                     op => {
-                        let ins = decode(&op, i, &bound.off, &bound.width);
+                        let ins = decode(&bound.program, &op, i, &bound.off, &bound.width);
                         run_one(&mut bound.buf, ins, &[], m);
                     }
                 }
             }
+        }
+        #[cfg(feature = "fuse-trivial")]
+        {
+            bound.plan = build_plan(&bound.instrs, m);
         }
         bound.validate_outputs()?;
         Ok(bound)
@@ -573,9 +844,44 @@ impl Bound {
     /// Run the parameter-dependent ops for `theta`, walking the
     /// pre-decoded instruction stream in program order.
     pub fn eval(&mut self, theta: &[f64]) {
+        #[cfg(feature = "fuse-trivial")]
+        self.eval_fused(theta);
+        #[cfg(not(feature = "fuse-trivial"))]
+        {
+            let m = self.m;
+            for ins in &self.instrs {
+                run_one(&mut self.buf, *ins, theta, m);
+            }
+        }
+    }
+
+    /// Fused-trivial eval: plan segments in order; fused runs tile-major
+    /// (rows outer per tile, ops next), each op over the tile slice.
+    #[cfg(feature = "fuse-trivial")]
+    fn eval_fused(&mut self, theta: &[f64]) {
         let m = self.m;
-        for ins in &self.instrs {
-            run_one(&mut self.buf, *ins, theta, m);
+        let mut pi = 0;
+        while pi < self.plan.len() {
+            match self.plan[pi] {
+                Plan::One(i) => {
+                    let ins = self.instrs[i];
+                    run_one(&mut self.buf, ins, theta, m);
+                }
+                Plan::Fused(start, end) => {
+                    let mut s = 0;
+                    while s < m {
+                        let e = (s + FUSE_TILE).min(m);
+                        let mut j = start;
+                        while j < end {
+                            let ins = self.instrs[j];
+                            run_trivial_tile(&mut self.buf, ins, m, s, e);
+                            j += 1;
+                        }
+                        s = e;
+                    }
+                }
+            }
+            pi += 1;
         }
     }
 
@@ -1178,6 +1484,145 @@ mod tests {
             c.fj.clone(),
             &[vec![0.7], vec![1.3]],
             &[&[1.2, 0.9, 0.7, 1.1, 0.8, 0.5]],
+        );
+    }
+
+    /// `fast-log` fused Log1p (tag 32): `Log(Add(Const(1.0), t))` in either
+    /// operand order evaluates `log1p_eval(t)` at the Log step, with the Add
+    /// instruction still in the stream. The fused result is NOT bit-identical
+    /// to the unfused `ln(1+t)` composition (kernel accuracy, a few ulp);
+    /// it must agree to <1e-15 abs, and the Add register's own slot must
+    /// still hold exactly `1+t`. The interleaved case puts a dynamic op
+    /// between Add and Log that would recycle t's slot under stock
+    /// last-use offsets — the fused live-range extension must keep t intact.
+    #[cfg(feature = "fast-log")]
+    #[test]
+    fn fused_log1p_matches_unfused_composition_to_kernel_accuracy() {
+        let x = [0.0, 0.001, 0.1, 1.0, 2.5, 10.0];
+        // op order: Var, Param(b), t=b*x, Const(1), add, [junk], log(add)
+        for reversed in [false, true] {
+            for interleaved in [false, true] {
+                let mut ops = vec![
+                    Op::Var(0),
+                    Op::Param(0),
+                    Op::Bin(Bin::Mul, 1, 0),
+                    Op::Const(1.0),
+                ];
+                let add = if reversed {
+                    Op::Bin(Bin::Add, 2, 3)
+                } else {
+                    Op::Bin(Bin::Add, 3, 2)
+                };
+                ops.push(add);
+                if interleaved {
+                    ops.push(Op::Bin(Bin::Mul, 0, 0)); // junk = x*x, reg 5
+                }
+                let add_reg = 4u32;
+                let log_idx = ops.len();
+                ops.push(Op::Un(Un::Log, add_reg));
+                let mut outputs = vec![vec![log_idx as u32], vec![add_reg]];
+                if interleaved {
+                    outputs.push(vec![5]);
+                }
+                let prog = Program { ops, outputs };
+                let mut b =
+                    Bound::new(Arc::new(prog), &[x.to_vec()], x.len(), 1).unwrap();
+                assert!(
+                    b.instrs.iter().any(|ins| ins.tag == 32),
+                    "no fused Log1p instr (reversed={reversed} interleaved={interleaved})"
+                );
+                for theta in [0.7, 1.3] {
+                    b.eval(&[theta]);
+                    let mut got = vec![0.0; x.len()];
+                    b.output_into(0, &mut got);
+                    let mut addgot = vec![0.0; x.len()];
+                    b.output_into(1, &mut addgot);
+                    for (i, &xi) in x.iter().enumerate() {
+                        let t = theta * xi;
+                        let unfused = (1.0 + t).ln();
+                        assert!(
+                            (got[i] - unfused).abs() < 1e-15,
+                            "lane {i} t={t}: fused {} vs unfused ln(1+t) {unfused}",
+                            got[i]
+                        );
+                        assert!(
+                            (got[i] - t.ln_1p()).abs() < 1e-15,
+                            "lane {i} t={t}: fused {} vs ln_1p {t:?}",
+                            got[i]
+                        );
+                        assert_eq!(addgot[i].to_bits(), (1.0 + t).to_bits(), "add lane {i}");
+                        if interleaved {
+                            let mut junk = vec![0.0; x.len()];
+                            b.output_into(2, &mut junk);
+                            assert_eq!(junk[i].to_bits(), (xi * xi).to_bits(), "junk lane {i}");
+                        }
+                    }
+                }
+            }
+        }
+        // Scalar t: log(1+b) broadcast; and a non-pattern Log stays tag 6.
+        let prog = Program {
+            ops: vec![
+                Op::Param(0),
+                Op::Const(1.0),
+                Op::Bin(Bin::Add, 1, 0),
+                Op::Un(Un::Log, 2),
+            ],
+            outputs: vec![vec![3]],
+        };
+        let mut b = Bound::new(Arc::new(prog), &[vec![0.0; 3]], 3, 1).unwrap();
+        assert!(b.instrs.iter().any(|ins| ins.tag == 32), "scalar fused tag");
+        b.eval(&[0.7]);
+        let mut got = vec![0.0; 3];
+        b.output_into(0, &mut got);
+        assert!((got[0] - 1.7f64.ln()).abs() < 1e-15, "scalar fused {got:?}");
+        let prog = Program {
+            ops: vec![
+                Op::Param(0),
+                Op::Var(0),
+                Op::Bin(Bin::Mul, 0, 1),
+                Op::Un(Un::Log, 2),
+            ],
+            outputs: vec![vec![3]],
+        };
+        let b = Bound::new(Arc::new(prog), &[x.to_vec()], x.len(), 1).unwrap();
+        assert!(
+            b.instrs.iter().all(|ins| ins.tag != 32),
+            "log(a*x) must not fuse"
+        );
+        assert!(b.instrs.iter().any(|ins| ins.tag == 6), "plain Log tag");
+    }
+
+    /// `fuse-trivial`: fused Bound output must bit-equal the naive
+    /// reference (the unfused semantics) on a rational expression across
+    /// thetas, at a row count that exercises tile remainders (300 =
+    /// 256 + 44) as well as whole tiles. Also asserts a fused run was
+    /// actually planned, so the test cannot pass vacuously.
+    #[cfg(feature = "fuse-trivial")]
+    #[test]
+    fn fused_rational_bit_identical() {
+        let m = 300;
+        let x: Vec<f64> = (0..m).map(|i| i as f64 * 0.01).collect();
+        let c = crate::expr::compile("a/(1+b*x^2)+c*x+d", &["x".to_string()], None).unwrap();
+        let mut probe = Bound::new(c.f.clone(), std::slice::from_ref(&x), m, 4).unwrap();
+        assert!(
+            probe
+                .plan
+                .iter()
+                .any(|seg| matches!(seg, Plan::Fused(..))),
+            "expected a fused run in the rational f tape, plan={:?}",
+            probe.plan
+        );
+        probe.eval(&[1.3, 0.7, 0.4, 0.2]);
+        assert_bit_identical(
+            c.f.clone(),
+            std::slice::from_ref(&x),
+            &[&[1.3, 0.7, 0.4, 0.2], &[0.8, 1.1, -0.3, 0.5], &[2.0, 0.1, 0.9, -1.0]],
+        );
+        assert_bit_identical(
+            c.fj.clone(),
+            std::slice::from_ref(&x),
+            &[&[1.3, 0.7, 0.4, 0.2], &[0.8, 1.1, -0.3, 0.5]],
         );
     }
 }

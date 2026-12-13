@@ -1,0 +1,18 @@
+     Running `bench/trigexplore/fitbench/target/release/lagbench`
+== lagbench mode: lag-jac (jac=exact-build estimate steps+1; counter in lagjac build) ==
+sinmix p=10 near                       varpro  med    30.486 ms  converged  loss  2.60829e-31 steps  7586 nfev 12045 jac   4592.0 lag   2995.0 retry   0.0 max|dth| 5.47e-8 gate PASS
+sinmix p=10 far                        varpro  med   118.805 ms  converged  loss  3.77333e-31 steps 29615 nfev 48107 jac  17275.0 lag  12341.0 retry   0.0 max|dth| 7.38e-8 gate PASS
+sinmix p=50 near                       varpro  med     1.337 ms  converged  loss  4.60150e-30 steps     5 nfev    16 jac      6.0 lag      0.0 retry   0.0 max|dth| 1.12e1 gate fail
+sinmix p=50 far                        varpro  med     1.778 ms  converged  loss  4.15825e-30 steps     7 nfev    20 jac      8.0 lag      0.0 retry   0.0 max|dth| 3.87e0 gate fail
+sinmix p=99 near                       varpro  med     4.442 ms  converged  loss  1.24665e-29 steps     1 nfev    12 jac      2.0 lag      0.0 retry   0.0 max|dth| 1.87e1 gate fail
+expmix p=50 near (control)             varpro  med     1.077 ms  converged  loss  1.37887e-29 steps     4 nfev    13 jac      5.0 lag      0.0 retry   0.0 max|dth| 3.67e0 gate fail
+damped osc m5000                       varpro  med     0.761 ms  converged  loss  9.25973e-29 steps    12 nfev    17 jac      8.0 lag      5.0 retry   0.0 max|dth| 6.26e-14 gate PASS
+damped osc m5000 far                   varpro  med     0.745 ms  converged  loss  5.59788e-30 steps    13 nfev    16 jac      8.0 lag      6.0 retry   0.0 max|dth| 3.11e-15 gate PASS
+chirp m5000                            varpro  med     7.628 ms  converged  loss   4.06786e-1 steps    87 nfev   209 jac     67.0 lag     33.0 retry  13.0 max|dth| 4.86e0 gate fail
+sincos m5000 far                       varpro  med     1.100 ms  converged  loss  2.13022e-29 steps    14 nfev    20 jac      9.0 lag      6.0 retry   0.0 max|dth| 2.40e0 gate fail
+fulltrig m5000                         full    med     0.470 ms  converged  loss  7.61524e-28 steps     7 nfev     8 jac      5.0 lag      3.0 retry   0.0 max|dth| 6.93e-14 gate PASS
+fulltrig m500                          full    med     0.049 ms  converged  loss  5.99437e-28 steps     7 nfev     8 jac      5.0 lag      3.0 retry   0.0 max|dth| 6.52e-14 gate PASS
+exp m5000 far                          varpro  med     0.181 ms  converged  loss  4.74856e-28 steps     5 nfev     6 jac      4.0 lag      2.0 retry   0.0 max|dth| 2.14e-13 gate PASS
+pow m2000                              varpro  med     0.172 ms  converged  loss  3.54974e-29 steps     6 nfev     7 jac      5.0 lag      2.0 retry   0.0 max|dth| 9.66e-14 gate PASS
+erf m2000                              varpro  med     0.239 ms  converged  loss  3.53891e-31 steps     7 nfev     8 jac      5.0 lag      3.0 retry   0.0 max|dth| 7.33e-15 gate PASS
+tanh m2000                             varpro  med     0.404 ms  converged  loss  3.71795e-31 steps    12 nfev    17 jac      8.0 lag      5.0 retry   0.0 max|dth| 7.33e-15 gate PASS

@@ -1,0 +1,35 @@
+== in-crate spectral-init A/B through the fit driver ==
+seeds 101..=105 (5/class), 15 reps/seed, budget 120s; gate: loss<=1e-16 AND perm_err<=1e-4
+
+sin p=6 near base          medwall     0.078 ms  medsteps      11  mednfev      12  medloss   3.35e-29  medperr  1.8e-12  gate 4/5  status converged,converged,converged,converged,converged
+sin p=6 near spec          medwall     0.081 ms  medsteps       1  mednfev       2  medloss   1.77e-26  medperr  8.9e-12  gate 5/5  status converged,converged,converged,converged,converged
+  spec per-seed: steps [2, 1, 1, 1, 5] loss [1.8e-26,6.3e-26,1.5e-26,6.0e-26,5.3e-28] perr [8.9e-12,4.6e-10,2.7e-12,1.3e-11,7.2e-12]
+  -> speedup 0.84x (succ-median of 4/5 vs 5/5) | est med: esprit 0.076 ms (Some 5/5, err 1.13e-10), prony 0.047 ms (Some 4/5, err 6.63e0)
+sin p=6 far base           medwall     0.076 ms  medsteps      20  mednfev      27  medloss    1.09e-4  medperr    1.0e1  gate 1/5  status converged,converged,converged,converged,converged
+sin p=6 far spec           medwall     0.042 ms  medsteps       1  mednfev       2  medloss   1.77e-26  medperr  8.9e-12  gate 5/5  status converged,converged,converged,converged,converged
+  spec per-seed: steps [2, 1, 1, 1, 5] loss [1.8e-26,6.3e-26,1.5e-26,6.0e-26,5.3e-28] perr [8.9e-12,4.6e-10,2.7e-12,1.3e-11,7.2e-12]
+  -> speedup n/a (medwall ratio 1.83x) | est med: esprit 0.035 ms (Some 5/5, err 1.13e-10), prony 0.021 ms (Some 4/5, err 6.63e0)
+sin p=10 near base         medwall    11.512 ms  medsteps    2483  mednfev    2498  medloss   3.29e-31  medperr   7.7e-9  gate 5/5  status converged,converged,converged,converged,converged
+sin p=10 near spec         medwall     0.416 ms  medsteps      73  mednfev      83  medloss   2.38e-31  medperr   8.4e-9  gate 5/5  status converged,converged,converged,converged,converged
+  spec per-seed: steps [58, 11321, 62, 73, 1382] loss [9.3e-32,6.7e-31,1.4e-31,2.9e-31,2.4e-31] perr [9.8e-10,2.3e-6,8.4e-9,8.3e-9,3.7e-8]
+  -> speedup 27.71x (succ-median of 5/5 vs 5/5) | est med: esprit 0.053 ms (Some 5/5, err 6.52e-3), prony 0.026 ms (Some 2/5, err 6.69e0)
+sin p=10 far base          medwall    14.552 ms  medsteps    2814  mednfev    2825  medloss   6.69e-31  medperr   1.5e-6  gate 3/5  status converged,converged,converged,converged,converged
+sin p=10 far spec          medwall     0.452 ms  medsteps      73  mednfev      83  medloss   2.38e-31  medperr   8.4e-9  gate 5/5  status converged,converged,converged,converged,converged
+  spec per-seed: steps [58, 11321, 62, 73, 1382] loss [9.3e-32,6.7e-31,1.4e-31,2.9e-31,2.4e-31] perr [9.8e-10,2.3e-6,8.4e-9,8.3e-9,3.7e-8]
+  -> speedup 61.60x (succ-median of 3/5 vs 5/5) | est med: esprit 0.056 ms (Some 5/5, err 6.52e-3), prony 0.028 ms (Some 2/5, err 6.69e0)
+exp p=6 near base          medwall     0.029 ms  medsteps      15  mednfev      18  medloss   2.35e-30  medperr  9.6e-13  gate 5/5  status converged,converged,converged,converged,converged
+exp p=6 near spec          medwall     0.046 ms  medsteps       0  mednfev       1  medloss   2.11e-29  medperr  3.8e-12  gate 5/5  status converged,converged,converged,converged,converged
+  spec per-seed: steps [0, 0, 0, 0, 0] loss [2.3e-30,2.5e-29,1.3e-29,4.4e-29,2.1e-29] perr [3.8e-12,1.2e-10,8.9e-13,8.7e-13,3.8e-12]
+  -> speedup 0.63x (succ-median of 5/5 vs 5/5) | est med: esprit 0.028 ms (Some 0/5, err None), prony 0.015 ms (Some 5/5, err 3.78e-12)
+exp p=6 far base           medwall     0.089 ms  medsteps      33  mednfev      44  medloss   2.19e-30  medperr  6.8e-13  gate 5/5  status converged,converged,converged,converged,converged
+exp p=6 far spec           medwall     0.046 ms  medsteps       0  mednfev       1  medloss   2.11e-29  medperr  3.8e-12  gate 5/5  status converged,converged,converged,converged,converged
+  spec per-seed: steps [0, 0, 0, 0, 0] loss [2.3e-30,2.5e-29,1.3e-29,4.4e-29,2.1e-29] perr [3.8e-12,1.2e-10,8.9e-13,8.7e-13,3.8e-12]
+  -> speedup 1.93x (succ-median of 5/5 vs 5/5) | est med: esprit 0.027 ms (Some 0/5, err None), prony 0.015 ms (Some 5/5, err 3.78e-12)
+exp p=10 near base         medwall     0.915 ms  medsteps     202  mednfev     226  medloss   6.75e-22  medperr   3.2e-1  gate 0/5  status converged,converged,converged,converged,converged
+exp p=10 near spec         medwall     0.098 ms  medsteps       2  mednfev       9  medloss   6.55e-25  medperr   3.2e-5  gate 3/5  status converged,converged,converged,converged,converged
+  spec per-seed: steps [3, 1, 2, 3, 1] loss [1.4e-24,5.3e-24,5.0e-27,4.1e-26,6.6e-25] perr [2.0e-5,3.2e-5,1.3e-5,4.1e-4,1.6e-4]
+  -> speedup n/a (medwall ratio 9.32x) | est med: esprit 0.051 ms (Some 0/5, err None), prony 0.023 ms (Some 5/5, err 1.95e-5)
+exp p=10 far base          medwall     1.777 ms  medsteps     401  mednfev     414  medloss   2.21e-22  medperr    2.2e0  gate 0/5  status converged,converged,converged,converged,converged
+exp p=10 far spec          medwall     0.096 ms  medsteps       2  mednfev       9  medloss   6.55e-25  medperr   3.2e-5  gate 3/5  status converged,converged,converged,converged,converged
+  spec per-seed: steps [3, 1, 2, 3, 1] loss [1.4e-24,5.3e-24,5.0e-27,4.1e-26,6.6e-25] perr [2.0e-5,3.2e-5,1.3e-5,4.1e-4,1.6e-4]
+  -> speedup n/a (medwall ratio 18.52x) | est med: esprit 0.050 ms (Some 0/5, err None), prony 0.023 ms (Some 5/5, err 1.95e-5)

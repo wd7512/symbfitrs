@@ -8,6 +8,9 @@
 //! * `fast-erf`:  erf/erfc via Taylor series (Estrin) on [0,2], Chebyshev-fit
 //!   erfcx polynomial on [2,6], Pade[8/8] erfcx beyond (abs err ~9e-16).
 //! * `fast-tanh`: tanh via the exp policy: sign(x)*(1-e)/(1+e), e = exp(-2|x|).
+//! * `fast-log`:  ln via split-HI/LO ln2 + 9-term atanh (abs err ~4e-16), and
+//!   log1p via the range-reduced rr9 kernel (atanh argument formed from x
+//!   directly, so tiny-x relative accuracy survives; abs err ~4e-16).
 //!
 //! No per-element libm fallback branches (they scalarise tape loops; measured
 //! in bench/trigexplore/micro/src/bin/alias.rs). Lanes outside each kernel's
@@ -156,6 +159,120 @@ pub(crate) fn pow_needs_fixup(x: f64, y: f64) -> bool {
         (y * hi, y * lo)
     };
     zlo < EXP_FIXUP_LO || zhi > EXP_FIXUP_HI
+}
+
+// ---- ln / log1p (round-3 probe: bench/trigexplore/micro/src/bin/fastlog.rs) ----
+
+/// atanh(u) = u(1 + z/3 + z^2/5 + ... + z^8/17), z = u^2, 9 terms. For
+/// |u| <= (sqrt(2)-1)/(sqrt(2)+1) ~ 0.172 (the extraction below) the first
+/// omitted term is ~2e-16 relative to u.
+#[inline(always)]
+fn atanh9(u: f64) -> f64 {
+    let z = u * u;
+    let mut p: f64 = 1.0 / 17.0;
+    p = f64::mul_add(1.0 / 15.0, 1.0, p * z);
+    p = f64::mul_add(1.0 / 13.0, 1.0, p * z);
+    p = f64::mul_add(1.0 / 11.0, 1.0, p * z);
+    p = f64::mul_add(1.0 / 9.0, 1.0, p * z);
+    p = f64::mul_add(1.0 / 7.0, 1.0, p * z);
+    p = f64::mul_add(1.0 / 5.0, 1.0, p * z);
+    p = f64::mul_add(1.0 / 3.0, 1.0, p * z);
+    p = f64::mul_add(1.0, 1.0, p * z);
+    u * p
+}
+
+#[inline(always)]
+fn ln_kernel(x: f64) -> f64 {
+    // Branchless extraction (micro `extract_bl`, bit-identical timing to the
+    // floating-select form): x = mm * 2^ee with mm in [sqrt(1/2), sqrt(2)).
+    let bits = x.to_bits();
+    let e = ((bits >> 52) & 0x7ff) as i64 - 1023;
+    let mant_bits = (bits & !(0x7ffu64 << 52)) | (1023u64 << 52); // [1,2)
+    let big = mant_bits > SQRT_2.to_bits();
+    let mask = 0u64.wrapping_sub(big as u64);
+    let mm_bits = (mant_bits & !mask) | ((mant_bits - (1u64 << 52)) & mask);
+    let ee = e + (mask >> 63) as i64;
+    let mm = f64::from_bits(mm_bits);
+    let u = (mm - 1.0) / (mm + 1.0);
+    let ef = ee as f64;
+    ef.mul_add(LN2_HI, ef.mul_add(LN2_LO, 2.0 * atanh9(u)))
+}
+
+/// ln under the active policy (libm by default).
+#[inline(always)]
+pub(crate) fn ln_eval(x: f64) -> f64 {
+    #[cfg(feature = "fast-log")]
+    {
+        ln_kernel(x)
+    }
+    #[cfg(not(feature = "fast-log"))]
+    {
+        x.ln()
+    }
+}
+
+/// Whether the tape fixup scan must recompute ln(x) with libm: x below the
+/// smallest normal (subnormal/zero/negative — the bit extraction assumes a
+/// normal mantissa) or non-finite. NaN is caught by the first clause
+/// (`NaN >= MIN_POSITIVE` is false).
+#[inline]
+pub(crate) fn ln_needs_fixup(x: f64) -> bool {
+    !(x >= f64::MIN_POSITIVE) || !x.is_finite()
+}
+
+/// Smallest x whose rr9 exponent ee would be >= 1023 (1+x >= 2^1023): the
+/// denominator `x + (1 + 2^ee)` then overflows to +inf (and at ee == 1024
+/// `pow2` itself is +inf), so the kernel collapses to ee*ln2 / NaN there.
+/// Those lanes are flagged for the exact scan as well. (The micro probe's
+/// specials stop at 1e300; at 1e308 the unflagged kernel is off by ~0.11 —
+/// measured in-crate and covered by the fixup test below.)
+const LOG1P_EE_OVERFLOW: f64 = f64::from_bits(2046u64 << 52); // 2^1023
+
+#[inline(always)]
+fn log1p_kernel(x: f64) -> f64 {
+    // Range-reduced rr9 (micro `log1p_rr_bl`): with 1+x = m*2^ee,
+    // m in [sqrt(1/2), sqrt(2)), ee comes from the bit pattern of (1+x) but
+    // the atanh argument u = (m-1)/(m+1) is formed directly from x as
+    // (x + (1-2^ee)) / (x + (1+2^ee)) — never from the rounded mantissa of
+    // (1+x) — so for ee == 0 this is exactly x/(2+x) and tiny-x relative
+    // accuracy is preserved. For large |ee| the low bits lost in
+    // (1 -/+ 2^ee) are negligible because ulp(result) is then large.
+    let bits = (1.0 + x).to_bits();
+    let e = ((bits >> 52) & 0x7ff) as i64 - 1023;
+    let mant_bits = (bits & !(0x7ffu64 << 52)) | (1023u64 << 52);
+    let big = mant_bits > SQRT_2.to_bits();
+    let ee = e + big as i64;
+    let pow2 = f64::from_bits(((ee + 1023) as u64) << 52);
+    let u = (x + (1.0 - pow2)) / (x + (1.0 + pow2));
+    let ef = ee as f64;
+    ef.mul_add(LN2_HI, ef.mul_add(LN2_LO, 2.0 * atanh9(u)))
+}
+
+/// log1p under the active policy (libm by default).
+#[inline(always)]
+pub(crate) fn log1p_eval(x: f64) -> f64 {
+    #[cfg(feature = "fast-log")]
+    {
+        log1p_kernel(x)
+    }
+    #[cfg(not(feature = "fast-log"))]
+    {
+        x.ln_1p()
+    }
+}
+
+/// Whether the tape fixup scan must recompute log1p(x) with libm: x <= -1
+/// (result -inf/NaN; the kernel returns finite garbage there), non-finite
+/// (the kernel maps +inf to NaN), |x| subnormal or zero (`x.abs() <
+/// MIN_POSITIVE` includes +-0: the kernel returns +0 for -0 and loses
+/// subnormal inputs entirely because 1+x rounds to 1), or x so large that
+/// ee would be >= 1023 ([`LOG1P_EE_OVERFLOW`]).
+#[inline]
+pub(crate) fn log1p_needs_fixup(x: f64) -> bool {
+    !x.is_finite()
+        || x <= -1.0
+        || x.abs() < f64::MIN_POSITIVE
+        || x >= LOG1P_EE_OVERFLOW
 }
 
 // ---- erf / erfc ----------------------------------------------------------------
@@ -482,6 +599,122 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn log_grid(lo: f64, hi: f64, n: usize) -> Vec<f64> {
+        let (a, b) = (lo.ln(), hi.ln());
+        (0..n).map(|i| (a + (b - a) * i as f64 / (n - 1) as f64).exp()).collect()
+    }
+
+    #[test]
+    fn ln_log1p_accuracy_matches_the_survey() {
+        // ln_split9 (micro fastlog.rs): max abs ~4.4e-16 on [1e-3, 1e4].
+        for xs in [
+            log_grid(1e-3, 1e4, 200_001),
+            grid(1.0 - 1e-6, 1.0 + 1e-6, 200_001),
+        ] {
+            let e = xs
+                .iter()
+                .map(|&x| (ln_kernel(x) - x.ln()).abs())
+                .fold(0.0, f64::max);
+            assert!(e < 1e-14, "ln abs {e}");
+        }
+        // Wide range: abs error grows with ulp(ln x) (~1.1e-13 near ln ~ 690).
+        let e = log_grid(1e-300, 1e300, 200_001)
+            .iter()
+            .map(|&x| (ln_kernel(x) - x.ln()).abs())
+            .fold(0.0, f64::max);
+        assert!(e < 1e-12, "ln wide abs {e}");
+        // log1p rr9 (micro): abs 4.4e-16 on [-0.9, 10], tiny-x relative kept.
+        let e = grid(-0.9, 10.0, 200_001)
+            .iter()
+            .map(|&x| (log1p_kernel(x) - x.ln_1p()).abs())
+            .fold(0.0, f64::max);
+        assert!(e < 1e-14, "log1p abs {e}");
+        let e = grid(-1e-12, 1e-12, 200_001)
+            .iter()
+            .map(|&x| (log1p_kernel(x) - x.ln_1p()).abs())
+            .fold(0.0, f64::max);
+        assert!(e < 1e-24, "log1p tiny abs {e}");
+        let e = grid(-1e-4, 1e-4, 200_001)
+            .iter()
+            .map(|&x| (log1p_kernel(x) - x.ln_1p()).abs())
+            .fold(0.0, f64::max);
+        assert!(e < 1e-18, "log1p small abs {e}");
+        // Wide log1p: rel err ~1e-15 (1+x log-spaced, micro rr9 sweep).
+        let xs: Vec<f64> = {
+            let (a, b) = ((0.1f64).ln(), (11.0f64).ln());
+            (0..200_001)
+                .map(|i| (a + (b - a) * i as f64 / 200_000.0).exp() - 1.0)
+                .collect()
+        };
+        let (mut ea, mut er) = (0.0f64, 0.0f64);
+        for &x in &xs {
+            let d = (log1p_kernel(x) - x.ln_1p()).abs();
+            ea = ea.max(d);
+            er = er.max(d / x.ln_1p().abs());
+        }
+        assert!(ea < 1e-14 && er < 1e-12, "log1p wide abs {ea} rel {er}");
+    }
+
+    #[test]
+    fn ln_log1p_fixup_predicates_cover_out_of_domain_lanes() {
+        for x in [f64::MIN_POSITIVE, 0.5, 1.0, 2.0, 1e300, f64::MAX] {
+            assert!(!ln_needs_fixup(x), "ln {x}");
+        }
+        for x in [
+            0.0,
+            -0.0,
+            -1.0,
+            f64::from_bits(1),
+            f64::MIN_POSITIVE / 2.0,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            assert!(ln_needs_fixup(x), "ln {x}");
+        }
+        for x in [1e-300, -0.5, -0.999999, 1.0, 10.0, 1e300] {
+            assert!(!log1p_needs_fixup(x), "log1p {x}");
+        }
+        for x in [
+            -1.0,
+            -2.0,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NAN,
+            f64::from_bits(1),
+            -f64::from_bits(1),
+            0.0,
+            -0.0,
+            LOG1P_EE_OVERFLOW,
+            f64::MAX,
+        ] {
+            assert!(log1p_needs_fixup(x), "log1p {x}");
+        }
+        // Just below the ee-overflow threshold the kernel is still faithful;
+        // at/above it the denominator overflows (1e308: off by ~0.11 unflagged).
+        assert!(log1p_needs_fixup(1e308));
+        let x = f64::from_bits(LOG1P_EE_OVERFLOW.to_bits() - 1);
+        assert!(!log1p_needs_fixup(x));
+        assert!(
+            (log1p_kernel(x) - x.ln_1p()).abs() < 1e-12,
+            "log1p(2^1023-) kernel {} vs {}",
+            log1p_kernel(x),
+            x.ln_1p()
+        );
+    }
+
+    #[test]
+    fn ln_log1p_special_values_where_defined() {
+        assert_eq!(ln_kernel(1.0), 0.0);
+        assert!((ln_kernel(2.0) - 2.0f64.ln()).abs() < 1e-15);
+        assert!((ln_kernel(f64::MAX) - f64::MAX.ln()).abs() < 1e-12);
+        assert_eq!(log1p_kernel(0.0), 0.0);
+        // -0 comes back +0 from the kernel; the fixup scan flags it (above).
+        assert_eq!(log1p_kernel(-0.0), 0.0);
+        assert!((log1p_kernel(1.0) - 1.0f64.ln_1p()).abs() < 1e-15);
+        assert!((log1p_kernel(-0.5) - (-0.5f64).ln_1p()).abs() < 1e-15);
     }
 
     #[test]

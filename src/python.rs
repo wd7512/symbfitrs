@@ -17,8 +17,14 @@ fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
     }
 }
 
-/// x columns, y, weights (float64 bytes) and p0.
-type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Option<Vec<f64>>);
+/// x columns, y, weights (float64 bytes) and p0. `PyBackedBytes` borrows the Python `bytes`
+/// without copying; only the conversion to `Vec<f64>` in `f64s` copies.
+type RawData = (
+    Vec<pyo3::pybacked::PyBackedBytes>,
+    pyo3::pybacked::PyBackedBytes,
+    Option<pyo3::pybacked::PyBackedBytes>,
+    Option<Vec<f64>>,
+);
 type RawBounds = (Vec<f64>, Vec<f64>);
 type RawJob = (
     Option<Py<Model>>,
@@ -69,7 +75,7 @@ impl Model {
     fn evaluate(
         &self,
         py: Python<'_>,
-        x: Vec<Vec<u8>>,
+        x: Vec<pyo3::pybacked::PyBackedBytes>,
         p: Vec<f64>,
         jacobian: bool,
     ) -> PyResult<Vec<Vec<f64>>> {
@@ -105,19 +111,11 @@ impl Model {
         upper: Option<Vec<f64>>,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
-        py.detach(|| {
-            self.0.fit(
-                d,
-                &FitOptions {
-                    budget_ms,
-                    record_history: history,
-                    lower,
-                    upper,
-                },
-            )
-        })
-        .map(out)
-        .map_err(PyValueError::new_err)
+        let mut options = FitOptions::new(budget_ms, history);
+        (options.lower, options.upper) = (lower, upper);
+        py.detach(|| self.0.fit(d, &options))
+            .map(out)
+            .map_err(PyValueError::new_err)
     }
 }
 

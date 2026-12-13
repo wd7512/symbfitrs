@@ -9,6 +9,7 @@ results = symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...], budget_ms=5)
 from __future__ import annotations
 
 import os
+from array import array
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
@@ -73,6 +74,14 @@ class FitResult:
 
 
 def _bytes(a, n: int | None, what: str) -> bytes:
+    # Fast paths require the right length too; a mismatch falls through to the raise below.
+    if type(a) is np.ndarray and a.ndim == 1 and a.dtype == np.float64 and (n is None or a.size == n):
+        return a.tobytes()  # C order even when non-contiguous
+    if type(a) in (list, tuple) and (n is None or len(a) == n):
+        try:
+            return array("d", a).tobytes()
+        except (TypeError, OverflowError):
+            pass  # numpy parses strings, raises ValueError on nested data
     a = np.ascontiguousarray(a, dtype=np.float64)
     if a.ndim != 1 or (n is not None and a.size != n):
         raise ValueError(f"{what} must be 1-D" + (f" with {n} values" if n is not None else ""))
@@ -98,7 +107,10 @@ def _columns(x, variables: Sequence[str]) -> list:
 def _args(variables, x, y, weights, p0):
     yb = _bytes(y, None, "y")
     m = len(yb) // 8
-    xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
+    if len(variables) == 1 and type(x) is np.ndarray and x.ndim == 1 and x.dtype == np.float64 and x.size == m:
+        xs = [x.tobytes()]
+    else:
+        xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
     return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
@@ -116,19 +128,20 @@ class Model:
     def __init__(self, core: _core.Model, expr: str | None = None) -> None:
         self._core = core
         self._expr = expr  # kept so that `profile` can recompile with parameters fixed
+        self._params, self._variables = tuple(core.params), tuple(core.variables)
 
     @property
     def params(self) -> list[str]:
-        return self._core.params
+        return list(self._params)
 
     @property
     def variables(self) -> list[str]:
-        return self._core.variables
+        return list(self._variables)
 
     @property
     def linear(self) -> list[str]:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
-        return [self.params[i] for i in self._core.linear]
+        return [self._params[i] for i in self._core.linear]
 
     def fit(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
@@ -138,20 +151,20 @@ class Model:
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
         unbounded, and lo == hi fixes a parameter.
         """
-        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
-        data = _args(self.variables, x, y, weights, p0)
+        lower, upper = (None, None) if bounds is None else _bounds(self._params, bounds)
+        data = _args(self._variables, x, y, weights, p0)
         return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
     ) -> FitResult:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
-        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
-        data = _args(self.variables, x, y, weights, p0)
+        lower, upper = (None, None) if bounds is None else _bounds(self._params, bounds)
+        data = _args(self._variables, x, y, weights, p0)
         return _result(self._core.fit(data, float(budget_ms), True, lower, upper))
 
     def _evaluate(self, x, params, jacobian):
-        cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
+        cols = [_bytes(c, None, "x") for c in _columns(x, self._variables)]
         values = self._core.evaluate(cols, list(map(float, params)), jacobian)
         return np.asarray(values).reshape(len(values), len(cols[0]) // 8 if cols else 1)
 

@@ -9,17 +9,23 @@
 //! * [`fit`]      variable projection + LM with its structural degenerate cases
 //! * [`expr`]     expression strings → tapes (parsing, differentiation, linear detection)
 //! * [`driver`]   single fits and threaded batches of (expression, data) jobs
+//! * `spectral`   data-driven ESPRIT/Prony start estimates (feature `spectral-init`)
+//! * `lininit`    generic black-box linearisation starts (feature `lin-init`)
 
 pub mod constants;
 pub mod driver;
 pub mod expr;
 pub mod fit;
+#[cfg(feature = "lin-init")]
+pub mod lininit;
 pub mod linalg;
 pub mod problem;
 #[cfg(feature = "python")]
 mod python;
 pub mod fastmath;
 pub mod solvers;
+#[cfg(feature = "spectral-init")]
+pub mod spectral;
 pub mod special;
 pub mod tape;
 pub mod trig;

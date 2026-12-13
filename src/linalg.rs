@@ -5,7 +5,7 @@
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
 use nalgebra::linalg::{Cholesky, QR};
-use nalgebra::{DMatrix, DVector, Dyn};
+use nalgebra::{DMatrix, DVector, DVectorView, DVectorViewMut, Dyn};
 
 /// The left basis, kept unfused so a residual evaluation does not form Q: `U = Q U_r`
 /// on the tall path, and U itself on the wide path.
@@ -44,7 +44,7 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
         let (ur, s, v) = if verify {
             verified_svd(&r)?
         } else {
-            plain_svd(&r)?
+            plain_svd_owned(r)?
         };
         let g = ur.tr_mul(&qtb.rows(0, n));
         let basis = want_u.then_some(Basis::Tall(qr, ur));
@@ -53,7 +53,7 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
         let (u, s, v) = if verify {
             verified_svd(a)?
         } else {
-            plain_svd(a)?
+            plain_svd_owned(a.clone())?
         };
         let g = u.tr_mul(b);
         (s, v, g, want_u.then_some(Basis::Wide(u)))
@@ -74,9 +74,11 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
 }
 
 fn plain_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
-    let svd = a
-        .clone()
-        .try_svd_unordered(true, true, SVD_EPS, SVD_MAX_ITERS)?;
+    plain_svd_owned(a.clone())
+}
+
+fn plain_svd_owned(a: DMatrix<f64>) -> Option<ThinSvd> {
+    let svd = a.try_svd_unordered(true, true, SVD_EPS, SVD_MAX_ITERS)?;
     Some((svd.u?, svd.singular_values, svd.v_t?.transpose()))
 }
 
@@ -210,11 +212,80 @@ impl Factor {
     }
 }
 
+thread_local! {
+    /// Recycled `A * x` workspace for refinement residuals (`normal_fit`, Normal
+    /// step). The buffer only grows to the largest row count fitted on this
+    /// thread. Borrows are never held across a nested fit (no callbacks run
+    /// inside the kernels), so a plain `RefCell` suffices.
+    static REFINE_TMP: std::cell::RefCell<Vec<f64>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn with_refine_tmp<R>(m: usize, f: impl FnOnce(&mut [f64]) -> R) -> R {
+    REFINE_TMP.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.len() < m {
+            buf.resize(m, 0.0);
+        }
+        f(&mut buf[..m])
+    })
+}
+
+/// L-diagonal (min, max) for `n <= 4`, replicating `Cholesky::new`'s in-place
+/// column-axpy algorithm on a stack copy: for each column `j`, subtract
+/// `A[j,k] * L[:,k]` rows `j..` for `k < j`, then sqrt the diagonal and divide
+/// the column below it. Returns `None` exactly where nalgebra's `new` does
+/// (diagonal zero, negative, or NaN). Bit-exactness vs nalgebra is unit-tested.
+fn small_chol_diag(ata: &DMatrix<f64>) -> Option<(f64, f64)> {
+    let n = ata.ncols();
+    debug_assert!((1..=4).contains(&n));
+    let mut m = [0.0f64; 16];
+    m[..n * n].copy_from_slice(ata.as_slice());
+    let idx = |i: usize, j: usize| j * n + i;
+    let (mut lo, mut hi) = (f64::INFINITY, 0.0f64);
+    for j in 0..n {
+        for k in 0..j {
+            let factor = -m[idx(j, k)];
+            for i in j..n {
+                m[idx(i, j)] += factor * m[idx(i, k)];
+            }
+        }
+        let diag = m[idx(j, j)];
+        if diag == 0.0 || !(diag >= 0.0) {
+            return None;
+        }
+        let denom = diag.sqrt();
+        m[idx(j, j)] = denom;
+        for i in (j + 1)..n {
+            m[idx(i, j)] /= denom;
+        }
+        lo = lo.min(denom);
+        hi = hi.max(denom);
+    }
+    Some((lo, hi))
+}
+
+/// Reusable work buffers for the Normal step (`step` takes `&self`, hence interior
+/// mutability). Seeded once per factor; a trial then allocates nothing.
+#[derive(Default)]
+pub(crate) struct NormalScratch {
+    /// Damped-matrix buffer, recycled through the Cholesky factor's storage.
+    damped: DMatrix<f64>,
+    /// `A * out` workspace for the refinement residual.
+    tmp: DVector<f64>,
+    /// `Aᵀ tmp` workspace; after the correction solve it holds the correction.
+    r: DVector<f64>,
+    /// Gradient storage for the small-`n` variant, where the factor's `g` field
+    /// is empty and this buffer holds `Aᵀb` (`n <= 4`, so no allocation).
+    gbuf: [f64; 4],
+}
+
 pub(crate) enum LmFactor {
     Normal {
         ata: DMatrix<f64>,
         g: DVector<f64>,
         refine: bool,
+        scratch: std::cell::RefCell<NormalScratch>,
     },
     /// Mixed-precision normal equations (exploration, `mixedprec` feature):
     /// Gram + Cholesky in f32, gradient kept in f64 for the predicted reduction.
@@ -337,20 +408,64 @@ impl LmFactor {
         }
         if a.nrows() > a.ncols() && a.ncols() > 0 {
             let ata = gram(a);
-            if let Some(chol) = ata.clone().cholesky() {
-                let pivots = chol.l_dirty().diagonal();
-                let (lo, hi) = (pivots.min(), pivots.max());
+            let n = ata.ncols();
+            // Pivot-ratio decision. Small systems (the p=3-4 fit class) take the
+            // stack Cholesky above (no clone, no nalgebra call) and seed the
+            // step scratch lazily; larger systems keep the factored buffer as
+            // the step scratch, contents overwritten by copy_from in `step`.
+            let (piv, seed) = if n <= 4 {
+                (small_chol_diag(&ata), DMatrix::default())
+            } else {
+                match ata.clone().cholesky() {
+                    Some(chol) => {
+                        let pivots = chol.l_dirty().diagonal();
+                        let pr = (pivots.min(), pivots.max());
+                        (Some(pr), chol.unpack_dirty())
+                    }
+                    None => (None, DMatrix::default()),
+                }
+            };
+            if let Some((lo, hi)) = piv {
                 if hi.is_finite() && lo > FAST_PATH_PIVOT_RATIO * hi {
-                    let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
                     let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
                         m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
                     });
+                    if n <= 4 {
+                        // Gradient in the scratch stack buffer; the factor's `g`
+                        // stays empty, which `step` reads as the small variant.
+                        let mut scratch = NormalScratch {
+                            damped: seed,
+                            ..Default::default()
+                        };
+                        match grad {
+                            Some(g) => scratch.gbuf[..n].copy_from_slice(g.as_slice()),
+                            None => {
+                                let mut gv =
+                                    DVectorViewMut::from_slice(&mut scratch.gbuf[..n], n);
+                                a.tr_mul_to(b, &mut gv);
+                            }
+                        }
+                        return Some((
+                            smax2.sqrt(),
+                            Self::Normal {
+                                ata,
+                                g: DVector::default(),
+                                refine: n < 4,
+                                scratch: std::cell::RefCell::new(scratch),
+                            },
+                        ));
+                    }
+                    let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
                     return Some((
                         smax2.sqrt(),
                         Self::Normal {
                             ata,
                             g,
-                            refine: a.ncols() < 4,
+                            refine: n < 4,
+                            scratch: std::cell::RefCell::new(NormalScratch {
+                                damped: seed,
+                                ..Default::default()
+                            }),
                         },
                     ));
                 }
@@ -436,28 +551,93 @@ impl LmFactor {
                     0.0
                 }
             }
-            Self::Normal { ata, g, refine } => {
-                let mut damped = ata.clone();
-                for i in 0..damped.ncols() {
-                    damped[(i, i)] += lambda;
+            Self::Normal {
+                ata,
+                g,
+                refine,
+                scratch,
+            } => {
+                // Same arithmetic as the allocating version, in recycled buffers:
+                // copy ata, add lambda to the diagonal, factor, solve, refine.
+                let mut sc = std::mem::take(&mut *scratch.borrow_mut());
+                if sc.damped.shape() != ata.shape() {
+                    sc.damped = ata.clone();
+                } else {
+                    sc.damped.copy_from(ata);
                 }
-                let Some(chol) = damped.cholesky() else {
+                for i in 0..sc.damped.ncols() {
+                    sc.damped[(i, i)] += lambda;
+                }
+                let Some(chol) = std::mem::take(&mut sc.damped).cholesky() else {
+                    *scratch.borrow_mut() = sc;
                     out.fill(0.0);
                     return 0.0;
                 };
-                out.copy_from(g);
+                let n = ata.ncols();
+                // Empty `g` marks the small variant: the gradient lives in
+                // `sc.gbuf`. Its dot below is a plain sequential sum, which is
+                // exactly nalgebra's Dyn `dotx` order for `n < 8` (the eight
+                // accumulators stay zero and the tail runs in index order).
+                let small_g = g.is_empty() && n <= 4;
+                if small_g {
+                    out.as_mut_slice().copy_from_slice(&sc.gbuf[..n]);
+                } else {
+                    out.copy_from(g);
+                }
                 out.scale_mut(-1.0);
                 chol.solve_mut(out);
                 if *refine {
                     // Small fits refine through the original A, not the squared system.
-                    let mut r = a.tr_mul(&(a * &*out));
-                    for ((entry, &gradient), &step) in r.iter_mut().zip(g.iter()).zip(out.iter()) {
-                        *entry = (-*entry - gradient) - step * lambda;
+                    // mul_to/tr_mul_to are the allocating Mul/tr_mul kernels with the
+                    // output storage supplied (beta 0 overwrites; no fill needed).
+                    if n <= 16 {
+                        let mut rbuf = [0.0f64; 16];
+                        let grads: &[f64] = if small_g { &sc.gbuf[..n] } else { g.as_slice() };
+                        with_refine_tmp(a.nrows(), |tmp| {
+                            let mut tv = DVectorViewMut::from_slice(tmp, a.nrows());
+                            a.mul_to(&*out, &mut tv);
+                            let mut rv = DVectorViewMut::from_slice(&mut rbuf[..n], n);
+                            a.tr_mul_to(&tv, &mut rv);
+                            for ((entry, &gradient), &step) in
+                                rv.iter_mut().zip(grads.iter()).zip(out.iter())
+                            {
+                                *entry = (-*entry - gradient) - step * lambda;
+                            }
+                            chol.solve_mut(&mut rv);
+                        });
+                        for (entry, &corr) in out.iter_mut().zip(rbuf[..n].iter()) {
+                            *entry += corr;
+                        }
+                    } else {
+                        if sc.tmp.len() != a.nrows() {
+                            sc.tmp = DVector::zeros(a.nrows());
+                        }
+                        if sc.r.len() != ata.ncols() {
+                            sc.r = DVector::zeros(ata.ncols());
+                        }
+                        a.mul_to(&*out, &mut sc.tmp);
+                        a.tr_mul_to(&sc.tmp, &mut sc.r);
+                        for ((entry, &gradient), &step) in
+                            sc.r.iter_mut().zip(g.iter()).zip(out.iter())
+                        {
+                            *entry = (-*entry - gradient) - step * lambda;
+                        }
+                        chol.solve_mut(&mut sc.r);
+                        out.axpy(1.0, &sc.r, 1.0);
                     }
-                    chol.solve_mut(&mut r);
-                    *out += r;
                 }
-                let pred = -g.dot(out) + lambda * out.norm_squared();
+                let gdot = if small_g {
+                    let mut s = 0.0f64;
+                    for (&gv, &ov) in sc.gbuf[..n].iter().zip(out.iter()) {
+                        s += gv * ov;
+                    }
+                    s
+                } else {
+                    g.dot(out)
+                };
+                let pred = -gdot + lambda * out.norm_squared();
+                sc.damped = chol.unpack_dirty();
+                *scratch.borrow_mut() = sc;
                 if pred.is_finite() {
                     pred
                 } else {
@@ -553,6 +733,39 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
     if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= NORMAL_PIVOT_RATIO * pivots.max() {
         return None;
     }
+    let k = a.ncols();
+    if k <= 16 {
+        // Small-system path: gradient and refinement correction in stack
+        // buffers, `A * x` in the recycled thread-local workspace. Every
+        // kernel (`tr_mul_to`/`mul_to`/`solve_mut` on views) is the allocating
+        // version's kernel with the storage supplied, so the arithmetic order
+        // -- and every result bit -- is unchanged.
+        let mut gbuf = [0.0f64; 16];
+        {
+            let mut gv = DVectorViewMut::from_slice(&mut gbuf[..k], k);
+            a.tr_mul_to(b, &mut gv);
+        }
+        let gv = DVectorView::from_slice(&gbuf[..k], k);
+        let mut x = chol.solve(&gv);
+        let mut drbuf = [0.0f64; 16];
+        with_refine_tmp(a.nrows(), |tmp| {
+            let mut tv = DVectorViewMut::from_slice(tmp, a.nrows());
+            a.mul_to(&x, &mut tv);
+            let mut drv = DVectorViewMut::from_slice(&mut drbuf[..k], k);
+            a.tr_mul_to(&tv, &mut drv);
+            for (entry, &gradient) in drv.iter_mut().zip(gbuf[..k].iter()) {
+                *entry = gradient - *entry;
+            }
+            chol.solve_mut(&mut drv);
+        });
+        for (entry, &corr) in x.iter_mut().zip(drbuf[..k].iter()) {
+            *entry += corr;
+        }
+        if !x.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        return Some((x, chol));
+    }
     let g = a.tr_mul(b);
     let mut x = chol.solve(&g);
     // Refine with the residual of the original (unsquared) system, as the released fitter does.
@@ -616,6 +829,49 @@ mod tests {
             let want = gram.cholesky().unwrap().solve(&g);
             assert!((&step - want).norm() < 1e-12);
             assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn small_chol_diag_matches_nalgebra_bit_for_bit() {
+        // Deterministic pseudo-random SPD matrices (Gram + jitter), n = 1..4:
+        // the stack pivot check must return the identical L diagonal (bits),
+        // since it gates the Normal/SVD decision in LmFactor::new.
+        for n in 1..=4usize {
+            for seed in 0..40u64 {
+                let m = 37usize;
+                let a = DMatrix::from_fn(m, n, |i, j| {
+                    let v = ((i as u64 * 31 + j as u64 * 57 + seed * 101 + 7) % 997) as f64;
+                    v * 0.0037 - 1.2
+                });
+                let mut ata = gram(&a);
+                for i in 0..n {
+                    ata[(i, i)] += 0.05;
+                }
+                let want = ata.clone().cholesky().map(|c| {
+                    let pv = c.l_dirty().diagonal();
+                    (pv.min(), pv.max())
+                });
+                let got = small_chol_diag(&ata);
+                match (want, got) {
+                    (Some((lo, hi)), Some((glo, ghi))) => {
+                        assert_eq!(lo.to_bits(), glo.to_bits(), "lo n={n} seed={seed}");
+                        assert_eq!(hi.to_bits(), ghi.to_bits(), "hi n={n} seed={seed}");
+                    }
+                    (None, None) => {}
+                    other => panic!("decision mismatch n={n} seed={seed}: {other:?}"),
+                }
+            }
+        }
+        // Indefinite and zero-diagonal inputs: both fail.
+        for bad in [
+            DMatrix::from_row_slice(2, 2, &[1.0, 2.0, 2.0, 1.0]),
+            DMatrix::from_row_slice(1, 1, &[0.0]),
+            DMatrix::from_row_slice(1, 1, &[-4.0]),
+            DMatrix::from_row_slice(1, 1, &[f64::NAN]),
+        ] {
+            assert!(bad.clone().cholesky().is_none());
+            assert!(small_chol_diag(&bad).is_none());
         }
     }
 

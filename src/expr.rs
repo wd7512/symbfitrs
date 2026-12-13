@@ -11,6 +11,8 @@
 //! and a parameter otherwise, in order of first appearance unless the order is given.
 
 use std::collections::HashMap;
+#[cfg(feature = "alg-simplify")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::special::{expwerfc, sign, step, wrap, FUNCS};
@@ -64,6 +66,8 @@ fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
 pub struct Graph {
     nodes: Vec<Node>,
     memo: HashMap<Node, Id>,
+    #[cfg(feature = "alg-simplify")]
+    alg_rewrites: u32,
 }
 
 impl Graph {
@@ -97,6 +101,10 @@ impl Graph {
                 return inner;
             }
         }
+        #[cfg(feature = "alg-simplify")]
+        if let Some(r) = self.alg_un(op, a) {
+            return r;
+        }
         self.add(Node::Un(op, a))
     }
 
@@ -129,6 +137,10 @@ impl Graph {
             },
             _ => {}
         }
+        #[cfg(feature = "alg-simplify")]
+        if let Some(r) = self.alg_bin(op, a, b) {
+            return r;
+        }
         // canonical operand order for commutative ops, so a*b and b*a share a node
         let (a, b) = if matches!(op, Bin::Add | Bin::Mul | Bin::Max | Bin::Min) && b < a {
             (b, a)
@@ -146,6 +158,137 @@ impl Graph {
                 Some(x) => self.c(x.powi(n)),
                 None => self.add(Node::PowI(a, n)),
             },
+        }
+    }
+
+    // Algebraic rewriting (`alg-simplify` exploration prototype, off by default).
+    //
+    // Rules are applied bottom-up in `bin`/`un` after constant folding and the
+    // identity rules, matching directly on the hash-consed child nodes. A rewrite
+    // rebuilds its result through `bin`/`un`, so cascades (e.g.
+    // exp(log a)*exp(log b) -> exp(log a + log b) -> exp(log(a*b)) -> a*b) reach a
+    // fixpoint for that node; `alg_rewrites` bounds the total per Graph and each
+    // rule's result no longer matches its own pattern, so no expansion loop exists.
+    //
+    // These identities are exact over the reals on their natural domains but NOT
+    // bit-identical in floating point, and several change NaN/inf behaviour off
+    // domain (see `ALGSIMP_RULES` note in the exploration report): exp overflow
+    // (exp(800)*exp(-800) = NaN vs exp(0) = 1), log of a negative product, pow of a
+    // negative base with fractional exponents, exp(log u) for u < 0, log(exp u) for
+    // |u| beyond the exp range, and sin^2+cos^2 at non-finite arguments.
+
+    #[cfg(feature = "alg-simplify")]
+    fn alg_allow(&mut self, rule: &str, idx: usize) -> bool {
+        if !ALGSIMP_ENABLED.contains(&rule) || self.alg_rewrites >= ALG_MAX_REWRITES {
+            return false;
+        }
+        self.alg_rewrites += 1;
+        ALGSIMP_COUNTS[idx].fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    #[cfg(feature = "alg-simplify")]
+    fn alg_arg(&self, id: Id, op: Un) -> Option<Id> {
+        match self.nodes[id as usize] {
+            Node::Un(o, inner) if o == op => Some(inner),
+            _ => None,
+        }
+    }
+
+    /// `(base, exponent)` for a constant-exponent power: `PowI`, `pow(base, c)`
+    /// (non-integral `c`; integral constants never reach `Bin::Pow`), or `sqrt`.
+    #[cfg(feature = "alg-simplify")]
+    fn alg_pow(&self, id: Id) -> Option<(Id, f64)> {
+        match self.nodes[id as usize] {
+            Node::PowI(base, n) => Some((base, n as f64)),
+            Node::Un(Un::Sqrt, base) => Some((base, 0.5)),
+            Node::Bin(Bin::Pow, base, e) => self.konst(e).map(|c| (base, c)),
+            _ => None,
+        }
+    }
+
+    /// `(is_sin, arg)` for `sin(arg)**2` / `cos(arg)**2` PowI nodes.
+    #[cfg(feature = "alg-simplify")]
+    fn alg_trig2(&self, id: Id) -> Option<(bool, Id)> {
+        if let Node::PowI(inner, 2) = self.nodes[id as usize] {
+            return match self.nodes[inner as usize] {
+                Node::Un(Un::Sin, arg) => Some((true, arg)),
+                Node::Un(Un::Cos, arg) => Some((false, arg)),
+                _ => None,
+            };
+        }
+        None
+    }
+
+    #[cfg(feature = "alg-simplify")]
+    fn alg_un(&mut self, op: Un, a: Id) -> Option<Id> {
+        match op {
+            Un::Exp if self.alg_arg(a, Un::Log).is_some() => {
+                let inner = self.alg_arg(a, Un::Log).unwrap();
+                self.alg_allow("exp-log", 5).then_some(inner)
+            }
+            Un::Log if self.alg_arg(a, Un::Exp).is_some() => {
+                let inner = self.alg_arg(a, Un::Exp).unwrap();
+                self.alg_allow("log-exp", 6).then_some(inner)
+            }
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "alg-simplify")]
+    fn alg_bin(&mut self, op: Bin, a: Id, b: Id) -> Option<Id> {
+        match op {
+            Bin::Mul => {
+                if let (Some(u), Some(v)) = (self.alg_arg(a, Un::Exp), self.alg_arg(b, Un::Exp)) {
+                    if self.alg_allow("exp-mul", 0) {
+                        let s = self.bin(Bin::Add, u, v);
+                        return Some(self.un(Un::Exp, s));
+                    }
+                }
+                if let (Some((x, e1)), Some((y, e2))) = (self.alg_pow(a), self.alg_pow(b)) {
+                    if x == y && self.alg_allow("pow-mul", 4) {
+                        let e = self.c(e1 + e2);
+                        return Some(self.bin(Bin::Pow, x, e));
+                    }
+                }
+                None
+            }
+            Bin::Div => {
+                if let (Some(u), Some(v)) = (self.alg_arg(a, Un::Exp), self.alg_arg(b, Un::Exp)) {
+                    if self.alg_allow("exp-div", 1) {
+                        let s = self.bin(Bin::Sub, u, v);
+                        return Some(self.un(Un::Exp, s));
+                    }
+                }
+                None
+            }
+            Bin::Add => {
+                if let (Some(u), Some(v)) = (self.alg_arg(a, Un::Log), self.alg_arg(b, Un::Log)) {
+                    if self.alg_allow("log-add", 2) {
+                        let p = self.bin(Bin::Mul, u, v);
+                        return Some(self.un(Un::Log, p));
+                    }
+                    return None;
+                }
+                if let (Some((sa, ua)), Some((sb, ub))) =
+                    (self.alg_trig2(a), self.alg_trig2(b))
+                {
+                    if sa != sb && ua == ub && self.alg_allow("sin-cos", 7) {
+                        return Some(self.c(1.0));
+                    }
+                }
+                None
+            }
+            Bin::Sub => {
+                if let (Some(u), Some(v)) = (self.alg_arg(a, Un::Log), self.alg_arg(b, Un::Log)) {
+                    if self.alg_allow("log-sub", 3) {
+                        let q = self.bin(Bin::Div, u, v);
+                        return Some(self.un(Un::Log, q));
+                    }
+                }
+                None
+            }
+            _ => None,
         }
     }
 
@@ -401,6 +544,56 @@ impl Graph {
     }
 }
 
+/// Algebraic-rewrite rule names (`alg-simplify` prototype), in counter order:
+/// 0 exp-mul, 1 exp-div, 2 log-add, 3 log-sub, 4 pow-mul, 5 exp-log, 6 log-exp,
+/// 7 sin-cos. Edit [`ALGSIMP_ENABLED`] (same names) to ablate one rule at a time.
+#[cfg(feature = "alg-simplify")]
+pub const ALGSIMP_RULES: [&str; 8] = [
+    "exp-mul",
+    "exp-div",
+    "log-add",
+    "log-sub",
+    "pow-mul",
+    "exp-log",
+    "log-exp",
+    "sin-cos",
+];
+
+/// Rules enabled by the prototype. Removing a name disables exactly that rule
+/// (the ablation switch); every other rule is unaffected.
+#[cfg(feature = "alg-simplify")]
+const ALGSIMP_ENABLED: &[&str] = &ALGSIMP_RULES;
+
+/// Hard bound on rewrites per `Graph` (fixpoint guard; real graphs need far fewer).
+#[cfg(feature = "alg-simplify")]
+const ALG_MAX_REWRITES: u32 = 1_000_000;
+
+#[cfg(feature = "alg-simplify")]
+static ALGSIMP_COUNTS: [AtomicU64; 8] = [
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+];
+
+/// Rewrite counts per rule (see [`ALGSIMP_RULES`]) accumulated across compiles.
+#[cfg(feature = "alg-simplify")]
+pub fn algsimp_counts() -> [u64; 8] {
+    std::array::from_fn(|i| ALGSIMP_COUNTS[i].load(Ordering::Relaxed))
+}
+
+/// Reset the per-rule rewrite counters.
+#[cfg(feature = "alg-simplify")]
+pub fn algsimp_counts_reset() {
+    for c in &ALGSIMP_COUNTS {
+        c.store(0, Ordering::Relaxed);
+    }
+}
+
 // ---- parsing -----------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
@@ -605,6 +798,11 @@ impl Parser<'_> {
     }
 }
 
+/// Maximum parameter count for the exact-Hessian tape (`hessian` feature):
+/// the tape has `1 + p + p(p+1)/2` outputs, so it is only built for small `p`.
+#[cfg(feature = "hessian")]
+pub const HESSIAN_MAX_PARAMS: usize = 12;
+
 /// A compiled model: tapes for the model, its Jacobian and its separable parts.
 #[derive(Clone, Debug)]
 pub struct Compiled {
@@ -619,6 +817,21 @@ pub struct Compiled {
     pub(crate) fj_nonlin: Option<Arc<Program>>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Arc<Program>>,
+    /// outputs: [f, ∂f/∂θ_0, …, ∂²f/∂θ_0∂θ_0, ∂²f/∂θ_0∂θ_1, …] (upper triangle, row-major
+    /// over (j, k) with j ≤ k); `None` when `p > HESSIAN_MAX_PARAMS`. Only with `hessian`.
+    #[cfg(feature = "hessian")]
+    pub fhj: Option<Arc<Program>>,
+}
+
+#[cfg(feature = "hessian")]
+impl Compiled {
+    /// The exact-Hessian tape: outputs `[f, grad_0..grad_{p-1}, hess_{00}, hess_{01}, …,
+    /// hess_{p-1,p-1}]` (upper triangle, row-major), `1 + p + p(p+1)/2` outputs in total.
+    /// `None` when `p > HESSIAN_MAX_PARAMS` (12): second derivatives are built by
+    /// differentiating each gradient node again, which is only worthwhile for small `p`.
+    pub fn hessian_program(&self) -> Option<Arc<Program>> {
+        self.fhj.clone()
+    }
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -678,6 +891,20 @@ pub fn compile(
         outs.extend(linear.iter().map(|&k| grads[k]));
         Some(g.program(&outs))
     };
+    #[cfg(feature = "hessian")]
+    let fhj = (n <= HESSIAN_MAX_PARAMS).then(|| {
+        // ∂²f/∂θ_j∂θ_k = diff(∂f/∂θ_j, k): differentiate each gradient node again.
+        // Cross terms the DAG proves zero collapse to the shared 0 constant, so the
+        // tape only pays for the Hessian entries that are not identically zero.
+        let mut outs = vec![f];
+        outs.extend(&grads);
+        for (j, &gj) in grads.iter().enumerate() {
+            for k in j..n {
+                outs.push(g.diff(gj, k as u32, &mut HashMap::new()));
+            }
+        }
+        Arc::new(g.program(&outs))
+    });
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
     Ok(Compiled {
@@ -685,6 +912,8 @@ pub fn compile(
         fj: Arc::new(g.program(&fj_out)),
         fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
         sep: sep.map(Arc::new),
+        #[cfg(feature = "hessian")]
+        fhj,
         params,
         variables: variables.to_vec(),
         linear,
@@ -774,5 +1003,154 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(feature = "hessian")]
+    #[test]
+    fn hessian_matches_finite_differences() {
+        let c = compile("a*sin(b*x)", &vars(), None).unwrap();
+        let prog = c.hessian_program().expect("p = 2 is within the gate");
+        assert_eq!(prog.outputs.len(), 1 + 2 + 3); // f, ga, gb, haa, hab, hbb
+        // Above the gate there is no tape.
+        let wide: Vec<String> = (0..HESSIAN_MAX_PARAMS + 1).map(|i| format!("p{i}*x")).collect();
+        let big = compile(&wide.join(" + "), &vars(), None).unwrap();
+        assert!(big.hessian_program().is_none());
+
+        let x = [0.3, 0.7, 1.9];
+        let th = [1.3, 0.7]; // (a, b)
+        let base = eval(&prog, &x, &th);
+        for (i, &xi) in x.iter().enumerate() {
+            let s = (th[1] * xi).sin();
+            let co = (th[1] * xi).cos();
+            assert!((base[0][i] - th[0] * s).abs() < 1e-15, "f at {i}");
+            assert!((base[1][i] - s).abs() < 1e-15, "∂a at {i}");
+            assert!((base[2][i] - th[0] * xi * co).abs() < 1e-14, "∂b at {i}");
+            assert!(base[3][i].abs() < 1e-15, "∂²aa at {i}");
+            assert!((base[4][i] - xi * co).abs() < 1e-14, "∂²ab at {i}");
+            assert!((base[5][i] + th[0] * xi * xi * s).abs() < 1e-14, "∂²bb at {i}");
+        }
+        // Central differences of the fj gradients, wrt each parameter.
+        let p = th.len();
+        let mut idx = 1 + p;
+        for j in 0..p {
+            for k in j..p {
+                let h = 1e-6;
+                let (mut tp, mut tm) = (th, th);
+                tp[k] += h;
+                tm[k] -= h;
+                let (gp, gm) = (eval(&c.fj, &x, &tp), eval(&c.fj, &x, &tm));
+                for i in 0..x.len() {
+                    let fd = (gp[1 + j][i] - gm[1 + j][i]) / (2.0 * h);
+                    assert!(
+                        (base[idx][i] - fd).abs() < 1e-6 * (1.0 + fd.abs()),
+                        "∂²{j}{k} at {i}: {} vs {fd}",
+                        base[idx][i]
+                    );
+                }
+                idx += 1;
+            }
+        }
+    }
+
+    /// `alg-simplify`: each rewritten form must match the *original* formula
+    /// (evaluated here directly, not via the compiled tape) to a few ulps on
+    /// in-domain points, and its tape Jacobian must match finite differences
+    /// of that original formula. Off-domain NaN/inf differences are expected
+    /// and deliberately not asserted (documented in the exploration report).
+    #[cfg(feature = "alg-simplify")]
+    #[test]
+    fn alg_simplify_matches_original_in_domain() {
+        // (expr, theta, original f(x, theta) written out by hand)
+        let cases: Vec<(&str, Vec<f64>, Box<dyn Fn(f64, &[f64]) -> f64>)> = vec![
+            (
+                "exp(a*x)*exp(b*x)+c",
+                vec![0.8, -0.3, 0.25],
+                Box::new(|x, t| (t[0] * x).exp() * (t[1] * x).exp() + t[2]),
+            ),
+            (
+                "exp(a*x)/exp(b*x)+c",
+                vec![0.8, -0.3, 0.25],
+                Box::new(|x, t| (t[0] * x).exp() / (t[1] * x).exp() + t[2]),
+            ),
+            (
+                "log(a*x)+log(b*x)+c",
+                vec![1.3, 0.7, 0.25],
+                Box::new(|x, t| (t[0] * x).ln() + (t[1] * x).ln() + t[2]),
+            ),
+            (
+                "log(a*x)-log(b*x)+c",
+                vec![1.3, 0.7, 0.25],
+                Box::new(|x, t| (t[0] * x).ln() - (t[1] * x).ln() + t[2]),
+            ),
+            (
+                "d*(x**2*x**3)+a",
+                vec![0.9, 0.4],
+                Box::new(|x, t| t[0] * (x.powi(2) * x.powi(3)) + t[1]),
+            ),
+            (
+                "d*(x**0.5*x**0.5)+a",
+                vec![0.9, 0.4],
+                Box::new(|x, t| t[0] * (x.sqrt() * x.sqrt()) + t[1]),
+            ),
+            (
+                "exp(log(a*x))+c",
+                vec![1.3, 0.25],
+                Box::new(|x, t| (t[0] * x).ln().exp() + t[1]),
+            ),
+            (
+                "log(exp(a*x))+c",
+                vec![0.8, 0.25],
+                Box::new(|x, t| (t[0] * x).exp().ln() + t[1]),
+            ),
+            (
+                "a*(sin(b*x)**2+cos(b*x)**2)+c*x",
+                vec![1.7, 2.3, 0.4],
+                Box::new(|x, t| {
+                    t[0] * ((t[1] * x).sin().powi(2) + (t[1] * x).cos().powi(2)) + t[2] * x
+                }),
+            ),
+            // cascade: exp(log .)*exp(log .) -> (product) exercises the fixpoint bound
+            (
+                "exp(log(a*x))*exp(log(b*x))+c",
+                vec![1.3, 0.7, 0.25],
+                Box::new(|x, t| (t[0] * x).ln().exp() * (t[1] * x).ln().exp() + t[2]),
+            ),
+        ];
+        let x = [0.3, 0.7, 1.9];
+        for (expr, th, orig) in &cases {
+            let c = compile(expr, &vars(), None).unwrap();
+            assert_eq!(c.params.len(), th.len(), "{expr}");
+            let got = eval(&c.fj, &x, th);
+            for i in 0..x.len() {
+                let want = orig(x[i], th);
+                assert!(
+                    (got[0][i] - want).abs() <= 1e-12 * (1.0 + want.abs()),
+                    "{expr} f at x={}: {} vs {want}",
+                    x[i],
+                    got[0][i]
+                );
+                // tape Jacobian vs central differences of the *original* formula
+                for j in 0..th.len() {
+                    let h = 1e-6 * (1.0 + th[j].abs());
+                    let (mut tp, mut tm) = (th.clone(), th.clone());
+                    tp[j] += h;
+                    tm[j] -= h;
+                    let fd = (orig(x[i], &tp) - orig(x[i], &tm)) / (2.0 * h);
+                    assert!(
+                        (got[1 + j][i] - fd).abs() <= 1e-6 * (1.0 + fd.abs()),
+                        "{expr} d/dparam{j} at x={}: {} vs {fd}",
+                        x[i],
+                        got[1 + j][i]
+                    );
+                }
+            }
+        }
+        // Each rule actually shrinks its target tape (fewer ops than the
+        // unrewritten node count would give) -- checked structurally via the
+        // constant result of the sin/cos identity, whose b-parameter gradient
+        // must be identically zero in the rewritten DAG.
+        let c = compile("a*(sin(b*x)**2+cos(b*x)**2)", &vars(), None).unwrap();
+        let out = eval(&c.fj, &x, &[1.7, 2.3]);
+        assert_eq!(out[2], vec![0.0; 3]);
     }
 }

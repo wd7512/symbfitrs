@@ -8,18 +8,28 @@ publish = false
 approx = ["symbfitrs/trig-approx"]
 cheap = ["symbfitrs/trig-cheap"]
 bhaskara = ["symbfitrs/trig-bhaskara"]
+fastlog = ["symbfitrs/fast-log"]
 fastexp = ["symbfitrs/fast-exp"]
 fastpow = ["symbfitrs/fast-pow"]
 fasterf = ["symbfitrs/fast-erf"]
 fasttanh = ["symbfitrs/fast-tanh"]
 fastall = ["fastexp", "fastpow", "fasterf", "fasttanh"]
 mixedprec = ["symbfitrs/mixedprec"]
+sketch = ["symbfitrs/sketch-trial"]
+hess = ["symbfitrs/hessian"]
+fuse = ["symbfitrs/fuse-trivial"]
+lagjac = ["symbfitrs/lag-jac"]
+spectralinit = ["symbfitrs/spectral-init"]
+algsimp = ["symbfitrs/alg-simplify"]
+doglegf = ["symbfitrs/dogleg"]
+lininit = ["symbfitrs/lin-init"]
 phase-stop = ["symbfitrs/phase-stop"]
 mixedprec-refine = ["symbfitrs/mixedprec-refine"]
 
 [dependencies]
 symbfitrs = { path = "../../.." }
 libm = "0.2"
+nalgebra = "0.35"
 
 [profile.release]
 opt-level = 3

@@ -37,7 +37,7 @@ impl Default for Opts {
     }
 }
 
-pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
+pub fn solve<F: Lsq + SketchTrial>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     let solved = if o.lower.is_none() && o.upper.is_none() {
         run::<F, false>(f, x0, o)
     } else {
@@ -52,7 +52,7 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
 /// original closed-form loop; only the bounded instantiation carries the active-set work.
 #[allow(clippy::too_many_lines)]
-fn run<F: Lsq, const BOUNDED: bool>(
+fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
     o: &Opts,
@@ -66,6 +66,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
+    // Sketch baseline at the accepted iterate (`sketch-trial`): subset SSE of
+    // the rows the trial sketch will be paired against. `None` for VarPro and
+    // for problems below the row threshold, which disables screening.
+    #[cfg(feature = "sketch-trial")]
+    let mut sketch_cur: Option<f64> = f.sketch_sse(&x).map(|(s, _)| s);
     #[cfg(feature = "phase-stop")]
     let (floor, ftol, xtol) = (crate::constants::PHASE_LOSS_FLOOR.max(o.loss_floor) / f.tracker().inv_scale, crate::constants::PHASE_FTOL, crate::constants::PHASE_XTOL);
     #[cfg(not(feature = "phase-stop"))]
@@ -78,48 +83,174 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
+    #[cfg(not(feature = "dogleg"))]
     let mut damping = Damping::default();
+    #[cfg(feature = "dogleg")]
+    let mut trust = TrustRegion::default();
+    #[cfg(feature = "dogleg")]
+    let mut dl_gn = DVector::zeros(n);
+    #[cfg(feature = "dogleg")]
+    let mut dl_sd = DVector::zeros(n);
+    #[cfg(feature = "dogleg")]
+    let mut dl_grad = DVector::zeros(n);
+    #[cfg(feature = "dogleg")]
+    let mut dl_jd = DVector::zeros(m);
     let mut progressed = false;
+    #[cfg(feature = "lag-jac")]
+    let mut lag_fac: Option<LmFactor> = None;
+    #[cfg(feature = "lag-jac")]
+    let mut lag_scale = 0.0f64;
+    #[cfg(feature = "lag-jac")]
+    let mut lag_age = 0usize;
+    #[cfg(feature = "lag-jac")]
+    let mut lag_force_exact = true;
+    #[cfg(feature = "lag-jac")]
+    let mut lag_retry = false;
+    #[cfg(feature = "lag-jac")]
+    let mut lag_rho = 1.0f64;
+    #[cfg(feature = "lag-jac")]
+    let mut lag_rel_step = f64::INFINITY;
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
         }
-        if !f.jacobian(&x, &mut js)? {
-            return Ok(f.tracker().nonfinite_abort(progressed));
-        }
-        let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
-        else {
-            return Ok(f.tracker().nonfinite_abort(progressed));
-        };
-        let (free, cosine) = if BOUNDED {
-            let b = bounds.as_ref().expect("bounded run has bounds");
-            let (free, cosine) = b.free_and_cosine(&x, &js, &r);
-            (Some(free), cosine)
+        #[cfg(feature = "lag-jac")]
+        let use_lag = !BOUNDED
+            && m.saturating_mul(n) >= crate::constants::LAG_MIN_WORK
+            && !cfg!(feature = "sketch-trial")
+            && lag_fac.is_some()
+            && lag_age < crate::constants::LAG_MAX
+            && !lag_force_exact
+            && sse > floor * crate::constants::LAG_NEAR_MULT
+            && lag_rel_step > crate::constants::LAG_NEAR_STEP_REL
+            && lag_rho >= crate::constants::LAG_MIN_RHO;
+        #[cfg(not(feature = "lag-jac"))]
+        let use_lag = false;
+        let fac: LmFactor;
+        let scale: f64;
+        let free: Option<Vec<usize>>;
+        let selected: Option<DMatrix<f64>>;
+        if use_lag {
+            #[cfg(feature = "lag-jac")]
+            {
+                js.tr_mul_to(&r, &mut grad);
+                let mut taken = lag_fac.take().expect("use_lag implies a stored factor");
+                if !lag_set_grad(&mut taken, &grad) {
+                    lag_force_exact = true;
+                    continue;
+                }
+                LAG_ITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                fac = taken;
+                scale = lag_scale;
+                free = None;
+                selected = None;
+            }
+            #[cfg(not(feature = "lag-jac"))]
+            unreachable!()
         } else {
-            (None, base)
-        };
-        if cosine <= o.gtol {
-            return Ok(Status::Converged);
+            #[cfg(feature = "lag-jac")]
+            LAG_JAC_EVALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if !f.jacobian(&x, &mut js)? {
+                return Ok(f.tracker().nonfinite_abort(progressed));
+            }
+            let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
+            else {
+                return Ok(f.tracker().nonfinite_abort(progressed));
+            };
+            let (free0, cosine0) = if BOUNDED {
+                let b = bounds.as_ref().expect("bounded run has bounds");
+                let (free, cosine) = b.free_and_cosine(&x, &js, &r);
+                (Some(free), cosine)
+            } else {
+                (None, base)
+            };
+            free = free0;
+            if cosine0 <= o.gtol {
+                return Ok(Status::Converged);
+            }
+            selected = if BOUNDED {
+                let free = free.as_ref().expect("bounded run has a free set");
+                (free.len() < n).then(|| js.select_columns(free.iter()))
+            } else {
+                None
+            };
+            let jsr0 = selected.as_ref().unwrap_or(&js);
+            let Some((scale0, fac0)) =
+                LmFactor::new(jsr0, &r, selected.is_none().then_some(&grad))
+            else {
+                return Ok(Status::Failure("factorisation failed".into()));
+            };
+            scale = scale0;
+            fac = fac0;
+            #[cfg(feature = "lag-jac")]
+            {
+                lag_scale = scale0;
+            }
         }
-        let selected = if BOUNDED {
-            let free = free.as_ref().expect("bounded run has a free set");
-            (free.len() < n).then(|| js.select_columns(free.iter()))
-        } else {
-            None
-        };
         let jsr = selected.as_ref().unwrap_or(&js);
-        let Some((scale, fac)) = LmFactor::new(jsr, &r, selected.is_none().then_some(&grad)) else {
-            return Ok(Status::Failure("factorisation failed".into()));
-        };
         let xs_norm = x.component_mul(&d).norm();
+        #[cfg(not(feature = "dogleg"))]
         damping.initialize(o.tau, scale);
+        #[cfg(feature = "dogleg")]
+        {
+            let _ = scale;
+            // Dogleg vertices in the column-scaled step space (the same space
+            // `fac.step` works in, so the trial update `x + step / d` and the
+            // trust-region norm are consistent): the Gauss-Newton point from
+            // the existing factor at lambda = 0, and the Cauchy point
+            // `-alpha * g` minimising the GN quadratic model `||r + J s||^2`
+            // along the scaled gradient `g = J_scaled^T r` (masked to the
+            // free set when bounded; `fac` already encodes that set).
+            match free.as_deref() {
+                Some(free_idx) if free_idx.len() < n => {
+                    dl_grad.fill(0.0);
+                    for &j in free_idx {
+                        dl_grad[j] = grad[j];
+                    }
+                }
+                _ => dl_grad.copy_from(&grad),
+            }
+            fac.step_free(jsr, 0.0, free.as_deref(), &mut dl_gn);
+            js.mul_to(&dl_grad, &mut dl_jd);
+            let gnorm2 = dl_grad.norm_squared();
+            let jgnorm2 = dl_jd.norm_squared();
+            let alpha = if gnorm2 > 0.0 && jgnorm2 > 0.0 {
+                gnorm2 / jgnorm2
+            } else {
+                0.0
+            };
+            dl_sd.copy_from(&dl_grad);
+            dl_sd.scale_mut(-alpha);
+            let initial = dl_sd.norm();
+            let initial = if initial > 0.0 {
+                initial
+            } else {
+                dl_gn.norm()
+            };
+            trust.initialize(initial);
+        }
+        #[cfg(feature = "sketch-trial")]
+        #[allow(unused_assignments)]
+        let mut accepted_sketch: Option<f64> = None;
         let (pred, sse_t) = loop {
+            #[cfg(not(feature = "dogleg"))]
             let mut pred = if BOUNDED {
                 fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
             } else {
                 fac.step(jsr, damping.lambda, &mut step)
             };
+            #[cfg(feature = "dogleg")]
+            let mut pred = {
+                dogleg_step(&dl_sd, &dl_gn, trust.radius, &mut step);
+                js.mul_to(&step, &mut dl_jd);
+                -2.0 * r.dot(&dl_jd) - dl_jd.norm_squared()
+            };
             if step.norm() <= xtol * (xtol + xs_norm) {
+                #[cfg(feature = "lag-jac")]
+                if use_lag {
+                    lag_retry = true;
+                    break (0.0, sse);
+                }
                 return Ok(Status::Converged);
             }
             for i in 0..n {
@@ -146,6 +277,45 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
+            // Row-sketch screening (`sketch-trial`, Full route only via
+            // `SketchTrial`): evaluate the strided subset first and reject
+            // without a full evaluation only under the conservative
+            // `sketch_reject` predicate. A sketch reject takes exactly the
+            // failed-trial path (damping growth / stalled). Anything that
+            // passes the sketch is judged by the full residual below, and
+            // only a full evaluation can accept — so acceptance semantics
+            // (and `Tracker::record`, which lives in `Lsq::residual`) are
+            // unchanged. The subset SSE of an accepted trial becomes the
+            // paired baseline for the next iteration.
+            #[cfg(feature = "sketch-trial")]
+            let mut trial_sketch: Option<f64> = None;
+            #[cfg(feature = "sketch-trial")]
+            if let Some(cur_sub) = sketch_cur {
+                if let Some((sub_t, m_sub)) = f.sketch_sse(&xt) {
+                    use std::sync::atomic::Ordering;
+                    trial_sketch = Some(sub_t);
+                    if sketch_reject(sub_t, cur_sub, sse, m, m_sub) {
+                        crate::problem::SKETCH_REJECTS.fetch_add(1, Ordering::Relaxed);
+                        if crate::problem::SKETCH_VERIFY_REJECTS.load(Ordering::Relaxed) {
+                            if let Some(full) = f.full_sse_unrecorded(&xt, &mut rt) {
+                                if full.is_finite() && full < sse {
+                                    crate::problem::SKETCH_FALSE_REJECTS
+                                        .fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                        #[cfg(not(feature = "dogleg"))]
+                        if damping.exhausted(scale) {
+                            return Ok(Status::Stalled);
+                        }
+                        #[cfg(feature = "dogleg")]
+                        if trust.shrink() {
+                            return Ok(Status::Stalled);
+                        }
+                        continue;
+                    }
+                }
+            }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
                 let rho = if clipped && pred <= 0.0 {
@@ -153,22 +323,75 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 } else {
                     (sse - sse_t) / pred
                 };
+                #[cfg(not(feature = "dogleg"))]
                 damping.accept(rho);
+                #[cfg(feature = "dogleg")]
+                trust.accept(rho, step.norm());
+                #[cfg(feature = "lag-jac")]
+                {
+                    lag_rho = rho;
+                }
+                #[cfg(feature = "sketch-trial")]
+                {
+                    accepted_sketch = trial_sketch;
+                }
                 break (pred, sse_t);
             }
-            if damping.exhausted(scale) {
+            #[cfg(not(feature = "dogleg"))]
+            let exhausted = damping.exhausted(scale);
+            #[cfg(feature = "dogleg")]
+            let exhausted = trust.shrink();
+            if exhausted {
+                #[cfg(feature = "lag-jac")]
+                if use_lag {
+                    lag_retry = true;
+                    break (0.0, sse);
+                }
                 return Ok(Status::Stalled);
             }
         };
         // accepted
         let small_f = sse - sse_t <= ftol * sse && pred <= ftol * sse;
+        #[cfg(feature = "lag-jac")]
+        if lag_retry {
+            lag_force_exact = true;
+            lag_retry = false;
+            #[cfg(not(feature = "dogleg"))]
+            {
+                damping.lambda = -1.0;
+            }
+            #[cfg(feature = "dogleg")]
+            {
+                trust.radius = 0.0;
+            }
+            LAG_RETRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            continue;
+        }
+        #[cfg(feature = "lag-jac")]
+        {
+            if use_lag {
+                lag_age += 1;
+            } else {
+                lag_age = 0;
+                lag_force_exact = false;
+            }
+            lag_rel_step = step.norm() / (xs_norm + xtol);
+            if use_lag && small_f {
+                lag_force_exact = true;
+            }
+            lag_fac = Some(fac);
+        }
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
         f.accept();
+        #[cfg(feature = "sketch-trial")]
+        if let Some(s) = accepted_sketch {
+            sketch_cur = Some(s);
+        }
         f.tracker().steps += 1;
         progressed = true;
-        if small_f {
+        if small_f && !use_lag {
             return Ok(Status::Converged);
         }
     }
@@ -211,11 +434,13 @@ fn scale_and_max_cosine(
     Some(max_cosine)
 }
 
+#[cfg(not(feature = "dogleg"))]
 struct Damping {
     lambda: f64,
     growth: f64,
 }
 
+#[cfg(not(feature = "dogleg"))]
 impl Default for Damping {
     fn default() -> Self {
         Self {
@@ -225,6 +450,7 @@ impl Default for Damping {
     }
 }
 
+#[cfg(not(feature = "dogleg"))]
 impl Damping {
     fn initialize(&mut self, tau: f64, smax: f64) {
         if self.lambda < 0.0 {
@@ -244,8 +470,179 @@ impl Damping {
     }
 }
 
+/// Trust-region radius for the dogleg path (`dogleg` only), in the
+/// column-scaled step space. Persists across iterations like
+/// `Damping::lambda`; `radius == 0` means uninitialised (initialised from
+/// the first Cauchy-point norm).
+#[cfg(feature = "dogleg")]
+struct TrustRegion {
+    radius: f64,
+}
+
+#[cfg(feature = "dogleg")]
+impl Default for TrustRegion {
+    fn default() -> Self {
+        Self { radius: 0.0 }
+    }
+}
+
+#[cfg(feature = "dogleg")]
+impl TrustRegion {
+    fn initialize(&mut self, initial: f64) {
+        if !(self.radius > 0.0 && self.radius.is_finite()) {
+            self.radius = if initial > 0.0 && initial.is_finite() {
+                initial
+            } else {
+                1.0
+            };
+        }
+    }
+
+    fn accept(&mut self, rho: f64, step_norm: f64) {
+        if rho > crate::constants::DOGLEG_RHO_HIGH && step_norm >= 0.9 * self.radius {
+            self.radius =
+                (self.radius * crate::constants::DOGLEG_GROW).min(crate::constants::DOGLEG_RADIUS_MAX);
+        } else if rho < crate::constants::DOGLEG_RHO_LOW {
+            self.radius *= 0.5;
+        }
+    }
+
+    /// Shrink after a rejected trial; returns true only when the radius
+    /// underflowed or went non-finite. A merely collapsed radius is left to
+    /// the loop's tiny-step convergence check on the next trial (see the
+    /// constant docs): dogleg steps never exceed the radius, so repeated
+    /// shrinking reaches that check in O(log) trials.
+    fn shrink(&mut self) -> bool {
+        self.radius *= crate::constants::DOGLEG_SHRINK;
+        !(self.radius.is_finite() && self.radius > 0.0)
+    }
+}
+
+/// Powell's dogleg path from the Cauchy point `sd` to the Gauss-Newton
+/// point `gn`, truncated at `||step|| = radius` (`dogleg` only): the GN
+/// point when it lies inside the radius, the scaled steepest-descent
+/// boundary point when the Cauchy point lies outside it, otherwise the
+/// point where the segment `sd -> gn` crosses the trust boundary.
+#[cfg(feature = "dogleg")]
+fn dogleg_step(
+    sd: &DVector<f64>,
+    gn: &DVector<f64>,
+    radius: f64,
+    out: &mut DVector<f64>,
+) {
+    if gn.norm() <= radius {
+        out.copy_from(gn);
+        return;
+    }
+    let sd_norm = sd.norm();
+    if sd_norm >= radius && sd_norm > 0.0 {
+        out.copy_from(sd);
+        out.scale_mut(radius / sd_norm);
+        return;
+    }
+    // ||sd + tau (gn - sd)||^2 = radius^2: a tau^2 + b tau + c = 0 with
+    // c < 0 in this branch, so the larger root is the crossing in [0, 1].
+    // `out` temporarily holds `gn - sd`.
+    let (mut a, mut b) = (0.0f64, 0.0f64);
+    for i in 0..out.len() {
+        let diff = gn[i] - sd[i];
+        out[i] = diff;
+        a += diff * diff;
+        b += 2.0 * sd[i] * diff;
+    }
+    if a <= 0.0 {
+        out.copy_from(sd);
+        return;
+    }
+    let c = sd_norm * sd_norm - radius * radius;
+    let disc = (b * b - 4.0 * a * c).max(0.0);
+    let tau = ((-b + disc.sqrt()) / (2.0 * a)).clamp(0.0, 1.0);
+    for i in 0..out.len() {
+        out[i] = sd[i] + tau * out[i];
+    }
+}
+
+/// Optional row-sketch screening hook for `Lsq` solvers (`sketch-trial`).
+///
+/// The proper production shape would be a defaulted method on `Lsq` in
+/// `solvers/mod.rs`; this prototype is confined to `core.rs`, so the hook is
+/// a separate trait that `core::solve` requires as a bound, implemented for
+/// the two in-crate solvers below. Defaults return `None` (no screening),
+/// which is the VarPro behaviour: there each residual evaluation also
+/// re-solves the linear block on the full Φ, so a row subset is a different
+/// (projected) estimator and is deliberately out of scope for v1.
+pub trait SketchTrial {
+    /// Subset SSE at `x` and the subset row count, or `None` if screening is
+    /// unavailable for this solver/problem. Must never be recorded as a loss.
+    fn sketch_sse(&mut self, _x: &DVector<f64>) -> Option<(f64, usize)> {
+        None
+    }
+
+    /// Full SSE at `x` written into `r`, without `Tracker` timing/recording.
+    /// Used only by the sketch verification counter (`SKETCH_VERIFY_REJECTS`).
+    fn full_sse_unrecorded(
+        &mut self,
+        _x: &DVector<f64>,
+        _r: &mut DVector<f64>,
+    ) -> Option<f64> {
+        None
+    }
+}
+
+impl SketchTrial for super::full::FullLsq<'_> {
+    fn sketch_sse(&mut self, _x: &DVector<f64>) -> Option<(f64, usize)> {
+        #[cfg(feature = "sketch-trial")]
+        return self.prob.sketch_sse(_x.as_slice());
+        #[cfg(not(feature = "sketch-trial"))]
+        return None;
+        #[allow(unreachable_code)]
+        None
+    }
+
+    fn full_sse_unrecorded(
+        &mut self,
+        _x: &DVector<f64>,
+        _r: &mut DVector<f64>,
+    ) -> Option<f64> {
+        #[cfg(feature = "sketch-trial")]
+        return Some(self.prob.residual(_x.as_slice(), _r.as_mut_slice()));
+        #[cfg(not(feature = "sketch-trial"))]
+        return None;
+        #[allow(unreachable_code)]
+        None
+    }
+}
+
+/// VarPro: no screening in v1 (see the trait docs); defaults apply.
+impl SketchTrial for super::varpro::VarPro<'_> {}
+
+/// Conservative sketch-reject predicate (`sketch-trial`). A trial is rejected
+/// without a full evaluation only if both hold:
+///
+/// * the scaled subset estimate `sub_t · m/m_sub` exceeds the current full
+///   SSE by more than the margin factor `1 + SKETCH_MARGIN` (2x); and
+/// * the trial is worse than the current iterate on the *same* rows
+///   (`sub_t > sub_cur`), which cancels subset-specific scale (e.g. the
+///   strided rows systematically carrying larger residuals).
+///
+/// A non-finite subset SSE always rejects: the offending row is in the full
+/// SSE too, so the full trial could not have been accepted either. Anything
+/// else falls through to the exact full evaluation.
+#[cfg(feature = "sketch-trial")]
+fn sketch_reject(sub_t: f64, sub_cur: f64, sse_cur: f64, m: usize, m_sub: usize) -> bool {
+    if !sub_t.is_finite() {
+        return true;
+    }
+    if !(sub_cur.is_finite() && sub_cur > 0.0 && sse_cur > 0.0 && m_sub > 0) {
+        return false;
+    }
+    let scaled = sub_t * (m as f64 / m_sub as f64);
+    scaled > sse_cur * (1.0 + crate::constants::SKETCH_MARGIN) && sub_t > sub_cur
+}
+
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
+#[cfg_attr(feature = "dogleg", allow(unused_imports))]
 use crate::constants::{FTOL, GTOL, LAMBDA_CEIL, LOSS_FLOOR, TAU, XTOL};
 
 #[cfg(test)]
@@ -303,6 +700,9 @@ mod tests {
         }
     }
 
+    // No screening for the stub: the trait defaults apply.
+    impl SketchTrial for Stub {}
+
     fn run_stub(
         fail_at: Option<usize>,
         bad_matrix: bool,
@@ -327,6 +727,12 @@ mod tests {
         assert_eq!(stub.tr.best_loss, 4.0);
     }
 
+    // LM-specific: the first damped step lands at 2/1001, so a Jacobian
+    // failure on the second call stalls after one step. Under `dogleg` the
+    // first step is the full GN step to the exact solution instead (see
+    // `dogleg_takes_the_full_gn_step_on_the_linear_stub`), so these
+    // expectations are gated out there rather than weakened.
+    #[cfg(not(feature = "dogleg"))]
     fn assert_after_progress(status: &Status, stub: &Stub) {
         assert_eq!(*status, Status::Stalled);
         assert_eq!(stub.tr.steps, 1);
@@ -357,6 +763,7 @@ mod tests {
         assert_before_progress(&status, &stub);
     }
 
+    #[cfg(not(feature = "dogleg"))]
     #[test]
     fn jacobian_false_after_first_step_is_stalled() {
         let (status, stub) = run_stub(Some(2), false, false);
@@ -369,10 +776,25 @@ mod tests {
         assert_before_progress(&status, &stub);
     }
 
+    #[cfg(not(feature = "dogleg"))]
     #[test]
     fn nonfinite_jacobian_entries_after_first_step_is_stalled() {
         let (status, stub) = run_stub(Some(2), true, false);
         assert_after_progress(&status, &stub);
+    }
+
+    #[cfg(feature = "dogleg")]
+    #[test]
+    fn dogleg_takes_the_full_gn_step_on_the_linear_stub() {
+        // r(x) = x at x0 = 2: J = 1, g = 2, the Cauchy point and the GN
+        // point coincide at -2, and the initial radius (the Cauchy norm)
+        // admits the full GN step, landing exactly on the solution in one
+        // step where LM's first damped step lands at 2/1001.
+        let (status, stub) = run_stub(None, false, false);
+        assert_eq!(status, Status::Converged);
+        assert_eq!(stub.tr.steps, 1);
+        assert_eq!(stub.tr.best_theta, Some(vec![0.0]));
+        assert_eq!(stub.tr.best_loss, 0.0);
     }
 
     #[test]
@@ -387,6 +809,145 @@ mod tests {
         assert_eq!(stub.tr.best_theta, None);
     }
 
+    #[cfg(feature = "sketch-trial")]
+    #[test]
+    fn sketch_reject_needs_scaled_and_paired_worse_beyond_margin() {
+        // m = 4000, m_sub = 1000 (q = 4); current full SSE 100, subset 25.
+        let (m, m_sub, cur, sub_cur) = (4000, 1000, 100.0, 25.0);
+        // scaled estimate 300 (> 2x current) and paired worse (75 > 25): reject.
+        assert!(sketch_reject(75.0, sub_cur, cur, m, m_sub));
+        // scaled estimate 150 (1.5x, inside the margin): keep, full eval decides.
+        assert!(!sketch_reject(37.5, sub_cur, cur, m, m_sub));
+        // scaled estimate passes but the trial is better on the same rows
+        // (subset rows carry systematically larger residuals): keep.
+        assert!(!sketch_reject(60.0, 80.0, cur, m, m_sub));
+        // Non-finite subset SSE: the bad row is in the full sum too, reject.
+        assert!(sketch_reject(f64::INFINITY, sub_cur, cur, m, m_sub));
+        assert!(sketch_reject(f64::NAN, sub_cur, cur, m, m_sub));
+        // Degenerate baselines never reject on ratio grounds.
+        assert!(!sketch_reject(1e30, 0.0, cur, m, m_sub));
+        assert!(!sketch_reject(1e30, sub_cur, 0.0, m, m_sub));
+    }
+
+    #[cfg(any(feature = "lag-jac", feature = "dogleg"))]
+    struct ExpStub {
+        tr: Tracker,
+        ts: Vec<f64>,
+        ys: Vec<f64>,
+        jac_calls: usize,
+    }
+
+    #[cfg(any(feature = "lag-jac", feature = "dogleg"))]
+    impl Lsq for ExpStub {
+        fn dims(&self) -> (usize, usize) {
+            (2, self.ts.len())
+        }
+        fn tracker(&mut self) -> &mut Tracker {
+            &mut self.tr
+        }
+        fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
+            for (i, &t) in self.ts.iter().enumerate() {
+                let e = (-x[1] * t).exp();
+                r[i] = x[0] * e - self.ys[i];
+            }
+            let raw = r.norm_squared();
+            let sse = self.tr.timed(|| raw)?;
+            self.tr.record(x.as_slice(), sse);
+            Ok(sse)
+        }
+        fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+            self.tr.check()?;
+            self.jac_calls += 1;
+            for (i, &t) in self.ts.iter().enumerate() {
+                let e = (-x[1] * t).exp();
+                j[(i, 0)] = e;
+                j[(i, 1)] = -x[0] * t * e;
+            }
+            Ok(true)
+        }
+    }
+
+    #[cfg(any(feature = "lag-jac", feature = "dogleg"))]
+    impl SketchTrial for ExpStub {}
+
+    #[cfg(feature = "lag-jac")]
+    #[test]
+    fn lagged_exp_fit_matches_truth_with_fewer_jacobians() {
+        let truth = [1.3f64, 0.7f64];
+        let ts: Vec<f64> = (0..60).map(|i| 3.0 * i as f64 / 59.0).collect();
+        let ys: Vec<f64> = ts.iter().map(|&t| truth[0] * (-truth[1] * t).exp()).collect();
+        let mut stub = ExpStub {
+            tr: Tracker::new(1000.0, 1.0),
+            ts,
+            ys,
+            jac_calls: 0,
+        };
+        let status = solve(
+            &mut stub,
+            &DVector::from_vec(vec![1.0, 1.1]),
+            &Opts::default(),
+        );
+        assert_eq!(status, Status::Converged, "jac_calls={}", stub.jac_calls);
+        assert!(
+            stub.tr.best_loss <= 1e-20,
+            "best loss {} above 1e-20",
+            stub.tr.best_loss
+        );
+        let theta = stub.tr.best_theta.expect("a best point was recorded");
+        assert!(
+            (theta[0] - truth[0]).abs() <= 1e-6 && (theta[1] - truth[1]).abs() <= 1e-6,
+            "theta {theta:?} != truth {truth:?}"
+        );
+        assert!(
+            stub.jac_calls < stub.tr.steps + 1,
+            "lagging saved no jacobian: calls={} steps={}",
+            stub.jac_calls,
+            stub.tr.steps
+        );
+    }
+
+    #[cfg(feature = "dogleg")]
+    #[test]
+    fn dogleg_exp_fit_converges_to_the_lm_loss() {
+        // Same exponential fit as the lag-jac test above: LM (and lag-jac)
+        // reach best loss <= 1e-20 at the truth; the dogleg trust region
+        // must reach the same loss (same ftol/xtol stopping rules) with a
+        // fresh Jacobian per iteration (no lagging under this feature).
+        let truth = [1.3f64, 0.7f64];
+        let ts: Vec<f64> = (0..60).map(|i| 3.0 * i as f64 / 59.0).collect();
+        let ys: Vec<f64> = ts.iter().map(|&t| truth[0] * (-truth[1] * t).exp()).collect();
+        let mut stub = ExpStub {
+            tr: Tracker::new(1000.0, 1.0),
+            ts,
+            ys,
+            jac_calls: 0,
+        };
+        let status = solve(
+            &mut stub,
+            &DVector::from_vec(vec![1.0, 1.1]),
+            &Opts::default(),
+        );
+        assert_eq!(status, Status::Converged, "jac_calls={}", stub.jac_calls);
+        assert!(
+            stub.tr.best_loss <= 1e-20,
+            "best loss {} above 1e-20",
+            stub.tr.best_loss
+        );
+        let theta = stub.tr.best_theta.expect("a best point was recorded");
+        assert!(
+            (theta[0] - truth[0]).abs() <= 1e-6 && (theta[1] - truth[1]).abs() <= 1e-6,
+            "theta {theta:?} != truth {truth:?}"
+        );
+        // Without lagging, dogleg evaluates a fresh Jacobian per iteration.
+        #[cfg(not(feature = "lag-jac"))]
+        assert!(
+            stub.jac_calls >= stub.tr.steps,
+            "dogleg evaluated fewer jacobians than steps: calls={} steps={}",
+            stub.jac_calls,
+            stub.tr.steps
+        );
+    }
+
     #[cfg(feature = "phase-stop")]
     #[test]
     fn phase_stop_halts_at_the_phase_floor() {
@@ -399,5 +960,72 @@ mod tests {
         );
         let theta = stub.tr.best_theta.expect("a best point was recorded");
         assert!(theta[0].abs() <= 1e-8, "theta {theta:?} not at the floor");
+    }
+}
+
+// Lagged-Jacobian instrumentation and gradient refresh (lag-jac only), placed
+// after the test module like the imports above so default-build production
+// lines are untouched. Counters are process-global; benchmarks snapshot
+// deltas around each case (same pattern as the sketch counters).
+#[cfg(feature = "lag-jac")]
+pub static LAG_JAC_EVALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(feature = "lag-jac")]
+pub static LAG_ITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(feature = "lag-jac")]
+pub static LAG_RETRIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(feature = "lag-jac")]
+fn lag_svd_set(f: &mut crate::linalg::Factor, grad: &DVector<f64>) -> bool {
+    if f.v.ncols() != f.s.len() || f.g.len() != f.s.len() || f.v.nrows() != grad.len() {
+        return false;
+    }
+    let tmp = f.v.tr_mul(grad);
+    for i in 0..f.s.len() {
+        f.g[i] = if f.s[i] > f.tol && f.s[i] > 0.0 {
+            tmp[i] / f.s[i]
+        } else {
+            0.0
+        };
+    }
+    true
+}
+
+/// Refresh a stored factorisation's gradient for the current residual under the
+/// frozen Jacobian: `g_new = J_old^T r_new` in parameter space for the normal
+/// variants, and `U_old^T r_new = Sigma_old^+ V_old^T g_new` (zero on truncated
+/// components, which the step ignores) for the SVD variants. Returns false on
+/// a shape mismatch, in which case the caller retries with an exact Jacobian.
+#[cfg(feature = "lag-jac")]
+fn lag_set_grad(fac: &mut LmFactor, grad: &DVector<f64>) -> bool {
+    match fac {
+        LmFactor::Normal { g, .. } => {
+            if g.len() == grad.len() {
+                g.copy_from(grad);
+            } else if g.is_empty() {
+                // Small-n variant whose gradient lives in scratch storage:
+                // populating `g` makes `step` take its regular-g path.
+                *g = grad.clone();
+            } else {
+                return false;
+            }
+            true
+        }
+        LmFactor::Svd(f) => lag_svd_set(f, grad),
+        #[cfg(feature = "mixedprec")]
+        LmFactor::Normal32 { g, .. } => {
+            if g.len() != grad.len() {
+                return false;
+            }
+            g.copy_from(grad);
+            true
+        }
+        #[cfg(feature = "mixedprec-refine")]
+        LmFactor::Svd32 { factor, grad: g } => {
+            if g.len() != grad.len() || !lag_svd_set(factor, grad) {
+                return false;
+            }
+            g.copy_from(grad);
+            true
+        }
     }
 }

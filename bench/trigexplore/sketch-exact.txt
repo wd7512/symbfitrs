@@ -1,0 +1,16 @@
+== sketchbench mode: exact ==
+damped-full                        m=5000   med     0.485 ms  converged  loss  5.12513e-30 steps    7 nfev     8 max|dth| 1.47e-14 sketch_evals 0 rejects 0 false_rejects 0
+damped-full-far                    m=5000   med     0.908 ms  converged  loss  8.78980e-33 steps   13 nfev    18 max|dth| 4.44e-16 sketch_evals 0 rejects 0 false_rejects 0
+damped-full m=20000                m=20000  med     1.979 ms  converged  loss  5.12057e-30 steps    7 nfev     8 max|dth| 1.47e-14 sketch_evals 0 rejects 0 false_rejects 0
+damped-full m=500 (below thr)      m=500    med     0.050 ms  converged  loss  5.09976e-30 steps    7 nfev     8 max|dth| 1.47e-14 sketch_evals 0 rejects 0 false_rejects 0
+chirp-full                         m=5000   med     3.361 ms  converged  loss   4.64461e-1 steps   61 nfev    62 max|dth| 3.89e0 sketch_evals 0 rejects 0 false_rejects 0
+pow-full                           m=2000   med     0.264 ms  converged  loss  1.22107e-26 steps    7 nfev     8 max|dth| 4.91e-13 sketch_evals 0 rejects 0 false_rejects 0
+erf-full                           m=2000   med     0.207 ms  converged  loss  1.66529e-31 steps    6 nfev     7 max|dth| 1.55e-15 sketch_evals 0 rejects 0 false_rejects 0
+tanh-full                          m=2000   med     0.164 ms  converged  loss  8.47618e-33 steps    6 nfev     7 max|dth| 4.44e-16 sketch_evals 0 rejects 0 false_rejects 0
+sincos-full                        m=5000   med     0.640 ms  converged  loss  1.24094e-30 steps    8 nfev     9 max|dth| 5.55e-16 sketch_evals 0 rejects 0 false_rejects 0
+chirp-full-far                     m=5000   med    50.656 ms  converged  loss   7.77501e-1 steps  902 nfev   903 max|dth| 1.41e1 sketch_evals 0 rejects 0 false_rejects 0
+damped-full-far2                   m=5000   med     0.948 ms  converged  loss  9.36860e-29 steps   12 nfev    21 max|dth| 5.62e-14 sketch_evals 0 rejects 0 false_rejects 0
+sincos-full-far                    m=5000   med    11.468 ms  converged  loss   3.96874e-1 steps  160 nfev   161 max|dth| 5.34e0 sketch_evals 0 rejects 0 false_rejects 0
+sinfreq-full-far                   m=5000   med    43.771 ms  converged  loss    1.94324e0 steps  573 nfev   574 max|dth| 7.98e0 sketch_evals 0 rejects 0 false_rejects 0
+exp-full-far                       m=5000   med     1.049 ms  converged  loss  2.68135e-22 steps   18 nfev    27 max|dth| 2.50e0 sketch_evals 0 rejects 0 false_rejects 0
+damped-varpro (control)            m=5000   med     0.533 ms  converged  loss  2.23173e-29 steps    7 nfev     8 max|dth| 2.84e-14 sketch_evals 0 rejects 0 false_rejects 0
