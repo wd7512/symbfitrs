@@ -204,8 +204,13 @@ impl LmFactor {
         grad: Option<&DVector<f64>>,
     ) -> Option<(f64, Self)> {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
-        // released fitter; square and ill-conditioned systems keep the SVD step.
-        if a.nrows() > a.ncols() && a.ncols() > 0 {
+        // released fitter; ill-conditioned systems keep the SVD step. Square systems
+        // additionally try the same Gram/Cholesky/pivot guard, falling through to the
+        // SVD below on any failure. Square factors keep `refine` set: rank-deficient
+        // square systems are exactly where the correction through the original A
+        // matters, and its cost is O(n^2) against the O(n^3) factorisation.
+        let square = a.nrows() == a.ncols();
+        if (a.nrows() > a.ncols() || square) && a.ncols() > 0 {
             let ata = gram(a);
             if let Some(chol) = ata.clone().cholesky() {
                 let pivots = chol.l_dirty().diagonal();
@@ -220,7 +225,7 @@ impl LmFactor {
                         Self::Normal {
                             ata,
                             g,
-                            refine: a.ncols() < 4,
+                            refine: a.ncols() < 4 || square,
                         },
                     ));
                 }
@@ -412,6 +417,74 @@ mod tests {
             let want = gram.cholesky().unwrap().solve(&g);
             assert!((&step - want).norm() < 1e-12);
             assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn square_well_conditioned_takes_normal_and_matches_svd_step() {
+        // Deterministic well-conditioned 6x6 system (diagonal-dominant).
+        let n = 6usize;
+        let a = DMatrix::from_fn(n, n, |i, j| {
+            if i == j {
+                2.0
+            } else {
+                0.1 * (((i * 7 + j * 3) % 5) as f64 - 2.0)
+            }
+        });
+        let b = DVector::from_iterator(n, (0..n).map(|i| 0.7 * (i as f64) - 1.3));
+        let (_, lm) = LmFactor::new(&a, &b, None).unwrap();
+        assert!(matches!(lm, LmFactor::Normal { .. }), "expected Normal");
+        if let LmFactor::Normal { refine, .. } = &lm {
+            assert!(*refine, "square factors keep refinement on");
+        }
+        let svd = factor(&a, &b, false).unwrap();
+        for lambda in [0.0, 1e-6, 0.2, 10.0] {
+            let mut got = DVector::zeros(n);
+            let pred = lm.step(&a, lambda, &mut got);
+            let mut want = DVector::zeros(n);
+            let pred_want = svd.step(lambda, &mut want);
+            assert!(
+                (&got - &want).norm() < 1e-10,
+                "lambda {lambda:e}: step {got:?} vs SVD {want:?}"
+            );
+            assert!(
+                (pred - pred_want).abs() < 1e-10,
+                "lambda {lambda:e}: pred {pred:e} vs SVD {pred_want:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn square_rank_deficient_falls_back_to_svd_and_solves() {
+        // Last column is the sum of the first two: exactly rank-deficient,
+        // so the Gram pivot guard must reject the Normal path.
+        let base = DMatrix::from_row_slice(
+            4,
+            3,
+            &[1.0, 0.5, 0.0, 0.0, 1.0, 0.5, 0.5, 0.0, 1.0, 1.0, 1.0, 0.5],
+        );
+        let mut a = DMatrix::zeros(4, 4);
+        a.view_mut((0, 0), (4, 3)).copy_from(&base);
+        for i in 0..4 {
+            a[(i, 3)] = base[(i, 0)] + base[(i, 1)];
+        }
+        let b = DVector::from_vec(vec![1.0, -2.0, 0.5, 3.0]);
+        let (_, lm) = LmFactor::new(&a, &b, None).unwrap();
+        assert!(matches!(lm, LmFactor::Svd(_)), "expected SVD fallback");
+        let svd = factor(&a, &b, false).unwrap();
+        for lambda in [0.0, 0.2, 10.0] {
+            let mut got = DVector::zeros(4);
+            lm.step(&a, lambda, &mut got);
+            let mut want = DVector::zeros(4);
+            svd.step(lambda, &mut want);
+            assert!(
+                got.iter().all(|v| v.is_finite()),
+                "lambda {lambda:e}: {got:?}"
+            );
+            assert!(
+                (&got - &want).norm() < 1e-10,
+                "lambda {lambda:e}: step {got:?} vs SVD {want:?}"
+            );
         }
     }
 }
