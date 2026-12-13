@@ -608,6 +608,38 @@ multivariate link-affine designs reach 2.46-7.53x, but as-authored panel
 models are p<16 and not link-affine). Fused SinCos was rejected: real fj
 tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
 
+### Round 6: structural-init extensions and order policy (after the panel runs)
+
+- **Multi-peak struct-init** (2-3 gaussian/lorentzian sums, distinct indices):
+  0/66 -> 66/66 solved reps on synthetic 2/3-peak cases (overlap, mixed
+  shapes, Stringer-like free form), and a genuine WALL 2x at large m: class
+  total 0.25x at m=128, crossover ~m=1150, 1.64x at m=2000, **3.98x at
+  m=5000** (all 6 cases win, 4/6 individually >=2x, up to 11.5x) - estimator
+  cost is flat past m=512 (256-pt cap) while LM step cost grows with m.
+- **Shared-width / linked-centre / wrapped / log-width / PV-sum detection**
+  matches the real Stringer double_gaussian and XPS forms. XPS k<=3 strict
+  target 25 -> 61/72 (net +36) at median wall 0.97x (0.22x at k=1: estimator
+  dominates sub-ms fits). Stringer DG reaches the identical optimum 2x
+  slower. A rescue mechanism, not a speedup.
+- **Many-peak up to 8 terms**: XPS k in {4,6,8} strict 11 -> 61/72 with
+  k<=3 bit-identical, but 1.18x total wall (LM crawls redundant-peak
+  valleys) - rescue only.
+- **Struct-init loss pre-gate** (`loss(p0) <= 0.01*var(y)` skips the
+  estimator; reuses the guard's eval): panel shapes -8.4% vs ungated,
+  frontier S intact, XPS rescues preserved. Oracle ceiling on the XPS class
+  is 1.51x, so no 2x is possible there. A work-based gate was rejected
+  (any W>=384 collapses the frontier rescues).
+- **Order-policy** (per-Bound sampled monotonicity -> per-op kernel bit,
+  reusing the fixup scan): sorted majority stays bit-exact (1.00x control),
+  sinmix shuffled tapes reach 2.2x at tape level, but Stringer-like shuffled
+  fits are few-step and L1-resident (their whole shuffled penalty is 1.23x),
+  so fit-level is 1.04x. Negative for the 2x bar; value is risk isolation.
+- **Square-normal LM path for MGH** (Normal equations + pivot guard for
+  square Jacobians, refine always on square): SVD factorisation is 12-18x
+  more expensive; 2.5-3.3x fit speedup on the 9 timed cases whose gate
+  passes every iteration (identical steps/losses), ~0.9% panel-weight
+  effect. Powell-class cases stay SVD by design.
+
 ### Lessons that transfer
 
 1. Structural initialisation beats evaluation speed: it removes steps instead of making steps faster.
