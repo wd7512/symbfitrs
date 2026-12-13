@@ -113,6 +113,7 @@ impl Model {
                     record_history: history,
                     lower,
                     upper,
+                    spectral_init: None,
                 },
             )
         })

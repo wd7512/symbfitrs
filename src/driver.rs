@@ -30,6 +30,15 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Opt-in spectral start: indices of the parameters that
+    /// are angular frequencies (inside `sin`/`cos`) or decay rates (inside
+    /// `exp(-b*x)`), in ascending order of the values expected. The fit
+    /// estimates those values from the data alone (ESPRIT, falling back to
+    /// Prony) and overrides the corresponding start entries. The caller
+    /// declares which parameters these are — the driver does not inspect
+    /// the expression — and a model mixing both kinds in one list is not
+    /// supported. `None` (the default) leaves the start untouched.
+    pub spectral_init: Option<Vec<usize>>,
 }
 
 impl Default for FitOptions {
@@ -45,6 +54,7 @@ impl FitOptions {
             record_history,
             lower: None,
             upper: None,
+            spectral_init: None,
         }
     }
 }
@@ -110,6 +120,32 @@ impl CompiledModel {
     }
 }
 
+/// Pre-gate decision for the spectral start: skip the estimator when the
+/// start already explains the targets to `SPECTRAL_PREGATE_RATIO` of their
+/// variance. A non-finite start loss always runs the estimator. See
+/// `constants` for the calibration (the ratio sits below every measured
+/// rv at which the estimator changed a fit).
+fn spectral_pregate_skip(loss_p0: f64, scale: f64) -> bool {
+    loss_p0.is_finite()
+        && scale.is_finite()
+        && loss_p0 <= crate::constants::SPECTRAL_PREGATE_RATIO * scale
+}
+
+/// Variance of the (weighted) targets: the scale for the spectral-start
+/// pre-gate. Predicting the mean gives exactly this loss, so
+/// `loss(theta0) / var` reads as "fraction of target variance the start
+/// fails to explain".
+fn y_variance(y_eff: &[f64]) -> f64 {
+    let m = y_eff.len();
+    if m == 0 {
+        return 0.0;
+    }
+    let mean = y_eff.iter().sum::<f64>() / m as f64;
+    y_eff.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / m as f64
+}
+
+// Staged-start pipeline (bounds clamp, spectral start, supervised run) sharing prob/theta0/opts.
+#[allow(clippy::too_many_lines)]
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
@@ -131,7 +167,64 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
     }
+    // Spectral start (opt-in): the caller declared which parameters are
+    // frequencies/rates; estimate them from the single data column via the
+    // kind-routed estimator (`spectral_estimate`: validated cheap Prony
+    // first on exp-like data, ESPRIT-first otherwise -- see `spectral`)
+    // and override only those start entries, keeping the rest from p0. The
+    // expression is not inspected, so a model mixing both kinds in one
+    // index list is unsupported; both estimators returning None (e.g.
+    // non-uniform grid) leaves theta0 unchanged, as does `p` outside
+    // [SPECTRAL_MIN_P, SPECTRAL_MAX_P] (below it there is no
+    // frequency/rate parameter to seed; above it estimator cost grows
+    // too fast; see `constants`). Estimator time comes out of the fit
+    // budget (the deadline starts at t0 above). Loss pre-gate: the problem
+    // is bound below (before this block runs) and theta0's loss there is
+    // compared against `SPECTRAL_PREGATE_RATIO * var(y_eff)`; the estimator
+    // runs only when the start looks bad (see `constants`). The estimator
+    // inputs are cloned before the problem consumes the data (one O(m)
+    // copy, only for eligible fits).
+    let spectral_eligible = options.spectral_init.as_ref().is_some_and(|idx| {
+        data.x.len() == 1
+            && (crate::constants::SPECTRAL_MIN_P..=crate::constants::SPECTRAL_MAX_P).contains(&p)
+            && !idx.is_empty()
+            && idx.iter().all(|&i| i < p)
+    });
+    let spectral_data = spectral_eligible.then(|| {
+        (
+            data.x[0].clone(),
+            data.y.clone(),
+            options.spectral_init.clone().unwrap_or_default(),
+        )
+    });
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    // Spectral pre-gate loss: one residual eval at the bounds-clamped
+    // theta0, computed only when the spectral estimator is eligible.
+    let pregate_loss_p0 = spectral_eligible.then(|| {
+        let mut buf = vec![0.0; prob.m];
+        let sse_p0 = prob.residual(&theta0, &mut buf);
+        prob.loss(sse_p0)
+    });
+    // Spectral start (gated): run the estimator only when the
+    // pre-gate loss says the caller's start looks bad.
+    if let Some((sx, sy, idx)) = &spectral_data {
+        let skip = pregate_loss_p0
+            .is_some_and(|loss_p0| spectral_pregate_skip(loss_p0, y_variance(&prob.y_eff)));
+        if !skip {
+            if let Some(est) = crate::spectral::spectral_estimate(sx, sy, idx.len()) {
+                for (&i, &v) in idx.iter().zip(&est) {
+                    theta0[i] = v;
+                }
+                if let Some(o) = &opts {
+                    for &i in idx {
+                        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+                        theta0[i] =
+                            theta0[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+                    }
+                }
+            }
+        }
+    }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         prob.inv_scale,
@@ -275,6 +368,7 @@ mod tests {
             record_history: false,
             lower,
             upper,
+            ..FitOptions::default()
         }
     }
 
@@ -370,5 +464,35 @@ mod tests {
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());
         assert!((r[2].as_ref().unwrap().params[2] - 5.0).abs() < 1e-8);
+    }
+
+    #[test]
+    fn spectral_init_defaults_off() {
+        assert!(FitOptions::default().spectral_init.is_none());
+        assert!(FitOptions::new(5.0, false).spectral_init.is_none());
+    }
+
+    #[test]
+    fn spectral_pregate_skips_only_already_good_starts() {
+        // At (or below) the calibrated fraction of target variance: skip.
+        let at = crate::constants::SPECTRAL_PREGATE_RATIO;
+        assert!(spectral_pregate_skip(0.0, 1.0));
+        assert!(spectral_pregate_skip(at, 1.0));
+        assert!(!spectral_pregate_skip(at * 10.0, 1.0));
+        // Mediocre start (the measured rescued/overlap zone): run.
+        assert!(!spectral_pregate_skip(0.5, 1.0));
+        // Non-finite start loss: always run (estimator may rescue it).
+        assert!(!spectral_pregate_skip(f64::NAN, 1.0));
+        assert!(!spectral_pregate_skip(f64::INFINITY, 1.0));
+        // Zero-variance targets: only an exactly-zero loss skips.
+        assert!(spectral_pregate_skip(0.0, 0.0));
+        assert!(!spectral_pregate_skip(1e-30, 0.0));
+    }
+
+    #[test]
+    fn y_variance_matches_population_variance() {
+        assert!((y_variance(&[1.0, 2.0, 3.0]) - 2.0 / 3.0).abs() < 1e-15);
+        assert_eq!(y_variance(&[5.0, 5.0]), 0.0);
+        assert_eq!(y_variance(&[]), 0.0);
     }
 }
