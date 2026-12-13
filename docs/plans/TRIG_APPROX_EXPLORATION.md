@@ -663,6 +663,13 @@ tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
   already fits y to ~1e-24 MSE, so the profile is flat to numerical noise:
   the ~5-6 effective resolvable directions cap every estimator of this form,
   not just ESPRIT. Identifiability, not start quality.
+- **Panel v4 empirical suites with the full feature set** (impedance 50,
+  ecoli 80, soil 160, XPS 252 cases; disposable worktree at the WIP panel
+  branch): combo identical to default (1.00x, no strict rescues/losses).
+  Lin-init fires nowhere (NoLink gates or p<16); struct-init adds 2 ecoli
+  rescues with ~1.5x median overhead and nothing credible on XPS/soil at
+  25 ms; spectral is inapplicable (no mixture layouts). PSTR skipped
+  (fetched-only).
 - **Other NIST structural starts** (Gauss1-3, Hahn1, ENSO-ESPRIT,
   Bennett5): negative - class-total 0.203x and gates 12/12 -> 8/12; the
   slowest NIST problems are already at their optimum or trap the
