@@ -40,7 +40,7 @@ BUDGETS = {
     "src/solvers/core.rs": 220,
     "src/solvers/varpro.rs": 220,
     "src/expr.rs": 750,
-    "src/structinit.rs": 4400,
+    "src/structinit.rs": 4475,
     "python/symbfitrs/__init__.py": 250,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,

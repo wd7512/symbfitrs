@@ -20,6 +20,16 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = []
 python = ["dep:pyo3"]
+# Structural starts for the shapes-proven patterns (single peak, am_carrier,
+# chirp): detection at compile time, estimator in `driver::fit_one` behind
+# the loss pre-gate. Off in the default build.
+struct-init = []
+# Additionally auto-apply the estimator for the extended patterns
+# (multi-peak sums incl. XPS/Stringer forms, growth gompertz/logistic,
+# voigt) in `driver::fit_one`, behind the extended staging gate
+# (`STRUCT_INIT_EXTENDED_*` in constants). Detection alone (and the explicit
+# `estimate_voigt_compiled` API) needs only `struct-init`.
+struct-init-extended = ["struct-init"]
 
 [dependencies]
 nalgebra = "0.35"

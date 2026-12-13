@@ -3,7 +3,14 @@
 //! Detection walks the compiled expression graph from the output node and
 //! recognises exactly six whole-model shapes, up to a bare parameter
 //! baseline term (or, for multi-peak models, an affine `b + slope·x`
-//! background) and an overall sign on each term:
+//! background) and an overall sign on each term. The log-width square may
+//! also appear in the SymPy-exported spelling `(x−b)²·exp(−2·w)` (the form
+//! `bench/fitter/export.py` actually feeds the fitter for the v4 XPS suite).
+//! Fit-time auto-apply is split by proven value (see [`stage_allows`]):
+//! single-peak, `am_carrier` and `chirp` kinds are proven on the shapes
+//! panel/frontier and run under feature `struct-init` behind the loss
+//! pre-gate; multi-peak, growth and voigt kinds are extended and auto-apply
+//! only under `struct-init-extended` behind the extended staging gate:
 //!
 //! * lorentzian: `±a / D ± d` (or `a * (1/D)`), where `D` is `k + α·(x−b)²/c²`
 //!   with `k > 0`, or the unnormalised `(x−b)² + c²`;
@@ -128,7 +135,9 @@
 //! positive coefficients. Both estimators share the peak estimators'
 //! sorted-column/weights handling and ~0.1 ms budget discipline.
 
-use crate::expr::Graph;
+use crate::expr::{Compiled, Graph};
+use crate::problem::Problem;
+use crate::solvers::core::Opts;
 use crate::tape::{Bin, Op, Un};
 
 /// Maximum number of peak terms in a recognised `MultiPeak` sum. Detection
@@ -530,6 +539,19 @@ fn parse_ratio(g: &Graph, id: u32) -> Option<(CentreExpr, usize, bool)> {
     }
 }
 
+/// Width parameter `w` for an `exp(-2·θ_w)` factor: the SymPy-exported
+/// log-width spelling `(x−b)²·exp(-2·w)` of `((x−b)/exp(w))²`. The
+/// coefficient must be exactly `-2`.
+fn parse_logwidth_factor(g: &Graph, id: u32) -> Option<usize> {
+    if let GNode::Un(Un::Exp, a) = node(g, id)? {
+        let (w, coef) = parse_param_coeff(g, a)?;
+        if coef == -2.0 {
+            return Some(w);
+        }
+    }
+    None
+}
+
 /// `(centre, width parameter, is_log_width, signed α)` for `α·(x−b)²/c²`.
 /// A negative α is how a gaussian exponent presents; a lorentzian
 /// denominator needs α > 0.
@@ -543,16 +565,53 @@ fn parse_quad_signed(g: &Graph, id: u32) -> Option<(CentreExpr, usize, bool, f64
             let (ce, w, log, al) = parse_quad_signed(g, a)?;
             Some((ce, w, log, -al))
         }
-        GNode::Bin(Bin::Mul, a, b) => {
-            if let Some(k) = konst(g, a).filter(|k| k.is_finite() && *k != 0.0) {
-                let (ce, w, log, al) = parse_quad_signed(g, b)?;
-                Some((ce, w, log, k * al))
-            } else if let Some(k) = konst(g, b).filter(|k| k.is_finite() && *k != 0.0) {
-                let (ce, w, log, al) = parse_quad_signed(g, a)?;
-                Some((ce, w, log, k * al))
-            } else {
-                None
+        GNode::Bin(Bin::Mul | Bin::MulZ, _, _) => {
+            // Product form: constant factors × exactly one squared
+            // difference × optionally one `exp(-2*w)` log-width factor
+            // (see [`parse_logwidth_factor`]); a squared ratio factor
+            // supplies the width itself.
+            let mut factors: Vec<u32> = Vec::new();
+            flatten_mul(g, id, &mut factors);
+            let mut al = 1.0f64;
+            let mut centre: Option<CentreExpr> = None;
+            let mut width: Option<(usize, bool)> = None;
+            for f in factors {
+                if let Some(k) = konst(g, f).filter(|k| k.is_finite() && *k != 0.0) {
+                    al *= k;
+                    continue;
+                }
+                let (target, sign) = match node(g, f)? {
+                    GNode::Un(Un::Neg, inner) => (inner, -1.0),
+                    _ => (f, 1.0),
+                };
+                al *= sign;
+                if let Some(w) = parse_logwidth_factor(g, target) {
+                    if width.is_some() {
+                        return None;
+                    }
+                    width = Some((w, true));
+                    continue;
+                }
+                if centre.is_some() {
+                    return None;
+                }
+                match node(g, target)? {
+                    GNode::PowI(inner, 2) => {
+                        if let Some((ce, w, log)) = parse_ratio(g, inner) {
+                            if width.is_some() {
+                                return None;
+                            }
+                            width = Some((w, log));
+                            centre = Some(ce);
+                        } else {
+                            centre = Some(parse_diff_linked(g, inner)?);
+                        }
+                    }
+                    _ => return None,
+                }
             }
+            let (w, log) = width?;
+            Some((centre?, w, log, al))
         }
         GNode::Bin(Bin::Div, a, b) => {
             let (ce, al) = parse_powdiff_signed(g, a)?;
@@ -2789,6 +2848,106 @@ pub(crate) fn estimate(
         // Voigt sums are multi-column: only `estimate_voigt` fires.
         StructKind::Voigt => None,
         _ => estimate_peak(init, theta0, &xs, &ys, &ws, range, h),
+    }
+}
+
+/// Proven on the shapes panel/frontier: single bare peak kinds, `am_carrier`
+/// and `chirp`. Every other kind is extended (opt-in auto-apply; see
+/// [`stage_allows`]).
+pub(crate) fn kind_is_proven(kind: StructKind) -> bool {
+    matches!(
+        kind,
+        StructKind::Lorentzian
+            | StructKind::Gaussian
+            | StructKind::PseudoVoigt
+            | StructKind::AmCarrier
+            | StructKind::Chirp
+    )
+}
+
+/// Two-stage fit-time gate for the estimator: stage 1 is the loss pre-gate
+/// (`loss(theta0)` against `STRUCT_INIT_PREGATE_RATIO * var(y_eff)`, one
+/// residual eval at the clamped start). Stage 2 applies only to extended
+/// kinds: growth kinds require a worse-than-mean start
+/// (`STRUCT_INIT_EXTENDED_RATIO`), multi-peak kinds a catastrophic one
+/// (`STRUCT_INIT_MULTIPEAK_RATIO`), and the work `m * p` must reach
+/// `STRUCT_INIT_EXTENDED_MIN_WORK`. Proven kinds stop after stage 1, so no
+/// work/ratio threshold can skip a shapes-frontier rescue (their `m * p`
+/// overlaps panel shapes exactly). A non-finite start loss always runs.
+// Work floor shipped at 0 (see constants); the comparison is the documented knob.
+#[allow(clippy::absurd_extreme_comparisons)]
+pub(crate) fn stage_allows(kind: StructKind, loss_p0: f64, scale: f64, m: usize, p: usize) -> bool {
+    if !loss_p0.is_finite() || !scale.is_finite() {
+        return true;
+    }
+    let ratio = match kind {
+        StructKind::MultiPeak | StructKind::Voigt => crate::constants::STRUCT_INIT_MULTIPEAK_RATIO,
+        StructKind::Gompertz | StructKind::Logistic => crate::constants::STRUCT_INIT_EXTENDED_RATIO,
+        _ => crate::constants::STRUCT_INIT_PREGATE_RATIO,
+    };
+    if loss_p0 <= ratio * scale {
+        return false;
+    }
+    kind_is_proven(kind) || m.saturating_mul(p) >= crate::constants::STRUCT_INIT_EXTENDED_MIN_WORK
+}
+
+/// Population variance of the (weighted) targets: predicting the mean gives
+/// exactly this loss, so `loss(theta0) / var` reads as the fraction of
+/// target variance the start fails to explain.
+pub(crate) fn y_variance(y_eff: &[f64]) -> f64 {
+    let m = y_eff.len();
+    if m == 0 {
+        return 0.0;
+    }
+    let mean = y_eff.iter().sum::<f64>() / m as f64;
+    y_eff.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / m as f64
+}
+
+/// Fit-time structural start: run the estimator behind [`stage_allows`] and
+/// replace `theta0` only when the candidate is finite and beats the start
+/// loss (the loss guard). Extended kinds additionally require feature
+/// `struct-init-extended`; proven kinds run under `struct-init` alone.
+// Mirrors the sibling multi-column estimator entry bundle (model, problem, start, data, bounds).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_struct_start(
+    c: &Compiled,
+    prob: &mut Problem,
+    theta0: &mut Vec<f64>,
+    sx: &[f64],
+    sy: &[f64],
+    sw: Option<&[f64]>,
+    opts: &Option<Opts>,
+) {
+    let Some(si) = c.struct_init.as_ref() else {
+        return;
+    };
+    if !kind_is_proven(si.kind) && !cfg!(feature = "struct-init-extended") {
+        return;
+    }
+    let mut buf = vec![0.0; prob.m];
+    let sse_p0 = prob.residual(theta0, &mut buf);
+    let loss_p0 = prob.loss(sse_p0);
+    if !stage_allows(si.kind, loss_p0, y_variance(&prob.y_eff), prob.m, prob.p) {
+        return;
+    }
+    let Some(mut cand) = estimate(si, theta0, sx, sy, sw) else {
+        return;
+    };
+    if let Some(o) = opts {
+        for (i, v) in cand.iter_mut().enumerate() {
+            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+        }
+    }
+    let sse_cand = prob.residual(&cand, &mut buf);
+    let loss_cand = prob.loss(sse_cand);
+    let accept = if kind_is_proven(si.kind) {
+        loss_p0
+    } else {
+        crate::constants::STRUCT_INIT_EXTENDED_ACCEPT_RATIO * loss_p0
+    };
+    if cand.iter().all(|v| v.is_finite()) && loss_cand.is_finite() && loss_cand < accept {
+        *theta0 = cand;
     }
 }
 
@@ -6327,6 +6486,177 @@ mod tests {
         }
         assert!((cand[0] - truth[0]).abs() < 5e-3, "cand {cand:?}");
         assert!((cand[1] - truth[1]).abs() < 5e-3, "cand {cand:?}");
+    }
+
+    #[test]
+    fn detects_and_recovers_xps_exported_gaussian_affine_logwidth() {
+        // bench/fitter/export.py (SymPy) spelling of the v4 XPS gaussian
+        // form: `((x-c)/exp(w))**2` prints as `(x-c)**2*exp(-2*w)`.
+        // Params in suite order: b, slope, then (h, c, w) per peak.
+        let s = compile(
+            "b + h0*exp(-(-c0 + x)**2*exp(-2*w0)*log(2)) + h1*exp(-(-c1 + x)**2*exp(-2*w1)*log(2)) + slope*x",
+            &["x".to_string()],
+            Some(&[
+                "b".to_string(),
+                "slope".to_string(),
+                "h0".to_string(),
+                "c0".to_string(),
+                "w0".to_string(),
+                "h1".to_string(),
+                "c1".to_string(),
+                "w1".to_string(),
+            ]),
+        )
+        .unwrap()
+        .struct_init
+        .expect("xps exported gaussian");
+        assert_eq!(s.kind, StructKind::MultiPeak);
+        assert_eq!(s.baseline, Some((0, 1.0)));
+        assert_eq!(s.baseline_slope, Some((1, 1.0)));
+        assert_eq!((s.peaks[0].centre, s.peaks[0].width), (3, 4));
+        assert!(s.peaks[0].width_log && s.peaks[1].width_log);
+        assert!(close(s.peaks[0].gauss_alpha, std::f64::consts::LN_2));
+        let truth = [0.1, 0.05, 1.5, -0.4, 0.12f64.ln(), 1.2, 0.45, 0.15f64.ln()];
+        let x: Vec<f64> = (0..161).map(|i| -1.0 + 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[1] * xi
+                    + truth[2]
+                        * (-std::f64::consts::LN_2 * ((xi - truth[3]) / truth[4].exp()).powi(2))
+                            .exp()
+                    + truth[5]
+                        * (-std::f64::consts::LN_2 * ((xi - truth[6]) / truth[7].exp()).powi(2))
+                            .exp()
+            })
+            .collect();
+        let cand = estimate(&s, &[0.0; 8], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_and_recovers_xps_exported_lorentzian_and_pseudo_voigt() {
+        let s = init_of("b + h0/((-c0 + x)**2*exp(-2*w0) + 1) + slope*x")
+            .expect("xps exported lorentzian");
+        assert_eq!(s.kind, StructKind::MultiPeak);
+        assert!(!s.peaks[0].is_gauss && s.peaks[0].width_log);
+        assert!(close(s.peaks[0].lorentz_alpha, 1.0) && close(s.peaks[0].lorentz_const, 1.0));
+        // b, slope, h0, c0, w0 in first-use order of the exported string.
+        let truth = [0.1, 0.04, 1.4, 0.2, 0.13f64.ln()];
+        let order = [0usize, 2, 3, 4, 1];
+        let x: Vec<f64> = (0..161).map(|i| -1.0 + 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let z = (xi - truth[3]) / truth[4].exp();
+                truth[0] + truth[1] * xi + truth[2] / (1.0 + z * z)
+            })
+            .collect();
+        let mut p0 = vec![0.0; 5];
+        for (slot, &src) in order.iter().enumerate() {
+            p0[slot] = truth[src];
+        }
+        let cand = estimate(&s, &p0, &x, &y, None).expect("estimate");
+        for (slot, &src) in order.iter().enumerate() {
+            assert!(
+                (cand[slot] - truth[src]).abs() < 5e-3,
+                "cand {cand:?} slot {slot}"
+            );
+        }
+
+        let s = init_of(
+            "b + h0*(r0/((-c0 + x)**2*exp(-2*w0) + 1) + (1 - r0)*exp(-(-c0 + x)**2*exp(-2*w0)*log(2))) + slope*x",
+        )
+        .expect("xps exported pseudo-voigt");
+        assert_eq!(s.kind, StructKind::MultiPeak);
+        assert!(s.peaks[0].pv_mix.is_some() && s.peaks[0].width_log);
+        // b, h0, r0, c0, w0, slope (first-use order of the exported string).
+        let truth = [0.1, 1.5, 0.35, -0.1, 0.14f64.ln(), 0.05];
+        let x: Vec<f64> = (0..161).map(|i| -1.0 + 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let z = (xi - truth[3]) / truth[4].exp();
+                truth[0]
+                    + truth[5] * xi
+                    + truth[1]
+                        * (truth[2] / (1.0 + z * z)
+                            + (1.0 - truth[2]) * (-std::f64::consts::LN_2 * z * z).exp())
+            })
+            .collect();
+        let cand = estimate(&s, &[0.0; 6], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_xps_exported_four_six_eight_peak_forms() {
+        for k in [4usize, 6, 8] {
+            let mut expr = "b".to_string();
+            for j in 0..k {
+                expr.push_str(&format!(" + h{j}*exp(-(-c{j} + x)**2*exp(-2*w{j})*log(2))"));
+            }
+            expr.push_str(" + slope*x");
+            let s = init_of(&expr).expect("xps exported gaussian k>=4");
+            assert_eq!(s.peaks.len(), k, "{expr}");
+            assert!(s.peaks.iter().all(|t| t.width_log && t.is_gauss));
+            let mut expr = "b".to_string();
+            for j in 0..k {
+                expr.push_str(&format!(
+                    " + h{j}*(r{j}/((-c{j} + x)**2*exp(-2*w{j}) + 1) + (1 - r{j})*exp(-(-c{j} + x)**2*exp(-2*w{j})*log(2)))"
+                ));
+            }
+            expr.push_str(" + slope*x");
+            let s = init_of(&expr).expect("xps exported pseudo-voigt k>=4");
+            assert_eq!(s.peaks.len(), k, "{expr}");
+            assert!(s.peaks.iter().all(|t| t.width_log && t.pv_mix.is_some()));
+        }
+    }
+
+    #[test]
+    fn rejects_v4_exported_nonpeak_and_unrepresentable_forms() {
+        // Soil van Genuchten (generalised logistic, exponent tied to s),
+        // the Stringer idea_60 wrap-then-offset third peak, modulated
+        // Stringer forms and fixed-tau impedance: none is a plain peak
+        // sum / growth shape in the estimator's basis, so all bail.
+        assert!(
+            init_of("a/(exp((-c + x)*(exp(s) + 1)*log(10)) + 1)**(exp(s)/(exp(s) + 1)) + r")
+                .is_none(),
+            "should reject soil van Genuchten"
+        );
+        let theta_vars = vec!["theta".to_string()];
+        for expr in [
+            "a1*exp(-0.5*wrap(-m + theta)**2/s1**2) + a2*exp(-0.5*wrap(-m + theta - pi)**2/s2**2) + ar*exp(-0.5*(-dr + wrap(-mr + theta))**2/sr**2) + b",
+            "a1*(-r1*(0.5*kp + 0.5)*tanh(q1 - wrap(-m + theta)/s) + 1)*exp(-0.5*wrap(-m + theta)**2/s**2) + a2*(-r2*(0.5*ko + 0.5)*tanh(q2 - wrap(-m + theta - pi)/s) + 1)*exp(-0.5*wrap(-m + theta - pi)**2/s**2) + b",
+        ] {
+            let c = compile(expr, &theta_vars, None).unwrap();
+            assert!(c.struct_init.is_none(), "should reject {expr}");
+        }
+        assert!(init_of3(
+            "a0*(u - 148.4131591025766*v*x)/(22026.465794806714*x**2 + 1) + ell*v*x + r0*u"
+        )
+        .is_none());
+        // The exported Stringer double-gaussian itself does detect.
+        let c = compile(
+            "a1*exp(-0.5*wrap(-m + theta)**2/s**2) + a2*exp(-0.5*wrap(-m + theta - pi)**2/s**2) + b",
+            &theta_vars,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            c.struct_init.expect("stringer dg").kind,
+            StructKind::MultiPeak
+        );
     }
 
     #[test]

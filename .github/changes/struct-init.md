@@ -1,1 +1,1 @@
-Add structural starting values for recognised peak, amplitude-modulated, chirp and growth models, accepted only when they improve the initial loss.
+Add structural starting values for recognised peak, amplitude-modulated and chirp models (feature `struct-init`, on in Python builds), accepted only when they improve the initial loss behind a loss pre-gate; multi-peak, growth and Voigt patterns auto-apply only under the opt-in `struct-init-extended` feature behind a stricter staging gate.

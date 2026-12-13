@@ -619,11 +619,13 @@ pub struct Compiled {
     pub(crate) fj_nonlin: Option<Arc<Program>>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Arc<Program>>,
+    #[cfg(feature = "struct-init")]
     pub(crate) struct_init: Option<crate::structinit::StructInit>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
 /// every name that is not a variable is a parameter, in order of first appearance.
+#[allow(clippy::too_many_lines)]
 pub fn compile(
     expr: &str,
     variables: &[String],
@@ -681,12 +683,15 @@ pub fn compile(
     };
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
+    #[cfg(feature = "struct-init")]
+    let struct_init = crate::structinit::detect(&g, f);
     Ok(Compiled {
         f: Arc::new(g.program(&[f])),
         fj: Arc::new(g.program(&fj_out)),
         fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
         sep: sep.map(Arc::new),
-        struct_init: crate::structinit::detect(&g, f),
+        #[cfg(feature = "struct-init")]
+        struct_init,
         params,
         variables: variables.to_vec(),
         linear,
