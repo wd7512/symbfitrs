@@ -15,10 +15,12 @@
 //!    solutions + error vs the known truth.
 //! 3. End-to-end coupled_tanh fits (generator copied from `tanhinit.rs`:
 //!    truth/far both `U[-1.5,1.5]^p` draws, seeds `201..=210`), far starts,
-//!    `p = 32/64/99`, budgets 25 ms (primary) and 5 ms, 7 reps/seed (env
+//!    `p = 8/16/32/64/99` (p=8 sanity: below the driver gate `LIN_INIT_MIN_P`
+//!    =16, so `lin` must equal `default`; p=16 in-class at the CGLS dispatch
+//!    threshold), budgets 25 ms (primary) and 5 ms, 7 reps/seed (env
 //!    `CGLS_REPS` overrides; per-seed record = median-wall rep). Modes:
-//!    `default` (linear_init off) and `lin` (on; p=32 takes the unchanged
-//!    Cholesky path, p=64/99 the new CGLS path). Gate: loss <= 1e-16 AND
+//!    `default` (linear_init off) and `lin` (on; CGLS dispatch for
+//!    `p >= 16`, Cholesky below). Gate: loss <= 1e-16 AND
 //!    status in {converged,stalled} AND ordered max|dtheta| <= 1e-4.
 //!    Reports pooled (p>=32, 30 cases) paired speedups: geomean/median of
 //!    per-case `wall_default/wall_lin` ratios, the both-gate subset, and
@@ -314,13 +316,13 @@ mod imp {
     fn fit_ab(deltas: &[(usize, f64)]) {
         let reps: usize = std::env::var("CGLS_REPS").ok().and_then(|s| s.parse().ok()).unwrap_or(7);
         println!("== coupled_tanh fit A/B: far starts, seeds 201..=210, {reps} reps/seed (median-wall rep) ==");
-        println!("modes: default (linear_init off) vs lin (on; p=32 unchanged Cholesky path, p=64/99 CGLS)");
+        println!("modes: default (linear_init off) vs lin (on; CGLS dispatch p>=16; p=8 below driver gate, sanity row)");
         println!("gate: loss<=1e-16 & status in {{converged,stalled}} & ordered max|dtheta|<=1e-4");
         println!("reference (previous all-Cholesky lin-init, parent-quoted): pooled 1.905 geomean / 1.890 median\n");
 
         for &budget in &[25.0f64, 5.0] {
             let mut pairs: Vec<(usize, Rec, Rec)> = Vec::new();
-            for &p in &[32usize, 64, 99] {
+            for &p in &[8usize, 16, 32, 64, 99] {
                 let (expr, names) = coupled_expr(p);
                 let model = compile(&expr, &["x".to_string()], Some(&names)).unwrap();
                 let cases: Vec<Case> = (201..=210u64).map(|s| coupled_case(p, s)).collect();
@@ -343,32 +345,39 @@ mod imp {
                     med_wall(&defs) / med_wall(&lins)
                 );
             }
-            // Pooled paired stats over p>=32 (all 30 cases).
-            let ratios: Vec<f64> = pairs.iter().map(|(_, d, l)| d.wall_ms / l.wall_ms).collect();
-            let both: Vec<f64> = pairs
+            // Pooled paired stats over p>=32 only (30 cases; the p=8/16
+            // sanity rows above are reported per-p but excluded here).
+            let pooled: Vec<&(usize, Rec, Rec)> = pairs.iter().filter(|(p, _, _)| *p >= 32).collect();
+            let ratios: Vec<f64> = pooled.iter().map(|(_, d, l)| d.wall_ms / l.wall_ms).collect();
+            let both: Vec<f64> = pooled
                 .iter()
                 .filter(|(_, d, l)| d.gate && l.gate)
                 .map(|(_, d, l)| d.wall_ms / l.wall_ms)
                 .collect();
-            let def_succ: Vec<f64> = pairs.iter().filter(|(_, d, _)| d.gate).map(|(_, d, _)| d.wall_ms).collect();
-            let lin_succ: Vec<f64> = pairs.iter().filter(|(_, _, l)| l.gate).map(|(_, _, l)| l.wall_ms).collect();
+            let p32_ratios: Vec<f64> = pooled
+                .iter()
+                .filter(|(p, _, _)| *p == 32)
+                .map(|(_, d, l)| d.wall_ms / l.wall_ms)
+                .collect();
+            let def_succ: Vec<f64> = pooled.iter().filter(|(_, d, _)| d.gate).map(|(_, d, _)| d.wall_ms).collect();
+            let lin_succ: Vec<f64> = pooled.iter().filter(|(_, _, l)| l.gate).map(|(_, _, l)| l.wall_ms).collect();
             let succ_ratio = if def_succ.len() >= 3 && lin_succ.len() >= 3 {
                 median(&def_succ) / median(&lin_succ)
             } else {
                 f64::NAN
             };
+            println!(
+                "B={budget:>4.0}ms POOLED p=32 only (10 cases): paired geomean {:.3} median {:.3}",
+                geomean(&p32_ratios),
+                median(&p32_ratios)
+            );
             // Same-protocol old-lin estimate: old wall = new wall + the
-            // measured (Chol - CGLS) solve-time delta for that p (0 at
-            // p=32, where both versions take the Cholesky path). This is
+            // measured (Chol - CGLS) solve-time delta for that p. This is
             // an arithmetic reconstruction, labelled as such.
-            let old_ratios: Vec<f64> = pairs
+            let old_ratios: Vec<f64> = pooled
                 .iter()
                 .map(|(p, d, l)| {
-                    let delta = if *p <= 32 {
-                        0.0
-                    } else {
-                        deltas.iter().find(|(dp, _)| dp == p).map(|(_, d)| *d).unwrap_or(0.0)
-                    };
+                    let delta = deltas.iter().find(|(dp, _)| dp == p).map(|(_, d)| *d).unwrap_or(0.0);
                     d.wall_ms / (l.wall_ms + delta)
                 })
                 .collect();

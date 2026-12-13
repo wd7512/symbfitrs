@@ -42,8 +42,8 @@
 //! * sigmoid: `z = logit(clamp(v, 0.001, 0.999))`
 //!
 //! The candidate is `argmin ||A theta - (g^{-1}(y) - z0)||` (rows weighted
-//! by the fit weights when present). For `p <= 32` it is solved by normal
-//! equations with a Cholesky pivot guard (cheap there); for `p > 32` by
+//! by the fit weights when present). For `p < 16` it is solved by normal
+//! equations with a Cholesky pivot guard (cheap there); for `p >= 16` by
 //! matrix-free CGLS (conjugate gradient on the normal equations, `A*v` /
 //! `A^T*v` through the stored `A`, `O(k m p)` instead of the `O(m p^2)`
 //! Gram formation), falling back to that Cholesky path — and in turn to a
@@ -55,8 +55,8 @@
 //!
 //! Everything is deterministic: fixed probes and a fixed-seed pseudo-random
 //! point. Cost is two `f` evaluations, one Jacobian evaluation, and one
-//! least-squares solve (`O(m p^2 + p^3)` Cholesky for `p <= 32`, `O(k m p)`
-//! CGLS for larger `p`), charged against the fit budget by the caller.
+//! least-squares solve (`O(m p^2 + p^3)` Cholesky for `p < 16`, `O(k m p)`
+//! CGLS for `p >= 16`), charged against the fit budget by the caller.
 
 use nalgebra::{Cholesky, DMatrix, DVector};
 
@@ -72,13 +72,15 @@ const SVD_RANK_REL: f64 = 1e-12;
 const PIVOT_RATIO_SQ_MIN: f64 = 1e-12;
 /// Fixed seed for the pseudo-random affinity probe (nonzero xorshift state).
 const PROBE_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
-/// Largest `p` solved by Gram + Cholesky; above it the candidate solve uses
-/// CGLS (see `solve_ls_cgls`). Measured crossover on the coupled_tanh cos
-/// design at `m = 4p` (`cglsbench`): CGLS starts winning around `p ~ 16`
-/// and is 5.5x faster by `p = 99` (0.39 ms Cholesky vs 0.07 ms CGLS), but
-/// at `p = 32` the direct path costs only ~0.015 ms, so the threshold is
-/// set conservatively at 32 — above it the Gram formation dominates.
-const CGLS_CHOL_MAX_P: usize = 32;
+/// Smallest `p` solved by CGLS (see `solve_ls_cgls`); below it the Gram +
+/// Cholesky path is used. Measured crossover on the coupled_tanh cos
+/// design at `m = 4p` (`cglsbench`): CGLS loses at `p = 8` (0.0008 vs
+/// 0.0005 ms), wins from `p = 16` (0.0021 vs 0.0024 ms), is ~2x faster at
+/// `p = 32` (0.0074 vs 0.0151 ms) and 5.5x faster by `p = 99` (0.07 vs
+/// 0.39 ms). The threshold sits at the measured crossover and matches the
+/// driver's `LIN_INIT_MIN_P` gate, so no in-class fit pays the small-p
+/// CGLS overhead.
+const CGLS_MIN_P: usize = 16;
 /// CGLS stopping tolerance: relative normal-equations residual
 /// `||A^T (b - A theta)|| / ||A^T b||`.
 const CGLS_TOL_REL: f64 = 1e-12;
@@ -392,12 +394,12 @@ pub fn solve_ls_cgls(a: &DMatrix<f64>, b: &[f64]) -> Option<CglsOutcome> {
     None
 }
 
-/// Least squares dispatcher: CGLS for `p > CGLS_CHOL_MAX_P` (its `O(k m p)`
+/// Least squares dispatcher: CGLS for `p >= CGLS_MIN_P` (its `O(k m p)`
 /// beats the `O(m p^2)` Gram formation there), the unchanged
-/// Cholesky/SVD path (`solve_ls_chol`) for small `p` and whenever CGLS
+/// Cholesky/SVD path (`solve_ls_chol`) for smaller `p` and whenever CGLS
 /// fails to converge or returns non-finite values.
 fn solve_ls(a: &DMatrix<f64>, b: &[f64]) -> Option<Vec<f64>> {
-    if a.ncols() > CGLS_CHOL_MAX_P {
+    if a.ncols() >= CGLS_MIN_P {
         if let Some(out) = solve_ls_cgls(a, b) {
             return Some(out.theta);
         }
@@ -724,7 +726,7 @@ mod tests {
 
     #[test]
     fn cgls_candidate_recovers_large_coupled_tanh() {
-        // p=64 > CGLS_CHOL_MAX_P: the candidate solve takes the CGLS branch
+        // p=64 >= CGLS_MIN_P: the candidate solve takes the CGLS branch
         // of `solve_ls`, and must still land on the truth to ~1e-6.
         let p = 64usize;
         let truth: Vec<f64> = (0..p)
@@ -756,5 +758,24 @@ mod tests {
         assert!(max_err(&out.theta, &chol) < 1e-8, "CGLS theta vs Cholesky theta");
         let dispatched = solve_ls(&a, &b).expect("dispatcher solves");
         assert!(max_err(&dispatched, &truth) < 1e-8, "dispatched theta vs truth");
+    }
+
+    #[test]
+    fn dispatcher_uses_cgls_at_p16() {
+        // p = CGLS_MIN_P is the first CGLS-dispatched size (the driver gate
+        // `LIN_INIT_MIN_P` is also 16): the dispatched result must be the
+        // CGLS result bit-for-bit and still recover the known solution.
+        let p = CGLS_MIN_P;
+        let m = 4 * p;
+        let x = linspace(m, 0.0, 1.0);
+        let pi = std::f64::consts::PI;
+        let sqrtp = (p as f64).sqrt();
+        let a = DMatrix::<f64>::from_fn(m, p, |i, k| (pi * k as f64 * x[i]).cos() / sqrtp);
+        let truth: Vec<f64> = (0..p).map(|k| ((k % 7) as f64 - 3.0) * 0.3).collect();
+        let b: Vec<f64> = (0..m).map(|i| (0..p).map(|k| a[(i, k)] * truth[k]).sum()).collect();
+        let dispatched = solve_ls(&a, &b).expect("dispatcher solves at p=16");
+        let cgls = solve_ls_cgls(&a, &b).expect("CGLS converges at p=16");
+        assert_eq!(dispatched, cgls.theta, "p=16 dispatch must take the CGLS branch");
+        assert!(max_err(&dispatched, &truth) < 1e-8, "dispatched theta vs truth at p=16");
     }
 }
