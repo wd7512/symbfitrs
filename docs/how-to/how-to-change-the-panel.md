@@ -71,3 +71,109 @@ and its `repeats` (200, the cap, at a slowest fit of ~0.01 ms) come from evidenc
 provenance is recorded in `source.addition` in `panel-v3.json`. Frontier lists and all
 calibrated thresholds are unchanged. As step 6 describes, the gate on the #191 PR itself
 runs from the base commit and therefore on panel v2; v3 takes effect after merge.
+
+## Panel v4: consolidated empirical upgrade (experiment in progress)
+
+Panel v4 widens the workload with the five empirical suites (soil retention,
+E. coli growth, XPS spectra, Hansen PSTR investment, measured impedance
+physics) as **one consolidated upgrade**: all five are integrated and measured
+before any activation, rather than recalibrating per suite. The steps above
+still govern; this section records what v4 adds. Sections marked TODO are
+filled in as the experiment completes — do not activate from this draft until
+the checklist at the end is complete and the owner approves.
+
+### Principles (owner decisions for v4)
+
+- **Fresh evidence decides membership.** Re-derive panel/frontier from new
+  evidence runs on the proposed workload (step 2), not by editing v3 lists.
+  Explicit regression reproducers are always retained.
+- **Diversity and runtime over case count.** Allocations are starting points,
+  not quotas. Tune per-stratum caps (`panel.select(cap=...)`) so measured
+  STC, LTC and pre-release runtimes stay within ~5% of v3 while keeping
+  numerical coverage broad. Cheap synthetic volume is kept where the runtime
+  budget allows.
+- **Measure, don't predict, the finalists.** Evidence-based pass-time
+  estimates are for screening neighbouring allocations only. The chosen
+  candidate is measured with A/A batches (below) on the calibrated runner
+  (`ubuntu-26.04`, paired builds) in the same window as a v3 baseline.
+- **Thresholds stay frozen** unless the A/A spread moves the σ floors, and
+  then only with the owner's sign-off (step 4).
+- **STC stays a representative subset of LTC:** at least one timed case per
+  LTC stratum, roughly proportional per group, with two recorded exceptions
+  in v4 — all reproducers are forced into STC (`stc_all`), and empirical
+  suites with many small strata take their STC subset suite-globally
+  (`stc_suite_global`) instead of one-per-stratum inflation.
+
+### Promotion completeness
+
+Each suite climbs the ladder in
+[How to Add a Benchmark](how-to-add-a-benchmark.md) (fixtures+smoke → charts
+→ gate workload) before its cases are eligible for panel evidence. For v4 all
+five suites must reach gate eligibility before the panel is finalised:
+
+- Soil, E. coli, XPS: bundled verified fixtures restored by `bench.prepare`.
+- Impedance physics: in-tree fixtures (CC BY 4.0); fixed-time problems carry
+  exact weighted-OLS `given` references, free-time/RLC problems are
+  `best_found` competitive cases.
+- PSTR: **fetched-only**. The archive states no licence, so nothing is
+  bundled or redistributed; jobs fetch the SHA-256-pinned archive in-job
+  (`bench.fetch_pstr`, fail-closed) and convert locally. Gate/smoke/chart
+  workflows therefore need that fetch step, and public distribution of the
+  suite stays blocked until written permission is obtained (see
+  `bench/PSTR.md`). Its nonlinear problems enter the panel only if they pass
+  the normal eligibility rules — failing that, they remain in the standard
+  benchmark and the pre-release workload without being forced into the
+  timed panel.
+
+### Deterministic case construction (new requirement)
+
+Anything a loader *computes* that enters a pinned case — starts, reference
+losses, transformed design data — must be platform-deterministic. BLAS
+`matmul`/`lstsq`/`dot` last digits differ between CPU kernels and can flip
+the six-significant-digit canonical rounding (`workload.canonical`), making
+the workload digest runner-dependent. Use the helpers in
+`bench/suites/_det.py` (`ols`, `loss`: `math.fsum` accumulation plus
+fixed-order elimination) and `fsum`-based transforms for such quantities, as
+the PSTR and impedance loaders now do. Verify a new computed suite by
+building the workload on at least two different runner CPUs and comparing
+digests before recording evidence.
+
+**Evidence runs must span runner CPUs.** `repeats` target a fixed measurement
+duration from the *slowest* evidence time; a single fast runner calibrates
+them too hot and pass times inflate ~1.4× on slower runner types (measured
+in the panel-v4 A/A round 1). Run the evidence runs as separate jobs on
+separate runners and combine them, as panel v2 did.
+
+### Measurement protocol for the candidate
+
+1. **Evidence (screening):** 3 runs of the last release wheel on
+   `ubuntu-26.04` over both the v3 compact and v4 candidate workloads in the
+   same window (step 2). Simulate allocations from it (`panel.select` with
+   candidate `caps`/`stc_all`/`stc_suite_global`); report predicted pass
+   seconds calibrated against the same-window v3 baseline.
+2. **A/A batches (decisive):** identical builds (base = candidate SHA), at
+   least 10 runs per stage run to the pass caps (STC 30, LTC 16), for both
+   the v3 baseline and the v4 candidate. Record per job: quality seconds,
+   timing seconds, per-pass log-ratios, CPU, panel digest, solved count,
+   bench signature (the `docs/calibration/panel-v2-aa.json` schema).
+3. **Pre-release comparison:** run the pre-release evidence path for both
+   panels and compare total time (timing passes + full-workload sign test),
+   since the v4 pool is larger than v3's.
+4. **Analysis:** within-job SD vs the σ floors in `bench/gate/policy.toml`;
+   SPRT replay at the existing design plus ±1% shifted replay; bench-signature
+   uniqueness per stage; S identity across sides; median pass/quality times
+   v4 vs v3 per stage.
+
+### Activation checklist (TODO — fill in as measured)
+
+- [ ] All five suites gate-eligible; digests reproduce on two runner CPUs.
+- [ ] Final caps and per-stratum counts (v3 → v4 table).
+- [ ] Measured STC/LTC/pre-release runtimes within ~5% of v3 (or recorded
+      owner-approved exception), SDs at/below floors, replay results.
+- [ ] `panel-v4.json` built from the final evidence; pins updated in
+      `bench/gate/panel.py` (+ workload pin if the builder switches);
+      `bench/gate/policy.toml` touched only if floors must move.
+- [ ] Decision note (`docs/calibration/panel-v4.md`): what/why, counts,
+      runtimes, variance, explicit threshold keep/change decision, fetched-only
+      PSTR workflow consequence, and the split of landing PRs (rung 1 →
+      rung 2 → workload → activation), each owner-approved.

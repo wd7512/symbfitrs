@@ -26,7 +26,7 @@ from .panel import stage_cases, stratum
 from .policy import POLICY
 from .run import PORTABLE_ENV, portable_stage_cases, quality_run, timing_run
 from .workers import ask, worker, write_cases
-from .workload import build_compact_workload
+from .workload import build_compact_v4_workload
 from .workload import solved as case_solved
 
 PRE = POLICY["prerelease"]
@@ -42,7 +42,7 @@ def sign_test(lost: int, gained: int) -> float:
 
 def full_workload(base_python, cand_python, log=print) -> dict:
     """Each case once per build at its normal budget, builds alternating case by case."""
-    cases = build_compact_workload()
+    cases = build_compact_v4_workload()
     solved = {"base": [], "cand": []}
     with tempfile.TemporaryDirectory(prefix="symbfitrs-pre-") as tmp:
         casefile = write_cases(cases, Path(tmp) / "workload.json")
@@ -84,7 +84,7 @@ def full_workload(base_python, cand_python, log=print) -> dict:
 
 def batch(base_python, cand_python) -> dict:
     """Report-only paired fit_many throughput on the workload's batch jobs (ratio > 1: faster)."""
-    jobs = [case for case in build_compact_workload() if case["batch"]]
+    jobs = [case for case in build_compact_v4_workload() if case["batch"]]
     ratios = []
     with tempfile.TemporaryDirectory(prefix="symbfitrs-pre-") as tmp:
         casefile = write_cases(jobs, Path(tmp) / "batch.json")
