@@ -191,9 +191,9 @@ pub const PRONY_CHEAP_MAX_M: usize = 64;
 /// crossings alone do NOT separate the kinds (a `<= k` rule would misroute
 /// most sin data to Prony). Direction changes do separate them there:
 /// clean exp mixtures (positive or mixed-sign amplitudes, digit-rounded
-/// Lanczos data included) are monotone or single-turn (extrema <= 1 in
-/// >= 98% of cases, median 0), while sin mixtures with `k >= 2` have
-/// median 3 extrema (extrema <= 1 in only ~1-3% of cases). The pair
+/// Lanczos data included) are monotone or single-turn (extrema <= 1
+/// in >= 98% of cases, median 0), while sin mixtures with `k >= 2`
+/// have median 3 extrema (extrema <= 1 in only ~1-3% of cases). The pair
 /// (crossings <= 2, extrema <= 1) keeps ~100% of suite/Lanczos exp data
 /// and ~1% of sin data; and a misrouted sin case still cannot take the
 /// Prony start, because the routed Prony attempt is accepted only when
@@ -294,8 +294,8 @@ pub const STRUCT_INIT_PREGATE_RATIO: f64 = 0.01;
 /// column's monotonicity statistic is the larger of the ascent/descent counts
 /// over the strict (non-tie) sampled comparisons. Below
 /// `ORDER_POLICY_MONO_THRESHOLD` the bound runs branchless Sin/Cos/Exp kernels
-/// (libm degrades ~3x on shuffled arguments but ties the kernels at mono
-/// >= 0.99; bench/trigexplore/micro/src/bin/sortedness.rs). Columns shorter
+/// (libm degrades ~3x on shuffled arguments but ties the kernels at
+/// mono >= 0.99; bench/trigexplore/micro/src/bin/sortedness.rs). Columns shorter
 /// than `ORDER_POLICY_MIN_M` never trigger kernel mode (detection is not
 /// amortised and libm branch prediction dominates at small m).
 #[cfg(feature = "order-policy")]

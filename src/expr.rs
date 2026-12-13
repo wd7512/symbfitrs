@@ -827,6 +827,34 @@ impl Compiled {
     }
 }
 
+/// Greedy jointly-linear parameter set and its separable program (if any):
+/// θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j.
+fn linear_program(g: &mut Graph, f: Id, grads: &[Id]) -> (Vec<usize>, Option<Program>) {
+    let n = grads.len();
+    let deps = g.depends(n);
+    let mut linear: Vec<usize> = Vec::new();
+    for j in 0..n {
+        let d = &deps[grads[j] as usize];
+        let hits = |k: usize| d[k / 64] >> (k % 64) & 1 == 1;
+        if !hits(j) && !linear.iter().any(|&k| hits(k)) {
+            linear.push(j);
+        }
+    }
+    let sep = if linear.is_empty() {
+        None
+    } else {
+        let mut zero = vec![false; n];
+        for &k in &linear {
+            zero[k] = true;
+        }
+        let c = g.zeroed(f, &zero, &mut HashMap::new());
+        let mut outs = vec![c];
+        outs.extend(linear.iter().map(|&k| grads[k]));
+        Some(g.program(&outs))
+    };
+    (linear, sep)
+}
+
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
 /// every name that is not a variable is a parameter, in order of first appearance.
 pub fn compile(
@@ -862,28 +890,7 @@ pub fn compile(
         .map(|j| g.diff(f, j, &mut HashMap::new()))
         .collect();
 
-    // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
-    let deps = g.depends(n);
-    let mut linear: Vec<usize> = Vec::new();
-    for j in 0..n {
-        let d = &deps[grads[j] as usize];
-        let hits = |k: usize| d[k / 64] >> (k % 64) & 1 == 1;
-        if !hits(j) && !linear.iter().any(|&k| hits(k)) {
-            linear.push(j);
-        }
-    }
-    let sep = if linear.is_empty() {
-        None
-    } else {
-        let mut zero = vec![false; n];
-        for &k in &linear {
-            zero[k] = true;
-        }
-        let c = g.zeroed(f, &zero, &mut HashMap::new());
-        let mut outs = vec![c];
-        outs.extend(linear.iter().map(|&k| grads[k]));
-        Some(g.program(&outs))
-    };
+    let (linear, sep) = linear_program(&mut g, f, &grads);
     #[cfg(feature = "hessian")]
     let fhj = (n <= HESSIAN_MAX_PARAMS).then(|| {
         // ∂²f/∂θ_j∂θ_k = diff(∂f/∂θ_j, k): differentiate each gradient node again.
@@ -1061,9 +1068,12 @@ mod tests {
     /// and deliberately not asserted (documented in the exploration report).
     #[cfg(feature = "alg-simplify")]
     #[test]
+    // Enumerates one case per simplify rule; splitting would duplicate the check loop.
+    #[allow(clippy::too_many_lines)]
     fn alg_simplify_matches_original_in_domain() {
+        type OrigFn = Box<dyn Fn(f64, &[f64]) -> f64>;
         // (expr, theta, original f(x, theta) written out by hand)
-        let cases: Vec<(&str, Vec<f64>, Box<dyn Fn(f64, &[f64]) -> f64>)> = vec![
+        let cases: Vec<(&str, Vec<f64>, OrigFn)> = vec![
             (
                 "exp(a*x)*exp(b*x)+c",
                 vec![0.8, -0.3, 0.25],

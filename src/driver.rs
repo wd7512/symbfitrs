@@ -149,6 +149,8 @@ impl CompiledModel {
 /// their variance, or when the fit is below the (currently disabled)
 /// work threshold. A non-finite start loss always runs the estimator.
 #[cfg(feature = "struct-init")]
+// Work gate shipped disabled (STRUCT_INIT_MIN_WORK = 0, see constants); the comparison is the documented knob.
+#[allow(clippy::absurd_extreme_comparisons)]
 fn struct_pregate_skip(loss_p0: f64, scale: f64, work: usize) -> bool {
     (loss_p0.is_finite()
         && scale.is_finite()
@@ -170,6 +172,8 @@ fn struct_y_variance(y_eff: &[f64]) -> f64 {
     y_eff.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / m as f64
 }
 
+// Staged-start pipeline (bounds clamp, spectral/struct/lin starts, supervised run) sharing prob/theta0/opts.
+#[allow(clippy::too_many_lines)]
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
@@ -205,7 +209,8 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // budget (the deadline starts at t0 above).
     #[cfg(feature = "spectral-init")]
     if let Some(idx) = &options.spectral_init {
-        let gated = p >= crate::constants::SPECTRAL_MIN_P && p <= crate::constants::SPECTRAL_MAX_P;
+        let gated =
+            (crate::constants::SPECTRAL_MIN_P..=crate::constants::SPECTRAL_MAX_P).contains(&p);
         if data.x.len() == 1 && gated && !idx.is_empty() && idx.iter().all(|&i| i < p) {
             let est = crate::spectral::spectral_estimate(&data.x[0], &data.y, idx.len());
             if let Some(est) = est {

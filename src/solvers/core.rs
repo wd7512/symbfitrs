@@ -51,7 +51,8 @@ pub fn solve<F: Lsq + SketchTrial>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> St
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
 /// original closed-form loop; only the bounded instantiation carries the active-set work.
-#[allow(clippy::too_many_lines)]
+// Single LM loop: damping, acceptance and Anderson state are threaded through it; extraction would thread ~20 locals.
+#[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
@@ -473,9 +474,7 @@ fn run<F: Lsq + SketchTrial, const BOUNDED: bool>(
                 anderson_hist_x.remove(0);
                 anderson_hist_g.remove(0);
             }
-            if anderson_cooldown_left > 0 {
-                anderson_cooldown_left -= 1;
-            }
+            anderson_cooldown_left = anderson_cooldown_left.saturating_sub(1);
             anderson_since_attempt += 1;
             let eligible = pushed
                 && anderson_cooldown_left == 0
@@ -1186,8 +1185,8 @@ mod tests {
         for q in [0.9f64, 0.99] {
             let (mut xs, mut gs) = (Vec::new(), Vec::new());
             for i in 0..4 {
-                xs.push(DVector::from_vec(vec![2.0 * q.powi(i as i32)]));
-                gs.push(DVector::from_vec(vec![2.0 * q.powi(i as i32 + 1)]));
+                xs.push(DVector::from_vec(vec![2.0 * q.powi(i)]));
+                gs.push(DVector::from_vec(vec![2.0 * q.powi(i + 1)]));
             }
             let cand = anderson_candidate(&xs, &gs, &DVector::from_vec(vec![1.0]), &cfg)
                 .expect("geometric history extrapolates");
@@ -1198,12 +1197,12 @@ mod tests {
         let (mut xs, mut gs) = (Vec::new(), Vec::new());
         for i in 0..5 {
             xs.push(DVector::from_vec(vec![
-                star[0] + 3.0 * rates[0].powi(i as i32),
-                star[1] - 1.0 * rates[1].powi(i as i32),
+                star[0] + 3.0 * rates[0].powi(i),
+                star[1] - 1.0 * rates[1].powi(i),
             ]));
             gs.push(DVector::from_vec(vec![
-                star[0] + 3.0 * rates[0].powi(i as i32 + 1),
-                star[1] - 1.0 * rates[1].powi(i as i32 + 1),
+                star[0] + 3.0 * rates[0].powi(i + 1),
+                star[1] - 1.0 * rates[1].powi(i + 1),
             ]));
         }
         let cand = anderson_candidate(&xs, &gs, &DVector::from_vec(vec![1.0, 1.0]), &cfg)
@@ -1494,6 +1493,42 @@ impl AndersonCfg {
     }
 }
 
+/// Truncated-pseudoinverse Anderson coefficients `a` minimising
+/// `||f_last + DF a||` (Gram SVD, rank-truncated); `None` on a degenerate Gram.
+#[cfg(feature = "anderson")]
+fn anderson_coefficients(
+    dfm: &DMatrix<f64>,
+    f_last: &DVector<f64>,
+    cfg: &AndersonCfg,
+) -> Option<DVector<f64>> {
+    let c = dfm.ncols();
+    let gram = dfm.tr_mul(dfm);
+    let rhs = &dfm.tr_mul(f_last) * -1.0;
+    let svd = gram.svd(true, true);
+    let Some(v_t) = &svd.v_t else { return None };
+    let sing = &svd.singular_values;
+    let smax = sing.iter().copied().fold(0.0f64, f64::max);
+    if !(smax > 0.0 && smax.is_finite()) || !sing.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    // Gram = V diag(sing) V^T (PSD), `v_t` rows are the eigenvectors:
+    // a = sum_{kept i} (v_i^T rhs / sing_i) v_i.
+    let tmp = v_t * &rhs;
+    let mut a: DVector<f64> = DVector::zeros(c);
+    for i in 0..c {
+        if sing[i] > cfg.rank_rtol * smax && sing[i] > 0.0 {
+            let coef = tmp[i] / sing[i];
+            for j in 0..c {
+                a[j] += v_t[(i, j)] * coef;
+            }
+        }
+    }
+    if !a.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some(a)
+}
+
 /// Anderson (type-II) candidate from the last `p` accepted-step pairs
 /// `(hist_x[i], hist_g[i] = G(hist_x[i]))`, oldest first, in the column-scaled
 /// metric `d`: eliminate `alpha_last = 1 - sum alpha_i` from
@@ -1538,35 +1573,15 @@ fn anderson_candidate(
             dfm[(i, j)] = fs[j][i] - f_last[i];
         }
     }
-    let gram = dfm.tr_mul(&dfm);
-    let rhs = &dfm.tr_mul(f_last) * -1.0;
-    let svd = gram.svd(true, true);
-    let Some(v_t) = &svd.v_t else { return None };
-    let sing = &svd.singular_values;
-    let smax = sing.iter().copied().fold(0.0f64, f64::max);
-    if !(smax > 0.0 && smax.is_finite()) || !sing.iter().all(|v| v.is_finite()) {
-        return None;
-    }
-    // Gram = V diag(sing) V^T (PSD), `v_t` rows are the eigenvectors:
-    // a = sum_{kept i} (v_i^T rhs / sing_i) v_i.
-    let tmp = v_t * &rhs;
-    let mut a: DVector<f64> = DVector::zeros(c);
-    for i in 0..c {
-        if sing[i] > cfg.rank_rtol * smax && sing[i] > 0.0 {
-            let coef = tmp[i] / sing[i];
-            for j in 0..c {
-                a[j] += v_t[(i, j)] * coef;
-            }
-        }
-    }
-    if !a.iter().all(|v| v.is_finite()) {
-        return None;
-    }
+    let a = anderson_coefficients(&dfm, f_last, cfg)?;
     // Predicted fixed-point residual after mixing; spend no evaluation
     // unless the model says it shrinks clearly.
     let resid = f_last + &dfm * &a;
     let pred_ratio_val = resid.norm() / f_last_norm;
-    if !(pred_ratio_val <= cfg.pred_ratio) {
+    if !matches!(
+        pred_ratio_val.partial_cmp(&cfg.pred_ratio),
+        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+    ) {
         return None;
     }
     let alpha_last: f64 = 1.0 - a.iter().sum::<f64>();

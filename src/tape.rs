@@ -234,6 +234,8 @@ fn binary(
 /// `unary` uses, so the scan can re-read inputs after the kernel pass
 /// without any offset arithmetic. Exact mode is plain `unary(exact)`.
 #[inline(always)]
+// Mirrors unary's slice/operand layout plus the kernel/needs/exact selection triple on the hot path.
+#[allow(clippy::too_many_arguments)]
 fn unary_selected(
     buf: &mut [f64],
     out: usize,
@@ -267,6 +269,8 @@ fn unary_selected(
 /// from the retained input slices and recomputes flagged lanes exactly.
 /// Exact mode is plain `binary(exact)`.
 #[inline(always)]
+// Mirrors binary's slice/operand layout plus the kernel/needs/exact selection triple on the hot path.
+#[allow(clippy::too_many_arguments)]
 fn binary_selected(
     buf: &mut [f64],
     out: usize,
@@ -555,10 +559,10 @@ fn decode(
     _prog: &Program,
     op: &Op,
     i: usize,
-    off: &[usize],
-    width: &[usize],
+    off_width: (&[usize], &[usize]),
     kernel_mode: bool,
 ) -> Instr {
+    let (off, width) = off_width;
     let mut ins = Instr {
         out: off[i] as u32,
         ..Default::default()
@@ -610,6 +614,8 @@ fn decode(
 /// operation, to exactly the inputs, in exactly the per-element order
 /// dev's `exec` did; only dispatch and operand resolution differ.
 #[inline(always)]
+// Tag dispatch mirroring decode's tag map; each arm applies one op to resolved operands.
+#[allow(clippy::too_many_lines)]
 fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
     let out = ins.out as usize;
     let (a, wa) = decode_loc(ins.a, m);
@@ -888,12 +894,11 @@ fn build_plan(instrs: &[Instr], m: usize) -> Vec<Plan> {
 fn unary_tile(
     buf: &mut [f64],
     out: usize,
-    a: usize,
-    w: usize,
-    s: usize,
-    e: usize,
+    (a, w): (usize, usize),
+    rows: std::ops::Range<usize>,
     f: impl Fn(f64) -> f64,
 ) {
+    let (s, e) = (rows.start, rows.end);
     let (pre, tail) = buf.split_at_mut(out);
     let (dst, post) = tail.split_at_mut(w);
     let src = input(pre, post, w, (a, w));
@@ -910,11 +915,11 @@ fn binary_tile(
     buf: &mut [f64],
     out: usize,
     [(a, wa), (b, wb)]: [(usize, usize); 2],
-    w: usize,
-    s: usize,
-    e: usize,
+    rows: std::ops::Range<usize>,
     f: impl Fn(f64, f64) -> f64,
 ) {
+    let w = wa.max(wb);
+    let (s, e) = (rows.start, rows.end);
     let (pre, tail) = buf.split_at_mut(out);
     let (dst, post) = tail.split_at_mut(w);
     let dst = &mut dst[s..e];
@@ -951,26 +956,23 @@ fn run_trivial_tile(buf: &mut [f64], ins: Instr, m: usize, s: usize, e: usize) {
     let (a, wa) = decode_loc(ins.a, m);
     let (b, wb) = decode_loc(ins.b, m);
     let args = [(a, wa), (b, wb)];
-    let w = wa.max(wb);
     match ins.tag & 63 {
         2 => match ins.b as i32 {
-            2 => unary_tile(buf, out, a, wa, s, e, |x| x * x),
-            3 => unary_tile(buf, out, a, wa, s, e, |x| x * x * x),
-            -1 => unary_tile(buf, out, a, wa, s, e, |x| 1.0 / x),
-            -2 => unary_tile(buf, out, a, wa, s, e, |x| 1.0 / (x * x)),
-            n => unary_tile(buf, out, a, wa, s, e, |x| x.powi(n)),
+            2 => unary_tile(buf, out, (a, wa), s..e, |x| x * x),
+            3 => unary_tile(buf, out, (a, wa), s..e, |x| x * x * x),
+            -1 => unary_tile(buf, out, (a, wa), s..e, |x| 1.0 / x),
+            -2 => unary_tile(buf, out, (a, wa), s..e, |x| 1.0 / (x * x)),
+            n => unary_tile(buf, out, (a, wa), s..e, |x| x.powi(n)),
         },
-        3 => unary_tile(buf, out, a, wa, s, e, |x| -x),
-        22 => binary_tile(buf, out, args, w, s, e, |x, y| x + y),
-        23 => binary_tile(buf, out, args, w, s, e, |x, y| x - y),
-        24 => binary_tile(buf, out, args, w, s, e, |x, y| x * y),
+        3 => unary_tile(buf, out, (a, wa), s..e, |x| -x),
+        22 => binary_tile(buf, out, args, s..e, |x, y| x + y),
+        23 => binary_tile(buf, out, args, s..e, |x, y| x - y),
+        24 => binary_tile(buf, out, args, s..e, |x, y| x * y),
         25 => binary_tile(
             buf,
             out,
             args,
-            w,
-            s,
-            e,
+            s..e,
             |x, y| {
                 if x == 0.0 {
                     0.0
@@ -979,7 +981,7 @@ fn run_trivial_tile(buf: &mut [f64], ins: Instr, m: usize, s: usize, e: usize) {
                 }
             },
         ),
-        26 => binary_tile(buf, out, args, w, s, e, |x, y| x / y),
+        26 => binary_tile(buf, out, args, s..e, |x, y| x / y),
         _ => unreachable!(),
     }
 }
@@ -1020,6 +1022,43 @@ fn order_kernel_mode(vars: &[Vec<f64>], m: usize) -> bool {
     })
 }
 
+/// Per-register widths and dynamic flags for [`Bound::new`]: Var registers
+/// take width `m`, Param registers are dynamic, other registers inherit the
+/// max width / dynamic flag of their operands.
+fn bind_layout(
+    prog: &Program,
+    n_vars: usize,
+    m: usize,
+    n_params: usize,
+) -> Result<(Vec<usize>, Vec<bool>), String> {
+    let n = prog.ops.len();
+    let mut width = vec![1usize; n];
+    let mut is_dyn = vec![false; n];
+    for (i, op) in prog.ops.iter().enumerate() {
+        match *op {
+            Op::Var(j) => {
+                if j as usize >= n_vars {
+                    return Err(format!("var {j} but only {n_vars} data columns"));
+                }
+                width[i] = m;
+            }
+            Op::Param(j) => {
+                if j as usize >= n_params {
+                    return Err(format!("param {j} out of range (p = {n_params})"));
+                }
+                is_dyn[i] = true;
+            }
+            _ => {
+                for r in op.args().into_iter().flatten() {
+                    width[i] = width[i].max(width[r as usize]);
+                    is_dyn[i] |= is_dyn[r as usize];
+                }
+            }
+        }
+    }
+    Ok((width, is_dyn))
+}
+
 impl Bound {
     /// Bind `prog` to data columns (each of length `m`); `n_params` checks parameter indices.
     pub fn new(
@@ -1029,30 +1068,7 @@ impl Bound {
         n_params: usize,
     ) -> Result<Bound, String> {
         let n = prog.ops.len();
-        let mut width = vec![1usize; n];
-        let mut is_dyn = vec![false; n];
-        for (i, op) in prog.ops.iter().enumerate() {
-            match *op {
-                Op::Var(j) => {
-                    if j as usize >= vars.len() {
-                        return Err(format!("var {j} but only {} data columns", vars.len()));
-                    }
-                    width[i] = m;
-                }
-                Op::Param(j) => {
-                    if j as usize >= n_params {
-                        return Err(format!("param {j} out of range (p = {n_params})"));
-                    }
-                    is_dyn[i] = true;
-                }
-                _ => {
-                    for r in op.args().into_iter().flatten() {
-                        width[i] = width[i].max(width[r as usize]);
-                        is_dyn[i] |= is_dyn[r as usize];
-                    }
-                }
-            }
-        }
+        let (width, is_dyn) = bind_layout(&prog, vars.len(), m, n_params)?;
         let (off, total) = offsets(&prog, &width, &is_dyn);
         // Operand offsets use 31 bits. Reject oversized layouts before narrowing or allocating.
         if total > MAX_SLOTS {
@@ -1083,8 +1099,7 @@ impl Bound {
                     &bound.program,
                     op,
                     i,
-                    &bound.off,
-                    &bound.width,
+                    (&bound.off, &bound.width),
                     #[cfg(feature = "order-policy")]
                     kernel_mode,
                     #[cfg(not(feature = "order-policy"))]
@@ -1099,7 +1114,7 @@ impl Bound {
                     op => {
                         // Static registers stay exact libm at bind: no
                         // kernel bit on a one-shot instruction.
-                        let ins = decode(&bound.program, &op, i, &bound.off, &bound.width, false);
+                        let ins = decode(&bound.program, &op, i, (&bound.off, &bound.width), false);
                         run_one(&mut bound.buf, ins, &[], m);
                     }
                 }
@@ -1547,6 +1562,8 @@ mod tests {
     /// accuracy; with no fastmath features everything is exact libm and
     /// both assertions hold trivially.
     #[test]
+    // Enumerates per-op lane tables (exp/tanh/erf/erfc/pow) sharing the lane check; splitting would duplicate it.
+    #[allow(clippy::too_many_lines)]
     fn fastmath_fixup_lanes_match_libm_exactly() {
         fn eval_un(u: Un, xs: &[f64]) -> Vec<f64> {
             let p = Program {
@@ -1803,6 +1820,8 @@ mod tests {
     /// last-use offsets — the fused live-range extension must keep t intact.
     #[cfg(feature = "fast-log")]
     #[test]
+    // Enumerates fused-pattern variants (operand order x interleaving) sharing the setup.
+    #[allow(clippy::too_many_lines)]
     fn fused_log1p_matches_unfused_composition_to_kernel_accuracy() {
         let x = [0.0, 0.001, 0.1, 1.0, 2.5, 10.0];
         // op order: Var, Param(b), t=b*x, Const(1), add, [junk], log(add)

@@ -86,6 +86,33 @@ pub struct Problem {
     sketch: Option<SketchTape>,
 }
 
+/// Shape checks for [`Problem::new`]: column count, column lengths, weight
+/// length, non-empty targets. Returns `(m, p)`.
+fn check_shapes(
+    c: &Compiled,
+    x: &[Vec<f64>],
+    y: &[f64],
+    w: &Option<Vec<f64>>,
+) -> Result<(usize, usize), String> {
+    let (m, p) = (y.len(), c.params.len());
+    let (columns, expected) = (x.len(), c.variables.len());
+    if columns != expected {
+        return Err(format!(
+            "expected {expected} variable columns, got {columns}"
+        ));
+    }
+    if let Some(n) = x.iter().map(Vec::len).find(|n| *n != m) {
+        return Err(format!("x has a column of length {n}, y has length {m}"));
+    }
+    if w.as_ref().is_some_and(|w| w.len() != m) {
+        return Err(format!("weights must have length {m}"));
+    }
+    if m == 0 {
+        return Err("no data points".into());
+    }
+    Ok((m, p))
+}
+
 impl Problem {
     /// Bind a compiled model to data: `x` holds one column per variable; loss = mean of r².
     pub fn new(
@@ -95,22 +122,7 @@ impl Problem {
         w: Option<Vec<f64>>,
     ) -> Result<Problem, String> {
         let x = x.into();
-        let (m, p) = (y.len(), c.params.len());
-        let (columns, expected) = (x.len(), c.variables.len());
-        if columns != expected {
-            return Err(format!(
-                "expected {expected} variable columns, got {columns}"
-            ));
-        }
-        if let Some(n) = x.iter().map(Vec::len).find(|n| *n != m) {
-            return Err(format!("x has a column of length {n}, y has length {m}"));
-        }
-        if w.as_ref().is_some_and(|w| w.len() != m) {
-            return Err(format!("weights must have length {m}"));
-        }
-        if m == 0 {
-            return Err("no data points".into());
-        }
+        let (m, p) = check_shapes(c, &x, &y, &w)?;
         let (y_eff, raw_y) = match &w {
             Some(w) => (y.iter().zip(w).map(|(a, b)| a * b).collect(), Some(y)),
             None => (y, None),

@@ -251,7 +251,7 @@ fn small_chol_diag(ata: &DMatrix<f64>) -> Option<(f64, f64)> {
             }
         }
         let diag = m[idx(j, j)];
-        if diag == 0.0 || !(diag >= 0.0) {
+        if diag.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
             return None;
         }
         let denom = diag.sqrt();
@@ -392,6 +392,8 @@ fn factor32(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Factor> {
 }
 
 impl LmFactor {
+    // Factorisation dispatch (normal fast path, mixed-precision fallbacks, SVD) sharing a/b/grad.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn new(
         a: &DMatrix<f64>,
         b: &DVector<f64>,
@@ -494,6 +496,8 @@ impl LmFactor {
         factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
     }
 
+    // Per-variant step dispatch mirroring LmFactor variants; the Normal arm is the recycled-buffer solve.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
