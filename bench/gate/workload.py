@@ -253,7 +253,13 @@ def _cases(*, compact=False, empirical_compact=False):
         directory = CONFIG_DIR / "compact" if compact and suite != "fitbenchmarking" else CONFIG_DIR
         cases.extend(_suite(suite, 25.0, directory))
     if empirical_compact:
-        for suite in ("soil_retention", "ecoli_growth", "xps_spectra", "pstr_investment", "impedance"):
+        for suite in (
+            "soil_retention",
+            "ecoli_growth",
+            "xps_spectra",
+            "pstr_investment",
+            "impedance",
+        ):
             cases.extend(_suite(suite, 25.0, CONFIG_DIR / "compact"))
     return cases
 

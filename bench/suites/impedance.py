@@ -107,7 +107,7 @@ def stacked(w, z):
     n = len(w)
     x = np.column_stack([np.tile(w, 2), np.repeat([1.0, 0.0], n), np.repeat([0.0, 1.0], n)])
     y = np.concatenate([z.real, z.imag])
-    moduli = np.array([_hypot_det(r, i) for r, i in zip(z.real, z.imag)])
+    moduli = np.array([_hypot_det(r, i) for r, i in zip(z.real, z.imag, strict=True)])
     weights = np.tile(1.0 / moduli, 2)
     return x, y, weights
 
@@ -152,13 +152,11 @@ def battery_problems(spec, f, z, sid, rng):
     omega = 2 * np.pi * f
     x, y, weights = stacked(omega / omega.max(), z)
     span = _ln_det(float(omega.max() / omega.min()))
-    moduli = np.array([_hypot_det(r, i) for r, i in zip(z.real, z.imag)])
+    moduli = np.array([_hypot_det(r, i) for r, i in zip(z.real, z.imag, strict=True)])
     for k in spec.relaxation_counts:
         logs = (np.arange(k) + 0.5) * span / k
         fixed = relaxation_model(x, k, logs)
-        optimum = conditional_start(
-            fixed, y, weights, np.empty(0), [_exp_det(v) for v in logs]
-        )
+        optimum = conditional_start(fixed, y, weights, np.empty(0), [_exp_det(v) for v in logs])
         # Neither timed start is the independently computed optimum.
         start = np.zeros(fixed.p)
         start[0] = np.median(z.real)

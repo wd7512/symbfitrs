@@ -144,11 +144,7 @@ jobs:
           git cat-file -e "$CAND_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$CAND_SHA"
           bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
       - name: Prepare benchmark inputs from the trusted checkout
-        run: |
-          uv run --offline --no-sync -m bench.prepare
-          # Panel v4 includes fetched-only PSTR cases; the pinned archive is
-          # fetched in-job (SHA-256 fail-closed) and never bundled.
-          uv run --no-sync python -m bench.fetch_pstr
+        run: uv run --offline --no-sync -m bench.prepare
       - if: github.event_name == 'pull_request'
         name: Check out the gate ledger
         run: bash .github/gate-ledger.sh checkout "$RUNNER_TEMP/gate-ledger"

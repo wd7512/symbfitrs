@@ -154,7 +154,8 @@ def _evidence(args):
     from .workers import ask, worker, write_cases
 
     cases = (
-        build_compact_v4_workload() if getattr(args, "workload", "compact") == "v4"
+        build_compact_v4_workload()
+        if getattr(args, "workload", "compact") == "v4"
         else build_compact_workload()
     )
     path = write_cases(cases, args.out.with_suffix(".cases.json"))

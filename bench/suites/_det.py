@@ -46,9 +46,10 @@ def ols(design, target):
     values = y.tolist()
     n = len(cols)
     gram = [
-        [math.fsum(x * z for x, z in zip(cols[i], cols[j])) for j in range(n)] for i in range(n)
+        [math.fsum(x * z for x, z in zip(cols[i], cols[j], strict=True)) for j in range(n)]
+        for i in range(n)
     ]
-    rhs = [math.fsum(x * t for x, t in zip(cols[i], values)) for i in range(n)]
+    rhs = [math.fsum(x * t for x, t in zip(cols[i], values, strict=True)) for i in range(n)]
     beta = solve(gram, rhs)
     if beta is None:
         fallback, *_ = np.linalg.lstsq(a, y, rcond=None)
