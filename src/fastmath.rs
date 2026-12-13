@@ -24,13 +24,17 @@
 #![allow(dead_code)]
 
 const MAGIC: f64 = 6755399441055744.0; // 2^52 + 2^51
-const INV_LOG2E: f64 = 1.4426950408889634;
+const INV_LOG2E: f64 = std::f64::consts::LOG2_E;
+// Excessive-precision digits kept: they document the Cody-Waite HI/LO split.
+#[allow(clippy::excessive_precision)]
 const LN2_HI: f64 = 6.93147180369123816490e-01;
+// Excessive-precision digits kept: they document the Cody-Waite HI/LO split.
+#[allow(clippy::excessive_precision)]
 const LN2_LO: f64 = 1.90821492927058770002e-10; // HI + LO == ln2 to 2e-22
-const LN2: f64 = 0.6931471805599453;
-const SQRT_2: f64 = 1.4142135623730951;
+const LN2: f64 = std::f64::consts::LN_2;
+const SQRT_2: f64 = std::f64::consts::SQRT_2;
 const TWO_OVER_LN2: f64 = 2.8853900817779268;
-const TWO_OVER_SQRT_PI: f64 = 1.1283791670955126;
+const TWO_OVER_SQRT_PI: f64 = std::f64::consts::FRAC_2_SQRT_PI;
 const SQRT_PI: f64 = 1.772453850905516;
 
 /// exp-kernel safe range for its argument. The kernel clamps the binary
@@ -103,7 +107,7 @@ pub(crate) fn exp_kernel_eval(x: f64) -> f64 {
 /// comparisons are false for NaN, so the negation flags it).
 #[inline]
 pub(crate) fn exp_needs_fixup(x: f64) -> bool {
-    !(x >= EXP_FIXUP_LO && x <= EXP_FIXUP_HI)
+    !(EXP_FIXUP_LO..=EXP_FIXUP_HI).contains(&x)
 }
 
 // ---- log2 / pow ---------------------------------------------------------------
@@ -158,6 +162,8 @@ pub(crate) fn pow_eval(x: f64, y: f64) -> f64 {
 /// bit pattern) instead of recomputing `log2_kernel` in the scan: it is
 /// conservative only within one exponent step of the boundary, where the
 /// flagged lane is recomputed exactly anyway.
+// NaN-catching by design: `!(x >= MIN_POSITIVE)` must flag NaN bases.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 #[inline]
 pub(crate) fn pow_needs_fixup(x: f64, y: f64) -> bool {
     if !(x >= f64::MIN_POSITIVE) || !x.is_finite() || !y.is_finite() {
@@ -228,6 +234,8 @@ pub(crate) fn ln_eval(x: f64) -> f64 {
 /// smallest normal (subnormal/zero/negative — the bit extraction assumes a
 /// normal mantissa) or non-finite. NaN is caught by the first clause
 /// (`NaN >= MIN_POSITIVE` is false).
+// NaN-catching by design: `!(x >= MIN_POSITIVE)` must flag NaN.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 #[inline]
 pub(crate) fn ln_needs_fixup(x: f64) -> bool {
     !(x >= f64::MIN_POSITIVE) || !x.is_finite()
@@ -463,6 +471,8 @@ pub(crate) fn erfc_eval(x: f64) -> f64 {
 /// overflows the clamped exp kernel and resurrects garbage, so |x| > 1e6
 /// (and non-finite x, where the kernels return NaN instead of +-1/0/2) is
 /// flagged. -0 is flagged too: the sign branch returns +0 for erf(-0).
+// NaN-catching by design: `!(|x| <= 1e6)` must flag NaN.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 #[inline]
 pub(crate) fn erf_needs_fixup(x: f64) -> bool {
     !(x.abs() <= 1e6) || (x == 0.0 && x.is_sign_negative())
@@ -630,7 +640,7 @@ mod tests {
                     let z = y * log2_kernel(x) * LN2;
                     if !pow_needs_fixup(x, y) {
                         assert!(
-                            z >= EXP_FIXUP_LO - 1e-6 && z <= EXP_FIXUP_HI + 1e-6,
+                            (EXP_FIXUP_LO - 1e-6..=EXP_FIXUP_HI + 1e-6).contains(&z),
                             "unflagged pow {x}^{y} z={z}"
                         );
                     }

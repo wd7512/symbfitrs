@@ -214,6 +214,45 @@ fn sigmoid_exp_arg(prog: &Program, den: u32) -> Option<u32> {
     None
 }
 
+/// Dependence class of a binary op from its operands' classes;
+/// `pow_const` is the exponent operand's constant value (only `Bin::Pow`
+/// reads it, so computing it eagerly for other ops is inert).
+fn bin_state(b: Bin, sa: u8, sb: u8, pow_const: Option<f64>) -> u8 {
+    const STATIC: u8 = 0;
+    const AFFINE: u8 = 1;
+    const OTHER: u8 = 2;
+    match b {
+        Bin::Add | Bin::Sub => match (sa, sb) {
+            (OTHER, _) | (_, OTHER) => OTHER,
+            (AFFINE, _) | (_, AFFINE) => AFFINE,
+            _ => STATIC,
+        },
+        Bin::Mul | Bin::MulZ => match (sa, sb) {
+            (STATIC, STATIC) => STATIC,
+            (STATIC, AFFINE) | (AFFINE, STATIC) => AFFINE,
+            _ => OTHER,
+        },
+        Bin::Div => match (sa, sb) {
+            (STATIC, STATIC) => STATIC,
+            (AFFINE, STATIC) => AFFINE,
+            _ => OTHER,
+        },
+        Bin::Pow => match pow_const {
+            Some(0.0) => STATIC,
+            Some(1.0) if sa == AFFINE && sb == STATIC => AFFINE,
+            _ if sa == STATIC && sb == STATIC => STATIC,
+            _ => OTHER,
+        },
+        _ => {
+            if sa == STATIC && sb == STATIC {
+                STATIC
+            } else {
+                OTHER
+            }
+        }
+    }
+}
+
 /// Per-register dependence class over the `f` program, in SSA order:
 /// 0 = parameter-independent, 1 = affine in the parameters (at most
 /// linear, with parameter-free coefficients), 2 = anything else.
@@ -255,36 +294,7 @@ fn affine_states(prog: &Program) -> Vec<u8> {
             },
             Op::Bin(b, a, c) => {
                 let (sa, sb) = (at(a), at(c));
-                match b {
-                    Bin::Add | Bin::Sub => match (sa, sb) {
-                        (OTHER, _) | (_, OTHER) => OTHER,
-                        (AFFINE, _) | (_, AFFINE) => AFFINE,
-                        _ => STATIC,
-                    },
-                    Bin::Mul | Bin::MulZ => match (sa, sb) {
-                        (STATIC, STATIC) => STATIC,
-                        (STATIC, AFFINE) | (AFFINE, STATIC) => AFFINE,
-                        _ => OTHER,
-                    },
-                    Bin::Div => match (sa, sb) {
-                        (STATIC, STATIC) => STATIC,
-                        (AFFINE, STATIC) => AFFINE,
-                        _ => OTHER,
-                    },
-                    Bin::Pow => match const_value(prog, c) {
-                        Some(0.0) => STATIC,
-                        Some(1.0) if sa == AFFINE && sb == STATIC => AFFINE,
-                        _ if sa == STATIC && sb == STATIC => STATIC,
-                        _ => OTHER,
-                    },
-                    _ => {
-                        if sa == STATIC && sb == STATIC {
-                            STATIC
-                        } else {
-                            OTHER
-                        }
-                    }
-                }
+                bin_state(b, sa, sb, const_value(prog, c))
             }
         };
     }
@@ -519,16 +529,16 @@ fn gemv_tr(a: &DMatrix<f64>, r: &[f64], out: &mut [f64]) {
     for (j, o) in out.iter_mut().enumerate() {
         let col = &s[j * m..(j + 1) * m];
         let (mut a0, mut a1, mut a2, mut a3) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-        let mut cols = col.chunks_exact(4);
-        let mut rs = r.chunks_exact(4);
-        for (c, v) in cols.by_ref().zip(rs.by_ref()) {
+        let (cols, col_rem) = col.as_chunks::<4>();
+        let (rs, r_rem) = r.as_chunks::<4>();
+        for (c, v) in cols.iter().zip(rs) {
             a0 += c[0] * v[0];
             a1 += c[1] * v[1];
             a2 += c[2] * v[2];
             a3 += c[3] * v[3];
         }
         let mut tail = (a0 + a1) + (a2 + a3);
-        for (&av, &rv) in cols.remainder().iter().zip(rs.remainder()) {
+        for (&av, &rv) in col_rem.iter().zip(r_rem) {
             tail += av * rv;
         }
         *o = tail;
@@ -552,6 +562,8 @@ fn norm_sq(v: &[f64]) -> f64 {
 /// direction, or any non-finite iterate. `#[doc(hidden)]` `pub` so
 /// `cglsbench` can time it against `solve_ls_chol` directly.
 #[doc(hidden)]
+// One CG loop whose iterations share theta/residual/direction state.
+#[allow(clippy::too_many_lines)]
 pub fn solve_ls_cgls(a: &DMatrix<f64>, b: &[f64]) -> Option<CglsOutcome> {
     let (m, p) = (a.nrows(), a.ncols());
     if p == 0 || b.len() != m {
@@ -672,6 +684,88 @@ pub fn linearised_start(prob: &mut Problem, y: &[f64], w: Option<&[f64]>) -> Opt
     linearised_start_gated(prob, y, w, LinkGate::Any)
 }
 
+/// Design `A[:, j] = J[:, j] / g'(z0)` row-wise from the Jacobian at 0.
+/// `None` on a non-finite/zero derivative, a non-finite entry, or a
+/// zero/non-finite squared norm: a degenerate (zero-norm) design makes
+/// the affinity residual meaningless (see the caller).
+fn design_from_jacobian(link: Link, z0: &[f64], jac0: &DMatrix<f64>) -> Option<DMatrix<f64>> {
+    let (m, p) = (jac0.nrows(), jac0.ncols());
+    let mut a = DMatrix::<f64>::zeros(m, p);
+    let mut a_norm_sq = 0.0f64;
+    for i in 0..m {
+        let gp = link_deriv(link, z0[i]);
+        if !gp.is_finite() || gp == 0.0 {
+            return None;
+        }
+        for j in 0..p {
+            let v = jac0[(i, j)] / gp;
+            if !v.is_finite() {
+                return None;
+            }
+            a[(i, j)] = v;
+            a_norm_sq += v * v;
+        }
+    }
+    if !a_norm_sq.is_finite() || a_norm_sq == 0.0 {
+        return None;
+    }
+    Some(a)
+}
+
+/// Whether `z(theta) = z0 + A theta` reproduces every probe's inverted
+/// link values to [`AFFINITY_TOL`] (unweighted; dead rows skipped).
+fn probes_affine(
+    link: Link,
+    probes: &[(Vec<f64>, Vec<f64>)],
+    a: &DMatrix<f64>,
+    z0: &[f64],
+    dead: &[bool],
+) -> bool {
+    let (m, p) = (a.nrows(), a.ncols());
+    for (theta_probe, f_probe) in probes {
+        let Some(z_probe) = invert_masked(link, f_probe, dead) else {
+            return false;
+        };
+        let (mut diff_sq, mut norm_sq) = (0.0f64, 0.0f64);
+        for i in 0..m {
+            if dead[i] {
+                continue;
+            }
+            let pred: f64 = (0..p).map(|j| a[(i, j)] * theta_probe[j]).sum::<f64>() + z0[i];
+            let d = z_probe[i] - pred;
+            diff_sq += d * d;
+            norm_sq += z_probe[i] * z_probe[i];
+        }
+        if !diff_sq.is_finite() || diff_sq.sqrt() / (1.0 + norm_sq.sqrt()) >= AFFINITY_TOL {
+            return false;
+        }
+    }
+    true
+}
+
+/// Divide the weighted Jacobian rows back to raw rows (dead rows stay 0).
+fn unweight_jacobian_rows(jac0: &mut DMatrix<f64>, w: &[f64], dead: &[bool]) {
+    let (m, p) = (jac0.nrows(), jac0.ncols());
+    for i in 0..m {
+        if !dead[i] {
+            for j in 0..p {
+                jac0[(i, j)] /= w[i];
+            }
+        }
+    }
+}
+
+/// Scale the design rows and right-hand side by the fit weights.
+fn weight_design_and_rhs(a: &mut DMatrix<f64>, b: &mut [f64], w: &[f64]) {
+    let (m, p) = (a.nrows(), a.ncols());
+    for i in 0..m {
+        for j in 0..p {
+            a[(i, j)] *= w[i];
+        }
+        b[i] *= w[i];
+    }
+}
+
 /// [`linearised_start`] restricted to a [`LinkGate`]: `NoLink` returns
 /// `None` without spending any probe evaluations, `Only(link)` tries
 /// only that link, `Any` tries all links in the legacy order. The
@@ -703,13 +797,7 @@ pub fn linearised_start_gated(
     prob.jacobian(&zero, &mut jac0);
     // Unweight Jacobian rows (weighted tape output), dead rows stay 0.
     if let Some(w) = weights {
-        for i in 0..m {
-            if !dead[i] {
-                for j in 0..p {
-                    jac0[(i, j)] /= w[i];
-                }
-            }
-        }
+        unweight_jacobian_rows(&mut jac0, w, &dead);
     }
     // Sequential probes from one RNG stream (probe 0 is the historical
     // single probe; the count is adaptive in `p` on the gated path,
@@ -736,64 +824,15 @@ pub fn linearised_start_gated(
         let Some(z0) = invert_masked(link, &f0, &dead) else {
             continue;
         };
-        // Design from the Jacobian at 0: A[:, j] = J[:, j] / g'(z0) row-wise.
-        let mut a = DMatrix::<f64>::zeros(m, p);
-        let mut ok = true;
-        let mut a_norm_sq = 0.0f64;
-        for i in 0..m {
-            let gp = link_deriv(link, z0[i]);
-            if !gp.is_finite() || gp == 0.0 {
-                ok = false;
-                break;
-            }
-            for j in 0..p {
-                let v = jac0[(i, j)] / gp;
-                if !v.is_finite() {
-                    ok = false;
-                    break;
-                }
-                a[(i, j)] = v;
-                a_norm_sq += v * v;
-            }
-            if !ok {
-                break;
-            }
-        }
-        // Degenerate design: J(0) exactly zero (e.g. sin_mixture, where
-        // every derivative factor vanishes at theta=0) makes the
-        // affinity residual meaningless — with A=0 the prediction
-        // is z0 everywhere, and a clamped link whose probe values all
-        // clamp to z0's constant scores a spurious exact 0.0 (the
-        // measured false accept). The LS solve would also return the
-        // zero vector, whose loss can beat a far start and whose basin
-        // is a stationary point. Reject zero/non-finite designs.
-        if !ok || !a_norm_sq.is_finite() || a_norm_sq == 0.0 {
+        // Design from the Jacobian at 0 (degenerate zero/non-finite
+        // designs are rejected inside: with A=0 the affinity residual is
+        // meaningless, the measured sin_mixture false accept).
+        let Some(mut a) = design_from_jacobian(link, &z0, &jac0) else {
             continue;
-        }
+        };
         // Affinity at every pseudo-random probe (unweighted, raw link
         // space; zero-weight rows skipped — they constrain nothing).
-        let mut affinity_ok = true;
-        for (theta_probe, f_probe) in &probes {
-            let Some(z_probe) = invert_masked(link, f_probe, &dead) else {
-                affinity_ok = false;
-                break;
-            };
-            let (mut diff_sq, mut norm_sq) = (0.0f64, 0.0f64);
-            for i in 0..m {
-                if dead[i] {
-                    continue;
-                }
-                let pred: f64 = (0..p).map(|j| a[(i, j)] * theta_probe[j]).sum::<f64>() + z0[i];
-                let d = z_probe[i] - pred;
-                diff_sq += d * d;
-                norm_sq += z_probe[i] * z_probe[i];
-            }
-            if !diff_sq.is_finite() || diff_sq.sqrt() / (1.0 + norm_sq.sqrt()) >= AFFINITY_TOL {
-                affinity_ok = false;
-                break;
-            }
-        }
-        if !affinity_ok {
+        if !probes_affine(link, &probes, &a, &z0, &dead) {
             continue;
         }
         let Some(z_data) = invert_masked(link, y, &dead) else {
@@ -801,12 +840,7 @@ pub fn linearised_start_gated(
         };
         let mut b: Vec<f64> = z_data.iter().zip(&z0).map(|(&zd, &z)| zd - z).collect();
         if let Some(w) = weights {
-            for i in 0..m {
-                for j in 0..p {
-                    a[(i, j)] *= w[i];
-                }
-                b[i] *= w[i];
-            }
+            weight_design_and_rhs(&mut a, &mut b, w);
         }
         if let Some(theta) = solve_ls(&a, &b) {
             return Some(theta);
@@ -945,6 +979,8 @@ mod tests {
         assert!(max_err(&cand, &truth) < 1e-6, "cand {cand:?} vs {truth:?}");
     }
 
+    // Long single multivariate case (setup, candidate, end-to-end fit).
+    #[allow(clippy::too_many_lines)]
     #[test]
     fn multivariate_tanh_candidate_recovers_theta() {
         // p=16 (>= LIN_INIT_MIN_P) with three variable columns: the probe

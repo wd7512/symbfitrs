@@ -39,7 +39,7 @@ pub fn erfcx(x: f64) -> f64 {
     }
     #[cfg(feature = "erfcx-fast")]
     {
-        return erfcx_fast(x);
+        erfcx_fast(x)
     }
     #[cfg(not(feature = "erfcx-fast"))]
     {

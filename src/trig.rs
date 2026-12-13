@@ -20,8 +20,12 @@
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const INV_PIO2: f64 = 0.6366197723675814; // 2/pi
+const INV_PIO2: f64 = std::f64::consts::FRAC_2_PI;
+// Excessive-precision digits kept: they document the Cody-Waite HI/LO split.
+#[allow(clippy::excessive_precision)]
 const PIO2_HI: f64 = 1.57079632673412561417e00;
+// Excessive-precision digits kept: they document the Cody-Waite HI/LO split.
+#[allow(clippy::excessive_precision)]
 const PIO2_LO: f64 = 6.07710050650619224932e-11; // HI + LO == pi/2 to 4e-21
 const MAGIC: f64 = 6755399441055744.0; // 2^52 + 2^51, round-to-nearest
 
@@ -105,7 +109,7 @@ fn sin_poly<const K: usize>(r: f64) -> f64 {
             f *= n as f64;
             n -= 1;
         }
-        (if i % 2 == 0 { 1.0 } else { -1.0 }) / f
+        (if i.is_multiple_of(2) { 1.0 } else { -1.0 }) / f
     }
     let z = r * r;
     let mut p = coef(K);
@@ -127,7 +131,7 @@ fn cos_poly<const K: usize>(r: f64) -> f64 {
             f *= n as f64;
             n -= 1;
         }
-        (if i % 2 == 0 { 1.0 } else { -1.0 }) / f
+        (if i.is_multiple_of(2) { 1.0 } else { -1.0 }) / f
     }
     let z = r * r;
     let mut p = coef(K);
@@ -290,6 +294,8 @@ pub(crate) fn cos_kernel(x: f64) -> f64 {
 /// Whether the tape fixup scan must recompute sin/cos(x) with libm: |x| beyond
 /// the kernel's validated range, or non-finite (NaN included: the `<=`
 /// comparison is false for NaN, so the negation flags it).
+// NaN-catching by design: `!(|x| <= FALLBACK_ABS)` must flag NaN.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 #[allow(dead_code)]
 #[inline]
 pub(crate) fn trig_needs_fixup(x: f64) -> bool {

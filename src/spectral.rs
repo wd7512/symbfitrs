@@ -147,6 +147,8 @@ fn fill_rates(have: &[f64], k: usize) -> Vec<f64> {
 /// SSE of the least-squares fit `a * f(x) + c` to `y`, from sufficient
 /// statistics (`syy = Σy²`, `sy = Σy` supplied by the caller). `f64::INFINITY`
 /// when the basis is (near-)constant so the 2x2 solve is singular.
+// NaN-catching by design: `!(det > 0)` must reject a NaN determinant.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn affine_sse<F: Fn(f64) -> f64>(x: &[f64], y: &[f64], syy: f64, sy: f64, f: F) -> f64 {
     let m = x.len() as f64;
     let (mut sf, mut sff, mut sfy) = (0.0, 0.0, 0.0);
@@ -176,6 +178,11 @@ fn affine_sse<F: Fn(f64) -> f64>(x: &[f64], y: &[f64], syy: f64, sy: f64, f: F) 
 /// Accepted only if the refined fit's relative RMS residual is below 1%
 /// (clean sinusoids refine to ~0.1%; exponential data fits poorly and is
 /// rejected so the caller falls back to [`prony_rates`]).
+// One cohesive 1-D search (crossing estimate, coarse scan, golden refine)
+// sharing one recurrence residual closure; splitting threads that closure.
+#[allow(clippy::too_many_lines)]
+// NaN-catching by design: `!(var > 0)` / `!(det > 0)` must reject NaN.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn esprit_k1(x: &[f64], y: &[f64], h: f64) -> Option<Vec<f64>> {
     let m = y.len();
     if m < 8 {
@@ -498,6 +505,8 @@ fn exp_mse(x: &[f64], y: &[f64], rates: &[f64]) -> f64 {
 /// (the constant cancels), so `r` is the least-squares ratio of successive
 /// differences. Accepted only if the implied `a·exp(−bx) + c` least-squares
 /// fit has relative RMS residual below 1% (sinusoid data is rejected).
+// NaN-catching by design: `!(var > 0)` / `!(den > 0)` must reject NaN.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn prony_k1(x: &[f64], y: &[f64], h: f64) -> Option<Vec<f64>> {
     let m = y.len();
     if m < 8 {

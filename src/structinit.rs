@@ -372,6 +372,31 @@ fn parse_centre_neg(g: &Graph, id: u32) -> Option<(usize, f64, Option<usize>)> {
     }
 }
 
+/// `(base, offset_const, offset_param)`: [`parse_centre_sum`]'s result.
+type CentreSum = (usize, f64, Option<usize>);
+
+/// `±(x − centre)` over a `Sub`/`Add` node's operands, the centre side
+/// parsed by `parse_centre` ([`parse_centre_sum`] or [`parse_centre_neg`]).
+fn simple_diff_centre(
+    g: &Graph,
+    a: u32,
+    b: u32,
+    parse_centre: fn(&Graph, u32) -> Option<CentreSum>,
+) -> Option<CentreExpr> {
+    for (v_side, c_side) in [(a, b), (b, a)] {
+        if let (Some(v), Some((base, off, offp))) = (var(g, v_side), parse_centre(g, c_side)) {
+            return Some(CentreExpr {
+                var: v,
+                base,
+                offset_const: off,
+                offset_param: offp,
+                wrapped: false,
+            });
+        }
+    }
+    None
+}
+
 /// [`CentreExpr`] for a difference node equal to `±(x − centre)` or
 /// `±wrap(x − centre)`, where the centre is a [`parse_centre_sum`] possibly
 /// extended by a constant/parameter subtraction chain (`x − θ_b − K`,
@@ -389,23 +414,8 @@ fn parse_diff_linked(g: &Graph, id: u32) -> Option<CentreExpr> {
         }
         GNode::Un(Un::Neg, a) => parse_diff_linked(g, a),
         GNode::Bin(Bin::Sub, a, b) => {
-            if let (Some(v), Some((base, off, offp))) = (var(g, a), parse_centre_sum(g, b)) {
-                return Some(CentreExpr {
-                    var: v,
-                    base,
-                    offset_const: off,
-                    offset_param: offp,
-                    wrapped: false,
-                });
-            }
-            if let (Some(v), Some((base, off, offp))) = (var(g, b), parse_centre_sum(g, a)) {
-                return Some(CentreExpr {
-                    var: v,
-                    base,
-                    offset_const: off,
-                    offset_param: offp,
-                    wrapped: false,
-                });
+            if let Some(ce) = simple_diff_centre(g, a, b, parse_centre_sum) {
+                return Some(ce);
             }
             // Chain: a difference minus a constant or parameter.
             let mut ce = parse_diff_linked(g, a)?;
@@ -425,23 +435,8 @@ fn parse_diff_linked(g: &Graph, id: u32) -> Option<CentreExpr> {
             None
         }
         GNode::Bin(Bin::Add, a, b) => {
-            if let (Some(v), Some((base, off, offp))) = (var(g, a), parse_centre_neg(g, b)) {
-                return Some(CentreExpr {
-                    var: v,
-                    base,
-                    offset_const: off,
-                    offset_param: offp,
-                    wrapped: false,
-                });
-            }
-            if let (Some(v), Some((base, off, offp))) = (var(g, b), parse_centre_neg(g, a)) {
-                return Some(CentreExpr {
-                    var: v,
-                    base,
-                    offset_const: off,
-                    offset_param: offp,
-                    wrapped: false,
-                });
+            if let Some(ce) = simple_diff_centre(g, a, b, parse_centre_neg) {
+                return Some(ce);
             }
             // Chain: a difference plus a constant (centre shifts down).
             for (d_side, k_side) in [(a, b), (b, a)] {
@@ -614,6 +609,8 @@ struct ParsedTerm {
     lorentz_unnorm: bool,
 }
 
+// Shape fields forward verbatim into `ParsedTerm`; a bundle struct would be single-use.
+#[allow(clippy::too_many_arguments)]
 fn term_from_ce(
     ce: CentreExpr,
     width: usize,
@@ -693,6 +690,51 @@ fn parse_one_minus_param(g: &Graph, id: u32) -> Option<usize> {
     }
 }
 
+/// One addend of [`pv_sum_term`]: classify a `Mul`/`Div` term node into
+/// the gauss/lorentz slots (a duplicate slot is `None`). Returns whether
+/// the term matched either addend form.
+fn pv_sum_addend(
+    g: &Graph,
+    tid: u32,
+    gt: &mut Option<(usize, ParsedTerm)>,
+    lt: &mut Option<(usize, ParsedTerm)>,
+) -> Option<bool> {
+    let mut matched = false;
+    if let GNode::Bin(Bin::Mul, a, b) = node(g, tid)? {
+        for (c_side, b_side) in [(a, b), (b, a)] {
+            if let Some(r) = param(g, c_side) {
+                if let Some(t) = lorentz_term(g, b_side) {
+                    if lt.is_some() {
+                        return None;
+                    }
+                    *lt = Some((r, t));
+                    matched = true;
+                }
+            }
+            if let Some(r) = parse_one_minus_param(g, c_side) {
+                if let Some(t) = gauss_term(g, b_side) {
+                    if gt.is_some() {
+                        return None;
+                    }
+                    *gt = Some((r, t));
+                    matched = true;
+                }
+            }
+        }
+    } else if let GNode::Bin(Bin::Div, a, b) = node(g, tid)? {
+        // `θ_r / D` lorentzian addend.
+        if let (Some(r), Some(den)) = (param(g, a), parse_lorentz_denom(g, b)) {
+            let t = term_from_ce(den.0, den.1, den.2, 1.0, den.3, den.4, den.5);
+            if lt.is_some() {
+                return None;
+            }
+            *lt = Some((r, t));
+            matched = true;
+        }
+    }
+    Some(matched)
+}
+
 /// Sum-type pseudo-Voigt basis `r·L + (1−r)·G` under an amplitude
 /// parameter: `θ_amp · (θ_r·L + (1−θ_r)·G)` (either addend order, both
 /// entering with a `+` sign), with `L`/`G` sharing variable, centre
@@ -709,40 +751,7 @@ fn pv_sum_term(g: &Graph, id: u32, amp_idx: usize, sign: f64) -> Option<ParsedTe
         if tsign != 1.0 {
             return None;
         }
-        let mut matched = false;
-        if let GNode::Bin(Bin::Mul, a, b) = node(g, tid)? {
-            for (c_side, b_side) in [(a, b), (b, a)] {
-                if let Some(r) = param(g, c_side) {
-                    if let Some(t) = lorentz_term(g, b_side) {
-                        if lt.is_some() {
-                            return None;
-                        }
-                        lt = Some((r, t));
-                        matched = true;
-                    }
-                }
-                if let Some(r) = parse_one_minus_param(g, c_side) {
-                    if let Some(t) = gauss_term(g, b_side) {
-                        if gt.is_some() {
-                            return None;
-                        }
-                        gt = Some((r, t));
-                        matched = true;
-                    }
-                }
-            }
-        } else if let GNode::Bin(Bin::Div, a, b) = node(g, tid)? {
-            // `θ_r / D` lorentzian addend.
-            if let (Some(r), Some(den)) = (param(g, a), parse_lorentz_denom(g, b)) {
-                let t = term_from_ce(den.0, den.1, den.2, 1.0, den.3, den.4, den.5);
-                if lt.is_some() {
-                    return None;
-                }
-                lt = Some((r, t));
-                matched = true;
-            }
-        }
-        if !matched {
+        if !pv_sum_addend(g, tid, &mut gt, &mut lt)? {
             return None;
         }
     }
@@ -976,14 +985,13 @@ fn parse_envelope(g: &Graph, id: u32) -> Option<Envelope> {
                 return None;
             }
             const_term = Some(sign * k);
-        } else if let Some(mut ct) = parse_cos_term(g, tid) {
+        } else {
+            let mut ct = parse_cos_term(g, tid)?;
             if cos_term.is_some() {
                 return None;
             }
             ct.depth_coef *= sign;
             cos_term = Some(ct);
-        } else {
-            return None;
         }
     }
     let const_term = const_term?;
@@ -1083,6 +1091,17 @@ struct PhaseTerm {
     coef: f64,
 }
 
+/// Record one variable occurrence of `inc` degree in a phase term:
+/// `None` when a different variable was already recorded.
+fn phase_add_var(var_id: &mut Option<u32>, degree: &mut u8, v: u32, inc: u8) -> Option<()> {
+    if var_id.is_some() && *var_id != Some(v) {
+        return None;
+    }
+    *var_id = Some(v);
+    *degree += inc;
+    Some(())
+}
+
 /// One signed phase term `sign · coef · θ_p · x_var^degree`, degree ≤ 2.
 /// `x·x` (flattened to two variable factors) counts as the square.
 fn parse_phase_term(g: &Graph, id: u32, sign: f64) -> Option<PhaseTerm> {
@@ -1117,31 +1136,18 @@ fn parse_phase_term(g: &Graph, id: u32, sign: f64) -> Option<PhaseTerm> {
                         return None;
                     }
                     param_idx = Some(p);
-                } else if let Some(v) = var(g, a) {
-                    if var_id.is_some() && var_id != Some(v) {
-                        return None;
-                    }
-                    var_id = Some(v);
-                    degree += 1;
                 } else {
-                    return None;
+                    let v = var(g, a)?;
+                    phase_add_var(&mut var_id, &mut degree, v, 1)?;
                 }
                 coef = -coef;
             }
             GNode::Var(v) => {
-                if var_id.is_some() && var_id != Some(v) {
-                    return None;
-                }
-                var_id = Some(v);
-                degree += 1;
+                phase_add_var(&mut var_id, &mut degree, v, 1)?;
             }
             GNode::PowI(a, 2) => {
                 let v = var(g, a)?;
-                if var_id.is_some() && var_id != Some(v) {
-                    return None;
-                }
-                var_id = Some(v);
-                degree += 2;
+                phase_add_var(&mut var_id, &mut degree, v, 2)?;
             }
             _ => return None,
         }
@@ -1167,6 +1173,37 @@ struct ParsedChirp {
     quad_coef: f64,
     phase_idx: usize,
     phase_coef: f64,
+}
+
+/// The chirp sine argument's terms by degree (constant, linear,
+/// quadratic), with their shared variable: exactly one term per degree,
+/// each with a finite nonzero coefficient.
+fn chirp_phase_terms(g: &Graph, arg: u32) -> Option<(u32, [Option<PhaseTerm>; 3])> {
+    let mut terms: Vec<(u32, f64)> = Vec::new();
+    collect_terms(g, arg, 1.0, &mut terms);
+    if terms.len() != 3 {
+        return None;
+    }
+    let mut by_deg: [Option<PhaseTerm>; 3] = [None, None, None];
+    let mut var_id: Option<u32> = None;
+    for (tid, sign) in terms {
+        let t = parse_phase_term(g, tid, sign)?;
+        if let Some(tv) = t.var {
+            if var_id.is_some() && var_id != Some(tv) {
+                return None;
+            }
+            var_id = Some(tv);
+        }
+        let slot = &mut by_deg[t.degree as usize];
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(t);
+        if !(t.coef.is_finite() && t.coef != 0.0) {
+            return None;
+        }
+    }
+    Some((var_id?, by_deg))
 }
 
 /// `θ_amp · sin(κ_b·θ_lin·x + κ_c·θ_quad·x² + κ_d·θ_phase)` (all in one
@@ -1197,35 +1234,12 @@ fn parse_chirp_term(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedChirp> {
     }
     let (amp_idx, amp_sign) = amp?;
     let (sin_sign, arg) = sinf?;
-    let mut terms: Vec<(u32, f64)> = Vec::new();
-    collect_terms(g, arg, 1.0, &mut terms);
-    if terms.len() != 3 {
-        return None;
-    }
-    let mut by_deg: [Option<PhaseTerm>; 3] = [None, None, None];
-    let mut var_id: Option<u32> = None;
-    for (tid, sign) in terms {
-        let t = parse_phase_term(g, tid, sign)?;
-        if let Some(tv) = t.var {
-            if var_id.is_some() && var_id != Some(tv) {
-                return None;
-            }
-            var_id = Some(tv);
-        }
-        let slot = &mut by_deg[t.degree as usize];
-        if slot.is_some() {
-            return None;
-        }
-        *slot = Some(t);
-        if !(t.coef.is_finite() && t.coef != 0.0) {
-            return None;
-        }
-    }
+    let (var_id, by_deg) = chirp_phase_terms(g, arg)?;
     let konst_t = by_deg[0]?;
     let lin = by_deg[1]?;
     let quad = by_deg[2]?;
     Some(ParsedChirp {
-        var: var_id?,
+        var: var_id,
         amp_idx,
         amp_coef: top_sign * amp_sign * sin_sign,
         lin_idx: lin.param,
@@ -1419,6 +1433,59 @@ struct ParsedGrowth {
     form: GrowthForm,
 }
 
+/// `(param index, exp argument)` slots of a flattened product: a bare
+/// parameter factor and an `exp` factor, each at most once.
+fn param_exp_factors(g: &Graph, factors: &[u32]) -> Option<(Option<usize>, Option<u32>)> {
+    let mut param_idx: Option<usize> = None;
+    let mut exp_arg: Option<u32> = None;
+    for &f in factors {
+        if let Some(p) = param(g, f) {
+            if param_idx.is_some() {
+                return None;
+            }
+            param_idx = Some(p);
+        } else if let GNode::Un(Un::Exp, a) = node(g, f)? {
+            if exp_arg.is_some() {
+                return None;
+            }
+            exp_arg = Some(a);
+        } else {
+            return None;
+        }
+    }
+    Some((param_idx, exp_arg))
+}
+
+/// Shapes branch of [`parse_gompertz_main`]: outer `= o·θ_b·exp(c·θ_c·x)`
+/// with canonical `B = −o·θ_b`, `C = −c·θ_c` (`b` is `(index, −o)`).
+fn gompertz_shapes(
+    g: &Graph,
+    inner: u32,
+    amp: (usize, f64),
+    b: (usize, f64),
+) -> Option<ParsedGrowth> {
+    let (b_idx, b_coef) = b;
+    if !(b_coef.is_finite() && b_coef != 0.0) {
+        return None;
+    }
+    let (var_id, c_idx, c_arg_coef) = parse_param_var(g, inner)?;
+    let c_coef = -c_arg_coef;
+    if !(c_coef.is_finite() && c_coef != 0.0) {
+        return None;
+    }
+    Some(ParsedGrowth {
+        var: var_id,
+        amp_idx: amp.0,
+        amp_coef: amp.1,
+        form: GrowthForm::GompertzShapes {
+            b_idx,
+            b_coef,
+            c_idx,
+            c_coef,
+        },
+    })
+}
+
 /// `(amp index, signed coefficient, exp argument)` for a gompertz main
 /// term `amp · exp(outer)` under a top-level sign, then classify the
 /// outer argument: a bare `b` factor times an inner exponential
@@ -1430,23 +1497,7 @@ fn parse_gompertz_main(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedGrowth
     if !flatten_mul_signed(g, id, &mut factors, &mut coef) || factors.len() != 2 {
         return None;
     }
-    let mut amp: Option<usize> = None;
-    let mut outer: Option<u32> = None;
-    for f in factors {
-        if let Some(p) = param(g, f) {
-            if amp.is_some() {
-                return None;
-            }
-            amp = Some(p);
-        } else if let GNode::Un(Un::Exp, a) = node(g, f)? {
-            if outer.is_some() {
-                return None;
-            }
-            outer = Some(a);
-        } else {
-            return None;
-        }
-    }
+    let (amp, outer) = param_exp_factors(g, &factors)?;
     let amp_idx = amp?;
     let amp_coef = top_sign * coef;
     if !(amp_coef.is_finite() && amp_coef != 0.0) {
@@ -1458,47 +1509,11 @@ fn parse_gompertz_main(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedGrowth
     if !flatten_mul_signed(g, outer, &mut ofactors, &mut ocoef) {
         return None;
     }
-    let mut b_idx: Option<usize> = None;
-    let mut inner: Option<u32> = None;
-    for f in ofactors {
-        if let Some(p) = param(g, f) {
-            if b_idx.is_some() {
-                return None;
-            }
-            b_idx = Some(p);
-        } else if let GNode::Un(Un::Exp, a) = node(g, f)? {
-            if inner.is_some() {
-                return None;
-            }
-            inner = Some(a);
-        } else {
-            return None;
-        }
-    }
+    let (b_idx, inner) = param_exp_factors(g, &ofactors)?;
     let inner = inner?;
     if let Some(b) = b_idx {
-        // Shapes: outer = o·θ_b·exp(c_arg·θ_c·x); canonical
-        // B = −o·θ_b and C = −c_arg·θ_c.
-        let b_coef = -ocoef;
-        if !(b_coef.is_finite() && b_coef != 0.0) {
-            return None;
-        }
-        let (var_id, c_idx, c_arg_coef) = parse_param_var(g, inner)?;
-        let c_coef = -c_arg_coef;
-        if !(c_coef.is_finite() && c_coef != 0.0) {
-            return None;
-        }
-        return Some(ParsedGrowth {
-            var: var_id,
-            amp_idx,
-            amp_coef,
-            form: GrowthForm::GompertzShapes {
-                b_idx: b,
-                b_coef,
-                c_idx,
-                c_coef,
-            },
-        });
+        // Shapes branch (see `gompertz_shapes`).
+        return gompertz_shapes(g, inner, (amp_idx, amp_coef), (b, -ocoef));
     }
     // Nested: outer = o·exp(K·(x−C0)) must have o < 0 so the oriented
     // estimator rep (B, C > 0) is attainable (see module docs).
@@ -1589,6 +1604,8 @@ fn parse_logistic_main(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedGrowth
 /// exactly one main term plus a required bare-parameter baseline. All
 /// recorded indices must be distinct and every coefficient finite and
 /// nonzero; anything ambiguous bails.
+// Exact-shape detector: the `StructInit` literal enumerates every field (defaults are spec).
+#[allow(clippy::too_many_lines)]
 fn detect_growth(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
     if terms.is_empty() || terms.len() > 2 {
         return None;
@@ -1729,6 +1746,8 @@ fn indices_distinct(mut idxs: Vec<usize>) -> bool {
 
 /// Recognise an am_carrier/chirp model from the top-level sum terms:
 /// exactly one product term plus an optional bare-parameter baseline.
+// Exact-shape detector assembling `StructInit` records for both trig kinds.
+#[allow(clippy::too_many_lines)]
 fn detect_trig(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
     if terms.is_empty() || terms.len() > 2 {
         return None;
@@ -1930,6 +1949,8 @@ fn parse_voigt_quad(g: &Graph, id: u32) -> Option<(u32, usize)> {
 /// variable and its negative part the product `v·x·exp(t)` (three factors,
 /// two distinct variables and the exponential), and the denominator must
 /// be exactly `1 + quad` with the same `x` and `t`.
+// One exact-shape term parse: numerator, denominator and shared-tau checks share parsed factors.
+#[allow(clippy::too_many_lines)]
 fn parse_voigt_relax(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedVoigtTerm> {
     let (num, den) = match node(g, id)? {
         GNode::Bin(Bin::Div, a, b) => (a, b),
@@ -2026,6 +2047,8 @@ fn parse_voigt_relax(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedVoigtTer
 /// Recognise a stacked Debye relaxation sum: exactly one `r0·u` term,
 /// one `ell·v·x` term and 1-[`VOIGT_MAX_TERMS`] relaxation terms, all
 /// over three distinct variables, with every parameter index distinct.
+// Exact-shape detector classifying each top-level term into r0/ell/relaxation slots.
+#[allow(clippy::too_many_lines)]
 fn detect_voigt(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
     if terms.len() < 3 || terms.len() > VOIGT_MAX_TERMS + 2 {
         return None;
@@ -2159,6 +2182,10 @@ fn detect_voigt(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
 }
 
 /// Recognise a peak model at output node `f` of the compiled graph.
+// Whole-model dispatch: term collection, kind routing, then peak-model assembly over shared term state.
+#[allow(clippy::too_many_lines)]
+// Dispatch keeps the kind-routing precedence (voigt, trig, growth, peaks) in one place.
+#[allow(clippy::cognitive_complexity)]
 pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
     let mut terms: Vec<(u32, f64)> = Vec::new();
     collect_terms(g, f, 1.0, &mut terms);
@@ -2658,6 +2685,8 @@ fn fill_basis(init: &StructInit, x: f64, b: f64, c: f64, out: &mut [f64; 3]) {
 /// Weighted linear least squares for the amplitudes/baseline at a trial
 /// `(b, c)`, plus the weighted SSE. `ws` holds squared weights (all ones for
 /// unweighted data). Basis rows are staged in the caller-owned `buf`.
+// Mirrors the sibling multi-column SSE helpers' (init, xs, ys, ws, buf) bundle plus trial (b, c).
+#[allow(clippy::too_many_arguments)]
 fn amps_sse(
     init: &StructInit,
     xs: &[f64],
@@ -2753,7 +2782,7 @@ pub(crate) fn estimate(
             .filter(|d| *d > 0.0)
             .collect(),
     )?;
-    return match init.kind {
+    match init.kind {
         StructKind::AmCarrier => estimate_am(init, theta0, &xs, &ys, &ws),
         StructKind::Chirp => estimate_chirp(init, theta0, &xs, &ys, &ws),
         StructKind::Gompertz | StructKind::Logistic => estimate_growth(init, theta0, &xs, &ys, &ws),
@@ -2761,7 +2790,7 @@ pub(crate) fn estimate(
         // Voigt sums are multi-column: only `estimate_voigt` fires.
         StructKind::Voigt => None,
         _ => estimate_peak(init, theta0, &xs, &ys, &ws, range, h),
-    };
+    }
 }
 
 /// One stacked row for the Voigt estimator: selector side, frequency and
@@ -2847,6 +2876,8 @@ fn voigt_profile(
 /// profiled start; the caller still applies its loss guard. `None` on
 /// any non-selector column, non-positive frequency, non-finite datum,
 /// or singular profile system.
+// One profiled search: selector validation, tau profiling and pattern search share the row set.
+#[allow(clippy::too_many_lines)]
 pub fn estimate_voigt(
     init: &StructInit,
     theta0: &[f64],
@@ -3012,6 +3043,8 @@ pub fn estimate_voigt_compiled(
 
 /// Spacing of a strictly increasing uniform grid, or `None` when the grid
 /// is not uniform to ~1e-9 relative (ESPRIT precondition).
+// NaN-catching by design: `!(d > 0)` must reject NaN spacings.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn uniform_spacing(xs: &[f64]) -> Option<f64> {
     if xs.len() < 2 {
         return None;
@@ -3036,6 +3069,8 @@ fn uniform_spacing(xs: &[f64]) -> Option<f64> {
 /// the usual shift-invariance solve `U1·Phi = U2` and eigenvalue angles
 /// give the frequencies. Roots must sit near the unit circle with implied
 /// frequency in the shapesprof plausibility window `[0.2, 90.5)`.
+// One covariance-ESPRIT pipeline (covariance, subspace, shift solve, root filter) sharing intermediates.
+#[allow(clippy::too_many_lines)]
 fn esprit3(ys: &[f64], h: f64) -> Option<Vec<f64>> {
     const ORD: usize = 6;
     let m = ys.len();
@@ -3102,7 +3137,7 @@ fn esprit3(ys: &[f64], h: f64) -> Option<Vec<f64>> {
     for z in &phi.complex_eigenvalues() {
         let ang = z.im.atan2(z.re);
         let f = ang / h;
-        if ang > 1e-9 && (z.norm() - 1.0).abs() < 0.25 && f >= 0.2 && f < 90.5 {
+        if ang > 1e-9 && (z.norm() - 1.0).abs() < 0.25 && (0.2..90.5).contains(&f) {
             freqs.push(f);
         }
     }
@@ -3202,6 +3237,12 @@ fn gompertz_shape(x: f64, b: f64, c: f64) -> f64 {
 /// coefficients; an `exp(·)` logistic rate with a positive stored
 /// coefficient (soil form) selects the complementary rep
 /// `(A, D, B) → (−A, D+A, −B)`, the only rep its sign admits.
+// One oriented refit loop: asymptote candidates alternated between transform and linear refits.
+#[allow(clippy::too_many_lines)]
+// The refit loop's guards and stagnation breaks are the algorithm.
+#[allow(clippy::cognitive_complexity)]
+// NaN-catching by design: negated `>` guards must reject NaN fit values.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn estimate_growth(
     init: &StructInit,
     theta0: &[f64],
@@ -3355,11 +3396,11 @@ fn estimate_growth(
                 break;
             }
             gs.clear();
-            for i in 0..ms {
+            for &sx in sxs.iter().take(ms) {
                 let g = if is_gompertz {
-                    gompertz_shape(sxs[i], b_or, c_or)
+                    gompertz_shape(sx, b_or, c_or)
                 } else {
-                    logistic_shape(sxs[i], b_or, c_or)
+                    logistic_shape(sx, b_or, c_or)
                 };
                 if !g.is_finite() {
                     gs.clear();
@@ -3480,6 +3521,8 @@ fn estimate_growth(
 /// `(modulation, carrier)` frequencies with linear `(P, Q, E)` solves, then
 /// the coefficient map back to parameters with the `a ≥ 0`, `c ≥ 0`
 /// canonical flips (model-preserving orbit moves).
+// One estimate pipeline: ESPRIT read-out, pattern-search polish and coefficient map share trial state.
+#[allow(clippy::too_many_lines)]
 fn estimate_am(
     init: &StructInit,
     theta0: &[f64],
@@ -3638,6 +3681,10 @@ fn estimate_am(
 /// amplitude, then canonicalisation to the `a ≥ 0`, increasing-phase
 /// representative (negation and/or mirror orbit moves; the gate check
 /// for chirp is literal and its truths have positive coefficients).
+// One unwrap/refit iteration: phase unwrap, quadratic fit and amplitude refit share trial state.
+#[allow(clippy::too_many_lines)]
+// The two-direction unwrap trials and canonicalisation branches are the algorithm.
+#[allow(clippy::cognitive_complexity)]
 fn estimate_chirp(
     init: &StructInit,
     theta0: &[f64],
@@ -3666,7 +3713,7 @@ fn estimate_chirp(
     }
     let with_base = init.baseline.is_some();
     let mut dsign = vec![0.0f64; m];
-    for i in 0..m {
+    for (i, slot) in dsign.iter_mut().enumerate().take(m) {
         let (hi, lo) = if i == 0 {
             (1, 0)
         } else if i + 1 == m {
@@ -3680,7 +3727,7 @@ fn estimate_chirp(
         } else {
             0.0
         };
-        dsign[i] = if d > 0.0 {
+        *slot = if d > 0.0 {
             1.0
         } else if d < 0.0 {
             -1.0
@@ -3859,6 +3906,8 @@ fn multi_column_count(init: &StructInit) -> usize {
         + usize::from(init.baseline_slope.is_some())
 }
 
+// Mirrors the sibling SSE helpers' (init, xs, ys, ws, buf) bundle plus trial centres/widths.
+#[allow(clippy::too_many_arguments)]
 fn multi_amps_sse(
     init: &StructInit,
     xs: &[f64],
@@ -3888,9 +3937,7 @@ fn multi_amps_sse(
         let mut vals = [0.0f64; 2];
         for j in 0..n {
             let nb = term_bases(&init.peaks[j], xs[i], centres[j], widths[j], &mut vals);
-            for m in 0..nb {
-                buf[i][pos + m] = vals[m];
-            }
+            buf[i][pos..(nb + pos)].copy_from_slice(&vals[..nb]);
             pos += nb;
         }
         if init.baseline.is_some() {
@@ -3962,9 +4009,7 @@ fn multi_subset_sse(
         let mut vals = [0.0f64; 2];
         for (t, &j) in terms.iter().enumerate() {
             let nb = term_bases(&init.peaks[j], xs[i], centres[t], widths[t], &mut vals);
-            for m in 0..nb {
-                buf[i][pos + m] = vals[m];
-            }
+            buf[i][pos..(nb + pos)].copy_from_slice(&vals[..nb]);
             pos += nb;
         }
         if init.baseline.is_some() {
@@ -4135,6 +4180,8 @@ fn multi_terms_permutation_symmetric(peaks: &[MultiPeakTerm]) -> bool {
 /// sharing/linkage is resolved afterwards by the usual projection, and a
 /// wrong greedy choice can only waste the estimator (the driver loss-guards
 /// the candidate).
+// Assignment search (sorted/greedy plus swap refinement) over one shared scoring state.
+#[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)]
 fn multi_assignment_many(
     init: &StructInit,
@@ -4248,6 +4295,15 @@ fn multi_assignment_many(
     Some(perm)
 }
 
+/// Best seeded trial in [`estimate_multi_peak`]:
+/// `(sse, base values, offset values, width values)`.
+type MultiPeakBest = Option<(
+    f64,
+    [f64; MULTI_PEAK_MAX],
+    [f64; MULTI_PEAK_MAX],
+    [f64; MULTI_PEAK_MAX],
+)>;
+
 /// Multi-peak estimate: strongest smoothed extrema under a width-based
 /// minimum separation become the detected peaks (extra centres are seeded
 /// beside the strongest peak when overlapping humps merge into one; for
@@ -4260,6 +4316,14 @@ fn multi_assignment_many(
 /// larger term counts use [`multi_assignment_many`]; then all
 /// centres/widths are pattern-searched jointly with amplitudes/baseline
 /// solved jointly at every trial (capped evaluations, subsampled points).
+// One estimator: peak seeding, assignment scoring and joint pattern search share detected-peak state.
+#[allow(clippy::too_many_lines)]
+// Seeding, assignment and search branches are sequential phases of the one estimator.
+#[allow(clippy::cognitive_complexity)]
+// Mirrors the sibling estimators' (init, theta0, xs, ys, ws) bundle plus range/spacing.
+#[allow(clippy::too_many_arguments)]
+// NaN-catching by design: `!(width > c_min)` must reject a NaN trial width.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn estimate_multi_peak(
     init: &StructInit,
     theta0: &[f64],
@@ -4464,8 +4528,8 @@ fn estimate_multi_peak(
             }
             let mut nearest = 0usize;
             let mut nd = f64::INFINITY;
-            for idx in 0..m {
-                let dd = (xs[idx] - sx).abs();
+            for (idx, &xv) in xs.iter().enumerate().take(m) {
+                let dd = (xv - sx).abs();
                 if dd < nd {
                     nd = dd;
                     nearest = idx;
@@ -4536,12 +4600,7 @@ fn estimate_multi_peak(
             }
         })
         .collect();
-    let mut best: Option<(
-        f64,
-        [f64; MULTI_PEAK_MAX],
-        [f64; MULTI_PEAK_MAX],
-        [f64; MULTI_PEAK_MAX],
-    )> = None;
+    let mut best: MultiPeakBest = None;
     for perm in &perms {
         let mut seeded_c = [0.0f64; MULTI_PEAK_MAX];
         let mut seeded_w = [0.0f64; MULTI_PEAK_MAX];
@@ -4842,6 +4901,12 @@ fn estimate_multi_peak(
     }
 }
 
+// One single-peak search: smoothing, seeding and centre/width pattern search share trial state.
+#[allow(clippy::too_many_lines)]
+// Seed cases and step-halving branches are the search algorithm.
+#[allow(clippy::cognitive_complexity)]
+// Mirrors the sibling estimators' (init, theta0, xs, ys, ws) bundle plus range/spacing.
+#[allow(clippy::too_many_arguments)]
 fn estimate_peak(
     init: &StructInit,
     theta0: &[f64],
@@ -4989,7 +5054,7 @@ fn estimate_peak(
         }
     }
     // Final amplitudes on the full data at the searched (b, c).
-    let (amps, _) = amps_sse(init, &xs, &ys, &ws, &mut buf, b0, c0)?;
+    let (amps, _) = amps_sse(init, xs, ys, ws, &mut buf, b0, c0)?;
     let mut cand = theta0.to_vec();
     if cand.len() != theta0.len() {
         return None;
