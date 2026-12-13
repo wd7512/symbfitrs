@@ -642,6 +642,8 @@ pub struct Compiled {
     pub sep: Option<Arc<Program>>,
     /// Compile-time mixture verdict for the spectral start; `None` for other models.
     pub(crate) spectral: Option<crate::spectral::Detected>,
+    /// Recognised single-variable shape for structural starts; None otherwise.
+    pub(crate) shape: Option<crate::shape_start::Shape>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -675,6 +677,7 @@ pub fn compile(
     if n == 0 {
         return Err("the expression has no parameters".into());
     }
+
     let grads: Vec<Id> = (0..n as u32)
         .map(|j| g.diff(f, j, &mut HashMap::new()))
         .collect();
@@ -694,8 +697,10 @@ pub fn compile(
     fj_out.extend(&grads);
     let model = Arc::new(g.program(&[f]));
     let spectral = crate::spectral::detect(&model, n);
+    let shape = crate::shape_start::detect(&model, variables.len(), n);
     Ok(Compiled {
         f: model,
+        shape,
         fj: Arc::new(g.program(&fj_out)),
         fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
         sep: sep.map(Arc::new),
