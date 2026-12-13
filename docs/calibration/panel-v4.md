@@ -106,12 +106,12 @@ land at the 4-pass minimum in replay with sensitivity intact, so no
 threshold change is proposed (see Decision criteria).
 
 Pre-release totals (identical paired builds; rounds are separate runs):
-v3 samples 313/352/243/272 s (median 293 s); D2r first sample 304 s vs v3
-272 s same-round, with the dominant 14-pass timing component at +3%
-(14.6 vs 14.2 s median pass). The full-workload sign test itself costs
-~18 s (v3 pool) vs ~24 s (v4 pool) for both builds from evidence fit
-times (+6 s). Further D2r samples are being collected; treat single-round
-totals as ±15% noise (v3's own range).
+v3 samples 313/352/243/272/272 s (median 272 s); D2r samples 304/272 s
+(median 288 s, +6% vs the v3 median, well inside the ±15% single-round
+runner noise — v3's own range is 243–352 s). The dominant 14-pass timing
+component tracks the A/A LTC result (+3.9% CPU-matched). The full-workload
+sign test itself costs ~18 s (v3 pool) vs ~24 s (v4 pool) for both builds
+from evidence fit times (+6 s).
 
 ### Measurement caveats (read before quoting numbers)
 
