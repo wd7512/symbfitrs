@@ -269,6 +269,33 @@ pub(crate) fn cos_eval(x: f64) -> f64 {
     }
 }
 
+/// Branchless full-precision Taylor kernels for the `order-policy`
+/// tape fixup dispatcher (`tape::unary_selected`): always Taylor 7/8
+/// (<= ~5 ulp to |x| = 1e6, see module docs), independent of the
+/// compile-time `trig-*` policies above. Unused (`dead_code`) without
+/// `order-policy`.
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) fn sin_kernel(x: f64) -> f64 {
+    taylor_pair::<7, 8>(x).0
+}
+
+/// Cosine counterpart of [`sin_kernel`].
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) fn cos_kernel(x: f64) -> f64 {
+    taylor_pair::<7, 8>(x).1
+}
+
+/// Whether the tape fixup scan must recompute sin/cos(x) with libm: |x| beyond
+/// the kernel's validated range, or non-finite (NaN included: the `<=`
+/// comparison is false for NaN, so the negation flags it).
+#[allow(dead_code)]
+#[inline]
+pub(crate) fn trig_needs_fixup(x: f64) -> bool {
+    !(x.abs() <= FALLBACK_ABS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

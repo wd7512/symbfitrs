@@ -193,6 +193,22 @@ pub const LIN_INIT_MIN_P: usize = 16;
 #[cfg(feature = "struct-init")]
 pub const STRUCT_INIT_PREGATE_RATIO: f64 = 0.01;
 
+/// Sortedness-aware kernel dispatch (`order-policy` only): at bind time each
+/// data column is sampled over at most this many strided adjacent pairs; the
+/// column's monotonicity statistic is the larger of the ascent/descent counts
+/// over the strict (non-tie) sampled comparisons. Below
+/// `ORDER_POLICY_MONO_THRESHOLD` the bound runs branchless Sin/Cos/Exp kernels
+/// (libm degrades ~3x on shuffled arguments but ties the kernels at mono
+/// >= 0.99; bench/trigexplore/micro/src/bin/sortedness.rs). Columns shorter
+/// than `ORDER_POLICY_MIN_M` never trigger kernel mode (detection is not
+/// amortised and libm branch prediction dominates at small m).
+#[cfg(feature = "order-policy")]
+pub const ORDER_POLICY_SAMPLE_PAIRS: usize = 512;
+#[cfg(feature = "order-policy")]
+pub const ORDER_POLICY_MONO_THRESHOLD: f64 = 0.99;
+#[cfg(feature = "order-policy")]
+pub const ORDER_POLICY_MIN_M: usize = 64;
+
 /// Structural-start work gate (`struct-init` only): skip the estimator
 /// when `m * p < STRUCT_INIT_MIN_WORK`. Measured on the bench sets
 /// (work ranges: panel/frontier shapes 384-768, XPS k<=3 1405-31994,

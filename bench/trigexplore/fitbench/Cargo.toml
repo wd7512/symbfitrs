@@ -28,6 +28,7 @@ andrsn = ["symbfitrs/anderson"]
 sqnorm = ["symbfitrs/square-normal"]
 fusedsincos = ["symbfitrs/fused-sincos"]
 structinit = ["symbfitrs/struct-init"]
+orderpol = ["symbfitrs/order-policy"]
 phase-stop = ["symbfitrs/phase-stop"]
 mixedprec-refine = ["symbfitrs/mixedprec-refine"]
 

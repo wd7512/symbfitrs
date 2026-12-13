@@ -109,6 +109,11 @@ pub struct Bound {
     instrs: Vec<Instr>, // parameter-dependent ops, pre-decoded, in order
     buf: Vec<f64>,
     m: usize,
+    /// `order-policy` only: some Var column sampled non-monotonic at bind
+    /// time (mono < `ORDER_POLICY_MONO_THRESHOLD`), so dynamic Sin/Cos/Exp
+    /// instructions carry the use-kernel tag bit (see [`Instr`]).
+    #[cfg(feature = "order-policy")]
+    kernel_mode: bool,
     #[cfg(feature = "fuse-trivial")]
     plan: Vec<Plan>,
 }
@@ -121,7 +126,12 @@ pub struct Bound {
 /// the Add instruction itself stays in the stream) and 33 = fused SinCos
 /// (`fused-sincos` only: placed where the Sin was, `out` = sin slot, `b` =
 /// cos slot raw offset, `a` = shared operand; the Cos instruction is
-/// dropped). `out` is the destination
+/// dropped). Bit 64 (`order-policy` only, Sin/Cos/Exp tags 7/8/5 of a
+/// dynamic instruction on a shuffled bound) marks "run the branchless
+/// kernel via `unary_selected`"; `run_one` matches `tag & 63` and reads
+/// the bit for its per-op selection. It is never set on static
+/// (parameter-independent) instructions, which stay exact libm at bind.
+/// `out` is the destination
 /// buffer offset; `a`/`b` are operand locations ([`encode_loc`]), except
 /// that Param stores its theta index in `a` and PowI stores its exponent
 /// bits in `b`; `c` holds a Const value.
@@ -414,6 +424,10 @@ fn fuse_sincos(instrs: &mut Vec<Instr>) {
             let cand = instrs[c.pos];
             !writes(&ins, cand.out) && !writes(&ins, cand.a & !SCALAR)
         });
+        // Exact tag match (not masked): with `order-policy`, kernel-bit
+        // Sin/Cos (71/72) deliberately do not pair — `sincos` would run
+        // the compile-time policy, bypassing the per-bound kernel bit
+        // and its fixup scan.
         match ins.tag {
             7 => cands.push(Cand { pos: i, a: ins.a }),
             8 => {
@@ -532,7 +546,18 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
 
 /// Decode op `i` into an [`Instr`] using the resolved `off`/`width`.
 /// `_prog` is only consulted for the fused-Log1p pattern (`fast-log`).
-fn decode(_prog: &Program, op: &Op, i: usize, off: &[usize], width: &[usize]) -> Instr {
+/// `kernel_mode` (the bound's `order-policy` detection bit; `false` for
+/// static instructions and without the feature) sets the use-kernel tag
+/// bit on Sin/Cos/Exp only — selection stays per instruction, never per
+/// element.
+fn decode(
+    _prog: &Program,
+    op: &Op,
+    i: usize,
+    off: &[usize],
+    width: &[usize],
+    kernel_mode: bool,
+) -> Instr {
     let mut ins = Instr {
         out: off[i] as u32,
         ..Default::default()
@@ -558,6 +583,12 @@ fn decode(_prog: &Program, op: &Op, i: usize, off: &[usize], width: &[usize]) ->
                 }
             }
             ins.tag = 3 + u as u8;
+            #[cfg(feature = "order-policy")]
+            if kernel_mode && matches!(u, Un::Sin | Un::Cos | Un::Exp) {
+                ins.tag |= 64;
+            }
+            #[cfg(not(feature = "order-policy"))]
+            let _ = kernel_mode;
             ins.a = encode_loc(off[a as usize], width[a as usize]);
         }
         Op::Bin(b, a, c) => {
@@ -584,7 +615,11 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
     let (b, wb) = decode_loc(ins.b, m);
     let args = [(a, wa), (b, wb)];
     let w = wa.max(wb);
-    match ins.tag {
+    // `order-policy` use-kernel bit (spare tag bit 64; only ever set on
+    // tags 5/7/8, see `decode`): `run_one` matches the masked tag and
+    // reads the bit per instruction for `unary_selected`'s selection.
+    let kernel_bit = ins.tag & 64 != 0;
+    match ins.tag & 63 {
         0 => buf[out] = ins.c,
         1 => buf[out] = theta[a],
         2 => match ins.b as i32 {
@@ -596,15 +631,20 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
         },
         3 => unary(buf, out, a, wa, |x| -x),
         4 => unary(buf, out, a, wa, f64::sqrt),
+        // Kernel selection is per instruction: `fast-exp` (compile time)
+        // or the `order-policy` kernel bit (bind time). `exp_kernel_eval`
+        // is the same kernel `exp_eval` selects under `fast-exp`, so the
+        // fast-exp build is unchanged; with neither selection on,
+        // `unary_selected` takes the exact `unary` path and never calls it.
         5 => unary_selected(
             buf,
             out,
             a,
             wa,
-            crate::fastmath::exp_eval,
+            crate::fastmath::exp_kernel_eval,
             crate::fastmath::exp_needs_fixup,
             f64::exp,
-            cfg!(feature = "fast-exp"),
+            cfg!(feature = "fast-exp") || kernel_bit,
         ),
         6 => unary_selected(
             buf,
@@ -628,8 +668,63 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
             f64::ln_1p,
             cfg!(feature = "fast-log"),
         ),
-        7 => unary(buf, out, a, wa, crate::trig::sin_eval),
-        8 => unary(buf, out, a, wa, crate::trig::cos_eval),
+        // `order-policy` kernel bit on a shuffled bound: branchless Taylor
+        // kernel + fixup scan (flagged lanes |x| > 1e6 / non-finite are
+        // recomputed exactly). Only when no compile-time `trig-*` policy
+        // already owns these tags — under one, `sin_eval`/`cos_eval` keep
+        // their existing behaviour (kernel everywhere, or libm) exactly.
+        7 => {
+            #[cfg(feature = "order-policy")]
+            if kernel_bit
+                && !cfg!(any(
+                    feature = "trig-approx",
+                    feature = "trig-cheap",
+                    feature = "trig-bhaskara"
+                ))
+            {
+                unary_selected(
+                    buf,
+                    out,
+                    a,
+                    wa,
+                    crate::trig::sin_kernel,
+                    crate::trig::trig_needs_fixup,
+                    f64::sin,
+                    true,
+                );
+            } else {
+                #[allow(unreachable_code)]
+                unary(buf, out, a, wa, crate::trig::sin_eval);
+            }
+            #[cfg(not(feature = "order-policy"))]
+            unary(buf, out, a, wa, crate::trig::sin_eval);
+        }
+        8 => {
+            #[cfg(feature = "order-policy")]
+            if kernel_bit
+                && !cfg!(any(
+                    feature = "trig-approx",
+                    feature = "trig-cheap",
+                    feature = "trig-bhaskara"
+                ))
+            {
+                unary_selected(
+                    buf,
+                    out,
+                    a,
+                    wa,
+                    crate::trig::cos_kernel,
+                    crate::trig::trig_needs_fixup,
+                    f64::cos,
+                    true,
+                );
+            } else {
+                #[allow(unreachable_code)]
+                unary(buf, out, a, wa, crate::trig::cos_eval);
+            }
+            #[cfg(not(feature = "order-policy"))]
+            unary(buf, out, a, wa, crate::trig::cos_eval);
+        }
         // Fused SinCos (`fused-sincos` decode only): `out` is the sin slot,
         // `b` the cos slot (raw offset, same width `wa` as the operand).
         33 => sincos(buf, out, ins.b as usize, a, wa),
@@ -737,7 +832,7 @@ enum Plan {
 /// SCALAR bits of its operand locations (Param/Const are always scalar).
 #[cfg(feature = "fuse-trivial")]
 fn instr_out_scalar(ins: Instr) -> bool {
-    match ins.tag {
+    match ins.tag & 63 {
         22..=31 => ins.a & SCALAR != 0 && ins.b & SCALAR != 0,
         3..=21 | 32 => ins.a & SCALAR != 0,
         2 => ins.a & SCALAR != 0,
@@ -747,7 +842,7 @@ fn instr_out_scalar(ins: Instr) -> bool {
 
 #[cfg(feature = "fuse-trivial")]
 fn fusable(ins: Instr) -> bool {
-    let trivial = match ins.tag {
+    let trivial = match ins.tag & 63 {
         2 => (-4..=4).contains(&(ins.b as i32)),
         3 | 22 | 23 | 24 | 25 | 26 => true,
         _ => false,
@@ -856,7 +951,7 @@ fn run_trivial_tile(buf: &mut [f64], ins: Instr, m: usize, s: usize, e: usize) {
     let (b, wb) = decode_loc(ins.b, m);
     let args = [(a, wa), (b, wb)];
     let w = wa.max(wb);
-    match ins.tag {
+    match ins.tag & 63 {
         2 => match ins.b as i32 {
             2 => unary_tile(buf, out, a, wa, s, e, |x| x * x),
             3 => unary_tile(buf, out, a, wa, s, e, |x| x * x * x),
@@ -874,6 +969,43 @@ fn run_trivial_tile(buf: &mut [f64], ins: Instr, m: usize, s: usize, e: usize) {
         26 => binary_tile(buf, out, args, w, s, e, |x, y| x / y),
         _ => unreachable!(),
     }
+}
+
+/// `order-policy` bind-time detection: does any Var column sample as
+/// non-monotonic? At most `ORDER_POLICY_SAMPLE_PAIRS` strided adjacent pairs
+/// per column (stride covers the whole column); mono is direction-invariant
+/// (`max(ascents, descents)` over strict comparisons — ties neither help nor
+/// hurt a direction, and an all-tie sample is trivially monotonic), so
+/// descending columns (negative frequencies) stay on the exact libm path,
+/// which is equally fast reversed. Columns below `ORDER_POLICY_MIN_M` rows
+/// never trigger: the ~512-pair scan would not amortise over a tape that
+/// small. Cost ~190 ns/column at k=512 (micro sortedness probe).
+#[cfg(feature = "order-policy")]
+fn order_kernel_mode(vars: &[Vec<f64>], m: usize) -> bool {
+    use crate::constants::{
+        ORDER_POLICY_MIN_M, ORDER_POLICY_MONO_THRESHOLD, ORDER_POLICY_SAMPLE_PAIRS,
+    };
+    if m < ORDER_POLICY_MIN_M {
+        return false;
+    }
+    vars.iter().any(|col| {
+        let col = &col[..col.len().min(m)];
+        if col.len() < ORDER_POLICY_MIN_M {
+            return false;
+        }
+        let stride = ((col.len() - 1) / ORDER_POLICY_SAMPLE_PAIRS).max(1);
+        let (mut asc, mut desc, mut cnt) = (0usize, 0usize, 0usize);
+        let mut i = 0usize;
+        while i + 1 < col.len() && cnt < ORDER_POLICY_SAMPLE_PAIRS {
+            asc += usize::from(col[i + 1] > col[i]);
+            desc += usize::from(col[i + 1] < col[i]);
+            cnt += 1;
+            i += stride;
+        }
+        let strict = asc + desc;
+        strict > 0
+            && (asc.max(desc) as f64 / strict as f64) < ORDER_POLICY_MONO_THRESHOLD
+    })
 }
 
 impl Bound {
@@ -914,6 +1046,11 @@ impl Bound {
         if total > MAX_SLOTS {
             return Err("expression tape exceeds the 31-bit buffer limit".into());
         }
+        // `order-policy`: one sampled monotonicity scan per Var column
+        // (~512 pairs each), decided once at bind; dynamic Sin/Cos/Exp
+        // instructions below carry the kernel bit iff this is set.
+        #[cfg(feature = "order-policy")]
+        let kernel_mode = order_kernel_mode(vars, m);
         let mut bound = Bound {
             program: prog,
             off,
@@ -921,6 +1058,8 @@ impl Bound {
             instrs: Vec::with_capacity(n),
             buf: vec![0.0; total],
             m,
+            #[cfg(feature = "order-policy")]
+            kernel_mode,
             #[cfg(feature = "fuse-trivial")]
             plan: Vec::new(),
         };
@@ -928,7 +1067,17 @@ impl Bound {
             // Decode in the same traversal that evaluates static registers.
             let op = &bound.program.ops[i];
             if dynamic {
-                bound.instrs.push(decode(&bound.program, op, i, &bound.off, &bound.width));
+                bound.instrs.push(decode(
+                    &bound.program,
+                    op,
+                    i,
+                    &bound.off,
+                    &bound.width,
+                    #[cfg(feature = "order-policy")]
+                    kernel_mode,
+                    #[cfg(not(feature = "order-policy"))]
+                    false,
+                ));
             } else {
                 match *op {
                     Op::Var(j) => {
@@ -936,7 +1085,9 @@ impl Bound {
                         bound.buf[o..o + m].copy_from_slice(&vars[j as usize][..m]);
                     }
                     op => {
-                        let ins = decode(&bound.program, &op, i, &bound.off, &bound.width);
+                        // Static registers stay exact libm at bind: no
+                        // kernel bit on a one-shot instruction.
+                        let ins = decode(&bound.program, &op, i, &bound.off, &bound.width, false);
                         run_one(&mut bound.buf, ins, &[], m);
                     }
                 }
@@ -967,6 +1118,21 @@ impl Bound {
 
     pub fn n_dynamic_ops(&self) -> usize {
         self.instrs.len()
+    }
+
+    /// Whether this bound sampled a non-monotonic Var column at bind time
+    /// and therefore runs dynamic Sin/Cos/Exp instructions through the
+    /// branchless kernels (`order-policy` feature only; always `false`
+    /// without it, and on static instructions regardless).
+    pub fn kernel_mode(&self) -> bool {
+        #[cfg(feature = "order-policy")]
+        {
+            self.kernel_mode
+        }
+        #[cfg(not(feature = "order-policy"))]
+        {
+            false
+        }
     }
 
     /// Run the parameter-dependent ops for `theta`, walking the
@@ -1849,5 +2015,146 @@ mod tests {
             std::slice::from_ref(&x),
             &[&[0.7], &[2.3]],
         );
+    }
+
+    /// `order-policy`: a shuffled Var column (sampled mono ~0.5) flips the
+    /// bound to kernel mode — dynamic Sin/Cos/Exp instructions carry tag
+    /// bit 64 and run the branchless kernels with the fixup scan (flagged
+    /// lanes bit-exact vs libm, in-domain lanes to kernel accuracy) —
+    /// while sorted, descending, and m < 64 columns stay on the exact
+    /// libm path bit-for-bit. Gated off under compile-time `trig-*`
+    /// policies, which own tags 7/8 in that combination (see `run_one`).
+    #[cfg(all(
+        feature = "order-policy",
+        not(any(
+            feature = "trig-approx",
+            feature = "trig-cheap",
+            feature = "trig-bhaskara"
+        ))
+    ))]
+    #[test]
+    fn order_policy_shuffled_kernel_sorted_exact() {
+        fn shuffled(mut v: Vec<f64>, seed: u64) -> Vec<f64> {
+            let (mut s, mut i) = (seed, v.len());
+            while i > 1 {
+                i -= 1;
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                let j = (s % (i as u64 + 1)) as usize;
+                v.swap(i, j);
+            }
+            v
+        }
+        // outputs: [sin(b*x), cos(f*x), exp(-d*x)] with theta [b, f, d].
+        let prog = || {
+            Arc::new(Program {
+                ops: vec![
+                    Op::Param(0),
+                    Op::Param(1),
+                    Op::Param(2),
+                    Op::Var(0),
+                    Op::Bin(Bin::Mul, 0, 3),
+                    Op::Un(Un::Sin, 4),
+                    Op::Bin(Bin::Mul, 1, 3),
+                    Op::Un(Un::Cos, 6),
+                    Op::Bin(Bin::Mul, 2, 3),
+                    Op::Un(Un::Neg, 8),
+                    Op::Un(Un::Exp, 9),
+                ],
+                outputs: vec![vec![5], vec![7], vec![10]],
+            })
+        };
+        let theta = [2.3f64, 1.1, 0.4];
+        let eval = |x: &[f64]| {
+            let mut b = Bound::new(prog(), &[x.to_vec()], x.len(), 3).unwrap();
+            b.eval(&theta);
+            let outs: Vec<Vec<f64>> = (0..3)
+                .map(|k| {
+                    let mut o = vec![0.0; x.len()];
+                    b.output_into(k, &mut o);
+                    o
+                })
+                .collect();
+            (b.kernel_mode(), b.instrs.clone(), outs)
+        };
+        let m = 512;
+        let sorted: Vec<f64> = (0..m).map(|i| i as f64 * 10.0 / (m - 1) as f64).collect();
+        // Fixup lanes ride along: |arg| > 1e6 for sin/cos, exp arg < -708,
+        // and a non-finite lane.
+        let mut specials = sorted.clone();
+        specials[0] = 1.0e6;
+        specials[1] = -2.0e6;
+        specials[2] = f64::NAN;
+        specials[3] = f64::INFINITY;
+        let shuf = shuffled(specials, 0x1234_5678_9abc_def0);
+        let (km, instrs, outs) = eval(&shuf);
+        assert!(km, "shuffled column must take kernel mode");
+        for t in [7u8 | 64, 8u8 | 64, 5u8 | 64] {
+            assert!(
+                instrs.iter().any(|ins| ins.tag == t),
+                "kernel tag {t} missing from {instrs:?}"
+            );
+        }
+        for (i, &xi) in shuf.iter().enumerate() {
+            let (a_sin, a_cos, a_exp) = (theta[0] * xi, theta[1] * xi, -theta[2] * xi);
+            for (k, (got, arg)) in [
+                (outs[0][i], a_sin),
+                (outs[1][i], a_cos),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let exact = if k == 0 { arg.sin() } else { arg.cos() };
+                if crate::trig::trig_needs_fixup(*arg) {
+                    if exact.is_nan() {
+                        assert!(got.is_nan(), "fixup lane {i} arg={arg}: {got}");
+                    } else {
+                        assert_eq!(got.to_bits(), exact.to_bits(), "fixup lane {i} arg={arg}");
+                    }
+                } else {
+                    assert!((got - exact).abs() < 1e-12, "kernel lane {i} arg={arg}: {got} vs {exact}");
+                }
+            }
+            let exact = a_exp.exp();
+            if crate::fastmath::exp_needs_fixup(a_exp) {
+                assert_eq!(outs[2][i].to_bits(), exact.to_bits(), "exp fixup lane {i}");
+            } else {
+                assert!(
+                    ((outs[2][i] - exact) / exact).abs() < 1e-12,
+                    "exp kernel lane {i} arg={a_exp}: {} vs {exact}",
+                    outs[2][i]
+                );
+            }
+        }
+        // Sorted and descending columns: exact path, bit-identical to libm.
+        for col in [sorted.clone(), {
+            let mut d = sorted.clone();
+            d.reverse();
+            d
+        }] {
+            let (km, instrs, outs) = eval(&col);
+            assert!(!km, "monotonic column must stay exact");
+            assert!(
+                instrs.iter().all(|ins| ins.tag & 64 == 0),
+                "no kernel bit on exact bound: {instrs:?}"
+            );
+            for (i, &xi) in col.iter().enumerate() {
+                assert_eq!(outs[0][i].to_bits(), (theta[0] * xi).sin().to_bits(), "sin lane {i}");
+                assert_eq!(outs[1][i].to_bits(), (theta[1] * xi).cos().to_bits(), "cos lane {i}");
+                assert_eq!(
+                    outs[2][i].to_bits(),
+                    (-theta[2] * xi).exp().to_bits(),
+                    "exp lane {i}"
+                );
+            }
+        }
+        // m < 64: never kernel mode, even shuffled; still bit-exact.
+        let small = shuffled((0..32).map(|i| i as f64 * 0.31).collect(), 99);
+        let (km, instrs, outs) = eval(&small);
+        assert!(!km && instrs.iter().all(|ins| ins.tag & 64 == 0));
+        for (i, &xi) in small.iter().enumerate() {
+            assert_eq!(outs[0][i].to_bits(), (theta[0] * xi).sin().to_bits(), "small sin {i}");
+        }
     }
 }

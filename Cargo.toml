@@ -46,6 +46,7 @@ anderson = []
 square-normal = []
 fused-sincos = []
 struct-init = []
+order-policy = []
 
 [dependencies]
 nalgebra = "0.35"

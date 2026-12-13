@@ -85,6 +85,19 @@ pub(crate) fn exp_eval(x: f64) -> f64 {
     }
 }
 
+/// The branchless exp kernel unconditionally, for the `order-policy`
+/// tape fixup dispatcher: identical to [`exp_eval`] under `fast-exp`, and
+/// the kernel (rather than libm) when only `order-policy` is on. The tape
+/// passes it as `unary_selected`'s kernel argument and only invokes it
+/// when the per-instruction use-kernel selection is on, so widening
+/// `exp_eval`'s own policy is unnecessary. Unused without `order-policy`
+/// (or `fast-exp`, where `exp_eval` already reaches the same kernel).
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) fn exp_kernel_eval(x: f64) -> f64 {
+    exp_kernel(x)
+}
+
 /// Whether the tape fixup scan must recompute exp(x) with libm: x outside
 /// [`EXP_FIXUP_LO`]..=[`EXP_FIXUP_HI`], or non-finite (NaN included: the
 /// comparisons are false for NaN, so the negation flags it).
