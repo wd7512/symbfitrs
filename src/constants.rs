@@ -300,7 +300,12 @@ pub const SPECTRAL_EXP_LIKE_MAX_EXTREMA: usize = 1;
 /// 1.947x) because the LM steps it saves on large models outweigh the
 /// probes. Gating at p>=16 keeps the probe only where that trade pays and
 /// leaves smaller models' starts untouched (the loss guard below the gate
-/// is unchanged for gated-in candidates).
+/// is unchanged for gated-in candidates). Independently of `p`, a purely
+/// linear model (every parameter linear, i.e. no nonlinear parameters)
+/// never probes: the linear route solves it exactly from any start, and
+/// probing measured 3.62x slower on purely linear PSTR problems (panel
+/// v4) — the structural gate passes such a program as `Identity`, so the
+/// skip is applied before the probe in the driver (`lin_init_eligible`).
 #[cfg(feature = "lin-init")]
 pub const LIN_INIT_MIN_P: usize = 16;
 

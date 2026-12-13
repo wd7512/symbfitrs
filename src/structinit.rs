@@ -17,7 +17,10 @@
 //!   centre may be linked to another term's centre as `base + K` (constant
 //!   `K`, e.g. `π`) or `base + θ` (offset parameter), with the difference
 //!   optionally wrapped (`wrap(x−base−K)`, the Stringer double-gaussian
-//!   form); a width may be a log-width (`(x−b)/exp(w)`, the XPS form); a
+//!   form); a width may be a log-width (`(x−b)/exp(w)`, the XPS form) or
+//!   carry its log-width as a multiplicative `exp(-2w)` factor on the
+//!   squared difference (the SymPy-normalised XPS bench form, parsed
+//!   identically with `width_log` set); a
 //!   term may be a sum-type pseudo-Voigt `h·(r·L + (1−r)·G)` sharing centre
 //!   and width between its two components (the XPS form). Every other
 //!   index (amplitudes, mix/offset parameters, baseline, slope) must be
@@ -75,6 +78,22 @@
 //! assignment of detected peaks to model terms, then jointly
 //! pattern-searches all centres/widths with all amplitudes (plus the
 //! baseline) solved jointly by linear least squares at every trial.
+//! Alongside the parabola/half-height seeds, each detected (non-fill)
+//! peak also contributes moment seeds: the first moment (centre) and
+//! sqrt-second-central-moment of the smoothed deviation from a linear
+//! endpoint background over a symmetric window (±half the distance to
+//! the nearest neighbouring detected peak). The moment centre (with
+//! the half-height width — definitionally the shared HWHM for every
+//! shape here — and the moment width `σ·sqrt(2α)` only as fallback
+//! when no half-height crossing was found; a gaussian moment width
+//! was measured and dropped, see [`seeded_width`]) is scored by
+//! the same joint linear least squares alongside the original seeds —
+//! a moment seeding that beats the original seeds' subsample SSE by
+//! more than 2% earns a second pattern-search start alongside the
+//! original start, and the outcome with the lower full-data SSE
+//! becomes the candidate, so a moment can never displace a sound
+//! seed's outcome (measured on the XPS TSV: single-start moment
+//! winners sometimes pattern-search to worse full-data minima).
 //! For more than three terms the assignment of detected peaks to model
 //! terms is no longer scored exhaustively (8! = 40320 joint solves):
 //! permutation-symmetric term sets (structurally identical terms with
@@ -531,9 +550,41 @@ fn parse_ratio(g: &Graph, id: u32) -> Option<(CentreExpr, usize, bool)> {
     }
 }
 
+/// Width parameter of an `exp(-2·θ)` factor (either product order, or
+/// `exp(-(2·θ))`): the multiplicative spelling of `1/exp(θ)²` that
+/// SymPy normalisation produces for the bench XPS forms
+/// (`exp(-(x-c)²·exp(-2·w)·log(2))`, `1/((x-c)²·exp(-2·w) + 1)`).
+/// Only the exact coefficient `-2` qualifies — it is the unique
+/// exponent turning the factor into `((x-b)/exp(θ))²` with this θ.
+fn parse_exp_width_factor(g: &Graph, id: u32) -> Option<usize> {
+    let inner = match node(g, id)? {
+        GNode::Un(Un::Exp, a) => a,
+        _ => return None,
+    };
+    let mul = match node(g, inner) {
+        Some(GNode::Bin(Bin::Mul, a, b)) => (a, b, -2.0),
+        Some(GNode::Un(Un::Neg, m)) => match node(g, m) {
+            Some(GNode::Bin(Bin::Mul, a, b)) => (a, b, 2.0),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    for (k_side, p_side) in [(mul.0, mul.1), (mul.1, mul.0)] {
+        if konst(g, k_side) == Some(mul.2) {
+            if let Some(p) = param(g, p_side) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
 /// `(centre, width parameter, is_log_width, signed α)` for `α·(x−b)²/c²`.
 /// A negative α is how a gaussian exponent presents; a lorentzian
-/// denominator needs α > 0.
+/// denominator needs α > 0. The squared difference may also carry its
+/// log-width as a multiplicative `exp(-2·θ)` factor
+/// (`α·(x−b)²·exp(-2·θ)` — the SymPy-normalised spelling, parsed as
+/// `α·((x−b)/exp(θ))²`).
 fn parse_quad_signed(g: &Graph, id: u32) -> Option<(CentreExpr, usize, bool, f64)> {
     match node(g, id)? {
         GNode::PowI(inner, 2) => {
@@ -551,6 +602,12 @@ fn parse_quad_signed(g: &Graph, id: u32) -> Option<(CentreExpr, usize, bool, f64
             } else if let Some(k) = konst(g, b).filter(|k| k.is_finite() && *k != 0.0) {
                 let (ce, w, log, al) = parse_quad_signed(g, a)?;
                 Some((ce, w, log, k * al))
+            } else if let Some(w) = parse_exp_width_factor(g, a) {
+                let (ce, al) = parse_powdiff_signed(g, b)?;
+                Some((ce, w, true, al))
+            } else if let Some(w) = parse_exp_width_factor(g, b) {
+                let (ce, al) = parse_powdiff_signed(g, a)?;
+                Some((ce, w, true, al))
             } else {
                 None
             }
@@ -2793,6 +2850,22 @@ pub(crate) fn estimate(
     }
 }
 
+/// [`estimate`] for a compiled model whose detected structural pattern is
+/// a single-column kind; `None` for every other pattern (and when the
+/// `struct-init` feature is off the detection never ran). This is the
+/// entry bench bins use to time and score the estimator end-to-end (the
+/// driver path itself only consumes the candidate under its loss guard).
+pub fn estimate_compiled(
+    c: &crate::expr::Compiled,
+    theta0: &[f64],
+    x: &[f64],
+    y: &[f64],
+    w: Option<&[f64]>,
+) -> Option<Vec<f64>> {
+    let si = c.struct_init.as_ref()?;
+    estimate(si, theta0, x, y, w)
+}
+
 /// One stacked row for the Voigt estimator: selector side, frequency and
 /// its log, target and squared weight.
 struct VoigtRow {
@@ -4125,6 +4198,130 @@ fn half_dist_multi(xs: &[f64], ys_s: &[f64], ipk: usize, baseline0: f64) -> Opti
     }
 }
 
+/// One detected peak for seeding: the parabola centre and half-height
+/// distance of the original estimator, the smoothed-sample index of a
+/// genuinely detected extremum (`None` for fill/grid seeds, which carry
+/// no moment), whether the half-height crossing was missing (the
+/// distance is then the strongest-peak fallback), and the moment seed
+/// `(centre, sigma)` when computed.
+#[derive(Clone, Copy)]
+struct DetectedPeak {
+    centre: f64,
+    half_dist: f64,
+    index: Option<usize>,
+    half_missing: bool,
+    moment: Option<(f64, f64)>,
+}
+
+/// Which seeding of a detected peak a scoring trial uses: the original
+/// parabola centre + half-height width, or the moment centre (with
+/// the half-height width, or its moment fallback; see
+/// [`seeded_width`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SeedKind {
+    Old,
+    MomentCentre,
+}
+
+/// `(first moment, sqrt second central moment)` of the smoothed
+/// deviation from a linear endpoint background over the symmetric
+/// window `[centre-half_win, centre+half_win]`: endpoint medians of up
+/// to three smoothed samples anchor the background line, weights are
+/// the deviation in the peak's direction clipped at zero, times
+/// trapezoid sample spacings. The symmetric window (half the distance
+/// to the nearest neighbouring detected peak, set by the caller) makes
+/// both moments truncation-symmetric for an isolated peak; `None` on
+/// fewer than three window samples, a degenerate background span, or
+/// no positive weight.
+fn peak_moments(
+    xs: &[f64],
+    ys_s: &[f64],
+    ipk: usize,
+    centre: f64,
+    half_win: f64,
+) -> Option<(f64, f64)> {
+    let m = xs.len();
+    if m == 0 || ipk >= m || !(half_win > 0.0 && half_win.is_finite()) {
+        return None;
+    }
+    let lo = xs.partition_point(|&x| x < centre - half_win);
+    let hi = xs.partition_point(|&x| x <= centre + half_win);
+    if hi.saturating_sub(lo) < 3 || hi == 0 {
+        return None;
+    }
+    let hi = hi - 1;
+    let span = xs[hi] - xs[lo];
+    if !(span > 0.0 && span.is_finite()) {
+        return None;
+    }
+    let ylo = median_of(ys_s[lo..(lo + 3).min(hi + 1)].to_vec())?;
+    let yhi = median_of(ys_s[hi.saturating_sub(2)..=hi].to_vec())?;
+    let bg = |x: f64| ylo + (yhi - ylo) * (x - xs[lo]) / span;
+    let dev_pk = ys_s[ipk] - bg(xs[ipk]);
+    if !(dev_pk.is_finite() && dev_pk != 0.0) {
+        return None;
+    }
+    let sgn = dev_pk.signum();
+    let weight = |i: usize| -> f64 {
+        let dx = if i == lo {
+            xs[i + 1] - xs[i]
+        } else if i == hi {
+            xs[i] - xs[i - 1]
+        } else {
+            0.5 * (xs[i + 1] - xs[i - 1])
+        };
+        let w = (sgn * (ys_s[i] - bg(xs[i]))).max(0.0) * dx;
+        if w.is_finite() {
+            w
+        } else {
+            0.0
+        }
+    };
+    let (mut sw, mut sx) = (0.0f64, 0.0f64);
+    for (k, &xv) in xs[lo..=hi].iter().enumerate() {
+        let w = weight(lo + k);
+        sw += w;
+        sx += w * xv;
+    }
+    if !(sw > 0.0 && sw.is_finite()) {
+        return None;
+    }
+    let c = sx / sw;
+    let mut sv = 0.0f64;
+    for (k, &xv) in xs[lo..=hi].iter().enumerate() {
+        let d = xv - c;
+        sv += weight(lo + k) * d * d;
+    }
+    let var = sv / sw;
+    if c.is_finite() && var.is_finite() && var >= 0.0 {
+        Some((c, var.sqrt()))
+    } else {
+        None
+    }
+}
+
+/// Seeded width parameter for `term` from a detected peak: the
+/// half-height conversion [`width_from_half_dist`]. The half-height
+/// width is definitionally the shared HWHM for every shape here (both
+/// pseudo-Voigt components share it by construction, and a
+/// lorentzian's truncated second moment is window-dominated), so the
+/// moment width `sigma·sqrt(2·gauss_alpha)` (the parameter whose basis
+/// `exp(−α·((x−b)/c)²)` has variance `c²/(2α)`) serves only as the
+/// fallback for the moment seeding when no half-height crossing was
+/// found. (A gaussian moment width floored by the half-height width
+/// was measured and dropped: synthetic width error worsened from
+/// 0.16 to 0.27 in max |log ratio| with no fit-level gain.)
+fn seeded_width(term: &MultiPeakTerm, peak: &DetectedPeak, use_moment: bool) -> f64 {
+    let old = width_from_half_dist(term, peak.half_dist);
+    if !use_moment || !peak.half_missing {
+        return old;
+    }
+    match peak.moment {
+        Some((_, sigma)) => sigma * (2.0 * term.gauss_alpha).sqrt(),
+        None => old,
+    }
+}
+
 /// Whether the peak terms are interchangeable: swapping whole terms
 /// (centre/width/amplitude/mix parameter values together) leaves the
 /// model unchanged. Requires structurally identical terms (same shapes
@@ -4295,14 +4492,29 @@ fn multi_assignment_many(
     Some(perm)
 }
 
-/// Best seeded trial in [`estimate_multi_peak`]:
-/// `(sse, base values, offset values, width values)`.
-type MultiPeakBest = Option<(
+/// One scoring-trial/pattern-search seed: `(sse, base values, offset
+/// values, width values)` in free-variable order.
+type MultiPeakSeed = (
     f64,
     [f64; MULTI_PEAK_MAX],
     [f64; MULTI_PEAK_MAX],
     [f64; MULTI_PEAK_MAX],
-)>;
+);
+
+/// Best seeded trial in [`estimate_multi_peak`] (see [`MultiPeakSeed`]).
+type MultiPeakBest = Option<MultiPeakSeed>;
+
+/// One pattern-search outcome kept for the candidate pick:
+/// `(full-data SSE, base values, offset values, widths, centres,
+/// linear coefficients)`.
+type MultiPeakOutcome = (
+    f64,
+    [f64; MULTI_PEAK_MAX],
+    [f64; MULTI_PEAK_MAX],
+    [f64; MULTI_PEAK_MAX],
+    [f64; MULTI_PEAK_MAX],
+    [f64; MULTI_COL_MAX],
+);
 
 /// Multi-peak estimate: strongest smoothed extrema under a width-based
 /// minimum separation become the detected peaks (extra centres are seeded
@@ -4313,7 +4525,11 @@ type MultiPeakBest = Option<(
 /// every assignment of detected peaks to model terms is scored by the
 /// joint linear least squares SSE for up to three terms (this resolves
 /// which detected peak is the gaussian and which the lorentzian), while
-/// larger term counts use [`multi_assignment_many`]; then all
+/// larger term counts use [`multi_assignment_many`]; each assignment is
+/// scored under the original seeds and, when any detected peak produced
+/// one, the moment seeding of [`peak_moments`] (a moment seeding
+/// beating the original subsample SSE by >2% earns a second
+/// pattern-search start; the lower full-data SSE outcome wins); then all
 /// centres/widths are pattern-searched jointly with amplitudes/baseline
 /// solved jointly at every trial (capped evaluations, subsampled points).
 // One estimator: peak seeding, assignment scoring and joint pattern search share detected-peak state.
@@ -4465,7 +4681,7 @@ fn estimate_multi_peak(
             .partial_cmp(&(ys_s[i] - baseline0).abs())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let mut data_peaks: Vec<(f64, f64)> = Vec::new();
+    let mut data_peaks: Vec<DetectedPeak> = Vec::new();
     // Many-term detection ignores extrema under 5% of the strongest
     // deviation (noise wiggles on a flat background); missing slots are
     // grid-filled below instead. Unchanged for up to three terms.
@@ -4478,11 +4694,17 @@ fn estimate_multi_peak(
             continue;
         }
         let c = parabola_centre(xs, &ys_s, i);
-        if data_peaks.iter().any(|&(pc, _)| (pc - c).abs() < min_sep) {
+        if data_peaks.iter().any(|p| (p.centre - c).abs() < min_sep) {
             continue;
         }
-        let d = half_dist_multi(xs, &ys_s, i, baseline0).unwrap_or(d_strong);
-        data_peaks.push((c, d));
+        let hd = half_dist_multi(xs, &ys_s, i, baseline0);
+        data_peaks.push(DetectedPeak {
+            centre: c,
+            half_dist: hd.unwrap_or(d_strong),
+            index: Some(i),
+            half_missing: hd.is_none(),
+            moment: None,
+        });
     }
     // Fallback seeds beside the strongest peak (merged humps). The
     // three-term search keeps its original multiplier set; larger term
@@ -4506,7 +4728,7 @@ fn estimate_multi_peak(
                 let gx = xs[0] + range * (0.05 + 0.9 * gi as f64 / 60.0);
                 let md = data_peaks
                     .iter()
-                    .map(|&(pc, _)| (pc - gx).abs())
+                    .map(|p| (p.centre - gx).abs())
                     .fold(f64::INFINITY, f64::min);
                 if fill.is_none_or(|(bm, _)| md > bm) {
                     fill = Some((md, gx));
@@ -4514,7 +4736,13 @@ fn estimate_multi_peak(
             }
             let (_, gx) = fill?;
             let fill_d = d_strong.max(range / (2.0 * n as f64));
-            data_peaks.push((gx, fill_d));
+            data_peaks.push(DetectedPeak {
+                centre: gx,
+                half_dist: fill_d,
+                index: None,
+                half_missing: false,
+                moment: None,
+            });
             continue;
         }
         let mut best_seed: Option<(f64, f64)> = None;
@@ -4523,7 +4751,7 @@ fn estimate_multi_peak(
             if sx < xs[0] || sx > xs[m - 1] {
                 continue;
             }
-            if data_peaks.iter().any(|&(pc, _)| (pc - sx).abs() < min_sep) {
+            if data_peaks.iter().any(|p| (p.centre - sx).abs() < min_sep) {
                 continue;
             }
             let mut nearest = 0usize;
@@ -4541,9 +4769,42 @@ fn estimate_multi_peak(
             }
         }
         let (_, sx) = best_seed?;
-        data_peaks.push((sx, d_strong));
+        data_peaks.push(DetectedPeak {
+            centre: sx,
+            half_dist: d_strong,
+            index: None,
+            half_missing: false,
+            moment: None,
+        });
     }
-    data_peaks.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    data_peaks.sort_by(|a, b| {
+        a.centre
+            .partial_cmp(&b.centre)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    // Moment seeds for genuinely detected peaks only (fill/grid seeds
+    // carry no extremum to integrate around): symmetric window of
+    // ±half the distance to the nearest neighbouring detected centre.
+    for pos in 0..data_peaks.len() {
+        let Some(ipk) = data_peaks[pos].index else {
+            continue;
+        };
+        let c = data_peaks[pos].centre;
+        let wl = if pos > 0 {
+            c - data_peaks[pos - 1].centre
+        } else {
+            c - xs[0]
+        };
+        let wr = if pos + 1 < data_peaks.len() {
+            data_peaks[pos + 1].centre - c
+        } else {
+            xs[m - 1] - c
+        };
+        let half_win = 0.5 * wl.min(wr);
+        if half_win > 0.0 {
+            data_peaks[pos].moment = peak_moments(xs, &ys_s, ipk, c, half_win);
+        }
+    }
     // Subsample: at most 256 points as before for up to three terms; for
     // larger term counts shrink the target so a joint solve's Gram cost
     // (points x columns^2) stays in the same class.
@@ -4577,15 +4838,13 @@ fn estimate_multi_peak(
             ],
         }
     } else {
+        // Assignment scoring keeps the original (centre, half-distance)
+        // seeds; moment seedings are scored afterwards under the chosen
+        // assignment (see the trial loop below).
+        let old_pairs: Vec<(f64, f64)> =
+            data_peaks.iter().map(|p| (p.centre, p.half_dist)).collect();
         vec![multi_assignment_many(
-            init,
-            &xs_sub,
-            &ys_sub,
-            &ws_sub,
-            &mut buf,
-            &data_peaks,
-            w_lo,
-            range,
+            init, &xs_sub, &ys_sub, &ws_sub, &mut buf, &old_pairs, w_lo, range,
         )?]
     };
     // Offset parameters have no data-peak seed: start from the given start.
@@ -4600,14 +4859,33 @@ fn estimate_multi_peak(
             }
         })
         .collect();
-    let mut best: MultiPeakBest = None;
-    for perm in &perms {
+    // Best (sse, bases, offsets, widths) per seeding family; the moment
+    // family must clear the margin below to displace the original seeds.
+    let mut best_old: MultiPeakBest = None;
+    let mut best_mom: MultiPeakBest = None;
+    // Seeding trials: the original seeds first (they win ties below),
+    // then the moment seeding when any detected peak produced a
+    // moment. Each trial runs the same assignment/projection scoring,
+    // so the pattern search starts from the best-scoring seeding found.
+    let any_moment = data_peaks.iter().any(|p| p.moment.is_some());
+    let seed_kinds = [SeedKind::Old, SeedKind::MomentCentre];
+    let n_kinds = if any_moment { seed_kinds.len() } else { 1 };
+    let trials: Vec<(SeedKind, &Vec<usize>)> = seed_kinds[..n_kinds]
+        .iter()
+        .flat_map(|kind| perms.iter().map(move |perm| (*kind, perm)))
+        .collect();
+    for (kind, perm) in &trials {
         let mut seeded_c = [0.0f64; MULTI_PEAK_MAX];
         let mut seeded_w = [0.0f64; MULTI_PEAK_MAX];
         for j in 0..n {
-            let (bc, bd) = data_peaks[perm[j]];
-            seeded_c[j] = bc;
-            seeded_w[j] = width_from_half_dist(&init.peaks[j], bd).clamp(w_lo, 2.0 * range);
+            let peak = &data_peaks[perm[j]];
+            seeded_c[j] = if *kind == SeedKind::Old {
+                peak.centre
+            } else {
+                peak.moment.map_or(peak.centre, |(c, _)| c)
+            };
+            seeded_w[j] = seeded_width(&init.peaks[j], peak, *kind == SeedKind::MomentCentre)
+                .clamp(w_lo, 2.0 * range);
         }
         // Project the seeded centres onto the free base variables. Linked
         // terms each vote for their group base (wrapped candidates first
@@ -4677,8 +4955,13 @@ fn estimate_multi_peak(
                 // swapping two gaussian terms (possibly with different alphas,
                 // absorbed by their widths) is an exact SSE tie, so a strict
                 // `<` would let rounding noise pick the swapped labelling.
-                if best.is_none_or(|(bs, _, _, _)| sse < bs * (1.0 - 1e-7)) {
-                    best = Some((sse, base_vals, off_vals, width_vals));
+                let slot = if *kind == SeedKind::Old {
+                    &mut best_old
+                } else {
+                    &mut best_mom
+                };
+                if slot.is_none_or(|(bs, _, _, _)| sse < bs * (1.0 - 1e-7)) {
+                    *slot = Some((sse, base_vals, off_vals, width_vals));
                 }
             }
             let mut k = choice.len();
@@ -4702,165 +4985,204 @@ fn estimate_multi_peak(
             }
         }
     }
-    let (mut best_sse, mut base_vals, mut off_vals, mut width_vals) = best?;
-    let y_ss: f64 = ys_sub.iter().zip(&ws_sub).map(|(y, w)| w * y * y).sum();
-    let stop_sse = y_ss * 1e-20;
-    let tol = range * 1e-6;
-    let (nb, no, nw) = (bases.len(), off_params.len(), width_groups.len());
-    let (mut steps_b, mut steps_o, mut steps_w) = (
-        [0.0f64; MULTI_PEAK_MAX],
-        [0.0f64; MULTI_PEAK_MAX],
-        [0.0f64; MULTI_PEAK_MAX],
-    );
-    for s in steps_b[..nb].iter_mut() {
-        *s = 0.02 * range;
+    // Pattern-search starts: a moment seeding earns a second start
+    // only on a clear subsample-SSE win (2% — marginal wins do not
+    // survive the pattern search's path dependence reliably, measured
+    // on the XPS TSV). Both starts then run the identical capped
+    // pattern search below and the outcome with the lower FULL-data
+    // SSE (one joint solve each) becomes the candidate, so the
+    // returned candidate is never worse on the full data than the
+    // original estimator's candidate (which is exactly the
+    // original-family start's outcome). When no moment seeding clears
+    // the margin there is a single start and the estimator is
+    // bit-identical to the pre-moment version.
+    let mut starts: Vec<MultiPeakSeed> = Vec::new();
+    match (best_old, best_mom) {
+        (Some(old), Some(mom)) => {
+            if mom.0 < 0.98 * old.0 {
+                starts.push(mom);
+                starts.push(old);
+            } else {
+                starts.push(old);
+            }
+        }
+        (old, mom) => {
+            if let Some(s) = old.or(mom) {
+                starts.push(s);
+            }
+        }
     }
-    for s in steps_o[..no].iter_mut() {
-        *s = 0.02 * range;
+    if starts.is_empty() {
+        return None;
     }
-    for s in steps_w[..nw].iter_mut() {
-        *s = 0.02 * range;
-    }
-    let mut evals = 0usize;
-    // Up to three terms keep the original unified sweep and 520-evaluation
-    // cap bit-for-bit. More terms sweep the centre dimensions and the
-    // width dimensions as separate chunks (a chunk's steps halve only on
-    // that chunk's failures, so widths can settle while centres still
-    // move), capped at 320 pattern evaluations (800 measured ~5 ms of
-    // estimator time on the XPS k>=4 bench — a fifth of a 25 ms fit
-    // budget — for no loss gain a 320 cap does not reach), plus one
-    // refinement round
-    // restarted at 1/8 of the initial step when it ended on the step
-    // tolerance with evaluations to spare. Assignment scoring above is
-    // separately bounded (204 partial solves worst case, zero for
-    // permutation-symmetric sets).
-    let chunked = n > 3;
-    let max_evals = if chunked { 320usize } else { 520usize };
-    let dim_ranges: [(usize, usize); 2] = if chunked {
-        [(0, nb + no), (nb + no, nb + no + nw)]
-    } else {
-        [(0, nb + no + nw), (0, 0)]
-    };
-    let n_ranges = if chunked { 2 } else { 1 };
-    let mut round = 0usize;
-    loop {
-        while evals < max_evals
-            && best_sse > stop_sse
-            && (steps_b[..nb]
-                .iter()
-                .chain(&steps_o[..no])
-                .chain(&steps_w[..nw])
-                .any(|s| *s > tol))
-        {
-            for &(d0, d1) in &dim_ranges[..n_ranges] {
-                if evals >= max_evals || best_sse <= stop_sse || d0 >= d1 {
-                    continue;
-                }
-                let is_width_chunk = d0 >= nb + no;
-                if chunked {
-                    let active = if is_width_chunk {
-                        steps_w[..nw].iter().any(|s| *s > tol)
-                    } else {
-                        steps_b[..nb].iter().chain(&steps_o[..no]).any(|s| *s > tol)
-                    };
-                    if !active {
+    let mut chosen: Option<MultiPeakOutcome> = None;
+    for (mut best_sse, mut base_vals, mut off_vals, mut width_vals) in starts {
+        let y_ss: f64 = ys_sub.iter().zip(&ws_sub).map(|(y, w)| w * y * y).sum();
+        let stop_sse = y_ss * 1e-20;
+        let tol = range * 1e-6;
+        let (nb, no, nw) = (bases.len(), off_params.len(), width_groups.len());
+        let (mut steps_b, mut steps_o, mut steps_w) = (
+            [0.0f64; MULTI_PEAK_MAX],
+            [0.0f64; MULTI_PEAK_MAX],
+            [0.0f64; MULTI_PEAK_MAX],
+        );
+        for s in steps_b[..nb].iter_mut() {
+            *s = 0.02 * range;
+        }
+        for s in steps_o[..no].iter_mut() {
+            *s = 0.02 * range;
+        }
+        for s in steps_w[..nw].iter_mut() {
+            *s = 0.02 * range;
+        }
+        let mut evals = 0usize;
+        // Up to three terms keep the original unified sweep and 520-evaluation
+        // cap bit-for-bit. More terms sweep the centre dimensions and the
+        // width dimensions as separate chunks (a chunk's steps halve only on
+        // that chunk's failures, so widths can settle while centres still
+        // move), capped at 320 pattern evaluations (800 measured ~5 ms of
+        // estimator time on the XPS k>=4 bench — a fifth of a 25 ms fit
+        // budget — for no loss gain a 320 cap does not reach), plus one
+        // refinement round
+        // restarted at 1/8 of the initial step when it ended on the step
+        // tolerance with evaluations to spare. Assignment scoring above is
+        // separately bounded (204 partial solves worst case, zero for
+        // permutation-symmetric sets).
+        let chunked = n > 3;
+        let max_evals = if chunked { 320usize } else { 520usize };
+        let dim_ranges: [(usize, usize); 2] = if chunked {
+            [(0, nb + no), (nb + no, nb + no + nw)]
+        } else {
+            [(0, nb + no + nw), (0, 0)]
+        };
+        let n_ranges = if chunked { 2 } else { 1 };
+        let mut round = 0usize;
+        loop {
+            while evals < max_evals
+                && best_sse > stop_sse
+                && (steps_b[..nb]
+                    .iter()
+                    .chain(&steps_o[..no])
+                    .chain(&steps_w[..nw])
+                    .any(|s| *s > tol))
+            {
+                for &(d0, d1) in &dim_ranges[..n_ranges] {
+                    if evals >= max_evals || best_sse <= stop_sse || d0 >= d1 {
                         continue;
                     }
-                }
-                let mut improved = false;
-                for dim in d0..d1 {
-                    for sgn in [1.0f64, -1.0] {
-                        if evals >= max_evals {
-                            break;
-                        }
-                        let (mut tb, mut to, mut tw) = (base_vals, off_vals, width_vals);
-                        if dim < nb {
-                            tb[dim] += sgn * steps_b[dim];
-                        } else if dim < nb + no {
-                            to[dim - nb] += sgn * steps_o[dim - nb];
+                    let is_width_chunk = d0 >= nb + no;
+                    if chunked {
+                        let active = if is_width_chunk {
+                            steps_w[..nw].iter().any(|s| *s > tol)
                         } else {
-                            tw[dim - nb - no] += sgn * steps_w[dim - nb - no];
-                            if !(tw[dim - nb - no] > c_min) {
-                                continue;
-                            }
-                        }
-                        let (mut tc, mut twd) =
-                            ([0.0f64; MULTI_PEAK_MAX], [0.0f64; MULTI_PEAK_MAX]);
-                        expand(&tb, &to, &tw, &mut tc, &mut twd);
-                        if !tc[..n].iter().chain(&twd[..n]).all(|v| v.is_finite()) {
+                            steps_b[..nb].iter().chain(&steps_o[..no]).any(|s| *s > tol)
+                        };
+                        if !active {
                             continue;
                         }
-                        evals += 1;
-                        if let Some((_, ns)) = multi_amps_sse(
-                            init,
-                            &xs_sub,
-                            &ys_sub,
-                            &ws_sub,
-                            &mut buf,
-                            &tc[..n],
-                            &twd[..n],
-                        ) {
-                            if ns < best_sse {
-                                base_vals = tb;
-                                off_vals = to;
-                                width_vals = tw;
-                                best_sse = ns;
-                                improved = true;
+                    }
+                    let mut improved = false;
+                    for dim in d0..d1 {
+                        for sgn in [1.0f64, -1.0] {
+                            if evals >= max_evals {
                                 break;
+                            }
+                            let (mut tb, mut to, mut tw) = (base_vals, off_vals, width_vals);
+                            if dim < nb {
+                                tb[dim] += sgn * steps_b[dim];
+                            } else if dim < nb + no {
+                                to[dim - nb] += sgn * steps_o[dim - nb];
+                            } else {
+                                tw[dim - nb - no] += sgn * steps_w[dim - nb - no];
+                                if !(tw[dim - nb - no] > c_min) {
+                                    continue;
+                                }
+                            }
+                            let (mut tc, mut twd) =
+                                ([0.0f64; MULTI_PEAK_MAX], [0.0f64; MULTI_PEAK_MAX]);
+                            expand(&tb, &to, &tw, &mut tc, &mut twd);
+                            if !tc[..n].iter().chain(&twd[..n]).all(|v| v.is_finite()) {
+                                continue;
+                            }
+                            evals += 1;
+                            if let Some((_, ns)) = multi_amps_sse(
+                                init,
+                                &xs_sub,
+                                &ys_sub,
+                                &ws_sub,
+                                &mut buf,
+                                &tc[..n],
+                                &twd[..n],
+                            ) {
+                                if ns < best_sse {
+                                    base_vals = tb;
+                                    off_vals = to;
+                                    width_vals = tw;
+                                    best_sse = ns;
+                                    improved = true;
+                                    break;
+                                }
                             }
                         }
                     }
-                }
-                if !improved {
-                    if chunked && !is_width_chunk {
-                        for s in steps_b[..nb].iter_mut() {
-                            *s *= 0.5;
-                        }
-                        for s in steps_o[..no].iter_mut() {
-                            *s *= 0.5;
-                        }
-                    } else if chunked {
-                        for s in steps_w[..nw].iter_mut() {
-                            *s *= 0.5;
-                        }
-                    } else {
-                        for s in steps_b.iter_mut() {
-                            *s *= 0.5;
-                        }
-                        for s in steps_o.iter_mut() {
-                            *s *= 0.5;
-                        }
-                        for s in steps_w.iter_mut() {
-                            *s *= 0.5;
+                    if !improved {
+                        if chunked && !is_width_chunk {
+                            for s in steps_b[..nb].iter_mut() {
+                                *s *= 0.5;
+                            }
+                            for s in steps_o[..no].iter_mut() {
+                                *s *= 0.5;
+                            }
+                        } else if chunked {
+                            for s in steps_w[..nw].iter_mut() {
+                                *s *= 0.5;
+                            }
+                        } else {
+                            for s in steps_b.iter_mut() {
+                                *s *= 0.5;
+                            }
+                            for s in steps_o.iter_mut() {
+                                *s *= 0.5;
+                            }
+                            for s in steps_w.iter_mut() {
+                                *s *= 0.5;
+                            }
                         }
                     }
                 }
             }
+            round += 1;
+            if !chunked || round >= 2 || evals >= max_evals || best_sse <= stop_sse {
+                break;
+            }
+            // One refinement round at finer steps.
+            for s in steps_b[..nb].iter_mut() {
+                *s = 0.0025 * range;
+            }
+            for s in steps_o[..no].iter_mut() {
+                *s = 0.0025 * range;
+            }
+            for s in steps_w[..nw].iter_mut() {
+                *s = 0.0025 * range;
+            }
         }
-        round += 1;
-        if !chunked || round >= 2 || evals >= max_evals || best_sse <= stop_sse {
-            break;
-        }
-        // One refinement round at finer steps.
-        for s in steps_b[..nb].iter_mut() {
-            *s = 0.0025 * range;
-        }
-        for s in steps_o[..no].iter_mut() {
-            *s = 0.0025 * range;
-        }
-        for s in steps_w[..nw].iter_mut() {
-            *s = 0.0025 * range;
+        let (mut centres, mut widths) = ([0.0f64; MULTI_PEAK_MAX], [0.0f64; MULTI_PEAK_MAX]);
+        expand(
+            &base_vals,
+            &off_vals,
+            &width_vals,
+            &mut centres,
+            &mut widths,
+        );
+        if let Some((sol, full_sse)) =
+            multi_amps_sse(init, xs, ys, ws, &mut buf, &centres[..n], &widths[..n])
+        {
+            if chosen.is_none_or(|(fs, ..)| full_sse < fs) {
+                chosen = Some((full_sse, base_vals, off_vals, widths, centres, sol));
+            }
         }
     }
-    let (mut centres, mut widths) = ([0.0f64; MULTI_PEAK_MAX], [0.0f64; MULTI_PEAK_MAX]);
-    expand(
-        &base_vals,
-        &off_vals,
-        &width_vals,
-        &mut centres,
-        &mut widths,
-    );
-    let (sol, _) = multi_amps_sse(init, xs, ys, ws, &mut buf, &centres[..n], &widths[..n])?;
+    let (_, base_vals, off_vals, widths, _centres, sol) = chosen?;
     let mut cand = theta0.to_vec();
     let mut pos = 0usize;
     for (j, term) in init.peaks.iter().enumerate() {
@@ -4894,7 +5216,17 @@ fn estimate_multi_peak(
     if let Some((idx, sign)) = init.baseline_slope {
         cand[idx] = sign * sol[pos];
     }
-    if cand.iter().all(|v| v.is_finite()) && widths[..n].iter().all(|w| *w > 0.0) {
+    // Width guard: a fitted width beyond a quarter of the data range
+    // makes the term nearly collinear with the background and sends
+    // the downstream LM into a flat-valley crawl (measured on panel-v4
+    // XPS timed cases: every case lost to this effect — better SSE yet
+    // deadline status — had a candidate width above 0.25*range, and no
+    // frontier candidate did). Rejecting the candidate keeps the
+    // caller's start, which the driver's loss guard would otherwise
+    // replace on initial-loss evidence alone.
+    if cand.iter().all(|v| v.is_finite())
+        && widths[..n].iter().all(|w| *w > 0.0 && *w <= 0.25 * range)
+    {
         Some(cand)
     } else {
         None
@@ -5744,6 +6076,140 @@ mod tests {
                 "cand {cand:?} vs truth {truth:?}"
             );
         }
+    }
+
+    #[test]
+    fn peak_moments_recovers_gaussian_centre_and_sigma() {
+        // Symmetric-window moments of a lone gaussian over a sloped
+        // background: centre at the true centre, sigma at
+        // HWHM/sqrt(2 ln 2) up to truncation (window at ~6 sigma here).
+        let x: Vec<f64> = (0..401).map(|i| -1.0 + 2.0 * i as f64 / 400.0).collect();
+        let (b, hwhm) = (0.13f64, 0.09f64);
+        let ys: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                2.0 + 0.7 * xi + 3.0 * (-std::f64::consts::LN_2 * ((xi - b) / hwhm).powi(2)).exp()
+            })
+            .collect();
+        let mut ys_s = ys.clone();
+        for i in 1..ys.len() - 1 {
+            ys_s[i] = 0.25 * (ys[i - 1] + 2.0 * ys[i] + ys[i + 1]);
+        }
+        let ipk = (0..x.len())
+            .max_by(|&i, &j| ys_s[i].partial_cmp(&ys_s[j]).unwrap())
+            .unwrap();
+        let (c, sigma) = peak_moments(&x, &ys_s, ipk, x[ipk], 0.45).expect("moments");
+        assert!((c - b).abs() < 0.01, "centre {c} vs {b}");
+        let want = hwhm / (2.0 * std::f64::consts::LN_2).sqrt();
+        assert!(
+            (sigma - want).abs() < 0.15 * want,
+            "sigma {sigma} vs {want}"
+        );
+        // Degenerate windows bail instead of seeding nonsense.
+        assert!(peak_moments(&x, &ys_s, ipk, x[ipk], 0.0).is_none());
+        assert!(peak_moments(&x, &ys_s, ipk, x[ipk], 1e-9).is_none());
+    }
+
+    #[test]
+    fn estimate_recovers_noisy_overlapping_xps_gaussians() {
+        // Deterministic wiggle noise (2% of height) on an overlapping
+        // pair: the moment-seeded trials must not displace recovery.
+        let s = init_of(
+            "b + slope*x + h0*exp(-log(2)*((x-c0)/exp(w0))**2) + h1*exp(-log(2)*((x-c1)/exp(w1))**2)",
+        )
+        .expect("xps gaussian");
+        // b, slope, h0, c0, w0, h1, c1, w1
+        let truth = [
+            0.1,
+            0.05,
+            1.5,
+            -0.30,
+            0.10f64.ln(),
+            1.2,
+            -0.05,
+            0.13f64.ln(),
+        ];
+        let x: Vec<f64> = (0..161).map(|i| -1.0 + 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .enumerate()
+            .map(|(i, &xi)| {
+                truth[0]
+                    + truth[1] * xi
+                    + truth[2]
+                        * (-std::f64::consts::LN_2 * ((xi - truth[3]) / truth[4].exp()).powi(2))
+                            .exp()
+                    + truth[5]
+                        * (-std::f64::consts::LN_2 * ((xi - truth[6]) / truth[7].exp()).powi(2))
+                            .exp()
+                    + 0.03 * (12.9898 * (i as f64 + 1.0)).sin()
+            })
+            .collect();
+        let cand = estimate(&s, &[0.0; 8], &x, &y, None).expect("estimate");
+        for (idx, tol) in [(3usize, 0.03f64), (6, 0.03)] {
+            assert!(
+                (cand[idx] - truth[idx]).abs() < tol,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+        for idx in [4usize, 7] {
+            assert!(
+                (cand[idx] - truth[idx]).abs() < 0.3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_xps_sympy_normalised_forms_and_recovers() {
+        // The gate workload's SymPy-normalised XPS spellings: width as a
+        // multiplicative exp(-2*w) factor, centre diff as (-c + x).
+        let g = init_of("b + h0*exp(-(-c0 + x)**2*exp(-2*w0)*log(2)) + slope*x")
+            .expect("sympy gaussian");
+        assert_eq!(g.kind, StructKind::MultiPeak);
+        assert_eq!(g.peaks.len(), 1);
+        assert_eq!((g.peaks[0].centre, g.peaks[0].width), (2, 3));
+        assert!(g.peaks[0].width_log && g.peaks[0].is_gauss);
+        assert!(close(g.peaks[0].gauss_alpha, std::f64::consts::LN_2));
+
+        let l =
+            init_of("b + h0/((-c0 + x)**2*exp(-2*w0) + 1) + slope*x").expect("sympy lorentzian");
+        assert_eq!(l.kind, StructKind::MultiPeak);
+        assert!(l.peaks[0].width_log && !l.peaks[0].is_gauss);
+        assert!(close(l.peaks[0].lorentz_alpha, 1.0) && close(l.peaks[0].lorentz_const, 1.0));
+
+        let pv = init_of(
+            "b + h0*(r0/((-c0 + x)**2*exp(-2*w0) + 1) + (1 - r0)*exp(-(-c0 + x)**2*exp(-2*w0)*log(2))) + slope*x",
+        )
+        .expect("sympy pseudo-voigt");
+        assert_eq!(pv.kind, StructKind::MultiPeak);
+        assert_eq!(pv.peaks.len(), 1);
+        assert_eq!(pv.peaks[0].pv_mix, Some(2));
+        assert!(pv.peaks[0].width_log);
+
+        // Recovery through the estimator on the sympy gaussian form.
+        // b, h0, c0, w0, slope (appearance order in the sympy string)
+        let truth = [0.1, 1.4, -0.2, 0.12f64.ln(), 0.04];
+        let x: Vec<f64> = (0..161).map(|i| -1.0 + 2.0 * i as f64 / 160.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0]
+                    + truth[4] * xi
+                    + truth[1]
+                        * (-std::f64::consts::LN_2 * ((xi - truth[2]) / truth[3].exp()).powi(2))
+                            .exp()
+            })
+            .collect();
+        let cand = estimate(&g, &[0.0; 5], &x, &y, None).expect("estimate");
+        for (got, want) in cand.iter().zip(truth) {
+            assert!(
+                (got - want).abs() < 5e-3,
+                "cand {cand:?} vs truth {truth:?}"
+            );
+        }
+        // The exp(-3*w) factor is not the log-width spelling: no match.
+        assert!(init_of("b + h0*exp(-(-c0 + x)**2*exp(-3*w0)*log(2)) + slope*x").is_none());
     }
 
     #[test]

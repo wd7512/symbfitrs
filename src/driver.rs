@@ -37,7 +37,11 @@ pub struct FitOptions {
     /// Prony) and overrides the corresponding start entries. The caller
     /// declares which parameters these are — the driver does not inspect
     /// the expression — and a model mixing both kinds in one list is not
-    /// supported. `None` (the default) leaves the start untouched.
+    /// supported. `None` (the default) leaves the start untouched. The
+    /// seeded candidate replaces the caller's start only when it is finite
+    /// and its initial loss is strictly below the caller's start loss
+    /// (see the loss guard in `fit_one`); a misdeclared index whose
+    /// estimate is garbage therefore keeps `p0` instead of poisoning it.
     #[cfg(feature = "spectral-init")]
     pub spectral_init: Option<Vec<usize>>,
     /// Prototype (`lin-init` feature): linearisation start. The driver
@@ -170,6 +174,37 @@ fn spectral_pregate_skip(loss_p0: f64, scale: f64) -> bool {
         && loss_p0 <= crate::constants::SPECTRAL_PREGATE_RATIO * scale
 }
 
+/// Spectral loss-guard decision (`spectral-init` only): the seeded
+/// candidate replaces the caller's start only when every candidate value
+/// and its initial loss are finite and that loss is strictly below the
+/// caller's start loss. A non-finite caller loss (the case the pre-gate
+/// always runs the estimator for) counts as beaten by any finite
+/// candidate loss. Measured need (panel v4): declaring XPS log-widths as
+/// spectral indices feeds ESPRIT/Prony frequencies into parameters they
+/// do not describe; without this guard the unconditional seed returned
+/// garbage, slowed fits up to 244x and lost strict solves the default
+/// start reached, with no check that the seed was even an improvement.
+#[cfg(feature = "spectral-init")]
+fn spectral_candidate_accepted(cand: &[f64], loss_cand: f64, loss_p0: f64) -> bool {
+    cand.iter().all(|v| v.is_finite())
+        && loss_cand.is_finite()
+        && (!loss_p0.is_finite() || loss_cand < loss_p0)
+}
+
+/// Lin-init eligibility (`lin-init` only): the probe runs only when the
+/// caller asked for it, `p` clears `LIN_INIT_MIN_P`, and the model has at
+/// least one nonlinear parameter. A purely linear model
+/// (`n_linear == p`, no nonlinear parameters) is solved exactly by the
+/// VarPro/linear route in `fit` regardless of the start, so probing it
+/// only wastes the Jacobian/probe evaluations (measured 3.62x slower on
+/// purely linear PSTR problems). The structural gate alone does not skip
+/// this case — an affine program passes it as `Only(Identity)` — hence
+/// the check here, before any probe is spent.
+#[cfg(feature = "lin-init")]
+fn lin_init_eligible(linear_init: bool, p: usize, n_linear: usize) -> bool {
+    linear_init && p >= crate::constants::LIN_INIT_MIN_P && n_linear < p
+}
+
 /// Variance of the (weighted) targets: the scale for the structural-start
 /// and spectral-start pre-gates. Predicting the mean gives exactly this
 /// loss, so `loss(theta0) / var` reads as "fraction of target variance the
@@ -221,9 +256,10 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // budget (the deadline starts at t0 above). Loss pre-gate: the problem
     // is bound below (before this block runs) and theta0's loss there is
     // compared against `SPECTRAL_PREGATE_RATIO * var(y_eff)`; the estimator
-    // runs only when the start looks bad (see `constants`). The estimator
-    // inputs are cloned before the problem consumes the data (one O(m)
-    // copy, only for eligible fits).
+    // runs only when the start looks bad (see `constants`), and its
+    // candidate is seeded only when the loss guard at the block below
+    // accepts it. The estimator inputs are cloned before the problem
+    // consumes the data (one O(m) copy, only for eligible fits).
     #[cfg(feature = "spectral-init")]
     let spectral_eligible = options.spectral_init.as_ref().is_some_and(|idx| {
         data.x.len() == 1
@@ -246,9 +282,12 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // spectral estimator above. Gated like the spectral window above:
     // `p < LIN_INIT_MIN_P` keeps the caller's start untouched, because the
     // probe overhead dominates the sub-0.2 ms fits those small models
-    // finish in (see `constants`).
+    // finish in (see `constants`); and a purely linear model
+    // (`c.linear.len() == p`, no nonlinear parameters) keeps it untouched
+    // at every `p`, because VarPro/the linear route already solves it
+    // exactly — see `lin_init_eligible`.
     #[cfg(feature = "lin-init")]
-    let lin_data = (options.linear_init && p >= crate::constants::LIN_INIT_MIN_P)
+    let lin_data = lin_init_eligible(options.linear_init, p, c.linear.len())
         .then(|| (data.y.clone(), data.w.clone()));
     // Structural start (feature `struct-init`): automatic when the compiled
     // model was recognised as a lorentzian/gaussian/pseudo-voigt peak or an
@@ -285,29 +324,48 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         prob.loss(sse_p0)
     });
     // Spectral start (gated): run the estimator only when the shared
-    // pre-gate loss says the caller's start looks bad.
+    // pre-gate loss says the caller's start looks bad. Loss guard: the
+    // seeded candidate (estimator entries clamped into any bound box)
+    // replaces theta0 only when `spectral_candidate_accepted` holds —
+    // finite candidate and finite initial loss strictly below the
+    // caller's start loss (`pregate_loss_p0`, the same one-residual-eval
+    // pattern as the struct guard below; re-evaluated if somehow absent).
+    // Estimator time stays charged to the shared t0 deadline either way.
+    // A rejected candidate leaves theta0 (and the shared pre-gate loss)
+    // untouched.
     #[cfg(feature = "spectral-init")]
     if let Some((sx, sy, idx)) = &spectral_data {
-        let skip = pregate_loss_p0.is_some_and(|loss_p0| {
-            spectral_pregate_skip(loss_p0, y_variance(&prob.y_eff))
-        });
+        let skip = pregate_loss_p0
+            .is_some_and(|loss_p0| spectral_pregate_skip(loss_p0, y_variance(&prob.y_eff)));
         if !skip {
             if let Some(est) = crate::spectral::spectral_estimate(sx, sy, idx.len()) {
+                let mut cand = theta0.clone();
                 for (&i, &v) in idx.iter().zip(&est) {
-                    theta0[i] = v;
+                    cand[i] = v;
                 }
                 if let Some(o) = &opts {
                     for &i in idx {
                         let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-                        theta0[i] =
-                            theta0[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+                        cand[i] =
+                            cand[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
                     }
                 }
-                // theta0 changed: the shared pre-gate loss is stale (only
-                // the struct pre-gate reads it after this point).
-                #[cfg(feature = "struct-init")]
-                {
-                    pregate_loss_p0 = None;
+                let loss_p0 = pregate_loss_p0.unwrap_or_else(|| {
+                    let mut buf = vec![0.0; prob.m];
+                    let sse_p0 = prob.residual(&theta0, &mut buf);
+                    prob.loss(sse_p0)
+                });
+                let mut buf = vec![0.0; prob.m];
+                let sse_cand = prob.residual(&cand, &mut buf);
+                let loss_cand = prob.loss(sse_cand);
+                if spectral_candidate_accepted(&cand, loss_cand, loss_p0) {
+                    theta0 = cand;
+                    // theta0 changed: the shared pre-gate loss is stale
+                    // (only the struct pre-gate reads it after this point).
+                    #[cfg(feature = "struct-init")]
+                    {
+                        pregate_loss_p0 = None;
+                    }
                 }
             }
         }
@@ -1033,6 +1091,137 @@ mod tests {
         // Zero-variance targets: only an exactly-zero loss skips.
         assert!(spectral_pregate_skip(0.0, 0.0));
         assert!(!spectral_pregate_skip(1e-30, 0.0));
+    }
+
+    #[cfg(feature = "spectral-init")]
+    #[test]
+    fn spectral_candidate_guard_requires_strict_improvement() {
+        // Strictly better finite candidate: accept.
+        assert!(spectral_candidate_accepted(&[1.0, 2.0], 0.5, 1.0));
+        // Equal or worse: reject (the XPS-width harm case).
+        assert!(!spectral_candidate_accepted(&[1.0, 2.0], 1.0, 1.0));
+        assert!(!spectral_candidate_accepted(&[1.0, 2.0], 2.0, 1.0));
+        // Non-finite candidate value or loss: reject.
+        assert!(!spectral_candidate_accepted(&[1.0, f64::NAN], 0.5, 1.0));
+        assert!(!spectral_candidate_accepted(&[1.0, 2.0], f64::NAN, 1.0));
+        assert!(!spectral_candidate_accepted(
+            &[1.0, 2.0],
+            f64::INFINITY,
+            1.0
+        ));
+        // Non-finite caller loss (pre-gate always runs the estimator):
+        // any finite candidate beats it.
+        assert!(spectral_candidate_accepted(&[1.0, 2.0], 0.5, f64::NAN));
+        assert!(spectral_candidate_accepted(&[1.0, 2.0], 0.5, f64::INFINITY));
+    }
+
+    #[cfg(feature = "spectral-init")]
+    #[test]
+    fn spectral_guard_rejects_worse_seed_and_accepts_better_seed() {
+        // y = 1.3*sin(5x) + 0.4 under a*sin(b*x+c)+d.
+        let x: Vec<f64> = (0..64).map(|i| i as f64 / 63.0).collect();
+        let y: Vec<f64> = x.iter().map(|&xi| 1.3 * (5.0 * xi).sin() + 0.4).collect();
+        let c = compile("a*sin(b*x+c)+d", &["x".into()], None).unwrap();
+        let fit = |p0: Vec<f64>, spectral_init: Option<Vec<usize>>| {
+            c.fit(
+                Data {
+                    x: vec![x.clone()],
+                    y: y.clone(),
+                    w: None,
+                    p0: Some(p0),
+                },
+                &FitOptions {
+                    budget_ms: 1000.0,
+                    spectral_init,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap()
+        };
+        // Misdeclared index: the phase c is seeded with the estimated
+        // frequency (~5), a far worse start than p0's c=0 at b=4.5. The
+        // guard must keep p0, so the guarded fit is bit-identical to the
+        // default fit (same trajectory, steps and parameters).
+        let plain = fit(vec![1.0, 4.5, 0.0, 0.0], None);
+        let guarded = fit(vec![1.0, 4.5, 0.0, 0.0], Some(vec![2]));
+        assert_eq!(guarded.status, "converged", "{guarded:?}");
+        assert_eq!(guarded.params, plain.params);
+        assert_eq!(guarded.steps, plain.steps);
+        assert_eq!(guarded.nfev, plain.nfev);
+        // Correctly declared index: the frequency estimate (~5) beats the
+        // far start b=1 strictly and is accepted, converging to the truth
+        // in few steps.
+        let accepted = fit(vec![1.0, 1.0, 0.0, 0.0], Some(vec![1]));
+        assert_eq!(accepted.status, "converged", "{accepted:?}");
+        for (got, want) in accepted.params.iter().zip([1.3, 5.0, 0.0, 0.4]) {
+            assert!((got - want).abs() < 1e-6, "{accepted:?}");
+        }
+        assert!(accepted.steps <= 15, "seeded start: {accepted:?}");
+    }
+
+    #[cfg(feature = "lin-init")]
+    #[test]
+    fn lin_init_eligible_skips_purely_linear_and_small_models() {
+        // p >= LIN_INIT_MIN_P with a nonlinear parameter: eligible.
+        assert!(lin_init_eligible(true, 16, 15));
+        assert!(lin_init_eligible(true, 99, 0));
+        // Purely linear (c.linear.len() == p): never probe.
+        assert!(!lin_init_eligible(true, 16, 16));
+        assert!(!lin_init_eligible(true, 99, 99));
+        // Below the p gate or not requested: never probe.
+        assert!(!lin_init_eligible(true, 15, 0));
+        assert!(!lin_init_eligible(false, 99, 0));
+    }
+
+    #[cfg(feature = "lin-init")]
+    #[test]
+    fn linear_init_purely_linear_fit_is_the_exact_solve() {
+        // p=20 purely linear cosine design (well-conditioned): VarPro/
+        // linear route is exact from any start, and the probe must be
+        // skipped (see eligibility test).
+        let p = 20usize;
+        let names: Vec<String> = (0..p).map(|j| format!("t{j}")).collect();
+        let pi = std::f64::consts::PI;
+        let expr = names
+            .iter()
+            .enumerate()
+            .map(|(j, n)| format!("{n}*cos({:.17e}*x)", j as f64 * pi))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let c = compile(&expr, &["x".into()], Some(&names)).unwrap();
+        assert_eq!(c.linear.len(), p);
+        let x: Vec<f64> = (0..128).map(|i| i as f64 / 127.0).collect();
+        let truth: Vec<f64> = (0..p).map(|j| ((j % 5) as f64 - 2.0) * 0.3).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &t)| t * (j as f64 * pi * xi).cos())
+                    .sum()
+            })
+            .collect();
+        let r = c
+            .fit(
+                Data {
+                    x: vec![x],
+                    y,
+                    w: None,
+                    p0: Some(vec![0.0; p]),
+                },
+                &FitOptions {
+                    budget_ms: 100.0,
+                    linear_init: true,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(r.status, "converged", "{r:?}");
+        assert_eq!(r.nfev, 1, "{r:?}");
+        for (got, want) in r.params.iter().zip(&truth) {
+            assert!((got - want).abs() < 1e-6, "{r:?}");
+        }
     }
 
     #[cfg(any(feature = "spectral-init", feature = "struct-init"))]
