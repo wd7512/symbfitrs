@@ -16,39 +16,52 @@ pub const LOSS_FLOOR: f64 = 1e-32;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
 
-/// Structural-start loss pre-gate: the estimator runs
-/// only when the caller's start is likely bad, i.e. when
-/// `loss(theta0) > STRUCT_INIT_PREGATE_RATIO * var(y_eff)` (one residual
-/// eval, reused by the loss guard). Calibrated on the XPS suite (72
-/// k<=3 pairs, strict target 1e-6): with the variance scale the rescued
-/// cases (struct-only strict successes, 47) have `loss/var` min 0.0237,
-/// median 1.01, while already-solved (base strict successes, 25) have
-/// min 0.0022, median 0.88 (bothOK) / 0.58 (base-only) — the tails
-/// overlap heavily, because the XPS floor sits at the noise level so a
-/// start can be loss-mediocre yet LM-convergent. The mean(y^2) scale is
-/// worse than useless there (rescued median 0.017 < bothOK median 0.047:
-/// high-offset spectra compress every ratio to the floor ratio ~6e-4).
-/// Ratio 0.01 sits 2.4x below the smallest rescued XPS ratio and 84x
-/// below the smallest shapes-frontier rescued ratio (0.84, all far
-/// starts), so no measured rescue is skipped; it does skip the estimator
-/// on noise-free near starts (57/100 panel-shapes near cases have
-/// ratio <= 0.01, 0/64 far). Raising it to 0.1 measured strictly worse
-/// (skips 3/47 rescued XPS pairs, strict successes 61 -> 59, total wall
-/// up because the skipped rescues crawl from the caller's start) —
-/// rejected: no lost case outranks the estimator floor. A non-finite
-/// loss at theta0 always runs the estimator.
-pub const STRUCT_INIT_PREGATE_RATIO: f64 = 0.01;
+/// Structural-start loss pre-gate for the proven kinds (single bare peak,
+/// am_carrier, chirp): the estimator runs only when the caller's start is
+/// likely bad, i.e. when `loss(theta0) > STRUCT_INIT_PREGATE_RATIO *
+/// var(y_eff)` (one residual eval, reused by the loss guard). Calibrated
+/// on the panel-v4 workload: shapes-frontier rescued cases (34, all far
+/// starts) have `loss/var` min 0.843, while panel near starts of the
+/// proven families sit mostly below 0.25 (fraction above 0.25:
+/// lorentzian 0.00, pseudo_voigt 0.00, chirp 0.00; am_carrier near
+/// median 0.48, half above). Ratio 0.25 sits 3.4x below the smallest
+/// frontier rescue, so no measured rescue is skipped, and it spares the
+/// estimator on near starts that LM already solves in a few steps (at
+/// 0.01 those near fits paid a ~5x estimator tax: 0.014 ms base vs
+/// 0.08 ms with the estimator run).
+/// The earlier XPS-based calibration of 0.01 no longer applies here: XPS
+/// sums are multi-peak kinds and use `STRUCT_INIT_MULTIPEAK_RATIO`
+/// instead (their rescued/already-solved `loss/var` tails overlap
+/// heavily at the noise floor). A non-finite loss at theta0 always runs
+/// the estimator. No work (`m * p`) threshold applies to proven kinds:
+/// frontier shapes work (384-768) overlaps panel shapes exactly, so any
+/// work gate that bites there collapses the rescues indistinguishably.
+pub const STRUCT_INIT_PREGATE_RATIO: f64 = 0.25;
 
-/// Structural-start work gate: skip the estimator
-/// when `m * p < STRUCT_INIT_MIN_WORK`. Measured on the bench sets
-/// (work ranges: panel/frontier shapes 384-768, XPS k<=3 1405-31994,
-/// Stringer DG 8560): any threshold that bites on the shapes sets
-/// (>=384) skips far-start frontier rescues indistinguishably from
-/// panel fits, because estimator cost is driven by pattern-search
-/// evaluations on a 256-point subsample, not by m*p. Shipped disabled
-/// (0 = never skip on work alone); the loss pre-gate above is the
-/// mechanism that separates already-good starts.
-pub const STRUCT_INIT_MIN_WORK: usize = 0;
+/// Extended-pattern staging gate, stage 2 (only auto-applied under
+/// feature `struct-init-extended`): growth kinds (gompertz/logistic)
+/// require `loss(theta0) > STRUCT_INIT_EXTENDED_RATIO * var(y_eff)`
+/// (start worse than the mean predictor). On panel v4 this runs the
+/// estimator on 7% of soil cases and 0% of ecoli cases (max ratio 0.81),
+/// suites where it measured no quality gain. See also
+/// [`STRUCT_INIT_MULTIPEAK_RATIO`] and [`STRUCT_INIT_EXTENDED_MIN_WORK`].
+pub const STRUCT_INIT_EXTENDED_RATIO: f64 = 1.0;
+/// Multi-peak kinds require a catastrophic start,
+/// `loss(theta0) > STRUCT_INIT_MULTIPEAK_RATIO * var(y_eff)`. On panel
+/// v4 no XPS case exceeds 1.55 and no Stringer double-gaussian case
+/// exceeds 0.95, matching the measurement that the multi-peak estimator
+/// gained no frontier case there (XPS 0/22, Stringer DG 0/81) while
+/// taxing several panel fits by >10x to the budget deadline.
+pub const STRUCT_INIT_MULTIPEAK_RATIO: f64 = 2.0;
+/// Extended kinds accept the estimator candidate only on a strong
+/// initial-loss improvement, `loss(candidate) <
+/// STRUCT_INIT_EXTENDED_ACCEPT_RATIO * loss(theta0)` (proven kinds keep
+/// the plain `<` guard): a marginal candidate can steer LM into a worse
+/// basin even when its initial loss is lower.
+pub const STRUCT_INIT_EXTENDED_ACCEPT_RATIO: f64 = 0.5;
+/// See [`STRUCT_INIT_EXTENDED_RATIO`]. Shipped disabled (0 = never skip
+/// on work alone for extended kinds either).
+pub const STRUCT_INIT_EXTENDED_MIN_WORK: usize = 0;
 
 // Linear algebra (`linalg`).
 

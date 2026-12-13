@@ -110,30 +110,13 @@ impl CompiledModel {
     }
 }
 
-/// Pre-gate decision: skip the estimator when the start already explains
-/// the targets to `STRUCT_INIT_PREGATE_RATIO` of their variance, or when
-/// the fit is below the (currently disabled) work threshold. A non-finite
-/// start loss always runs the estimator.
-// Work gate shipped disabled (STRUCT_INIT_MIN_WORK = 0, see constants); the comparison is the documented knob.
-#[allow(clippy::absurd_extreme_comparisons)]
-fn struct_pregate_skip(loss_p0: f64, scale: f64, work: usize) -> bool {
-    (loss_p0.is_finite()
-        && scale.is_finite()
-        && loss_p0 <= crate::constants::STRUCT_INIT_PREGATE_RATIO * scale)
-        || work < crate::constants::STRUCT_INIT_MIN_WORK
-}
-
-/// Variance of the (weighted) targets: the scale for the structural-start
-/// pre-gate. Predicting the mean gives exactly this loss, so
-/// `loss(theta0) / var` reads as "fraction of target variance the start
-/// fails to explain".
-fn y_variance(y_eff: &[f64]) -> f64 {
-    let m = y_eff.len();
-    if m == 0 {
-        return 0.0;
+#[cfg(feature = "struct-init")]
+impl CompiledModel {
+    /// Detected structural-start kind, for bench diagnostics (feature
+    /// `struct-init`); `None` when no pattern was recognised.
+    pub fn struct_init_kind(&self) -> Option<crate::structinit::StructKind> {
+        self.struct_init.as_ref().map(|si| si.kind)
     }
-    let mean = y_eff.iter().sum::<f64>() / m as f64;
-    y_eff.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / m as f64
 }
 
 #[allow(clippy::too_many_lines)]
@@ -158,52 +141,30 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
     }
-    // Structural start: automatic when the compiled model was recognised
-    // as a peak/am_carrier/chirp/growth model. Pre-gate: the problem is
-    // bound first and theta0's loss (one residual eval, reused by the
-    // loss guard below) is compared against
-    // `STRUCT_INIT_PREGATE_RATIO * var(y_eff)`; the estimator runs only
-    // when the start looks bad (see `constants`). Estimator inputs are
-    // cloned before the problem consumes the data (one O(m) copy, only
-    // for detected models); estimator time is charged to the same t0
-    // deadline.
+    // Structural start (feature `struct-init`): automatic when the compiled
+    // model was recognised as a peak/am_carrier/chirp/growth model. The
+    // two-stage gate and loss guard live in
+    // `structinit::apply_struct_start`; estimator inputs are cloned before
+    // the problem consumes the data (one O(m) copy, only for detected
+    // models); estimator time is charged to the same t0 deadline.
+    #[cfg(feature = "struct-init")]
     let struct_detected = data.x.len() == 1
         && c.variables.len() == 1
         && c.struct_init.as_ref().is_some_and(|si| si.var == 0);
+    #[cfg(feature = "struct-init")]
     let struct_data = struct_detected.then(|| (data.x[0].clone(), data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    // Start loss for the pre-gate, computed only for detected models.
-    let pregate_loss_p0 = struct_detected.then(|| {
-        let mut buf = vec![0.0; prob.m];
-        let sse_p0 = prob.residual(&theta0, &mut buf);
-        prob.loss(sse_p0)
-    });
+    #[cfg(feature = "struct-init")]
     if let Some((sx, sy, sw)) = &struct_data {
-        let loss_p0 = pregate_loss_p0.expect("detected models priced the start");
-        let work = prob.m.saturating_mul(prob.p);
-        if !struct_pregate_skip(loss_p0, y_variance(&prob.y_eff), work) {
-            let cand = c
-                .struct_init
-                .as_ref()
-                .and_then(|si| crate::structinit::estimate(si, &theta0, sx, sy, sw.as_deref()));
-            if let Some(mut cand) = cand {
-                if let Some(o) = &opts {
-                    for (i, v) in cand.iter_mut().enumerate() {
-                        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-                        *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-                    }
-                }
-                let mut buf = vec![0.0; prob.m];
-                let sse_cand = prob.residual(&cand, &mut buf);
-                let loss_cand = prob.loss(sse_cand);
-                if cand.iter().all(|v| v.is_finite())
-                    && loss_cand.is_finite()
-                    && loss_cand < loss_p0
-                {
-                    theta0 = cand;
-                }
-            }
-        }
+        crate::structinit::apply_struct_start(
+            c,
+            &mut prob,
+            &mut theta0,
+            sx,
+            sy,
+            sw.as_deref(),
+            &opts,
+        );
     }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
@@ -445,6 +406,7 @@ mod tests {
         assert!((r[2].as_ref().unwrap().params[2] - 5.0).abs() < 1e-8);
     }
     #[test]
+    #[cfg(feature = "struct-init")]
     fn struct_init_far_lorentzian_converges_in_few_steps() {
         let truth = [2.0, 0.5, 0.08, 0.2];
         let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
@@ -479,6 +441,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "struct-init-extended")]
     fn struct_init_far_two_peak_mixture_converges_in_few_steps() {
         let truth = [1.5, 0.30, 0.07, 1.2, 0.68, 0.08, 0.15];
         let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
@@ -500,7 +463,9 @@ mod tests {
             x: vec![x],
             y,
             w: None,
-            p0: Some(vec![0.6, 0.62, 0.15, 0.8, 0.32, 0.17, 0.0]),
+            // Catastrophically far start (loss/var ≈ 13): multi-peak
+            // staging (ratio > 2) admits the estimator only here.
+            p0: Some(vec![0.3, 0.9, 0.3, 0.4, 0.05, 0.02, 2.0]),
         };
         let o = c
             .fit(
@@ -522,6 +487,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "struct-init-extended")]
     fn struct_init_far_wrapped_double_gaussian_converges_in_few_steps() {
         // Stringer double_gaussian form: shared width, antipodal centre
         // m+pi, wrapped differences (bench/suites/stringer2019.py).
@@ -547,7 +513,9 @@ mod tests {
             x: vec![x],
             y,
             w: None,
-            p0: Some(vec![0.05, 0.7, 2.4, 0.9, 0.6]),
+            // Far start (loss/var ≈ 2.2): clears the multi-peak staging
+            // ratio (see the two-peak test above).
+            p0: Some(vec![0.05, 0.3, 5.5, 0.12, 0.3]),
         };
         let o = c
             .fit(
@@ -569,6 +537,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "struct-init")]
     fn struct_init_far_am_carrier_converges_in_few_steps() {
         // Frontier case shapes/am_carrier/0/far (truth/p0 from the gate
         // workload, as embedded in shapesfrontier.rs).
@@ -615,6 +584,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "struct-init")]
     fn struct_init_far_chirp_converges_to_canonical_in_few_steps() {
         // Frontier case shapes/chirp/0/far; the literal (non-orbit) check
         // requires the a ≥ 0 representative, which all truth values have.
@@ -662,6 +632,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "struct-init-extended")]
     fn struct_init_far_gompertz_converges_in_few_steps() {
         // shapes.py gompertz form and centre.
         let truth = [2.0, 5.0, 4.0, 0.1];
@@ -697,6 +668,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "struct-init-extended")]
     fn struct_init_far_logistic_converges_in_few_steps() {
         // Gate synthetic sigmoid form.
         let truth = [1.6, 1.3, 0.9, 0.15];
@@ -732,6 +704,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "struct-init-extended")]
     fn struct_init_far_ecoli_gompertz_converges_in_few_steps() {
         // ecoli_growth gompertz form; params appear as b, a, s, c with
         // s = ln(k). The far start mirrors the suite's displaced start.
@@ -768,23 +741,30 @@ mod tests {
     }
 
     #[test]
-    fn struct_pregate_skips_only_already_good_starts() {
-        // Already explaining >=99% of the target variance: skip.
-        assert!(struct_pregate_skip(0.005, 1.0, 10_000));
-        assert!(struct_pregate_skip(0.01, 1.0, 10_000));
-        // Mediocre start (the measured rescued/overlap zone): run.
-        assert!(!struct_pregate_skip(0.5, 1.0, 10_000));
-        // Non-finite start loss: always run (estimator may rescue it).
-        assert!(!struct_pregate_skip(f64::NAN, 1.0, 10_000));
-        assert!(!struct_pregate_skip(f64::INFINITY, 1.0, 10_000));
-        // Zero-variance targets: only an exactly-zero loss skips.
-        assert!(struct_pregate_skip(0.0, 0.0, 10_000));
-        assert!(!struct_pregate_skip(1e-30, 0.0, 10_000));
-        // Work gate is shipped disabled: tiny work alone never skips.
-        assert!(!struct_pregate_skip(0.5, 1.0, 0));
+    #[cfg(feature = "struct-init")]
+    fn stage_gate_skips_only_already_good_starts() {
+        use crate::structinit::{stage_allows, StructKind};
+        let peak = StructKind::Gaussian;
+        let multi = StructKind::MultiPeak;
+        // Proven kinds: the 0.01 pre-gate alone decides, at any work.
+        assert!(!stage_allows(peak, 0.005, 1.0, 128, 4));
+        assert!(!stage_allows(peak, 0.01, 1.0, 128, 4));
+        assert!(stage_allows(peak, 0.5, 1.0, 128, 4));
+        assert!(stage_allows(peak, f64::NAN, 1.0, 128, 4));
+        assert!(!stage_allows(peak, 0.0, 0.0, 128, 4));
+        assert!(stage_allows(peak, 1e-30, 0.0, 128, 4));
+        // Extended kinds: growth requires ratio > 1, multi-peak > 2.
+        let growth = StructKind::Logistic;
+        assert!(!stage_allows(growth, 0.5, 1.0, 128, 4));
+        assert!(stage_allows(growth, 1.5, 1.0, 128, 4));
+        assert!(!stage_allows(multi, 1.5, 1.0, 10_000, 10));
+        assert!(stage_allows(multi, 2.5, 1.0, 10_000, 10));
+        assert!(stage_allows(multi, f64::NAN, 1.0, 10_000, 10));
     }
     #[test]
+    #[cfg(feature = "struct-init")]
     fn y_variance_matches_population_variance() {
+        use crate::structinit::y_variance;
         assert!((y_variance(&[1.0, 2.0, 3.0]) - 2.0 / 3.0).abs() < 1e-15);
         assert_eq!(y_variance(&[5.0, 5.0]), 0.0);
         assert_eq!(y_variance(&[]), 0.0);

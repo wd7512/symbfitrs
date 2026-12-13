@@ -21,6 +21,7 @@ pub mod problem;
 mod python;
 pub mod solvers;
 pub mod special;
+#[cfg(feature = "struct-init")]
 pub mod structinit;
 pub mod tape;
 pub mod tracker;
