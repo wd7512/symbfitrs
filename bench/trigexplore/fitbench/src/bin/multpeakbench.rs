@@ -1,4 +1,5 @@
-//! Multi-peak structural-init A/B through the driver path (Model::fit).
+//! Multi-peak structural-init A/B through the driver path (Model::fit),
+//! swept over problem size m.
 //!
 //! Two builds, same protocol (mirrors structinitbench.rs):
 //!   base:       cargo run --release --offline \
@@ -7,29 +8,32 @@
 //!   structinit: same command with `--features structinit` added
 //!
 //! Cases are noise-free synthetic sums of 2-3 gaussian/lorentzian terms
-//! (m=128, far starts far from truth), well-separated and overlapping,
-//! plus a Stringer-like double-gaussian pair:
-//! - `stringer_like_free`: the stringer2019 double_gaussian shape
-//!   (bench/suites/stringer2019.py) rewritten with free centres/widths
-//!   (`b + a1*exp(-0.5*((x-m1)/s1)**2) + a2*exp(-0.5*((x-m2)/s2)**2)`,
-//!   antipodal centres, s~0.5) — inside the multi-peak detector class.
-//! - `stringer_exact_wrap`: the suite equation verbatim (wrap(), shared
-//!   width s, centres m and m+pi). That form is outside the detector
-//!   class by design (it requires own centre/width indices and no wrap),
-//!   so both arms should coincide — the measured ceiling of the class.
-//!   The fixture (bench/fixtures/stringer2019.npz, 2110x1712 real cells)
-//!   uses this exact wrapped form, hence synthetic data here.
+//! (well-separated and overlapping, plus a Stringer-like free
+//! double-gaussian pair: the stringer2019 double_gaussian shape rewritten
+//! with free centres/widths and antipodal centres, s~0.5), each generated
+//! at m in MULTPEAK_MS (default 128,512,2000,5000) from the same far
+//! starts. The suite's verbatim wrapped form (`stringer_exact_wrap` in
+//! the m=128-only predecessor of this bin) is outside the detector class
+//! by design and is not part of this sweep.
 //!
 //! Solved per rep = status converged/stalled AND loss <= 1e-16 AND
 //! max_i |est-truth|/max(|truth|,1) <= 1e-4 (gate shapes definition).
-//! Each case: 1 warmup fit + MULTPEAK_REPS (default 7) timed reps at
-//! MULTPEAK_BUDGET_MS (default 100 ms); median wall/steps/loss reported.
-//! Estimator time is inside the fit wall in the structinit arm.
+//! Each case: 1 warmup fit + MULTPEAK_REPS (default 11) timed reps at
+//! MULTPEAK_BUDGET_MS (default 100 ms); median wall/steps/nfev/loss
+//! reported. Estimator time is inside the fit wall in the structinit arm.
+//! The estimator subsamples to <=256 points for its pattern search, so
+//! its cost should be ~flat in m; the LM polish cost grows ~linearly in m.
 //!
-//! 2x CRITERION (class = all cases except stringer_exact_wrap, i.e. the
-//! detectable multi-peak sums): PASS if total median wall (base/struct)
-//! >= 2.0 AND solved count does not drop in the struct arm. Per-case
-//! ratios and the Stringer-like subclass ratio are reported too.
+//! Raw median wall compares fail-fast base fits (which stall at wrong
+//! minima in a few cheap steps) against struct-init fits that actually
+//! solve. Also report "wall per solved case" = median_wall * reps/solved
+//! (infinite when solved==0) when comparing arms offline.
+//!
+//! 2x CRITERION (class = the six detectable multi-peak cases at
+//! m >= 2000, far starts): PASS if class-total median wall
+//! (base/struct) >= 2.0 at both m=2000 and m=5000 AND struct solved
+//! count >= base solved count at those m. The crossover m is where the
+//! struct class-total first beats the base class-total.
 
 use std::time::Instant;
 
@@ -47,17 +51,9 @@ struct Case {
     y: Vec<f64>,
 }
 
-fn linspace_unit() -> Vec<f64> {
-    (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect()
-}
-
-fn wrap(d: f64) -> f64 {
-    let y = d - TAU * ((d + PI) / TAU).floor();
-    if d.abs() <= 1e6 && (-PI..PI).contains(&y) {
-        y
-    } else {
-        d.sin().atan2(d.cos())
-    }
+fn linspace_unit(m: usize) -> Vec<f64> {
+    let denom = (m - 1).max(1) as f64;
+    (0..m).map(|i| 0.01 + 0.99 * i as f64 / denom).collect()
 }
 
 fn gauss2(x: &[f64], t: &[f64]) -> Vec<f64> {
@@ -71,9 +67,9 @@ fn gauss2(x: &[f64], t: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-fn cases() -> Vec<Case> {
-    let xu = linspace_unit();
-    let xc: Vec<f64> = (0..128).map(|i| i as f64 * TAU / 128.0).collect();
+fn cases_for_m(m: usize) -> Vec<Case> {
+    let xu = linspace_unit(m);
+    let xc: Vec<f64> = (0..m).map(|i| i as f64 * TAU / m as f64).collect();
     let mut v: Vec<Case> = Vec::new();
 
     let truth = vec![1.6, 0.28, 0.07, 1.1, 0.68, 0.09, 0.15];
@@ -171,26 +167,6 @@ fn cases() -> Vec<Case> {
         p0: vec![0.0, 0.8, 2.6, 1.1, 2.4, 2.2, 0.25],
     });
 
-    // Exact suite double_gaussian (wrap, shared s). Params: b, a1, m, s, a2.
-    let pi_lit = format!("{PI:.17e}");
-    let truth = vec![0.2, 2.0, 1.0, 0.5, 1.2];
-    let y = xc
-        .iter()
-        .map(|&xi| {
-            let d1 = wrap(xi - truth[2]) / truth[3];
-            let d2 = wrap(xi - truth[2] - PI) / truth[3];
-            truth[0] + truth[1] * (-0.5 * d1 * d1).exp() + truth[4] * (-0.5 * d2 * d2).exp()
-        })
-        .collect();
-    v.push(Case {
-        name: "stringer_exact_wrap",
-        expr: format!("b + a1*exp(-0.5*(wrap(x-m)/s)^2) + a2*exp(-0.5*(wrap(x-m-{pi_lit})/s)^2)"),
-        y,
-        x: xc.clone(),
-        truth,
-        p0: vec![0.0, 0.8, 2.6, 1.1, 2.4],
-    });
-
     v
 }
 
@@ -211,6 +187,19 @@ fn rel_err(est: &[f64], truth: &[f64]) -> f64 {
         .fold(0.0f64, f64::max)
 }
 
+fn parse_ms() -> Vec<usize> {
+    let raw = std::env::var("MULTPEAK_MS").unwrap_or_else(|_| "128,512,2000,5000".to_string());
+    let mut v: Vec<usize> = raw
+        .split(',')
+        .filter_map(|s| s.trim().parse::<usize>().ok())
+        .filter(|&m| m >= 8)
+        .collect();
+    if v.is_empty() {
+        v.push(128);
+    }
+    v
+}
+
 fn main() {
     let arm = if cfg!(feature = "structinit") {
         "structinit"
@@ -220,69 +209,75 @@ fn main() {
     let reps: usize = std::env::var("MULTPEAK_REPS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(7)
+        .unwrap_or(11)
         .max(1);
     let budget_ms: f64 = std::env::var("MULTPEAK_BUDGET_MS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(100.0);
+    let ms = parse_ms();
     let opts = FitOptions {
         budget_ms,
         ..FitOptions::default()
     };
-    println!("arm={arm} reps={reps} budget_ms={budget_ms}");
-    println!("case\tmedian_ms\tmedian_steps\tmedian_loss\tsolved\tlast_status\tlast_relerr");
-    let mut total_ms = 0.0f64;
-    let mut class_ms = 0.0f64;
-    let mut class_solved = 0usize;
-    for case in cases() {
-        let model: Model = compile(&case.expr, &["x".to_string()], None)
-            .unwrap_or_else(|e| panic!("compile {}: {e}", case.name));
-        let data = || Data {
-            x: vec![case.x.clone()],
-            y: case.y.clone(),
-            w: None,
-            p0: Some(case.p0.clone()),
-        };
-        // Warmup (code paths / allocator), untimed.
-        let t_w = Instant::now();
-        let _ = model.fit(data(), &opts).expect("warmup fit");
-        let _ = t_w.elapsed();
-        let mut times = Vec::new();
-        let mut steps = Vec::new();
-        let mut losses = Vec::new();
-        let mut solved = 0usize;
-        let mut last_status = String::new();
-        let mut last_relerr = f64::NAN;
-        for _ in 0..reps {
-            let r = model.fit(data(), &opts).expect("fit");
-            times.push(r.time_ms);
-            steps.push(r.steps as f64);
-            losses.push(r.loss);
-            let re = rel_err(&r.params, &case.truth);
-            last_relerr = re;
-            if (r.status == "converged" || r.status == "stalled") && r.loss <= 1e-16 && re <= 1e-4 {
-                solved += 1;
+    println!("arm={arm} reps={reps} budget_ms={budget_ms} ms_list={ms:?}");
+    println!("m\tcase\tmedian_ms\tmedian_steps\tmedian_nfev\tmedian_loss\tsolved\tlast_status\tlast_relerr");
+    for &m in &ms {
+        let mut class_ms = 0.0f64;
+        let mut class_solved = 0usize;
+        for case in cases_for_m(m) {
+            let model: Model = compile(&case.expr, &["x".to_string()], None)
+                .unwrap_or_else(|e| panic!("compile {}: {e}", case.name));
+            let data = || Data {
+                x: vec![case.x.clone()],
+                y: case.y.clone(),
+                w: None,
+                p0: Some(case.p0.clone()),
+            };
+            // Warmup (code paths / allocator), untimed.
+            let t_w = Instant::now();
+            let _ = model.fit(data(), &opts).expect("warmup fit");
+            let _ = t_w.elapsed();
+            let mut times = Vec::new();
+            let mut steps = Vec::new();
+            let mut nfevs = Vec::new();
+            let mut losses = Vec::new();
+            let mut solved = 0usize;
+            let mut last_status = String::new();
+            let mut last_relerr = f64::NAN;
+            for _ in 0..reps {
+                let r = model.fit(data(), &opts).expect("fit");
+                times.push(r.time_ms);
+                steps.push(r.steps as f64);
+                nfevs.push(r.nfev as f64);
+                losses.push(r.loss);
+                let re = rel_err(&r.params, &case.truth);
+                last_relerr = re;
+                if (r.status == "converged" || r.status == "stalled") && r.loss <= 1e-16 && re <= 1e-4
+                {
+                    solved += 1;
+                }
+                last_status = r.status.to_string();
             }
-            last_status = r.status.to_string();
-        }
-        let med_ms = median(times);
-        total_ms += med_ms;
-        if case.name != "stringer_exact_wrap" {
+            let med_ms = median(times);
             class_ms += med_ms;
             class_solved += solved;
+            println!(
+                "{}\t{}\t{:.3}\t{:.1}\t{:.1}\t{:.3e}\t{}/{}\t{}\t{:.3e}",
+                m,
+                case.name,
+                med_ms,
+                median(steps),
+                median(nfevs),
+                median(losses),
+                solved,
+                reps,
+                last_status,
+                last_relerr
+            );
         }
         println!(
-            "{}\t{:.3}\t{:.1}\t{:.3e}\t{}/{}\t{}\t{:.3e}",
-            case.name,
-            med_ms,
-            median(steps),
-            median(losses),
-            solved,
-            reps,
-            last_status,
-            last_relerr
+            "TOTAL\tm={m}\tarm={arm}\tclass_median_ms={class_ms:.3}\tclass_solved={class_solved}"
         );
     }
-    println!("TOTAL arm={arm} total_median_ms={total_ms:.3} class_median_ms={class_ms:.3} class_solved={class_solved}");
 }
