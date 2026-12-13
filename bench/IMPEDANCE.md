@@ -53,3 +53,14 @@ Run the actual package and native baselines before approving this PR.
 uv run python -m bench run impedance --no-plot
 uv run python -m bench run impedance --fitter --no-plot
 ```
+
+## Hosted smoke evidence
+
+[Run 49045163756](https://github.com/wd7512/symbfitrs/actions/runs/49045163756),
+commit `b35c531e`: smoke passed. The impedance combined summary reports 13 problems,
+676/676 scheduled records (26 starts per configuration, 26 configurations). This
+count includes unsuccessful/unsupported outcomes, not 676 successful fits.
+At 100 ms symbfitrs reached loose targets on 22/26 starts and strict on 21/26;
+all 12 fixed-loss starts reached loose targets. The run predates #236; its
+reference/competitive reporting is the existing harness, not the deferred new
+reporting protocol. Full smoke artifact: [16647077300](https://github.com/wd7512/symbfitrs/actions/runs/49045163756/artifacts/16647077300).

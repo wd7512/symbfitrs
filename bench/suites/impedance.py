@@ -137,7 +137,9 @@ def circuit_problem(spec, f, z):
     d = "(1-x**2*exp(l+c))"
     q = "(x*exp(r+c))"
     expr = f"(u*exp(r)+v*(x*exp(l)*{d}-exp(r)*{q}))/({d}**2+{q}**2)"
-    model = SymbolicModel("parallel_rlc", expr, ["r", "l", "c"], ["x", "u", "v"], x, linear=[])
+    model = SymbolicModel(
+        "parallel_rlc", expr, ["r", "l", "c"], ["x", "u", "v"], x, linear=[]
+    )
     return Problem(
         pid=f"{spec.name}/parallel_rlc/bayreuth",
         dataset=spec.name,

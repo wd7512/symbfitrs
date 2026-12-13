@@ -23,7 +23,9 @@ def test_measured_impedance():
             a = pb.model.jacobian(np.zeros(pb.p)) * pb.weights[:, None]
             y = pb.y * pb.weights
             beta, *_ = np.linalg.lstsq(a, y, rcond=None)
-            assert np.isclose(pb.ref_loss, np.sum((a @ beta - y) ** 2) / (pb.m / 2))
+            np.testing.assert_allclose(
+                pb.ref_loss, np.sum((a @ beta - y) ** 2) / (pb.m / 2), rtol=1e-10, atol=1e-14
+            )
         elif pb.model_name.startswith("free_"):
             theta = pb.starts["estimate"]
             k = (pb.p - 2) // 2
@@ -31,10 +33,12 @@ def test_measured_impedance():
             z = theta[0] + 1j * w * theta[1]
             for j in range(k):
                 z += theta[2 + j] / (1 + 1j * w * np.exp(theta[2 + k + j]))
-            np.testing.assert_allclose(pb.model.predict(theta), np.r_[z.real, z.imag])
+            np.testing.assert_allclose(pb.model.predict(theta), np.r_[z.real, z.imag], atol=1e-12)
         else:
             f, _ = read_source(ROOT / "rlc_circuit.json")
             r, l, c = np.exp(pb.starts["estimate"])
             w = 2 * np.pi * f
             z = (r + 1j * w * l) / (1 + 1j * w * c * (r + 1j * w * l))
-            np.testing.assert_allclose(pb.model.predict(pb.starts["estimate"]), np.r_[z.real, z.imag])
+            np.testing.assert_allclose(
+                pb.model.predict(pb.starts["estimate"]), np.r_[z.real, z.imag], atol=1e-12
+            )
