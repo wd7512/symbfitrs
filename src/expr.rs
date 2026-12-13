@@ -62,7 +62,7 @@ fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
 /// A hash-consed expression DAG over `n_vars` data variables and `n_params` parameters.
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
-    nodes: Vec<Node>,
+    pub(crate) nodes: Vec<Node>,
     memo: HashMap<Node, Id>,
 }
 
@@ -619,6 +619,7 @@ pub struct Compiled {
     pub(crate) fj_nonlin: Option<Arc<Program>>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Arc<Program>>,
+    pub(crate) struct_init: Option<crate::structinit::StructInit>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -685,6 +686,7 @@ pub fn compile(
         fj: Arc::new(g.program(&fj_out)),
         fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
         sep: sep.map(Arc::new),
+        struct_init: crate::structinit::detect(&g, f),
         params,
         variables: variables.to_vec(),
         linear,
