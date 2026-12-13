@@ -39,9 +39,9 @@ pub const NORMAL_PIVOT_RATIO: f64 = 1e-5;
 
 /// Constant integer exponents up to this magnitude become repeated multiplication (powi).
 pub const POWI_MAX: f64 = 64.0;
-/// erfcx(x) switches from exp(x²)·erfc(x) to the continued fraction at this x.
+/// erfcx(x) switches from exp(x²)·erfc(x) to the polynomial/Padé kernels at this x.
 pub const ERFCX_CF_FROM: f64 = 2.0;
-/// Terms of the erfcx continued fraction (full precision for x ≥ `ERFCX_CF_FROM`).
+/// Terms of the erfcx continued-fraction reference (tests only; full precision for x ≥ `ERFCX_CF_FROM`).
 pub const ERFCX_CF_TERMS: i32 = 80;
 /// From this x the erfcx continued fraction converges in `ERFCX_CF_SHORT_TERMS` terms.
 pub const ERFCX_CF_SHORT_FROM: f64 = 8.0;
