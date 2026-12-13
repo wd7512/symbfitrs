@@ -1,7 +1,7 @@
 # Fixed runner inputs
 
 From a checkout, run `uv run -m bench.prepare` with the
-benchmark dependencies installed. This verifies all three archives and extracts them
+benchmark dependencies installed. This verifies all six bundled fixtures and restores them
 into the ignored `data/external` directory without network access. The `nist`
 alias uses the same snapshot. FitBenchmarking includes the four sets selected by
 `bench/configs/fitbenchmarking.toml`. Use a separate upstream clone for other sets.
@@ -54,7 +54,9 @@ J. Kreiselmeier, F. Leuther, J. C. Metzger, M. Naseri and A. Peters (2023),
 [Soil hydraulic characteristics in a wide range of saturation and soil properties](https://doi.org/10.5880/fidgeo.2023.012),
 GFZ Data Services. Associated [paper](https://doi.org/10.5194/essd-15-4417-2023).
 Dataset documentation specifies [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-No data are redistributed by this PR.
+The measured `RetMeas.csv` is bundled as `soil_retention.csv` in this directory under
+that licence (with attribution here) and restored offline by `bench.prepare`; the
+original download route below remains the provenance record.
 
 Download the [original 7z archive](https://datapub.gfz-potsdam.de/download/10.5880.FIDGEO.2023.012-Necwzbu/2023-012_Hohenbrink-et-al_DataFiles.7z)
 and extract `RetMeas.csv` into `data/external/soil_retention/RetMeas.csv`.
@@ -113,16 +115,31 @@ The fetcher verifies the pinned archive SHA-256 and converts `invest.txt`
 (16 slopes, 8 firm folds, linear vs smooth-transition models). Observational
 data, opt-in pilot only.
 
-## Longo et al. HAXPES spectra (optional empirical pilot)
+## E. coli growth curves
+
+E. coli growth dataset (Figshare, **CC BY 4.0** for the data; see `bench/ECOLI.md`).
+The prepared arrays are bundled as `ecoli_growth.npz` in this directory (exact bytes
+SHA-256-pinned in `bench/prepare.py`) and restored offline by `bench.prepare`; the
+original workbooks remain pinned source-side by `bench.fetch_ecoli`.
+
+```bash
+uv run -m bench.prepare ecoli_growth
+uv run python -m bench run ecoli_growth
+uv run python -m bench run ecoli_growth --fitter
+```
+
+## Longo et al. HAXPES spectra (empirical suite)
 
 F. Longo, M. Nikolic and A. Borgschulte, [deep core level hard X-ray
 photoelectron spectroscopy for catalyst characterization](https://doi.org/10.1002/sia.7267);
 data at [10.5281/zenodo.10003052](https://doi.org/10.5281/zenodo.10003052),
-**CC BY 4.0** per the Zenodo record's rights metadata. No data are
-redistributed by this repository.
+**CC BY 4.0** per the Zenodo record's rights metadata. The prepared spectra and
+manifest are bundled as `xps_spectra.zip` in this directory under that licence
+(with attribution here) and restored offline by `bench.prepare`; `bench.fetch_xps`
+remains the provenance route from the original Zenodo files.
 
 ```bash
-uv run python -m bench.fetch_xps
+uv run -m bench.prepare xps_spectra
 uv run python -m bench run xps_spectra
 uv run python -m bench run xps_spectra --fitter
 ```
