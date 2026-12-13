@@ -17,6 +17,7 @@
 //! is finite and strictly lowers the initial loss.
 
 use std::cmp::Ordering;
+use std::time::Instant;
 
 use nalgebra::linalg::Schur;
 use nalgebra::{Complex, DMatrix};
@@ -161,13 +162,8 @@ fn collect(prog: &Program, reg: u32, out: &mut Vec<u32>, budget: &mut usize) -> 
 }
 
 fn claim(seen: &mut [bool], param: usize) -> Option<()> {
-    match seen.get_mut(param) {
-        Some(taken) if !*taken => {
-            *taken = true;
-            Some(())
-        }
-        _ => None,
-    }
+    let taken = seen.get_mut(param)?;
+    (!*taken).then(|| *taken = true)
 }
 
 /// Structural mixture verdict for a model tape, cached at compile
@@ -246,9 +242,17 @@ fn ordered(x: &[f64], y: &[f64]) -> Option<(Vec<f64>, f64)> {
     Some((seq, step * stride as f64))
 }
 
+/// Whether a deadline has passed (`None` never expires). The SVD
+/// and Schur calls below are single library calls with hard
+/// iteration caps on at most 256 samples, so checking at every
+/// phase boundary bounds the overshoot by one capped call.
+fn expired(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|deadline| Instant::now() >= deadline)
+}
+
 /// Modes of one sampled run: dominant Hankel subspace, its shift,
 /// and the shift's eigenvalues.
-fn pencil_modes(seq: &[f64], rank: usize) -> Option<Vec<Complex<f64>>> {
+fn pencil_modes(seq: &[f64], rank: usize, deadline: Option<Instant>) -> Option<Vec<Complex<f64>>> {
     let m = seq.len();
     // A third of the run as the window (never below what the shift
     // needs): the wide Hankel keeps the same modes at a third of
@@ -258,11 +262,9 @@ fn pencil_modes(seq: &[f64], rank: usize) -> Option<Vec<Complex<f64>>> {
         return None;
     }
     let cols = m - rows + 1;
-    let mut hankel = DMatrix::zeros(rows, cols);
-    for i in 0..rows {
-        for j in 0..cols {
-            hankel[(i, j)] = seq[i + j];
-        }
+    let hankel = DMatrix::from_fn(rows, cols, |i, j| seq[i + j]);
+    if expired(deadline) {
+        return None;
     }
     let svd = hankel.try_svd_unordered(true, false, SVD_EPS, SVD_MAX_ITERS)?;
     let (u, s) = (svd.u?, svd.singular_values);
@@ -282,6 +284,9 @@ fn pencil_modes(seq: &[f64], rank: usize) -> Option<Vec<Complex<f64>>> {
     let lower = sub.rows(1, rows - 1).clone_owned();
     let gram = top.transpose() * &top;
     let psi = gram.cholesky()?.solve(&(top.transpose() * &lower));
+    if expired(deadline) {
+        return None;
+    }
     let schur = Schur::try_new(psi, f64::EPSILON, SCHUR_MAX_ITERS)?;
     Some(schur.complex_eigenvalues().iter().copied().collect())
 }
@@ -290,16 +295,11 @@ fn pencil_modes(seq: &[f64], rank: usize) -> Option<Vec<Complex<f64>>> {
 /// `z = 1`) is dropped first when the model carries an offset.
 fn readings(mut modes: Vec<Complex<f64>>, det: &Detected, step: f64) -> Option<Vec<f64>> {
     if det.offset {
+        let dist = |z: &Complex<f64>| (z.re - 1.0).powi(2) + z.im.powi(2);
         let at = modes
             .iter()
             .enumerate()
-            .min_by(|(_, a), (_, b)| {
-                let (da, db) = (
-                    (a.re - 1.0).powi(2) + a.im.powi(2),
-                    (b.re - 1.0).powi(2) + b.im.powi(2),
-                );
-                da.partial_cmp(&db).unwrap_or(Ordering::Equal)
-            })?
+            .min_by(|(_, a), (_, b)| dist(a).partial_cmp(&dist(b)).unwrap_or(Ordering::Equal))?
             .0;
         modes.remove(at);
     }
@@ -325,23 +325,22 @@ fn readings(mut modes: Vec<Complex<f64>>, det: &Detected, step: f64) -> Option<V
     vals.iter().all(|v| v.is_finite()).then_some(vals)
 }
 
-fn estimate(x: &[f64], y: &[f64], det: &Detected) -> Option<Vec<f64>> {
+fn estimate(x: &[f64], y: &[f64], det: &Detected, deadline: Option<Instant>) -> Option<Vec<f64>> {
+    if expired(deadline) {
+        return None;
+    }
     let (seq, step) = ordered(x, y)?;
-    let rank = if det.sin {
-        2 * det.slots.len()
-    } else {
-        det.slots.len()
-    } + usize::from(det.offset);
-    let modes = pencil_modes(&seq, rank)?;
+    if expired(deadline) {
+        return None;
+    }
+    let rank = det.slots.len() * if det.sin { 2 } else { 1 } + usize::from(det.offset);
+    let modes = pencil_modes(&seq, rank, deadline)?;
     readings(modes, det, step)
 }
 
 fn variance(y: &[f64]) -> f64 {
-    if y.is_empty() {
-        return 0.0;
-    }
-    let mean = y.iter().sum::<f64>() / y.len() as f64;
-    y.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / y.len() as f64
+    let mean = y.iter().sum::<f64>() / y.len().max(1) as f64;
+    y.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / y.len().max(1) as f64
 }
 
 /// Replace the caller's start with the pencil estimate when the
@@ -354,6 +353,7 @@ pub(crate) fn apply(
     opts: &Option<Opts>,
     det: &Detected,
     xy: (&[f64], &[f64]),
+    deadline: Option<Instant>,
 ) {
     let (x, y) = xy;
     let mut buf = vec![0.0; prob.m];
@@ -363,9 +363,12 @@ pub(crate) fn apply(
     if loss0.is_finite() && scale.is_finite() && loss0 <= PRE_GATE_RATIO * scale {
         return;
     }
-    let Some(est) = estimate(x, y, det) else {
+    let Some(est) = estimate(x, y, det, deadline) else {
         return;
     };
+    if expired(deadline) {
+        return;
+    }
     let mut orders = vec![det.slots.clone()];
     let mut by_start = det.slots.clone();
     by_start.sort_by(|&a, &b| theta[a].partial_cmp(&theta[b]).unwrap_or(Ordering::Equal));
@@ -460,7 +463,7 @@ mod tests {
             slots: vec![0, 0],
             offset: true,
         };
-        let got = estimate(&x, &y, &det).unwrap();
+        let got = estimate(&x, &y, &det, None).unwrap();
         assert!(
             (got[0] - 0.5).abs() < 1e-6 && (got[1] - 2.0).abs() < 1e-6,
             "{got:?}"
@@ -475,7 +478,7 @@ mod tests {
             slots: vec![0, 0],
             offset: false,
         };
-        let got = estimate(&x, &y, &det).unwrap();
+        let got = estimate(&x, &y, &det, None).unwrap();
         assert!(
             (got[0] - 1.7).abs() < 1e-5 && (got[1] - 6.0).abs() < 1e-5,
             "{got:?}"
@@ -515,5 +518,159 @@ mod tests {
         let r = c.fit(data, &opts).unwrap();
         assert_eq!(r.status, "converged", "{r:?}");
         assert!(r.loss < 1e-20, "{r:?}");
+    }
+
+    fn loss_of(prob: &mut crate::problem::Problem, theta: &[f64]) -> f64 {
+        let mut buf = vec![0.0; prob.m];
+        let sse = prob.residual(theta, &mut buf);
+        prob.loss(sse)
+    }
+
+    fn applied(
+        expr: &str,
+        x: &[f64],
+        y: &[f64],
+        w: Option<Vec<f64>>,
+        p0: &[f64],
+    ) -> (Vec<f64>, f64, f64) {
+        let c = compile(expr, &["x".into()], None).unwrap();
+        let det = c.spectral.clone().unwrap();
+        let mut prob = crate::problem::Problem::new(&c, vec![x.to_vec()], y.to_vec(), w).unwrap();
+        let before = loss_of(&mut prob, p0);
+        let mut theta = p0.to_vec();
+        apply(&mut prob, &mut theta, &None, &det, (x, y), None);
+        let after = loss_of(&mut prob, &theta);
+        (theta, before, after)
+    }
+
+    #[test]
+    fn irregular_sampling_yields_no_estimate() {
+        let mut x = grid(64);
+        for (i, v) in x.iter_mut().enumerate() {
+            *v += 0.002 * ((i * 7) % 5) as f64;
+        }
+        let y: Vec<f64> = x
+            .iter()
+            .map(|t| 2.0 * (-0.5 * t).exp() - (-2.0 * t).exp() + 0.25)
+            .collect();
+        let det = Detected {
+            sin: false,
+            slots: vec![0, 0],
+            offset: true,
+        };
+        assert!(estimate(&x, &y, &det, None).is_none());
+    }
+
+    #[test]
+    fn aliased_frequency_never_worsens_the_start() {
+        let x = grid(128);
+        let y: Vec<f64> = x
+            .iter()
+            .map(|t| (500.0 * t).sin() + 0.5 * (3.0 * t).sin())
+            .collect();
+        let det = Detected {
+            sin: true,
+            slots: vec![0, 0],
+            offset: false,
+        };
+        if let Some(vals) = estimate(&x, &y, &det, None) {
+            assert!(vals.iter().all(|v| v.is_finite()), "{vals:?}");
+        }
+        let (theta, before, after) = applied(
+            "a*sin(b*x) + c*sin(d*x)",
+            &x,
+            &y,
+            None,
+            &[1.0, 2.0, 1.0, 2.5],
+        );
+        assert!(theta.iter().all(|v| v.is_finite()), "{theta:?}");
+        assert!(after <= before, "start worsened: {before} -> {after}");
+    }
+
+    #[test]
+    fn noisy_mixture_improves_or_safely_rejects() {
+        let x = grid(64);
+        let y: Vec<f64> = x
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let noise = (((i as f64) * 0.6180339887498949).fract() - 0.5) * 0.004;
+                2.0 * (-0.5 * t).exp() - (-2.0 * t).exp() + 0.25 + noise
+            })
+            .collect();
+        let (theta, before, after) = applied(
+            "a*exp(-b*x) + c*exp(-d*x) + e",
+            &x,
+            &y,
+            None,
+            &[1.0, 0.9, 1.0, 1.4, 0.0],
+        );
+        assert!(theta.iter().all(|v| v.is_finite()), "{theta:?}");
+        assert!(after <= before, "start worsened: {before} -> {after}");
+        let c = compile("a*exp(-b*x) + c*exp(-d*x) + e", &["x".into()], None).unwrap();
+        let data = crate::driver::Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![1.0, 0.9, 1.0, 1.4, 0.0]),
+        };
+        let opts = crate::driver::FitOptions {
+            budget_ms: 100.0,
+            ..Default::default()
+        };
+        let r = c.fit(data, &opts).unwrap();
+        assert_eq!(r.status, "converged", "{r:?}");
+        assert!(r.loss < 1e-5, "{r:?}");
+        assert!(
+            (r.params[1] - 0.5).abs() < 0.2 && (r.params[3] - 2.0).abs() < 0.2,
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn weighted_start_never_worsens_weighted_loss() {
+        let x = grid(64);
+        let y: Vec<f64> = x
+            .iter()
+            .map(|t| 2.0 * (-0.5 * t).exp() - (-2.0 * t).exp() + 0.25)
+            .collect();
+        let w: Vec<f64> = (0..64).map(|i| if i < 8 { 1e4 } else { 1.0 }).collect();
+        let (theta, before, after) = applied(
+            "a*exp(-b*x) + c*exp(-d*x) + e",
+            &x,
+            &y,
+            Some(w),
+            &[1.0, 1.0, 1.0, 1.0, 0.0],
+        );
+        assert!(theta.iter().all(|v| v.is_finite()), "{theta:?}");
+        assert!(
+            after <= before,
+            "weighted start worsened: {before} -> {after}"
+        );
+    }
+
+    #[test]
+    fn an_expired_deadline_keeps_the_caller_start() {
+        let x = grid(64);
+        let y: Vec<f64> = x
+            .iter()
+            .map(|t| 2.0 * (-0.5 * t).exp() - (-2.0 * t).exp() + 0.25)
+            .collect();
+        let past = Instant::now()
+            .checked_sub(std::time::Duration::from_millis(1))
+            .unwrap();
+        let det = Detected {
+            sin: false,
+            slots: vec![0, 0],
+            offset: true,
+        };
+        assert!(estimate(&x, &y, &det, Some(past)).is_none());
+        let c = compile("a*exp(-b*x) + c*exp(-d*x) + e", &["x".into()], None).unwrap();
+        let det = c.spectral.clone().unwrap();
+        let mut prob = crate::problem::Problem::new(&c, vec![x.clone()], y.clone(), None).unwrap();
+        let p0 = vec![1.0, 1.0, 1.0, 1.0, 0.0];
+        let mut theta = p0.clone();
+        apply(&mut prob, &mut theta, &None, &det, (&x, &y), Some(past));
+        assert_eq!(theta, p0);
     }
 }

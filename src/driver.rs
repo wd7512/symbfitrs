@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
 use crate::fit::{fit, fit_with};
@@ -137,8 +137,15 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     let spec_data = ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some())
         .then(|| (data.x[0].clone(), data.y.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    // The estimator shares this budget: its deadline is the fit deadline
+    // (none for a non-finite or overflowing budget).
+    let deadline = options
+        .budget_ms
+        .is_finite()
+        .then(|| t0.checked_add(Duration::from_millis(options.budget_ms.max(0.0) as u64)))
+        .flatten();
     if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
-        crate::spectral::apply(&mut prob, &mut theta0, &opts, det, (sx, sy));
+        crate::spectral::apply(&mut prob, &mut theta0, &opts, det, (sx, sy), deadline);
     }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
