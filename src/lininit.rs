@@ -23,16 +23,32 @@
 //! link inverses (measured: the basis-probe variant's overhead ate most
 //! of the saving at p=99; the Jacobian probe does not). For each
 //! candidate link (identity, tanh, sin, exp, sigmoid, in that order) it
-//! forms `z0 = g^{-1}(f(0))` and `A` as above, and checks affinity at the
-//! pseudo-random point:
-//! `||z(theta) - (z0 + A theta)|| / (1 + ||z(theta)||) < 1e-8`.
+//! forms `z0 = g^{-1}(f(0))` and `A` as above, and checks affinity at
+//! three pseudo-random points (one RNG stream):
+//! `||z(theta) - (z0 + A theta)|| / (1 + ||z(theta)||) < 1e-10` on all.
 //! A link failing the check (or whose inverse is undefined/non-finite on a
 //! probe or on the data) is rejected and the next is tried; if no link
 //! passes, there is no candidate and the caller's start is kept unchanged.
 //! The affinity check is what makes this safe as a black box: clipping,
 //! branch folding (`asin(sin(z))` outside the principal branch), overflow,
 //! and genuinely non-linearisable models all show up as a large residual
-//! at the random probe and are rejected rather than trusted.
+//! at the random probes and are rejected rather than trusted.
+//!
+//! Hardening (measured false accept on the synthetic suite): a black-box
+//! affinity check alone is NOT sufficient — on `sin_mixture` p=32 the
+//! Jacobian at 0 is exactly zero, the first probe's values are all
+//! `<= 0.001`, and the sigmoid link's clamp collapses every row (probe
+//! and `f(0)` alike) to the same constant `logit(0.001)`, so the sigmoid
+//! residual is exactly 0.0 (probes 2 and 3 from the same stream also
+//! score 0.0: multi-probe alone would not have caught it). The driver
+//! therefore gates on structure first ([`structural_gate`]): only the
+//! link the `f` program's output register literally is (a `Tanh`/`Sin`/
+//! `Exp` unary, a negated such unary, the `1/(1+exp(z))` sigmoid
+//! composite, or a wholly affine program for identity) with an affine
+//! argument is tried at all. Defence in depth below that gate: a
+//! degenerate (zero-norm) design `A` is rejected outright, and the
+//! driver accepts a candidate only when its initial loss is below
+//! `LIN_INIT_ACCEPT_RATIO * loss(p0)` (see `constants`).
 //!
 //! Links and inverses (clipping only where the inverse is bounded):
 //! * identity: `z = v`
@@ -51,19 +67,27 @@
 //! when the Gram matrix is not safely positive definite — whenever CGLS
 //! fails to converge or returns non-finite values. The driver additionally
 //! clamps the candidate into any bound box and accepts it only when its
-//! (weighted) loss is finite and strictly below the start it replaces.
+//! (weighted) loss is finite, strictly below the start it replaces, and
+//! at most `LIN_INIT_ACCEPT_RATIO` times that start's loss.
 //!
 //! Everything is deterministic: fixed probes and a fixed-seed pseudo-random
-//! point. Cost is two `f` evaluations, one Jacobian evaluation, and one
+//! stream. Cost is four `f` evaluations, one Jacobian evaluation, and one
 //! least-squares solve (`O(m p^2 + p^3)` Cholesky for `p < 16`, `O(k m p)`
 //! CGLS for `p >= 16`), charged against the fit budget by the caller.
 
 use nalgebra::{Cholesky, DMatrix, DVector};
 
 use crate::problem::Problem;
+use crate::tape::{Bin, Op, Program, Un};
 
-/// Relative affinity tolerance at the pseudo-random probe point.
-const AFFINITY_TOL: f64 = 1e-8;
+/// Relative affinity tolerance at each pseudo-random probe point.
+/// Genuine link-affine residuals measured on the coupled designs are
+/// ~1e-16 (tanh: 2.7e-16 at p=32 through the real tapes), so 1e-10
+/// keeps six orders of margin below the old 1e-8 while still rejecting
+/// every non-affine link measured (>= 5e-3 on the coupled designs).
+const AFFINITY_TOL: f64 = 1e-10;
+/// Number of sequential pseudo-random affinity probes per link.
+const AFFINITY_PROBES: usize = 3;
 /// Truncated-SVD rank threshold, relative to the largest singular value.
 const SVD_RANK_REL: f64 = 1e-12;
 /// Cholesky pivot guard: fall back to SVD when the squared ratio of the
@@ -92,13 +116,185 @@ const CGLS_MAX_ITER_CAP: usize = 200;
 const CGLS_STAGNATION_RATIO: f64 = 0.999;
 const CGLS_STAGNATION_LIMIT: usize = 8;
 
-#[derive(Clone, Copy)]
-enum Link {
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
     Identity,
     Tanh,
     Sin,
     Exp,
     Sigmoid,
+}
+
+/// Which links a caller permits the probe to try. `Any` is the legacy
+/// black-box behaviour of [`linearised_start`] (no program available);
+/// the driver uses [`structural_gate`] on the compiled `f` program and
+/// passes `Only(..)`/`NoLink`, so a model whose output register is not
+/// literally a link of an affine argument never produces a candidate.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkGate {
+    Any,
+    NoLink,
+    Only(Link),
+}
+
+fn unary_link(u: Un) -> Option<Link> {
+    match u {
+        Un::Tanh => Some(Link::Tanh),
+        Un::Sin => Some(Link::Sin),
+        Un::Exp => Some(Link::Exp),
+        _ => None,
+    }
+}
+
+/// `(link, arg)` if register `r` is `Un(link, arg)` or `Neg(Un(link, arg))`.
+fn link_arg(prog: &Program, r: u32) -> Option<(Link, u32)> {
+    match prog.ops[r as usize] {
+        Op::Un(Un::Neg, inner) => match prog.ops[inner as usize] {
+            Op::Un(u, a) => unary_link(u).map(|link| (link, a)),
+            _ => None,
+        },
+        Op::Un(u, a) => unary_link(u).map(|link| (link, a)),
+        _ => None,
+    }
+}
+
+fn const_value(prog: &Program, r: u32) -> Option<f64> {
+    match prog.ops.get(r as usize) {
+        Some(Op::Const(c)) => Some(*c),
+        _ => None,
+    }
+}
+
+fn is_one(prog: &Program, r: u32) -> bool {
+    const_value(prog, r) == Some(1.0)
+}
+
+/// If `den` is `1 + exp(arg)` (either operand order), the `exp` argument.
+fn sigmoid_exp_arg(prog: &Program, den: u32) -> Option<u32> {
+    let Op::Bin(Bin::Add, x, y) = prog.ops.get(den as usize)? else {
+        return None;
+    };
+    for (one_side, exp_side) in [(x, y), (y, x)] {
+        if is_one(prog, *one_side) {
+            if let Op::Un(Un::Exp, arg) = prog.ops[*exp_side as usize] {
+                return Some(arg);
+            }
+        }
+    }
+    None
+}
+
+/// Per-register dependence class over the `f` program, in SSA order:
+/// 0 = parameter-independent, 1 = affine in the parameters (at most
+/// linear, with parameter-free coefficients), 2 = anything else.
+/// `Add`/`Sub` of affine is affine; `Mul`/`MulZ`/`Div` keep affinity
+/// only against a static operand; `Neg` preserves the class; `PowI`
+/// only exponent 1 (0 collapses to static); every other unary/binary
+/// op on a parameter-dependent operand is non-affine.
+fn affine_states(prog: &Program) -> Vec<u8> {
+    const STATIC: u8 = 0;
+    const AFFINE: u8 = 1;
+    const OTHER: u8 = 2;
+    let mut st = vec![STATIC; prog.ops.len()];
+    for (i, op) in prog.ops.iter().enumerate() {
+        // Operands refer to earlier registers by construction; anything
+        // else is treated as non-affine rather than trusted.
+        let at = |r: u32| if (r as usize) < i { st[r as usize] } else { OTHER };
+        st[i] = match *op {
+            Op::Const(_) | Op::Var(_) => STATIC,
+            Op::Param(_) => AFFINE,
+            Op::Un(Un::Neg, a) => at(a),
+            Op::Un(_, a) => {
+                if at(a) == STATIC { STATIC } else { OTHER }
+            }
+            Op::PowI(a, n) => match (at(a), n) {
+                (_, 0) => STATIC,
+                (STATIC, _) => STATIC,
+                (AFFINE, 1) => AFFINE,
+                _ => OTHER,
+            },
+            Op::Bin(b, a, c) => {
+                let (sa, sb) = (at(a), at(c));
+                match b {
+                    Bin::Add | Bin::Sub => match (sa, sb) {
+                        (OTHER, _) | (_, OTHER) => OTHER,
+                        (AFFINE, _) | (_, AFFINE) => AFFINE,
+                        _ => STATIC,
+                    },
+                    Bin::Mul | Bin::MulZ => match (sa, sb) {
+                        (STATIC, STATIC) => STATIC,
+                        (STATIC, AFFINE) | (AFFINE, STATIC) => AFFINE,
+                        _ => OTHER,
+                    },
+                    Bin::Div => match (sa, sb) {
+                        (STATIC, STATIC) => STATIC,
+                        (AFFINE, STATIC) => AFFINE,
+                        _ => OTHER,
+                    },
+                    Bin::Pow => match const_value(prog, c) {
+                        Some(0.0) => STATIC,
+                        Some(1.0) if sa == AFFINE && sb == STATIC => AFFINE,
+                        _ if sa == STATIC && sb == STATIC => STATIC,
+                        _ => OTHER,
+                    },
+                    _ => {
+                        if sa == STATIC && sb == STATIC { STATIC } else { OTHER }
+                    }
+                }
+            }
+        };
+    }
+    st
+}
+
+/// Structural link gate from the compiled `f` program (the driver's
+/// primary hardening; see the module docs for the measured false
+/// accept it prevents). Returns `Only(link)` when the single output
+/// register is literally a link applied to an affine-in-parameters
+/// argument — `Un(Tanh|Sin|Exp, arg)`, its negation, the sigmoid
+/// composite `1/(1+exp(arg))` (or `(1+exp(arg))^-1`), or a wholly
+/// affine program (`Identity`) — and `NoLink` otherwise (including
+/// row-wise/multi-output programs). `#[doc(hidden)]` `pub` so the
+/// driver and the `linprobe` bench bin can use it.
+#[doc(hidden)]
+pub fn structural_gate(prog: &Program) -> LinkGate {
+    if prog.outputs.len() != 1 {
+        return LinkGate::NoLink;
+    }
+    let [out] = prog.outputs[0].as_slice() else {
+        return LinkGate::NoLink;
+    };
+    let Some(&out_op) = prog.ops.get(*out as usize) else {
+        return LinkGate::NoLink;
+    };
+    let states = affine_states(prog);
+    let affine = |r: u32| states.get(r as usize).copied() == Some(1);
+    if let Some((link, arg)) = link_arg(prog, *out) {
+        return if affine(arg) {
+            LinkGate::Only(link)
+        } else {
+            LinkGate::NoLink
+        };
+    }
+    let sigmoid_arg = match out_op {
+        Op::Bin(Bin::Div, num, den) if is_one(prog, num) => sigmoid_exp_arg(prog, den),
+        Op::PowI(den, -1) => sigmoid_exp_arg(prog, den),
+        _ => None,
+    };
+    if let Some(arg) = sigmoid_arg {
+        return if affine(arg) {
+            LinkGate::Only(Link::Sigmoid)
+        } else {
+            LinkGate::NoLink
+        };
+    }
+    if affine(*out) {
+        LinkGate::Only(Link::Identity)
+    } else {
+        LinkGate::NoLink
+    }
 }
 
 /// Candidate links in trial order. Identity first: an exactly affine model
@@ -413,11 +609,38 @@ fn solve_ls(a: &DMatrix<f64>, b: &[f64]) -> Option<Vec<f64>> {
 /// bind total); `y`/`w` are the raw targets/weights (the caller retains
 /// them before moving the data into the problem). Rows with weight 0 are
 /// unobserved: excluded from the affinity check and zeroed in the solve.
+///
+/// Legacy black-box entry point (no structural information available
+/// from a bound [`Problem`] alone, so every link is tried subject to
+/// the multi-probe affinity check and the degenerate-design guard).
+/// The driver does NOT use this entry point: it calls
+/// [`linearised_start_gated`] with [`structural_gate`] of the compiled
+/// `f` program, which is what makes a false accept on a non-link-affine
+/// model (the measured `sin_mixture` p=32 sigmoid collapse, where every
+/// probe residual is exactly 0.0) impossible on the fit path.
 pub fn linearised_start(
     prob: &mut Problem,
     y: &[f64],
     w: Option<&[f64]>,
 ) -> Option<Vec<f64>> {
+    linearised_start_gated(prob, y, w, LinkGate::Any)
+}
+
+/// [`linearised_start`] restricted to a [`LinkGate`]: `NoLink` returns
+/// `None` without spending any probe evaluations, `Only(link)` tries
+/// only that link, `Any` tries all links in the legacy order. The
+/// multi-probe affinity check (all [`AFFINITY_PROBES`] probes below
+/// [`AFFINITY_TOL`]) and the zero-norm design guard apply in every case.
+#[doc(hidden)]
+pub fn linearised_start_gated(
+    prob: &mut Problem,
+    y: &[f64],
+    w: Option<&[f64]>,
+    gate: LinkGate,
+) -> Option<Vec<f64>> {
+    if gate == LinkGate::NoLink {
+        return None;
+    }
     let (p, m) = (prob.p, prob.m);
     if p == 0 || m == 0 || y.len() != m {
         return None;
@@ -442,17 +665,33 @@ pub fn linearised_start(
             }
         }
     }
+    // Sequential probes from one RNG stream (probe 0 is the historical
+    // single probe). NOTE: multi-probe alone would not have caught the
+    // measured sin_mixture sigmoid false accept (probes 1-2 also score
+    // exactly 0.0 there) — it is defence in depth under the structural
+    // gate and the degenerate-design guard, not the primary defence.
     let mut rng = ProbeRng(PROBE_SEED);
-    let theta_probe: Vec<f64> = (0..p).map(|_| 2.0 * rng.unit() - 1.0).collect();
-    let f_probe = eval_model(prob, &theta_probe, weights, &dead);
+    let probes: Vec<(Vec<f64>, Vec<f64>)> = (0..AFFINITY_PROBES)
+        .map(|_| {
+            let theta: Vec<f64> = (0..p).map(|_| 2.0 * rng.unit() - 1.0).collect();
+            let f = eval_model(prob, &theta, weights, &dead);
+            (theta, f)
+        })
+        .collect();
 
     for link in LINKS {
+        if let LinkGate::Only(only) = gate {
+            if link != only {
+                continue;
+            }
+        }
         let Some(z0) = invert_masked(link, &f0, &dead) else {
             continue;
         };
         // Design from the Jacobian at 0: A[:, j] = J[:, j] / g'(z0) row-wise.
         let mut a = DMatrix::<f64>::zeros(m, p);
         let mut ok = true;
+        let mut a_norm_sq = 0.0f64;
         for i in 0..m {
             let gp = link_deriv(link, z0[i]);
             if !gp.is_finite() || gp == 0.0 {
@@ -466,30 +705,48 @@ pub fn linearised_start(
                     break;
                 }
                 a[(i, j)] = v;
+                a_norm_sq += v * v;
             }
             if !ok {
                 break;
             }
         }
-        if !ok {
+        // Degenerate design: J(0) exactly zero (e.g. sin_mixture, where
+        // every derivative factor vanishes at theta=0) makes the
+        // affinity residual meaningless — with A=0 the prediction
+        // is z0 everywhere, and a clamped link whose probe values all
+        // clamp to z0's constant scores a spurious exact 0.0 (the
+        // measured false accept). The LS solve would also return the
+        // zero vector, whose loss can beat a far start and whose basin
+        // is a stationary point. Reject zero/non-finite designs.
+        if !ok || !a_norm_sq.is_finite() || a_norm_sq == 0.0 {
             continue;
         }
-        let Some(z_probe) = invert_masked(link, &f_probe, &dead) else {
-            continue;
-        };
-        // Affinity at the pseudo-random point (unweighted, raw link space;
-        // zero-weight rows skipped — they constrain nothing).
-        let (mut diff_sq, mut norm_sq) = (0.0f64, 0.0f64);
-        for i in 0..m {
-            if dead[i] {
-                continue;
+        // Affinity at every pseudo-random probe (unweighted, raw link
+        // space; zero-weight rows skipped — they constrain nothing).
+        let mut affinity_ok = true;
+        for (theta_probe, f_probe) in &probes {
+            let Some(z_probe) = invert_masked(link, f_probe, &dead) else {
+                affinity_ok = false;
+                break;
+            };
+            let (mut diff_sq, mut norm_sq) = (0.0f64, 0.0f64);
+            for i in 0..m {
+                if dead[i] {
+                    continue;
+                }
+                let pred: f64 =
+                    (0..p).map(|j| a[(i, j)] * theta_probe[j]).sum::<f64>() + z0[i];
+                let d = z_probe[i] - pred;
+                diff_sq += d * d;
+                norm_sq += z_probe[i] * z_probe[i];
             }
-            let pred: f64 = (0..p).map(|j| a[(i, j)] * theta_probe[j]).sum::<f64>() + z0[i];
-            let d = z_probe[i] - pred;
-            diff_sq += d * d;
-            norm_sq += z_probe[i] * z_probe[i];
+            if !diff_sq.is_finite() || diff_sq.sqrt() / (1.0 + norm_sq.sqrt()) >= AFFINITY_TOL {
+                affinity_ok = false;
+                break;
+            }
         }
-        if !diff_sq.is_finite() || diff_sq.sqrt() / (1.0 + norm_sq.sqrt()) >= AFFINITY_TOL {
+        if !affinity_ok {
             continue;
         }
         let Some(z_data) = invert_masked(link, y, &dead) else {
@@ -556,7 +813,8 @@ mod tests {
 
     fn candidate(model: &Compiled, x: &[f64], y: &[f64]) -> Option<Vec<f64>> {
         let mut prob = Problem::new(model, vec![x.to_vec()], y.to_vec(), None).unwrap();
-        linearised_start(&mut prob, y, None)
+        // The driver path: structural gate from the compiled f program.
+        linearised_start_gated(&mut prob, y, None, structural_gate(&model.f))
     }
 
     fn max_err(got: &[f64], want: &[f64]) -> f64 {
@@ -622,7 +880,7 @@ mod tests {
         let (model, x, y) = coupled("tanh", &truth);
         let w: Vec<f64> = (0..y.len()).map(|i| if i == 7 { 0.0 } else { 0.5 + (i % 5) as f64 * 0.31 }).collect();
         let mut prob = Problem::new(&model, vec![x], y.clone(), Some(w.clone())).unwrap();
-        let cand = linearised_start(&mut prob, &y, Some(&w)).expect("weighted tanh candidate");
+        let cand = linearised_start_gated(&mut prob, &y, Some(&w), structural_gate(&model.f)).expect("weighted tanh candidate");
         assert!(max_err(&cand, &truth) < 1e-6, "cand {cand:?} vs {truth:?}");
     }
 
@@ -669,7 +927,7 @@ mod tests {
             .collect();
         let model = compile(&expr, &["x".to_string(), "y".to_string(), "z".to_string()], Some(&names)).unwrap();
         let mut prob = Problem::new(&model, cols.clone(), y.clone(), None).unwrap();
-        let cand = linearised_start(&mut prob, &y, None).expect("multivariate tanh link passes affinity");
+        let cand = linearised_start_gated(&mut prob, &y, None, structural_gate(&model.f)).expect("multivariate tanh link passes affinity");
         assert!(max_err(&cand, &truth) < 1e-6, "cand {cand:?} vs {truth:?}");
 
         let r = model
@@ -777,5 +1035,112 @@ mod tests {
         let cgls = solve_ls_cgls(&a, &b).expect("CGLS converges at p=16");
         assert_eq!(dispatched, cgls.theta, "p=16 dispatch must take the CGLS branch");
         assert!(max_err(&dispatched, &truth) < 1e-8, "dispatched theta vs truth at p=16");
+    }
+
+    /// Suite-shape sin mixture (layout [a0..a15, b0..b15]) compiled model.
+    fn sin_mixture_p32() -> Compiled {
+        let k = 16usize;
+        let names: Vec<String> = (0..k)
+            .map(|i| format!("a{i}"))
+            .chain((0..k).map(|i| format!("b{i}")))
+            .collect();
+        let terms: Vec<String> = (0..k).map(|i| format!("a{i}*sin(b{i}*x)")).collect();
+        compile(&terms.join("+"), &["x".to_string()], Some(&names)).unwrap()
+    }
+
+    #[test]
+    fn structural_gate_classifies_root_links() {
+        // Literal link roots with affine arguments pass as their link.
+        for (link, want) in [
+            ("tanh", Link::Tanh),
+            ("sin", Link::Sin),
+            ("exp", Link::Exp),
+            ("sigmoid", Link::Sigmoid),
+        ] {
+            let (model, _, _) = coupled(link, &[0.4, -1.1, 0.9, 0.2, -0.6]);
+            assert_eq!(structural_gate(&model.f), LinkGate::Only(want), "{link}");
+        }
+        // Wholly affine program: identity.
+        let affine = compile("a*x+b", &["x".to_string()], None).unwrap();
+        assert_eq!(structural_gate(&affine.f), LinkGate::Only(Link::Identity));
+        // Sum of sines (the measured false-accept shape): root is Add.
+        assert_eq!(structural_gate(&sin_mixture_p32().f), LinkGate::NoLink);
+        // Link root whose argument is not affine in the parameters.
+        let nested = compile("tanh(a*sin(b*x))", &["x".to_string()], None).unwrap();
+        assert_eq!(structural_gate(&nested.f), LinkGate::NoLink);
+        // Damped oscillation: root Add of nonlinear terms.
+        let damped = compile("exp(-a*x)*sin(b*x)+c", &["x".to_string()], None).unwrap();
+        assert_eq!(structural_gate(&damped.f), LinkGate::NoLink);
+    }
+
+    #[test]
+    fn sin_mixture_p32_false_accept_is_rejected() {
+        // Regression for the suite loss: on sin_mixture p=32 the black-box
+        // sigmoid affinity residual is exactly 0.0 (J(0)=0 exactly, every
+        // probe value <= 0.001 clamped to logit(0.001) = z0), the LS
+        // candidate was the zero vector, and the old strict-loss guard
+        // accepted it whenever loss(far) > loss(0) — 9 strict solves lost.
+        // The structural gate (driver path) and the zero-norm design
+        // guard (black-box path) must both reject, and the driver fit
+        // from a far start must still solve strictly.
+        let p = 32usize;
+        let k = 16usize;
+        let model = sin_mixture_p32();
+        let m = 128usize;
+        let x = linspace(m, 0.0, 1.0);
+        let pi = std::f64::consts::PI;
+        let mut truth: Vec<f64> = Vec::with_capacity(p);
+        for i in 0..k {
+            let sign = if i % 3 == 0 { -1.0 } else { 1.0 };
+            truth.push(sign * (0.55 + 0.06 * i as f64));
+        }
+        for i in 0..k {
+            truth.push(1.0 + (4.0 * pi - 1.0) * (i as f64 + 0.5) / k as f64);
+        }
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                (0..k)
+                    .map(|i| truth[i] * (truth[k + i] * xi).sin())
+                    .sum::<f64>()
+            })
+            .collect();
+        let mut prob = Problem::new(&model, vec![x.clone()], y.clone(), None).unwrap();
+        assert_eq!(structural_gate(&model.f), LinkGate::NoLink);
+        assert!(
+            linearised_start_gated(&mut prob, &y, None, structural_gate(&model.f)).is_none(),
+            "structural gate must reject sin_mixture"
+        );
+        assert!(
+            linearised_start(&mut prob, &y, None).is_none(),
+            "zero-norm design guard must reject the J(0)=0 sigmoid collapse"
+        );
+
+        // Deterministic far start from the suite boxes.
+        let mut rng = ProbeRng(0x51AB_3C9D_77E0_1234);
+        let mut far: Vec<f64> = (0..k).map(|_| 3.0 * rng.unit() - 1.5).collect();
+        far.extend((0..k).map(|_| 1.0 + (4.0 * pi - 1.0) * rng.unit()));
+        let r = model
+            .fit(
+                Data {
+                    x: vec![x],
+                    y,
+                    w: None,
+                    p0: Some(far),
+                },
+                &FitOptions {
+                    budget_ms: 1000.0,
+                    linear_init: true,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(r.status, "converged", "{r:?}");
+        // Strict-loss solve is the suite criterion (the pre-hardening
+        // zero-vector candidate stalled at loss = mean(y^2), ~O(1)).
+        // Ordered parameter recovery is not asserted: this stratified
+        // design has near-collinear columns and aliasing optima with
+        // equally tiny loss.
+        assert!(r.loss < 1e-20, "{r:?}");
     }
 }

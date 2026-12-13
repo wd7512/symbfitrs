@@ -40,16 +40,22 @@ pub struct FitOptions {
     /// supported. `None` (the default) leaves the start untouched.
     #[cfg(feature = "spectral-init")]
     pub spectral_init: Option<Vec<usize>>,
-    /// Prototype (`lin-init` feature): generic black-box linearisation
-    /// start. For any variable count the driver probes the model and
-    /// its Jacobian at `0` plus the model at one fixed pseudo-random
-    /// point; if some link
-    /// inverse (`g^{-1}`: identity/tanh/sin/exp/sigmoid) makes the probed
-    /// values affine in the parameters to 1e-8, it solves that linear
-    /// system for a candidate start and uses it only when its loss beats
-    /// the current start. The expression is never inspected; models that
-    /// are not link-affine keep `p0` (at the cost of the probes, charged
-    /// to the fit budget). Default `false`.
+    /// Prototype (`lin-init` feature): linearisation start. The driver
+    /// first inspects the compiled model's output register structurally
+    /// (`lininit::structural_gate`): only a literal link
+    /// (identity/tanh/sin/exp/sigmoid) of an affine-in-parameters
+    /// argument is eligible at all — a black-box affinity check alone
+    /// false-accepted on `sin_mixture` p=32 (zero Jacobian at 0 plus
+    /// sigmoid clamp collapse scored residual exactly 0.0 and lost 9
+    /// strict solves; see `lininit` module docs). For an eligible model
+    /// the driver probes the model and its Jacobian at `0` plus the
+    /// model at three fixed pseudo-random points; if the structural
+    /// link inverse (`g^{-1}`) makes the probed values affine in the
+    /// parameters below 1e-10 on every probe, it solves that linear
+    /// system for a candidate start and uses it only when its initial
+    /// loss is at most `LIN_INIT_ACCEPT_RATIO` (1e-6) times the current
+    /// start's loss. Ineligible models keep `p0` without spending probe
+    /// evaluations. Default `false`.
     #[cfg(feature = "lin-init")]
     pub linear_init: bool,
 }
@@ -277,12 +283,23 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         }
     }
     #[cfg(feature = "lin-init")]
-    let lin_candidate = lin_data
-        .as_ref()
-        .and_then(|(y, w)| crate::lininit::linearised_start(&mut prob, y, w.as_deref()));
+    let lin_candidate = lin_data.as_ref().and_then(|(y, w)| {
+        crate::lininit::linearised_start_gated(
+            &mut prob,
+            y,
+            w.as_deref(),
+            crate::lininit::structural_gate(&c.f),
+        )
+    });
     // Loss guard: clamp the candidate into any bound box, then accept it
-    // only if finite and strictly better (one residual each) than the
-    // start it would replace — otherwise theta0 is kept untouched.
+    // only if finite, strictly better than the start it would replace,
+    // and better by the hardened relative margin
+    // `LIN_INIT_ACCEPT_RATIO` — a merely-better initial loss is not
+    // enough evidence that the candidate sits in a better basin (the
+    // measured sin_mixture false accept beat far starts by factors of
+    // only 0.12..0.91 in loss; genuine coupled_tanh candidates improve
+    // by >= ~21 orders of magnitude). One residual each; otherwise
+    // theta0 is kept untouched.
     #[cfg(feature = "lin-init")]
     if let Some(mut cand) = lin_candidate {
         if let Some(o) = &opts {
@@ -296,7 +313,11 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         let loss_cand = prob.loss(sse_cand);
         let sse_p0 = prob.residual(&theta0, &mut buf);
         let loss_p0 = prob.loss(sse_p0);
-        if cand.iter().all(|v| v.is_finite()) && loss_cand.is_finite() && loss_cand < loss_p0 {
+        if cand.iter().all(|v| v.is_finite())
+            && loss_cand.is_finite()
+            && loss_cand < loss_p0
+            && loss_cand <= crate::constants::LIN_INIT_ACCEPT_RATIO * loss_p0
+        {
             theta0 = cand;
         }
     }

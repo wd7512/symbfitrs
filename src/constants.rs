@@ -169,6 +169,21 @@ pub const SPECTRAL_MAX_P: usize = 10;
 #[cfg(feature = "lin-init")]
 pub const LIN_INIT_MIN_P: usize = 16;
 
+/// Linearisation-start loss guard (`lin-init` only): a candidate replaces
+/// the caller's start only when its initial loss is at most this fraction
+/// of the start's loss (and strictly below it). Calibrated on the compact
+/// synthetic suite (seed 42): genuine coupled_tanh p>=32 candidates
+/// (analytic atanh-LS proxy for the CGLS candidate, 60 near+far cases)
+/// have initial-loss ratios <= 9.0e-28, while the measured false accept
+/// (sigmoid clamp collapse on sin_mixture p32 far starts, candidate =
+/// zero vector) had ratios 0.123..0.912 on the 9 lost cases. 1e-6 sits
+/// ~22 orders of magnitude above the genuine worst case and ~5 below
+/// the false-accept best case; the structural gate in `lininit` is the
+/// primary defence and this ratio is defence in depth for any candidate
+/// shape that reaches the guard.
+#[cfg(feature = "lin-init")]
+pub const LIN_INIT_ACCEPT_RATIO: f64 = 1e-6;
+
 /// Structural-start loss pre-gate (`struct-init` only): the estimator runs
 /// only when the caller's start is likely bad, i.e. when
 /// `loss(theta0) > STRUCT_INIT_PREGATE_RATIO * var(y_eff)` (one residual
