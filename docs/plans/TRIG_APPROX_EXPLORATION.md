@@ -691,6 +691,15 @@ tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
   passes every iteration (identical steps/losses), ~0.9% panel-weight
   effect. Powell-class cases stay SVD by design.
 
+### Final-head confirmation (57865f2, after kind routing, cheap Prony, pre-gates)
+
+p8 mixtures **13.06x geomean / 12.04x median** (exp_p8 46.5x/56.4x, sin_p8
+3.67x/3.26x); coupled_tanh p>=32 **2.295x / 2.305x** (p32 2.05x, p64 2.21x,
+p99 2.78x - each individually >=2x on both statistics); p2 mixtures 0.95x
+(S-neutral, frontier rescues 4/4 intact); timed panel S 1066/1066 in both
+arms; frontier S 34 -> 57 at the 500 ms quality budget with zero lost;
+panel+frontier S 1100 -> 1123. No group wall regression >5%.
+
 ### Merged-head final verification (origin/dev merged at d118eea)
 
 With dev's weighted-residual fix in the tree, the last injection artifact
