@@ -158,12 +158,24 @@ fn struct_pregate_skip(loss_p0: f64, scale: f64, work: usize) -> bool {
         || work < crate::constants::STRUCT_INIT_MIN_WORK
 }
 
+/// Pre-gate decision (`spectral-init` only): skip the estimator when the
+/// start already explains the targets to `SPECTRAL_PREGATE_RATIO` of their
+/// variance. A non-finite start loss always runs the estimator. See
+/// `constants` for the calibration (the ratio sits below every measured
+/// rv at which the estimator changed a fit).
+#[cfg(feature = "spectral-init")]
+fn spectral_pregate_skip(loss_p0: f64, scale: f64) -> bool {
+    loss_p0.is_finite()
+        && scale.is_finite()
+        && loss_p0 <= crate::constants::SPECTRAL_PREGATE_RATIO * scale
+}
+
 /// Variance of the (weighted) targets: the scale for the structural-start
-/// pre-gate (`struct-init` only). Predicting the mean gives exactly this
+/// and spectral-start pre-gates. Predicting the mean gives exactly this
 /// loss, so `loss(theta0) / var` reads as "fraction of target variance the
 /// start fails to explain".
-#[cfg(feature = "struct-init")]
-fn struct_y_variance(y_eff: &[f64]) -> f64 {
+#[cfg(any(feature = "spectral-init", feature = "struct-init"))]
+fn y_variance(y_eff: &[f64]) -> f64 {
     let m = y_eff.len();
     if m == 0 {
         return 0.0;
@@ -206,27 +218,27 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // [SPECTRAL_MIN_P, SPECTRAL_MAX_P] (below it there is no
     // frequency/rate parameter to seed; above it estimator cost grows
     // too fast; see `constants`). Estimator time comes out of the fit
-    // budget (the deadline starts at t0 above).
+    // budget (the deadline starts at t0 above). Loss pre-gate: the problem
+    // is bound below (before this block runs) and theta0's loss there is
+    // compared against `SPECTRAL_PREGATE_RATIO * var(y_eff)`; the estimator
+    // runs only when the start looks bad (see `constants`). The estimator
+    // inputs are cloned before the problem consumes the data (one O(m)
+    // copy, only for eligible fits).
     #[cfg(feature = "spectral-init")]
-    if let Some(idx) = &options.spectral_init {
-        let gated =
-            (crate::constants::SPECTRAL_MIN_P..=crate::constants::SPECTRAL_MAX_P).contains(&p);
-        if data.x.len() == 1 && gated && !idx.is_empty() && idx.iter().all(|&i| i < p) {
-            let est = crate::spectral::spectral_estimate(&data.x[0], &data.y, idx.len());
-            if let Some(est) = est {
-                for (&i, &v) in idx.iter().zip(&est) {
-                    theta0[i] = v;
-                }
-                if let Some(o) = &opts {
-                    for &i in idx {
-                        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-                        theta0[i] =
-                            theta0[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-                    }
-                }
-            }
-        }
-    }
+    let spectral_eligible = options.spectral_init.as_ref().is_some_and(|idx| {
+        data.x.len() == 1
+            && (crate::constants::SPECTRAL_MIN_P..=crate::constants::SPECTRAL_MAX_P).contains(&p)
+            && !idx.is_empty()
+            && idx.iter().all(|&i| i < p)
+    });
+    #[cfg(feature = "spectral-init")]
+    let spectral_data = spectral_eligible.then(|| {
+        (
+            data.x[0].clone(),
+            data.y.clone(),
+            options.spectral_init.clone().unwrap_or_default(),
+        )
+    });
     // Linearisation start (prototype): retain targets/weights (the probe
     // runs through the bound problem below, see `lininit`; the problem
     // binds every data column, so there is no variable-count gate). Probe time
@@ -253,13 +265,64 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     #[cfg(feature = "struct-init")]
     let struct_data = struct_detected.then(|| (data.x[0].clone(), data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    // Shared start loss for the spectral/struct pre-gates: one residual
+    // eval at the bounds-clamped theta0, computed only when at least one
+    // gated estimator is eligible. The spectral block below may replace
+    // theta0 entries; when it does it invalidates this value (`None`), so
+    // the struct pre-gate/guard re-evaluates at the spectral start instead
+    // of comparing against the pre-spectral loss.
+    #[cfg(not(feature = "spectral-init"))]
+    #[cfg(any(feature = "spectral-init", feature = "struct-init"))]
+    let spectral_eligible = false;
+    #[cfg(not(feature = "struct-init"))]
+    #[cfg(any(feature = "spectral-init", feature = "struct-init"))]
+    let struct_detected = false;
+    #[cfg(any(feature = "spectral-init", feature = "struct-init"))]
+    #[allow(unused_mut)]
+    let mut pregate_loss_p0 = (spectral_eligible || struct_detected).then(|| {
+        let mut buf = vec![0.0; prob.m];
+        let sse_p0 = prob.residual(&theta0, &mut buf);
+        prob.loss(sse_p0)
+    });
+    // Spectral start (gated): run the estimator only when the shared
+    // pre-gate loss says the caller's start looks bad.
+    #[cfg(feature = "spectral-init")]
+    if let Some((sx, sy, idx)) = &spectral_data {
+        let skip = pregate_loss_p0.is_some_and(|loss_p0| {
+            spectral_pregate_skip(loss_p0, y_variance(&prob.y_eff))
+        });
+        if !skip {
+            if let Some(est) = crate::spectral::spectral_estimate(sx, sy, idx.len()) {
+                for (&i, &v) in idx.iter().zip(&est) {
+                    theta0[i] = v;
+                }
+                if let Some(o) = &opts {
+                    for &i in idx {
+                        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+                        theta0[i] =
+                            theta0[i].clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+                    }
+                }
+                // theta0 changed: the shared pre-gate loss is stale (only
+                // the struct pre-gate reads it after this point).
+                #[cfg(feature = "struct-init")]
+                {
+                    pregate_loss_p0 = None;
+                }
+            }
+        }
+    }
     #[cfg(feature = "struct-init")]
     let (struct_candidate, struct_loss_p0) = match &struct_data {
         Some((sx, sy, sw)) => {
-            let mut buf = vec![0.0; prob.m];
-            let sse_p0 = prob.residual(&theta0, &mut buf);
-            let loss_p0 = prob.loss(sse_p0);
-            let scale = struct_y_variance(&prob.y_eff);
+            // Reuse the shared pre-gate loss when theta0 is unchanged since
+            // it was taken; re-evaluate after a spectral start replaced it.
+            let loss_p0 = pregate_loss_p0.unwrap_or_else(|| {
+                let mut buf = vec![0.0; prob.m];
+                let sse_p0 = prob.residual(&theta0, &mut buf);
+                prob.loss(sse_p0)
+            });
+            let scale = y_variance(&prob.y_eff);
             let work = prob.m.saturating_mul(prob.p);
             let cand = if struct_pregate_skip(loss_p0, scale, work) {
                 None
@@ -954,11 +1017,29 @@ mod tests {
         assert!(!struct_pregate_skip(0.5, 1.0, 0));
     }
 
-    #[cfg(feature = "struct-init")]
+    #[cfg(feature = "spectral-init")]
     #[test]
-    fn struct_y_variance_matches_population_variance() {
-        assert!((struct_y_variance(&[1.0, 2.0, 3.0]) - 2.0 / 3.0).abs() < 1e-15);
-        assert_eq!(struct_y_variance(&[5.0, 5.0]), 0.0);
-        assert_eq!(struct_y_variance(&[]), 0.0);
+    fn spectral_pregate_skips_only_already_good_starts() {
+        // At (or below) the calibrated fraction of target variance: skip.
+        let at = crate::constants::SPECTRAL_PREGATE_RATIO;
+        assert!(spectral_pregate_skip(0.0, 1.0));
+        assert!(spectral_pregate_skip(at, 1.0));
+        assert!(!spectral_pregate_skip(at * 10.0, 1.0));
+        // Mediocre start (the measured rescued/overlap zone): run.
+        assert!(!spectral_pregate_skip(0.5, 1.0));
+        // Non-finite start loss: always run (estimator may rescue it).
+        assert!(!spectral_pregate_skip(f64::NAN, 1.0));
+        assert!(!spectral_pregate_skip(f64::INFINITY, 1.0));
+        // Zero-variance targets: only an exactly-zero loss skips.
+        assert!(spectral_pregate_skip(0.0, 0.0));
+        assert!(!spectral_pregate_skip(1e-30, 0.0));
+    }
+
+    #[cfg(any(feature = "spectral-init", feature = "struct-init"))]
+    #[test]
+    fn y_variance_matches_population_variance() {
+        assert!((y_variance(&[1.0, 2.0, 3.0]) - 2.0 / 3.0).abs() < 1e-15);
+        assert_eq!(y_variance(&[5.0, 5.0]), 0.0);
+        assert_eq!(y_variance(&[]), 0.0);
     }
 }

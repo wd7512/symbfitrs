@@ -210,6 +210,32 @@ pub const SPECTRAL_MIN_P: usize = 2;
 #[cfg(feature = "spectral-init")]
 pub const SPECTRAL_MAX_P: usize = 10;
 
+/// Spectral-start loss pre-gate (`spectral-init` only): the estimator runs
+/// only when the caller's start is likely bad, i.e. when
+/// `loss(theta0) > SPECTRAL_PREGATE_RATIO * var(y_eff)` (one residual eval,
+/// shared with the struct-init pre-gate when both features are on).
+/// Calibrated on the compact synthetic suite (`validate_suite.py`, class
+/// p in [2,10], 80 cases): with `rv = loss(theta0)/var(y_eff)`, the six
+/// spectral-only strict rescues have rv >= 0.085 (median 2.5), while
+/// already-good near starts span rv 7.4e-4..0.81 (median 0.07). The tails
+/// overlap where it matters: exp-mixture p=8 cases whose loss already
+/// explains >99% of the variance (rv 8.9e-4..7.1e-3) still crawl for
+/// hundreds of LM steps from the caller's start and are sped up 25-50x by
+/// the spectral start, so any ratio >= ~1e-3 skips measured crawl wins
+/// (measured on this suite: ratio 0.01 drops pooled total-wall 17.6x ->
+/// 7.3x, keeps all 6 rescues, and does not even improve the sin p=2 near
+/// overhead pocket it targets, 0.84x -> 0.81x, because at m=64 the gate
+/// eval + input clones cost about the K=1 estimator they replace). The
+/// oracle ceiling for any loss-based gate on this suite is the ungated
+/// arm itself (a perfect zero-cost gate gains ~+0.3% pooled). The shipped
+/// ratio therefore sits ~9x below the smallest rv with a material
+/// estimator win (8.9e-4) and 850x below the smallest rescued rv: the
+/// gate fires only on starts that already explain all but ~0.01% of the
+/// target variance, where no measured case needed the estimator. A
+/// non-finite loss at theta0 always runs the estimator.
+#[cfg(feature = "spectral-init")]
+pub const SPECTRAL_PREGATE_RATIO: f64 = 1e-4;
+
 /// Cheap small-`m` Prony path (`spectral-init` only): at or below this many
 /// samples, `prony_rates` tries a single rule-chosen stride (smallest power
 /// of two >= `m/(4k)`, capped at 8, so the decimated sequence length lies in
