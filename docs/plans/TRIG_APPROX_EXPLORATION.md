@@ -635,6 +635,16 @@ tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
   sinmix shuffled tapes reach 2.2x at tape level, but Stringer-like shuffled
   fits are few-step and L1-resident (their whole shuffled penalty is 1.23x),
   so fit-level is 1.04x. Negative for the 2x bar; value is risk isolation.
+- **Growth models (Gompertz/logistic, incl. ecoli/soil nested forms)**: detected
+  and estimated via weighted transform-LS; class-total only 1.14x with 0
+  rescues (VarPro already handles the linear pair; base solves 32/32).
+- **Voigt impedance**: exact-shape detection + tau pattern search, not wired
+  to the driver (3-var); 3.36x slower end-to-end on free-RC (estimator 2.18 ms
+  vs 0.126 ms fits), strict success unchanged. The suite's starts are already
+  grid-seeded structural optima. Do not productionise.
+- **Damped-sinusoid start (ExpDecayOsc/Muon)**: start 576x better at init but
+  0.94x wall (LM still crawls 29 valley steps; estimator 0.76 ms of a 1.95 ms
+  fit, ceiling 2.57x). am_carrier frontier rescue 0/9 -> 9/9 reconfirmed.
 - **Square-normal LM path for MGH** (Normal equations + pivot guard for
   square Jacobians, refine always on square): SVD factorisation is 12-18x
   more expensive; 2.5-3.3x fit speedup on the 9 timed cases whose gate
