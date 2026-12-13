@@ -136,3 +136,10 @@ surveys and Auger blocks excluded — see `bench/XPS.md`). The pilot samples
 peak counts (1, 2, 3, 4, 6, 8; 5–34 parameters) with two starts each —
 126 problems, 252 fits per solver. References are best-found losses. This
 is not a calibrated gate or release chart suite.
+
+## Measured impedance (physics pilot)
+
+See [impedance source credits and CC BY 4.0 terms](impedance/README.md) and
+[model and validation notes](../IMPEDANCE.md). The three small raw files are
+bundled with their separate data licence, so smoke and local runs need no
+network. Run `uv run python -m bench run impedance --fitter --no-plot`.
