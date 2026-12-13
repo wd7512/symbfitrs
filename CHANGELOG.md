@@ -3,6 +3,28 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.3.4 (2026-12-13)
+
+Three default-on starting-value mechanisms, each guarded by the caller's
+start and the fit budget. Ordinary fits are unchanged; models matching a
+pattern below can start closer to the solution.
+
+- Shape starts: lorentzian, pseudo-Voigt (shared centre and width), chirp and
+  amplitude-modulated carriers with the exact exported spellings start from
+  seeds derived from the data (half-height crossings, phase extrema, envelope
+  scan). Peak and carrier searches are bounded and scale-free; the scan no
+  longer depends on the units of the independent variable.
+- Spectral starts: sums of two or more sinusoidal or decaying-exponential
+  terms in one variable are estimated with a Hankel-pencil method (rates and
+  frequencies from the dominant subspace). Detection happens at compile time,
+  so other models pay nothing per fit.
+- Tanh starts: models whose output is `tanh(affine in the parameters)` start
+  from an exact linearisation at zero. Purely linear models are skipped, where
+  variable projection is already exact.
+- All three respect the fit deadline cooperatively, accept a candidate only
+  when it improves the actual compiled-model loss (and, where applicable, the
+  bounded problem), and leave the caller's start untouched otherwise.
+
 ## 0.3.3 (2026-12-13)
 
 - Weighted residuals are formed as `w * (f - y)` rather than `w * f - w * y`, so

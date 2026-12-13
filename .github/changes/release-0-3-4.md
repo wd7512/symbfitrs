@@ -1,0 +1,1 @@
+Release 0.3.4: version and changelog. Ships the three default-on start mechanisms measured on the panel v4 gate: shape starts (#258), spectral starts (#256) and tanh starts (#255). The benchmark rests on dev (bench/ is not shipped).
