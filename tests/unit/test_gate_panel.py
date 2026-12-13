@@ -137,6 +137,8 @@ def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):
     spec = panel.load()
     source = spec["source"]
     chosen = {k: v for k, v in spec.items() if k not in ("version", "source")}
+    # The fixture already contains the final measurement counts.
+    monkeypatch.setattr(panel, "v4_repeats", lambda repeats: repeats)
     evidence = tmp_path / "ev.json"
     evidence.write_text(json.dumps({"runs": [[]] * source["runs"]}))
     pinned = panel.PANEL_FILE.read_text()
@@ -153,3 +155,10 @@ def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):
     for key in ("evidence_sha256", "tier3_canonical_sha256"):
         generated["source"][key] = source[key]
     assert json.dumps(generated, indent=1) + "\n" == pinned
+
+
+def test_v4_repeat_reduction_preserves_short_measurements_and_reproducers():
+    counts = {f"synthetic/test/{n}": n for n in (1, 2, 5, 6, 12, 200)}
+    counts.update({"reproducer/a": 200, "weighted/linear-cancellation": 200})
+    assert list(panel.v4_repeats(counts).values()) == [1, 2, 5, 5, 10, 167, 200, 200]
+    assert counts["synthetic/test/200"] == 200

@@ -14,8 +14,9 @@ Selection, from runs of the v0.3.2 PyPI wheel on the gate workload (``evidence``
 * **stc**: every ``STC_STEP``-th panel case of each stratum, at least one per stratum.
 * **frontier**: cases unsolved in every run that still finished on their own within
   ``COMFORT`` of the budget, so their quality-run outcome is code-determined. Counted in S.
-* **repeats**: per panel case, fits per timing measurement so one measurement lasts at
-  least ``MEASURE_MS`` at v0.3.2's speed (capped at ``MAX_REPEATS``).
+* **repeats**: per panel case, fits per timing measurement initially targeting
+  ``MEASURE_MS`` at v0.3.2's speed (capped at ``MAX_REPEATS``). Panel v4 then
+  applies ``v4_repeats`` to reduce runtime while preserving coverage.
 
 Panel v3 retains the v2 membership verbatim and adds one deterministic weighted
 reproducer (`weighted/linear-cancellation`), admitted by the same eligibility rule on
@@ -65,6 +66,9 @@ PANEL_STC_SUITE_GLOBAL = (
     "impedance",
 )
 PANEL_STC_GLOBAL_STEP = 15
+# Save one fit per full group of six after calibration. Preserve the interval
+# for the smallest measurements and all corrected-build reproducer evidence.
+REPEAT_REDUCTION_DIVISOR = 6
 
 # Pinned digests of the resolved case lists (workload.canonical). A change to any of
 # them means a new panel version, approved by the owner.
@@ -72,7 +76,7 @@ PANEL_SHA256 = "82d28333a6bfa30782f0cf9e280fea1b38af3ce3f970a1af42a5750c3b1561a6
 STC_SHA256 = "317f7e77c8088ab78d467faf4c8821d2bbb183e325730d1a693f166b7dac721a"
 FRONTIER_SHA256 = "ed3d00fbd7a32348053c483b176c4f48f29e55a233de6ad0d7b7095a66c37703"
 # The file itself (membership, STC frontier and repeats).
-PANEL_FILE_SHA256 = "e4d660070aa193fe522ffd55449efd41444eaa7e7b984e040e9f5496709be531"
+PANEL_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa"
 
 
 def stratum(case_id: str) -> str:
@@ -232,6 +236,14 @@ def _evidence(args):
     args.out.write_text(json.dumps({"mult": args.mult, "runs": runs}))
 
 
+def v4_repeats(repeats):
+    """Only the timing sample size changes. The gate weights each case equally."""
+    return {
+        cid: n if cid.split("/")[0] in PANEL_STC_ALL else n - n // REPEAT_REDUCTION_DIVISOR
+        for cid, n in repeats.items()
+    }
+
+
 def _build(args):
     cases = build_compact_v4_workload()
     runs = [run for path in args.evidence for run in json.loads(path.read_text())["runs"]]
@@ -245,6 +257,7 @@ def _build(args):
             stc_global_step=PANEL_STC_GLOBAL_STEP,
         )
     )
+    chosen["repeats"] = v4_repeats(chosen["repeats"])
     digest = hashlib.sha256()
     for path in sorted(args.evidence):
         digest.update(path.read_bytes())
@@ -266,8 +279,9 @@ def _build(args):
                 "stc_global_step": PANEL_STC_GLOBAL_STEP,
                 "measure_ms": MEASURE_MS,
                 "max_repeats": MAX_REPEATS,
+                "repeat_reduction_divisor": REPEAT_REDUCTION_DIVISOR,
             },
-            "candidate": "D2-rebuilt",
+            "candidate": "D2-rebuilt-trim",
             "addition": WEIGHTED_ADDITION,
         },
         **chosen,
