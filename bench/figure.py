@@ -45,6 +45,9 @@ SUITE_TITLES = {
     "nist_strd": "NIST StRD", "mgh": "Moré–Garbow–Hillstrom", "fitbenchmarking": "FitBenchmarking",
     "sagefit_spb": "SAGE-Fit SPB", "synthetic_scale": "Synthetic, 2–99 params",
     "stringer2019_gratings": "Stringer 2019",
+    "soil_retention": "Soil water retention", "ecoli_growth": "E. coli growth",
+    "xps_spectra": "XPS spectra", "pstr_investment": "Corporate investment",
+    "impedance": "Impedance spectroscopy",
 }  # fmt: skip
 GRID = np.logspace(-1, np.log10(25), 300)  # ms; 25 ms is a checkpoint in every suite
 # categorical slots (blue, orange, aqua, yellow, magenta, violet) and text inks, per mode

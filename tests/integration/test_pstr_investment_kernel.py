@@ -214,3 +214,17 @@ def test_build_folds_deterministic(tmp_path):
                 jac = p.model.jacobian(start)
                 assert np.linalg.norm(jac[:, names.index("s")]) > 0
                 assert np.linalg.norm(jac[:, names.index("c")]) > 0
+
+
+def test_deterministic_ols_matches_svd_on_full_rank_panel():
+    from bench.suites._det import ols
+
+    rng = np.random.default_rng(204)
+    groups = np.repeat(np.arange(70), 14)
+    x = rng.normal(size=(len(groups), 16))
+    q = x[:, 13]
+    target = within(rng.normal(size=len(groups)), groups)
+    for transition in ([], [0.15, -0.1]):
+        matrix = design(x, groups, q, [13, 14, 15], transition)
+        beta, *_ = np.linalg.lstsq(matrix, target, rcond=None)
+        np.testing.assert_allclose(ols(matrix, target), beta, rtol=1e-10, atol=1e-12)
