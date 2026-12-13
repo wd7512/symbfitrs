@@ -72,15 +72,14 @@ provenance is recorded in `source.addition` in `panel-v3.json`. Frontier lists a
 calibrated thresholds are unchanged. As step 6 describes, the gate on the #191 PR itself
 runs from the base commit and therefore on panel v2; v3 takes effect after merge.
 
-## Panel v4: consolidated empirical upgrade (experiment in progress)
+## Panel v4: consolidated empirical upgrade
 
 Panel v4 widens the workload with the five empirical suites (soil retention,
 E. coli growth, XPS spectra, Hansen PSTR investment, measured impedance
 physics) as **one consolidated upgrade**: all five are integrated and measured
 before any activation, rather than recalibrating per suite. The steps above
-still govern; this section records what v4 adds. Sections marked TODO are
-filled in as the experiment completes — do not activate from this draft until
-the checklist at the end is complete and the owner approves.
+still govern; this section records what v4 adds. The [calibration record](../calibration/panel-v4.md) includes the
+comparison with v3 and the evidence needed for owner approval.
 
 ### Principles (owner decisions for v4)
 
@@ -88,7 +87,7 @@ the checklist at the end is complete and the owner approves.
   evidence runs on the proposed workload (step 2), not by editing v3 lists.
   Explicit regression reproducers are always retained.
 - **Diversity and runtime over case count.** Allocations are starting points,
-  not quotas. Tune per-stratum caps (`panel.select(cap=...)`) so measured
+  not quotas. Tune per-stratum caps (`panel.select(caps=...)`) so measured
   STC, LTC and pre-release runtimes stay within ~5% of v3 while keeping
   numerical coverage broad. Cheap synthetic volume is kept where the runtime
   budget allows.
@@ -117,7 +116,7 @@ five suites must reach gate eligibility before the panel is finalised:
   `best_found` competitive cases.
 - PSTR: **fetched-only**. The archive states no licence, so nothing is
   bundled or redistributed; jobs fetch the SHA-256-pinned archive in-job
-  (`bench.fetch_pstr`, fail-closed) and convert locally. Gate/smoke/chart
+  (`bench.fetch_pstr`, fail-closed) and convert locally. PR gate, pre-release, smoke and chart
   workflows therefore need that fetch step, and public distribution of the
   suite stays blocked until written permission is obtained (see
   `bench/PSTR.md`). Its nonlinear problems enter the panel only if they pass
@@ -164,16 +163,18 @@ separate runners and combine them, as panel v2 did.
    uniqueness per stage; S identity across sides; median pass/quality times
    v4 vs v3 per stage.
 
-### Activation checklist (TODO — fill in as measured)
+### Activation review
 
-- [ ] All five suites gate-eligible; digests reproduce on two runner CPUs.
-- [ ] Final caps and per-stratum counts (v3 → v4 table).
-- [ ] Measured STC/LTC/pre-release runtimes within ~5% of v3 (or recorded
-      owner-approved exception), SDs at/below floors, replay results.
-- [ ] `panel-v4.json` built from the final evidence; pins updated in
-      `bench/gate/panel.py` (+ workload pin if the builder switches);
-      `bench/gate/policy.toml` touched only if floors must move.
-- [ ] Decision note (`docs/calibration/panel-v4.md`): what/why, counts,
-      runtimes, variance, explicit threshold keep/change decision, fetched-only
-      PSTR workflow consequence, and the split of landing PRs (rung 1 →
-      rung 2 → workload → activation), each owner-approved.
+Use the [recorded panel and evidence](../calibration/panel-v4.md) to check
+resolved digests, per-stratum counts and paired runtime changes. Compare
+the standard gate with the paired experiment and inspect individual
+incorrect or inconclusive outcomes. A reviewer should be able to regenerate
+the panel file byte for byte, including its source metadata. Keep the
+published gate thresholds unless the owner approves a separate change.
+Defer the full chart sweep to release preparation.
+
+- [x] Confirm all five empirical suites appear in LTC and STC.
+- [x] Reproduce resolved pins on multiple CPUs and regenerate from six evidence files.
+- [x] Record caps and compare v3 and v4 coverage by stratum.
+- [x] Verify the pre-release gate against the published 0.3.2 wheel.
+- [ ] Owner review of timing, spread, replay sensitivity and activation.

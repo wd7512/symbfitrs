@@ -98,8 +98,8 @@ A deadline can overrun during dense algebra. The watchdog allows 8, 8, 12 and 20
 setup (eight runs, 96 seconds of timeout allowance). A `watchdog` row means the process
 timed out. These rows are excluded from pooled scores, parallel runs and the gate.
 
-Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). The [benchmark inputs](bench/fixtures/README.md) ship with the Git checkout.
-Once the dependencies are installed, preparation works offline. The Stringer
+Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). The [benchmark inputs](bench/fixtures/README.md) for the published charts ship with the Git checkout.
+The commands below reproduce the previous suite list offline after installation. The Stringer
 fixture is for noncommercial use only (CC BY-NC 4.0).
 
 ```bash
@@ -113,7 +113,11 @@ uv run python -m bench.figure
 The optional SAGE-Fit experiment is separate. Running `uv run -m bench.fetch_sagefit`
 clones external Python code that the experiment executes. Only use trusted sources.
 
-The charts above come from `.github/workflows/benchmark-charts.yml`, which runs the same sweep for the newest release on a hosted runner.
+The next release chart sweep also includes soil retention, E. coli growth, XPS,
+corporate investment and impedance. For the expanded sweep or the v4 gate, run
+`uv run --no-sync python -m bench.fetch_pstr` after `bench.prepare`.
+This verifies and converts the [Hansen replication archive](bench/PSTR.md) locally.
+The source and converted panel stay outside the repository.
 
 For iterating on the fitter itself, `python -m bench.jobqueue` is a local queue of quick
 `quick-micro` / `quick-package` runs: one worker executes timing jobs one at a time, so

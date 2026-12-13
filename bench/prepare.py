@@ -8,7 +8,7 @@
                    -> data/external/soil_retention/RetMeas.csv
   ecoli_growth     E. coli growth prepared arrays (CC BY 4.0 dataset, bundled bytes pinned)
                    -> data/external/ecoli_growth/growth.npz
-  xps_spectra      Shinotsuka et al. XPS prepared spectra + manifest (CC BY 4.0, zip pinned)
+  xps_spectra      Longo et al. XPS prepared spectra + manifest (CC BY 4.0, zip pinned)
                    -> data/external/xps_spectra/
 
 PSTR (Hansen 1999) is deliberately absent: no licence is stated for its archive, so it
