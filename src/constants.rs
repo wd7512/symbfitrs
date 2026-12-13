@@ -184,6 +184,32 @@ pub const LIN_INIT_MIN_P: usize = 16;
 #[cfg(feature = "lin-init")]
 pub const LIN_INIT_ACCEPT_RATIO: f64 = 1e-6;
 
+/// Linearisation-start affinity-probe counts (`lin-init` only): a
+/// structurally gated fit (`Only(link)`, the driver path) checks
+/// affinity at `LIN_INIT_PROBES_LOW` pseudo-random probe below
+/// `LIN_INIT_PROBES_FULL_P` parameters and at `LIN_INIT_PROBES_FULL`
+/// probes at/above it; the legacy black-box `Any` path (no structural
+/// information) always uses the full count. Rationale: the structural
+/// gate rejects every non-link-shaped program before any probe is
+/// spent, so within the gated path extra probes are defence in depth
+/// only — and fixed-count 3-probe hardening measured a p=32 cost
+/// (panel v3 coupled_tanh p32 dropped from 2.012x/1.990x geomean/
+/// median to 1.809x/1.788x, share>=2x 50% -> 10%, while the pooled
+/// p>=32 class held at 2.18x/2.09x): two extra tape evaluations are a
+/// larger fraction of a p=32 fit than of a p>=64 fit, whose LM steps
+/// saved are correspondingly more expensive. Local paired-ratio
+/// sweep (`lininit2x` bin, coupled_tanh p=32, 25 ms budget): forced
+/// 1/2/3 probes gave geomean 2.50x/2.35x/2.21x (median 2.45x/2.31x/
+/// 2.18x, share>=2x 100%/90%/90%), so the low count is 1. The
+/// degenerate-design guard and the `LIN_INIT_ACCEPT_RATIO` loss
+/// guard above are unchanged at every p.
+#[cfg(feature = "lin-init")]
+pub const LIN_INIT_PROBES_FULL_P: usize = 64;
+#[cfg(feature = "lin-init")]
+pub const LIN_INIT_PROBES_LOW: usize = 1;
+#[cfg(feature = "lin-init")]
+pub const LIN_INIT_PROBES_FULL: usize = 3;
+
 /// Structural-start loss pre-gate (`struct-init` only): the estimator runs
 /// only when the caller's start is likely bad, i.e. when
 /// `loss(theta0) > STRUCT_INIT_PREGATE_RATIO * var(y_eff)` (one residual

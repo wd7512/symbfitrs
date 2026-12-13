@@ -24,7 +24,8 @@
 //! of the saving at p=99; the Jacobian probe does not). For each
 //! candidate link (identity, tanh, sin, exp, sigmoid, in that order) it
 //! forms `z0 = g^{-1}(f(0))` and `A` as above, and checks affinity at
-//! three pseudo-random points (one RNG stream):
+//! pseudo-random points from one RNG stream (how many is adaptive in
+//! `p`; see [`affinity_probe_count`]):
 //! `||z(theta) - (z0 + A theta)|| / (1 + ||z(theta)||) < 1e-10` on all.
 //! A link failing the check (or whose inverse is undefined/non-finite on a
 //! probe or on the data) is rejected and the next is tried; if no link
@@ -48,7 +49,13 @@
 //! argument is tried at all. Defence in depth below that gate: a
 //! degenerate (zero-norm) design `A` is rejected outright, and the
 //! driver accepts a candidate only when its initial loss is below
-//! `LIN_INIT_ACCEPT_RATIO * loss(p0)` (see `constants`).
+//! `LIN_INIT_ACCEPT_RATIO * loss(p0)` (see `constants`). Within the
+//! gated path the probe count is also adaptive in `p` (low count
+//! below `LIN_INIT_PROBES_FULL_P`, full count at/above it; the
+//! black-box path always uses the full count): a fixed 3-probe count
+//! cost p=32 fits disproportionately on the panel while p>=64 already
+//! passed with margin, so the extra defence-in-depth probes are kept
+//! exactly where their relative cost is small (see `constants`).
 //!
 //! Links and inverses (clipping only where the inverse is bounded):
 //! * identity: `z = v`
@@ -71,7 +78,9 @@
 //! at most `LIN_INIT_ACCEPT_RATIO` times that start's loss.
 //!
 //! Everything is deterministic: fixed probes and a fixed-seed pseudo-random
-//! stream. Cost is four `f` evaluations, one Jacobian evaluation, and one
+//! stream. Cost is two `f` evaluations (`0` and one probe) plus up to
+//! two further probe evaluations where the adaptive count is full
+//! (see [`affinity_probe_count`]), one Jacobian evaluation, and one
 //! least-squares solve (`O(m p^2 + p^3)` Cholesky for `p < 16`, `O(k m p)`
 //! CGLS for `p >= 16`), charged against the fit budget by the caller.
 
@@ -86,8 +95,27 @@ use crate::tape::{Bin, Op, Program, Un};
 /// keeps six orders of margin below the old 1e-8 while still rejecting
 /// every non-affine link measured (>= 5e-3 on the coupled designs).
 const AFFINITY_TOL: f64 = 1e-10;
-/// Number of sequential pseudo-random affinity probes per link.
-const AFFINITY_PROBES: usize = 3;
+/// Affinity-probe counts (see `affinity_probe_count`): the full count
+/// at/above `LIN_INIT_PROBES_FULL_P` parameters (and always on the
+/// legacy black-box path), the low count below it on the gated path.
+const AFFINITY_PROBES_FULL: usize = crate::constants::LIN_INIT_PROBES_FULL;
+const AFFINITY_PROBES_LOW: usize = crate::constants::LIN_INIT_PROBES_LOW;
+
+/// Number of sequential pseudo-random affinity probes for this call.
+/// Driver (structurally gated) fits use the low count below
+/// `LIN_INIT_PROBES_FULL_P` and the full count at/above it — the
+/// structural gate has already rejected every non-link-shaped program
+/// before any probe is spent, so extra probes within the gated path
+/// are defence in depth whose fixed cost fell disproportionately on
+/// p=32 fits (see `constants`). The black-box `Any` path has no
+/// structural gate, so it keeps the full count at every `p`.
+fn affinity_probe_count(p: usize, gate: LinkGate) -> usize {
+    match gate {
+        LinkGate::Any | LinkGate::NoLink => AFFINITY_PROBES_FULL,
+        LinkGate::Only(_) if p >= crate::constants::LIN_INIT_PROBES_FULL_P => AFFINITY_PROBES_FULL,
+        LinkGate::Only(_) => AFFINITY_PROBES_LOW,
+    }
+}
 /// Truncated-SVD rank threshold, relative to the largest singular value.
 const SVD_RANK_REL: f64 = 1e-12;
 /// Cholesky pivot guard: fall back to SVD when the squared ratio of the
@@ -629,7 +657,7 @@ pub fn linearised_start(
 /// [`linearised_start`] restricted to a [`LinkGate`]: `NoLink` returns
 /// `None` without spending any probe evaluations, `Only(link)` tries
 /// only that link, `Any` tries all links in the legacy order. The
-/// multi-probe affinity check (all [`AFFINITY_PROBES`] probes below
+/// affinity check (every probe from [`affinity_probe_count`] below
 /// [`AFFINITY_TOL`]) and the zero-norm design guard apply in every case.
 #[doc(hidden)]
 pub fn linearised_start_gated(
@@ -666,12 +694,14 @@ pub fn linearised_start_gated(
         }
     }
     // Sequential probes from one RNG stream (probe 0 is the historical
-    // single probe). NOTE: multi-probe alone would not have caught the
-    // measured sin_mixture sigmoid false accept (probes 1-2 also score
-    // exactly 0.0 there) — it is defence in depth under the structural
-    // gate and the degenerate-design guard, not the primary defence.
+    // single probe; the count is adaptive in `p` on the gated path,
+    // see `affinity_probe_count`). NOTE: multi-probe alone would not
+    // have caught the measured sin_mixture sigmoid false accept
+    // (probes 1-2 also score exactly 0.0 there) — it is defence in
+    // depth under the structural gate and the degenerate-design
+    // guard, not the primary defence.
     let mut rng = ProbeRng(PROBE_SEED);
-    let probes: Vec<(Vec<f64>, Vec<f64>)> = (0..AFFINITY_PROBES)
+    let probes: Vec<(Vec<f64>, Vec<f64>)> = (0..affinity_probe_count(p, gate))
         .map(|_| {
             let theta: Vec<f64> = (0..p).map(|_| 2.0 * rng.unit() - 1.0).collect();
             let f = eval_model(prob, &theta, weights, &dead);
@@ -1071,6 +1101,40 @@ mod tests {
         // Damped oscillation: root Add of nonlinear terms.
         let damped = compile("exp(-a*x)*sin(b*x)+c", &["x".to_string()], None).unwrap();
         assert_eq!(structural_gate(&damped.f), LinkGate::NoLink);
+    }
+
+    #[test]
+    fn probe_count_policy_is_adaptive() {
+        // Gated driver path: low count below the full-probe threshold,
+        // full count at/above it. Black-box `Any` (no structural gate)
+        // always pays the full count; `NoLink` never probes at all.
+        use crate::constants::{
+            LIN_INIT_PROBES_FULL, LIN_INIT_PROBES_FULL_P, LIN_INIT_PROBES_LOW,
+        };
+        assert_eq!(LIN_INIT_PROBES_FULL_P, 64);
+        assert_eq!(LIN_INIT_PROBES_LOW, 1);
+        assert_eq!(LIN_INIT_PROBES_FULL, 3);
+        for p in [16usize, 32, 63] {
+            assert_eq!(
+                affinity_probe_count(p, LinkGate::Only(Link::Tanh)),
+                LIN_INIT_PROBES_LOW,
+                "p={p} gated must use the low probe count"
+            );
+        }
+        for p in [64usize, 99] {
+            assert_eq!(
+                affinity_probe_count(p, LinkGate::Only(Link::Tanh)),
+                LIN_INIT_PROBES_FULL,
+                "p={p} gated must use the full probe count"
+            );
+        }
+        for p in [16usize, 32, 99] {
+            assert_eq!(
+                affinity_probe_count(p, LinkGate::Any),
+                LIN_INIT_PROBES_FULL,
+                "p={p} black-box must always use the full probe count"
+            );
+        }
     }
 
     #[test]

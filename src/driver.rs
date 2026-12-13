@@ -49,7 +49,9 @@ pub struct FitOptions {
     /// sigmoid clamp collapse scored residual exactly 0.0 and lost 9
     /// strict solves; see `lininit` module docs). For an eligible model
     /// the driver probes the model and its Jacobian at `0` plus the
-    /// model at three fixed pseudo-random points; if the structural
+    /// model at one fixed pseudo-random point below
+    /// `LIN_INIT_PROBES_FULL_P` parameters (three at/above it; see
+    /// `lininit::affinity_probe_count`); if the structural
     /// link inverse (`g^{-1}`) makes the probed values affine in the
     /// parameters below 1e-10 on every probe, it solves that linear
     /// system for a candidate start and uses it only when its initial
