@@ -641,6 +641,17 @@ tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
   passes every iteration (identical steps/losses), ~0.9% panel-weight
   effect. Powell-class cases stay SVD by design.
 
+### Merged-head final verification (origin/dev merged at d118eea)
+
+With dev's weighted-residual fix in the tree, the last injection artifact
+disappears: timed panel S is **1066/1066 in both arms**. Final classes:
+p8 mixtures **2x YES at 5.16x geomean / 6.56x median**; coupled_tanh p>=32
+**2x YES at 2.25x / 2.26x** (p32 individually 2.05x/2.02x, p64 2.10x/2.08x,
+p99 2.76x/2.53x); p2 mixtures 1.02x (no 2x, frontier rescues only).
+Frontier at the 500 ms quality budget: default 34, combo 57, **zero lost**
+(struct-init +34 shapes, spectral +23 mixtures) - panel+frontier S
+1100 -> 1123. Branch `explore/trig-approx` is pushed and current with dev.
+
 ### Lessons that transfer
 
 1. Structural initialisation beats evaluation speed: it removes steps instead of making steps faster.
