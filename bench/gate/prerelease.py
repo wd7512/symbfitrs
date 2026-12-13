@@ -22,7 +22,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .panel import stage_cases, stratum
+from .panel import stage_cases, stc_ids, stratum
 from .policy import POLICY
 from .run import PORTABLE_ENV, portable_stage_cases, quality_run, timing_run
 from .workers import ask, worker, write_cases
@@ -40,9 +40,8 @@ def sign_test(lost: int, gained: int) -> float:
     return sum(math.comb(n, k) for k in range(lost, n + 1)) / 2**n
 
 
-def full_workload(base_python, cand_python, log=print) -> dict:
+def full_workload(base_python, cand_python, cases, log=print) -> dict:
     """Each case once per build at its normal budget, builds alternating case by case."""
-    cases = build_compact_v4_workload()
     solved = {"base": [], "cand": []}
     with tempfile.TemporaryDirectory(prefix="symbfitrs-pre-") as tmp:
         casefile = write_cases(cases, Path(tmp) / "workload.json")
@@ -82,9 +81,9 @@ def full_workload(base_python, cand_python, log=print) -> dict:
     }
 
 
-def batch(base_python, cand_python) -> dict:
+def batch(base_python, cand_python, cases) -> dict:
     """Report-only paired fit_many throughput on the workload's batch jobs (ratio > 1: faster)."""
-    jobs = [case for case in build_compact_v4_workload() if case["batch"]]
+    jobs = [case for case in cases if case["batch"]]
     ratios = []
     with tempfile.TemporaryDirectory(prefix="symbfitrs-pre-") as tmp:
         casefile = write_cases(jobs, Path(tmp) / "batch.json")
@@ -100,8 +99,6 @@ def batch(base_python, cand_python) -> dict:
 
 def evidence(args, log=print) -> dict:
     cases = portable_stage_cases("ltc")
-    stc = portable_stage_cases("stc")
-    stc_ids = {c["id"] for c in stc["timed"] + stc["frontier"]}
     summary = {"kind": "prerelease", "base_sha": args.base_sha, "cand_sha": args.cand_sha}
     start = time.perf_counter()
     q, _ = quality_run(
@@ -109,22 +106,24 @@ def evidence(args, log=print) -> dict:
         args.cand_python,
         cases["timed"],
         cases["frontier"],
-        stc_ids,
+        stc_ids(),
         PORTABLE_ENV,
     )
     summary["quality"] = q
+    # One pinned native workload for all three measurements. Keep quality portable.
+    native = build_compact_v4_workload()
     timing = timing_run(
         args.base_python,
         args.cand_python,
-        stage_cases("ltc")["timed"],  # timing on native case data, as in the PR gate
+        stage_cases("ltc", native)["timed"],
         "non_regression",
         "ltc",
         PRE["passes"],
         log,
     )
     summary["timing"] = timing
-    summary["batch"] = batch(args.base_python, args.cand_python)
-    summary["full_workload"] = full_workload(args.base_python, args.cand_python, log)
+    summary["batch"] = batch(args.base_python, args.cand_python, native)
+    summary["full_workload"] = full_workload(args.base_python, args.cand_python, native, log)
     summary["seconds"] = time.perf_counter() - start
     failures = [f"panel case lost: {case}" for case in q["lost"]]
     high = timing["m"]["high"]

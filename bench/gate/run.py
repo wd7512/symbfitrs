@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import fingerprint, ledger, sprt
-from .panel import PANEL_SHA256, stage_cases
+from .panel import PANEL_SHA256, stage_cases, stc_ids
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature
 from .timing import ORDERS, one_pass, summarise
@@ -292,8 +292,6 @@ def decide(args, log=print) -> dict:
     frontier = cases["frontier"]
     native = cases if exp.native else stage_cases(args.stage)
     timed = cases["timed"] if exp.portable_timing else native["timed"]
-    stc = load("stc") if args.stage == "ltc" else cases
-    stc_ids = {c["id"] for c in stc["timed"] + stc["frontier"]}
     cand_python = args.base_python if exp.same_binary else args.cand_python
     summary = {
         "stage": args.stage,
@@ -309,7 +307,7 @@ def decide(args, log=print) -> dict:
         env["GLIBC_TUNABLES"] = exp.tunables
     start = time.perf_counter()
     q, _ = quality_run(
-        args.base_python, cand_python, cases["timed"], frontier, stc_ids, env or None
+        args.base_python, cand_python, cases["timed"], frontier, stc_ids(), env or None
     )
     summary["quality_s"] = time.perf_counter() - start
     summary["quality"] = q

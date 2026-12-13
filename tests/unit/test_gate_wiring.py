@@ -169,3 +169,34 @@ def test_automerge_judges_the_mode_the_gate_ran_in():
     assert "GATE_MODE: ${{ needs.gate-v2-ltc.outputs.mode }}" in ci
     assert "value: ${{ jobs.plan.outputs.mode }}" in gate
     assert "mode_reasons(MODE)" in script
+
+
+def test_prerelease_reuses_native_workload_and_isolates_quality(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from bench.gate import prerelease as pre
+
+    args = SimpleNamespace(base_python="a", cand_python="b", base_sha="base", cand_sha="cand")
+    native = [{"id": "native"}]
+    portable = {"timed": [{"id": "portable"}], "frontier": []}
+    calls = {
+        "portable_stage_cases": Mock(return_value=portable),
+        "quality_run": Mock(return_value=({"lost": []}, {})),
+        "build_compact_v4_workload": Mock(return_value=native),
+        "stage_cases": Mock(return_value={"timed": native}),
+        "timing_run": Mock(return_value={"m": {"high": 1.0}}),
+        "batch": Mock(return_value={}),
+        "full_workload": Mock(return_value={"p_value": 1.0}),
+    }
+    for name, mock in calls.items():
+        monkeypatch.setattr(pre, name, mock)
+    assert pre.evidence(args)["passed"]
+    calls["portable_stage_cases"].assert_called_once_with("ltc")
+    calls["quality_run"].assert_called_once_with(
+        "a", "b", portable["timed"], [], pre.stc_ids(), pre.PORTABLE_ENV
+    )
+    calls["build_compact_v4_workload"].assert_called_once_with()
+    calls["stage_cases"].assert_called_once_with("ltc", native)
+    for name in ("timing_run", "batch", "full_workload"):
+        assert calls[name].call_args.args[2] is native

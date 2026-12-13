@@ -124,3 +124,32 @@ def test_panel_resolves_to_its_pinned_cases():
         cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])
+
+
+def test_stc_signature_uses_pinned_subset():
+    spec = panel.load()
+    assert panel.stc_ids() == set(spec["stc"] + spec["frontier_stc"])
+    assert panel.stc_ids() <= set(spec["panel"] + spec["frontier"])
+
+
+def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):
+    """Isolate serialization from fitting and the external evidence files."""
+    spec = panel.load()
+    source = spec["source"]
+    chosen = {k: v for k, v in spec.items() if k not in ("version", "source")}
+    evidence = tmp_path / "ev.json"
+    evidence.write_text(json.dumps({"runs": [[]] * source["runs"]}))
+    pinned = panel.PANEL_FILE.read_text()
+    output = tmp_path / "panel.json"
+    monkeypatch.setattr(panel, "PANEL_FILE", output)
+    monkeypatch.setattr(panel, "select", lambda *args, **kwargs: chosen)
+    monkeypatch.setattr(
+        panel,
+        "build_compact_v4_workload",
+        lambda: [{"id": cid} for cid in spec["panel"] + spec["frontier"]],
+    )
+    panel.main(["build", str(evidence), "--source", source["build"]])
+    generated = json.loads(output.read_text())
+    for key in ("evidence_sha256", "tier3_canonical_sha256"):
+        generated["source"][key] = source[key]
+    assert json.dumps(generated, indent=1) + "\n" == pinned

@@ -186,6 +186,12 @@ def resolve(ids: list[str], workload: list[dict] | None = None) -> list[dict]:
     return [by_id[cid] for cid in ids]
 
 
+def stc_ids() -> set[str]:
+    """IDs used for the quality signature, already resolved and checked in LTC."""
+    spec = load()
+    return set(spec["stc"]) | set(spec["frontier_stc"])
+
+
 def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
     """Resolved, pin-checked cases for ``stage`` (``stc`` or ``ltc``).
 
@@ -212,7 +218,8 @@ def _evidence(args):
     from .workers import ask, worker, write_cases
 
     cases = (
-        build_compact_v4_workload() if getattr(args, "workload", "compact") == "v4"
+        build_compact_v4_workload()
+        if getattr(args, "workload", "compact") == "v4"
         else build_compact_workload()
     )
     path = write_cases(cases, args.out.with_suffix(".cases.json"))
@@ -259,6 +266,7 @@ def _build(args):
                 "measure_ms": MEASURE_MS,
                 "max_repeats": MAX_REPEATS,
             },
+            "candidate": "D2-rebuilt",
             "addition": WEIGHTED_ADDITION,
         },
         **chosen,
