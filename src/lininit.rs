@@ -782,7 +782,12 @@ pub fn linearised_start_gated(
         return None;
     }
     let (p, m) = (prob.p, prob.m);
-    if p == 0 || m == 0 || y.len() != m {
+    // Purely linear: the fit's linear route solves it exactly from any
+    // start and the structural gate would pass it as Identity, so
+    // probing only re-derives that solve at extra cost (measured 3.62x
+    // slower on purely linear PSTR problems). The driver applies the
+    // same skip earlier (`lin_init_eligible`); this guards direct callers.
+    if p == 0 || m == 0 || y.len() != m || prob.nonlin.is_empty() {
         return None;
     }
     let weights = w.filter(|w| w.len() == m && w.iter().all(|v| v.is_finite()));
@@ -1232,6 +1237,43 @@ mod tests {
                 "p={p} black-box must always use the full probe count"
             );
         }
+    }
+
+    #[test]
+    fn purely_linear_model_never_probes() {
+        // p=16 purely linear polynomial: the structural gate passes it as
+        // Identity, but the fit's linear route already solves it exactly
+        // from any start, so no candidate may be produced (probing
+        // measured 3.62x slower on purely linear PSTR problems).
+        let p = 16usize;
+        let names: Vec<String> = (0..p).map(|j| format!("t{j}")).collect();
+        let expr = names
+            .iter()
+            .enumerate()
+            .map(|(j, n)| {
+                if j == 0 {
+                    n.clone()
+                } else {
+                    format!("{n}*x^{j}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let model = compile(&expr, &["x".to_string()], Some(&names)).unwrap();
+        assert_eq!(model.linear.len(), p);
+        assert_eq!(structural_gate(&model.f), LinkGate::Only(Link::Identity));
+        let x = linspace(64, 0.0, 1.0);
+        let y: Vec<f64> = x.iter().map(|&xi| 1.0 + 2.0 * xi - xi * xi).collect();
+        let mut prob = Problem::new(&model, vec![x], y.clone(), None).unwrap();
+        assert!(prob.nonlin.is_empty());
+        assert!(
+            linearised_start_gated(&mut prob, &y, None, structural_gate(&model.f)).is_none(),
+            "purely linear gated probe must be skipped"
+        );
+        assert!(
+            linearised_start(&mut prob, &y, None).is_none(),
+            "purely linear black-box probe must be skipped"
+        );
     }
 
     #[test]

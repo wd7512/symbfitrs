@@ -45,7 +45,11 @@ pub struct FitOptions {
     /// 1e-10 on every probe, it solves that linear system for a candidate
     /// start and uses it only when its initial loss is at most
     /// `LIN_INIT_ACCEPT_RATIO` (1e-6) times the current start's loss.
-    /// Ineligible models keep `p0` without spending probe evaluations.
+    /// Ineligible models keep `p0` without spending probe evaluations:
+    /// below `LIN_INIT_MIN_P` parameters, and purely linear models
+    /// (every parameter linear, no nonlinear parameters) at any `p` —
+    /// the linear route already solves those exactly (see
+    /// `lin_init_eligible`).
     pub linear_init: bool,
 }
 
@@ -65,6 +69,19 @@ impl FitOptions {
             linear_init: false,
         }
     }
+}
+
+/// Lin-init eligibility: the probe runs only when the caller asked for
+/// it, `p` clears `LIN_INIT_MIN_P`, and the model has at least one
+/// nonlinear parameter. A purely linear model (`n_linear == p`, no
+/// nonlinear parameters) is solved exactly by the VarPro/linear route
+/// in `fit` regardless of the start, so probing it only wastes the
+/// Jacobian/probe evaluations (measured 3.62x slower on purely linear
+/// PSTR problems, panel v4). The structural gate alone does not skip
+/// this case — an affine program passes it as `Only(Identity)` — hence
+/// the check here, before any probe is spent.
+fn lin_init_eligible(linear_init: bool, p: usize, n_linear: usize) -> bool {
+    linear_init && p >= crate::constants::LIN_INIT_MIN_P && n_linear < p
 }
 
 /// Validate the bounds once per fit and hand them to the solver.
@@ -155,8 +172,11 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // comes out of the fit budget via the same t0 deadline. Gated:
     // `p < LIN_INIT_MIN_P` keeps the caller's start untouched, because the
     // probe overhead dominates the sub-0.2 ms fits those small models
-    // finish in (see `constants`).
-    let lin_data = (options.linear_init && p >= crate::constants::LIN_INIT_MIN_P)
+    // finish in (see `constants`); and a purely linear model
+    // (`c.linear.len() == p`, no nonlinear parameters) keeps it untouched
+    // at every `p`, because VarPro/the linear route already solves it
+    // exactly — see `lin_init_eligible`.
+    let lin_data = lin_init_eligible(options.linear_init, p, c.linear.len())
         .then(|| (data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     let lin_candidate = lin_data.as_ref().and_then(|(y, w)| {
@@ -347,6 +367,69 @@ mod tests {
     fn linear_init_defaults_off() {
         assert!(!FitOptions::default().linear_init);
         assert!(!FitOptions::new(5.0, false).linear_init);
+    }
+
+    #[test]
+    fn lin_init_eligible_skips_purely_linear_and_small_models() {
+        // p >= LIN_INIT_MIN_P with a nonlinear parameter: eligible.
+        assert!(lin_init_eligible(true, 16, 15));
+        assert!(lin_init_eligible(true, 99, 0));
+        // Purely linear (c.linear.len() == p): never probe.
+        assert!(!lin_init_eligible(true, 16, 16));
+        assert!(!lin_init_eligible(true, 99, 99));
+        // Below the p gate or not requested: never probe.
+        assert!(!lin_init_eligible(true, 15, 0));
+        assert!(!lin_init_eligible(false, 99, 0));
+    }
+
+    #[test]
+    fn linear_init_purely_linear_fit_is_the_exact_solve() {
+        // p=20 purely linear cosine design (well-conditioned): VarPro/
+        // linear route is exact from any start, and the probe must be
+        // skipped (see eligibility test).
+        let p = 20usize;
+        let names: Vec<String> = (0..p).map(|j| format!("t{j}")).collect();
+        let pi = std::f64::consts::PI;
+        let expr = names
+            .iter()
+            .enumerate()
+            .map(|(j, n)| format!("{n}*cos({:.17e}*x)", j as f64 * pi))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let c = compile(&expr, &["x".into()], Some(&names)).unwrap();
+        assert_eq!(c.linear.len(), p);
+        let x: Vec<f64> = (0..128).map(|i| i as f64 / 127.0).collect();
+        let truth: Vec<f64> = (0..p).map(|j| ((j % 5) as f64 - 2.0) * 0.3).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &t)| t * (j as f64 * pi * xi).cos())
+                    .sum()
+            })
+            .collect();
+        let r = c
+            .fit(
+                Data {
+                    x: vec![x],
+                    y,
+                    w: None,
+                    p0: Some(vec![0.0; p]),
+                },
+                &FitOptions {
+                    budget_ms: 100.0,
+                    linear_init: true,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(r.status, "converged", "{r:?}");
+        assert_eq!(r.nfev, 1, "{r:?}");
+        for (got, want) in r.params.iter().zip(&truth) {
+            assert!((got - want).abs() < 1e-6, "{r:?}");
+        }
     }
 
     #[test]
