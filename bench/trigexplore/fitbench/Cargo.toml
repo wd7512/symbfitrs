@@ -29,6 +29,7 @@ sqnorm = ["symbfitrs/square-normal"]
 fusedsincos = ["symbfitrs/fused-sincos"]
 structinit = ["symbfitrs/struct-init"]
 orderpol = ["symbfitrs/order-policy"]
+lmdamp = ["symbfitrs/lm-damping"]
 phase-stop = ["symbfitrs/phase-stop"]
 mixedprec-refine = ["symbfitrs/mixedprec-refine"]
 

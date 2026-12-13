@@ -653,35 +653,117 @@ fn scale_and_max_cosine(
 struct Damping {
     lambda: f64,
     growth: f64,
+    // Env-configurable sweep policy (`lm-damping` only; absent — and the
+    // arithmetic below bit-identical — in the default build).
+    #[cfg(feature = "lm-damping")]
+    policy: LmDampPolicy,
+    #[cfg(feature = "lm-damping")]
+    rejects: usize,
+    #[cfg(feature = "lm-damping")]
+    nu: f64,
 }
 
 #[cfg(not(feature = "dogleg"))]
 impl Default for Damping {
     fn default() -> Self {
-        Self {
-            lambda: -1.0,
-            growth: 2.0,
+        #[cfg(not(feature = "lm-damping"))]
+        {
+            Self {
+                lambda: -1.0,
+                growth: 2.0,
+            }
+        }
+        #[cfg(feature = "lm-damping")]
+        {
+            Self {
+                lambda: -1.0,
+                growth: crate::constants::LMDAMP_GROWTH_START,
+                policy: LmDampPolicy::from_env(),
+                rejects: 0,
+                nu: crate::constants::LMDAMP_GROWTH_START,
+            }
         }
     }
 }
 
 #[cfg(not(feature = "dogleg"))]
 impl Damping {
+    #[cfg(all(feature = "lm-damping", test))]
+    fn with_policy(policy: LmDampPolicy) -> Self {
+        let nu = crate::constants::LMDAMP_GROWTH_START;
+        Self {
+            lambda: -1.0,
+            growth: crate::constants::LMDAMP_GROWTH_START,
+            policy,
+            rejects: 0,
+            nu,
+        }
+    }
+
     fn initialize(&mut self, tau: f64, smax: f64) {
         if self.lambda < 0.0 {
+            #[cfg(feature = "lm-damping")]
+            let tau = self.policy.tau_override.unwrap_or(tau);
             self.lambda = tau * smax * smax;
         }
     }
 
     fn accept(&mut self, rho: f64) {
-        self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
-        self.growth = 2.0;
+        #[cfg(not(feature = "lm-damping"))]
+        {
+            self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
+            self.growth = 2.0;
+        }
+        #[cfg(feature = "lm-damping")]
+        {
+            let rejects = self.rejects;
+            self.rejects = 0;
+            self.nu = crate::constants::LMDAMP_GROWTH_START;
+            if self.policy.reset_after > 0 && rejects >= self.policy.reset_after {
+                // Accepted only after many rejections: discard the inflated
+                // lambda; the sentinel makes `initialize` recompute
+                // `tau * smax^2` from the next iteration's smax.
+                self.lambda = -1.0;
+                self.growth = crate::constants::LMDAMP_GROWTH_START;
+                return;
+            }
+            match self.policy.accept {
+                LmDampAccept::RhoCubic { floor } => {
+                    self.lambda *= f64::max(floor, 1.0 - (2.0 * rho - 1.0).powi(3));
+                }
+                LmDampAccept::DivideBy(d) => {
+                    self.lambda /= d;
+                }
+            }
+            self.growth = crate::constants::LMDAMP_GROWTH_START;
+        }
     }
 
     fn exhausted(&mut self, smax: f64) -> bool {
-        self.lambda *= self.growth;
-        self.growth *= 2.0;
-        !self.lambda.is_finite() || self.lambda > LAMBDA_CEIL * smax * smax
+        #[cfg(not(feature = "lm-damping"))]
+        {
+            self.lambda *= self.growth;
+            self.growth *= 2.0;
+            !self.lambda.is_finite() || self.lambda > LAMBDA_CEIL * smax * smax
+        }
+        #[cfg(feature = "lm-damping")]
+        {
+            self.rejects += 1;
+            match self.policy.reject {
+                LmDampReject::Growth { cap } => {
+                    self.lambda *= self.growth;
+                    self.growth = (self.growth * 2.0).min(cap);
+                }
+                LmDampReject::Constant(mult) => {
+                    self.lambda *= mult;
+                }
+                LmDampReject::Nielsen { cap } => {
+                    self.lambda *= self.nu;
+                    self.nu = (self.nu * 2.0).min(cap);
+                }
+            }
+            !self.lambda.is_finite() || self.lambda > LAMBDA_CEIL * smax * smax
+        }
     }
 }
 
@@ -1588,6 +1670,114 @@ mod tests {
             stub.jac_calls
         );
     }
+
+    #[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+    #[test]
+    fn lmdamp_baseline_matches_the_shipped_schedule() {
+        let mut d = Damping::with_policy(LmDampPolicy::default());
+        d.initialize(1e-3, 10.0);
+        assert_eq!(d.lambda, 1e-3 * 100.0);
+        d.accept(1.0);
+        assert!((d.lambda - 0.1 / 3.0).abs() < 1e-15, "lambda={}", d.lambda);
+        assert_eq!(d.growth, 2.0);
+        let before = d.lambda;
+        assert!(!d.exhausted(10.0));
+        assert_eq!(d.lambda, before * 2.0);
+        assert!(!d.exhausted(10.0));
+        assert_eq!(d.lambda, before * 2.0 * 4.0);
+        assert!(!d.exhausted(10.0));
+        assert_eq!(d.lambda, before * 2.0 * 4.0 * 8.0);
+    }
+
+    #[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+    #[test]
+    fn lmdamp_marquardt_ten_divides_on_accept_and_multiplies_on_reject() {
+        let policy = LmDampPolicy::from_preset("marquardt10");
+        assert_eq!(policy.accept, LmDampAccept::DivideBy(10.0));
+        assert_eq!(policy.reject, LmDampReject::Constant(10.0));
+        let mut d = Damping::with_policy(policy);
+        d.lambda = 10.0;
+        d.accept(0.2);
+        assert_eq!(d.lambda, 1.0);
+        assert!(!d.exhausted(10.0));
+        assert_eq!(d.lambda, 10.0);
+    }
+
+    #[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+    #[test]
+    fn lmdamp_nielsen_nu_is_capped_at_2_to_the_10() {
+        let mut d = Damping::with_policy(LmDampPolicy::from_preset("nielsen"));
+        d.lambda = 1.0;
+        for _ in 0..12 {
+            assert!(!d.exhausted(1e9));
+        }
+        assert_eq!(d.nu, crate::constants::LMDAMP_NU_CAP);
+        d.accept(1.0);
+        assert_eq!(d.nu, crate::constants::LMDAMP_GROWTH_START);
+    }
+
+    #[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+    #[test]
+    fn lmdamp_growthcap4_caps_the_reject_growth_sequence() {
+        let mut d = Damping::with_policy(LmDampPolicy::from_preset("growthcap4"));
+        d.lambda = 1.0;
+        for want in [2.0f64, 8.0, 32.0, 128.0] {
+            assert!(!d.exhausted(1e9));
+            assert_eq!(d.lambda, want);
+        }
+    }
+
+    #[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+    #[test]
+    fn lmdamp_shrink_floor_01_shrinks_to_a_tenth_at_rho_one() {
+        let policy = LmDampPolicy::from_preset("shrink01+growthcap4");
+        assert_eq!(
+            policy.accept,
+            LmDampAccept::RhoCubic {
+                floor: crate::constants::LMDAMP_SHRINK_FLOOR_LOOSE
+            }
+        );
+        assert_eq!(policy.reject, LmDampReject::Growth { cap: 4.0 });
+        let mut d = Damping::with_policy(policy);
+        d.lambda = 1.0;
+        d.accept(1.0);
+        assert_eq!(d.lambda, 0.1);
+    }
+
+    #[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+    #[test]
+    fn lmdamp_tau_override_replaces_the_initial_damping() {
+        let mut d = Damping::with_policy(LmDampPolicy::from_preset("tau1e-6"));
+        d.initialize(1e-3, 10.0);
+        assert_eq!(d.lambda, 1e-6 * 100.0);
+    }
+
+    #[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+    #[test]
+    fn lmdamp_reset_after_many_rejections_reinitialises_lambda() {
+        let mut d = Damping::with_policy(LmDampPolicy::from_preset("reset3"));
+        d.lambda = 100.0;
+        for _ in 0..3 {
+            assert!(!d.exhausted(1e9));
+        }
+        d.accept(1.0);
+        assert_eq!(
+            d.lambda, -1.0,
+            "reset must leave the uninitialised sentinel"
+        );
+        d.initialize(1e-3, 10.0);
+        assert_eq!(d.lambda, 1e-3 * 100.0);
+    }
+
+    #[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+    #[test]
+    fn lmdamp_empty_preset_is_the_baseline() {
+        assert_eq!(LmDampPolicy::from_preset(""), LmDampPolicy::default());
+        assert_eq!(
+            LmDampPolicy::from_preset("baseline"),
+            LmDampPolicy::default()
+        );
+    }
 }
 
 // Lagged-Jacobian instrumentation and gradient refresh (lag-jac only), placed
@@ -1867,4 +2057,179 @@ fn anderson_candidate(
         return None;
     }
     Some(cand)
+}
+
+// LM damping-schedule sweep (`lm-damping` only), placed after the test
+// module like the lag-jac/anderson helpers so default-build production
+// lines are untouched. The policy is read once per solve from the
+// environment (sweep scaffolding; a production version would take its
+// constants as-is):
+//
+//   LMDAMP=<preset>[+<preset>...]   '+'-joined tokens apply in order
+//     baseline|current       shipped schedule (the default, also empty)
+//     marquardt|marquardt10  lambda*=10 reject, /=10 accept
+//     marquardt10_3          lambda*=10 reject, /=3 accept
+//     marquardt3             lambda*=3 reject, /=3 accept
+//     nielsen                rho-cubic accept (floor 1/3), nu*=2 reject,
+//                            nu capped at LMDAMP_NU_CAP (2^10), nu reset on accept
+//     growthcap<N>           baseline but reject growth capped at N (e.g. 4)
+//     shrink01|floor01       rho-cubic accept with floor 0.1 instead of 1/3
+//     shrink<floor>          rho-cubic accept with that floor (e.g. shrink0.1)
+//     tau<v>                 initial-lambda override, e.g. tau1e-6, tau1e-1
+//     reset[<N>]             on an accept after >=N rejections (default 3),
+//                            reset lambda to tau*smax^2 (via the -1 sentinel,
+//                            recomputed from the next iteration's smax)
+//   Individual overrides (applied after the preset):
+//     LMDAMP_TAU, LMDAMP_ACCEPT_FLOOR, LMDAMP_ACCEPT_DIV,
+//     LMDAMP_REJECT_MULT, LMDAMP_GROWTH_CAP, LMDAMP_NU_CAP,
+//     LMDAMP_RESET_AFTER
+#[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LmDampAccept {
+    RhoCubic { floor: f64 },
+    DivideBy(f64),
+}
+
+#[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LmDampReject {
+    Growth { cap: f64 },
+    Constant(f64),
+    Nielsen { cap: f64 },
+}
+
+#[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LmDampPolicy {
+    tau_override: Option<f64>,
+    accept: LmDampAccept,
+    reject: LmDampReject,
+    reset_after: usize,
+}
+
+#[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+impl Default for LmDampPolicy {
+    fn default() -> Self {
+        use crate::constants::*;
+        Self {
+            tau_override: None,
+            accept: LmDampAccept::RhoCubic {
+                floor: LMDAMP_ACCEPT_FLOOR,
+            },
+            reject: LmDampReject::Growth { cap: f64::INFINITY },
+            reset_after: 0,
+        }
+    }
+}
+
+#[cfg(all(feature = "lm-damping", not(feature = "dogleg")))]
+impl LmDampPolicy {
+    fn apply_token(&mut self, token: &str) {
+        use crate::constants::*;
+        let tok = token.trim().to_ascii_lowercase();
+        match tok.as_str() {
+            "" | "baseline" | "current" | "1" => *self = Self::default(),
+            "marquardt" | "marquardt10" | "2" => {
+                self.accept = LmDampAccept::DivideBy(LMDAMP_MARQUARDT);
+                self.reject = LmDampReject::Constant(LMDAMP_MARQUARDT);
+            }
+            "marquardt10_3" => {
+                self.accept = LmDampAccept::DivideBy(3.0);
+                self.reject = LmDampReject::Constant(LMDAMP_MARQUARDT);
+            }
+            "marquardt3" => {
+                self.accept = LmDampAccept::DivideBy(3.0);
+                self.reject = LmDampReject::Constant(3.0);
+            }
+            "nielsen" | "3" => {
+                self.accept = LmDampAccept::RhoCubic {
+                    floor: LMDAMP_ACCEPT_FLOOR,
+                };
+                self.reject = LmDampReject::Nielsen { cap: LMDAMP_NU_CAP };
+            }
+            "shrink01" | "floor01" | "shrinkfloor01" | "5" => {
+                self.accept = LmDampAccept::RhoCubic {
+                    floor: LMDAMP_SHRINK_FLOOR_LOOSE,
+                };
+            }
+            "reset" => self.reset_after = LMDAMP_RESET_AFTER,
+            _ => {
+                if let Some(rest) = tok.strip_prefix("growthcap") {
+                    if let Ok(cap) = rest.parse::<f64>() {
+                        if cap > 0.0 && cap.is_finite() {
+                            self.reject = LmDampReject::Growth { cap };
+                        }
+                    }
+                } else if let Some(rest) = tok.strip_prefix("shrinkfloor") {
+                    if let Ok(floor) = rest.parse::<f64>() {
+                        if floor > 0.0 && floor.is_finite() {
+                            self.accept = LmDampAccept::RhoCubic { floor };
+                        }
+                    }
+                } else if let Some(rest) = tok.strip_prefix("shrink") {
+                    if let Ok(floor) = rest.parse::<f64>() {
+                        if floor > 0.0 && floor.is_finite() {
+                            self.accept = LmDampAccept::RhoCubic { floor };
+                        }
+                    }
+                } else if let Some(rest) = tok.strip_prefix("tau") {
+                    if let Ok(tau) = rest.parse::<f64>() {
+                        if tau > 0.0 && tau.is_finite() {
+                            self.tau_override = Some(tau);
+                        }
+                    }
+                } else if let Some(rest) = tok.strip_prefix("reset") {
+                    if let Ok(n) = rest.parse::<usize>() {
+                        self.reset_after = n;
+                    }
+                }
+            }
+        }
+    }
+
+    fn from_preset(spec: &str) -> Self {
+        let mut policy = Self::default();
+        for token in spec.split('+') {
+            policy.apply_token(token);
+        }
+        policy
+    }
+
+    fn from_env() -> Self {
+        fn env_f64(name: &str) -> Option<f64> {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &f64| *v > 0.0 && v.is_finite())
+        }
+        fn env_usize(name: &str) -> Option<usize> {
+            std::env::var(name).ok().and_then(|v| v.parse().ok())
+        }
+        let mut policy = match std::env::var("LMDAMP") {
+            Ok(spec) if !spec.trim().is_empty() => Self::from_preset(&spec),
+            _ => Self::default(),
+        };
+        if let Some(tau) = env_f64("LMDAMP_TAU") {
+            policy.tau_override = Some(tau);
+        }
+        if let Some(floor) = env_f64("LMDAMP_ACCEPT_FLOOR") {
+            policy.accept = LmDampAccept::RhoCubic { floor };
+        }
+        if let Some(div) = env_f64("LMDAMP_ACCEPT_DIV") {
+            policy.accept = LmDampAccept::DivideBy(div);
+        }
+        if let Some(mult) = env_f64("LMDAMP_REJECT_MULT") {
+            policy.reject = LmDampReject::Constant(mult);
+        }
+        if let Some(cap) = env_f64("LMDAMP_GROWTH_CAP") {
+            policy.reject = LmDampReject::Growth { cap };
+        }
+        if let Some(cap) = env_f64("LMDAMP_NU_CAP") {
+            policy.reject = LmDampReject::Nielsen { cap };
+        }
+        if let Some(n) = env_usize("LMDAMP_RESET_AFTER") {
+            policy.reset_after = n;
+        }
+        policy
+    }
 }

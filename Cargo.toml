@@ -47,6 +47,7 @@ square-normal = []
 fused-sincos = []
 struct-init = []
 order-policy = []
+lm-damping = []
 
 [dependencies]
 nalgebra = "0.35"

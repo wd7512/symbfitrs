@@ -27,6 +27,29 @@ pub const PHASE_XTOL: f64 = 1e-10;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
 
+/// LM damping-schedule sweep (`lm-damping` only; default build never sees
+/// these). The shipped baseline is: `lambda = tau * smax^2` initially,
+/// on accept `lambda *= max(1/3, 1-(2rho-1)^3)`, on reject
+/// `lambda *= growth; growth *= 2` with `growth` reset to 2 on accept.
+/// The sweep variants are expressed in `solvers::core::LmDampPolicy`,
+/// driven by the constants below (Marquardt classic factors, Nielsen's
+/// `nu` cap, growth/shrink knobs). `LMDAMP_NU_CAP = 2^10` is Nielsen's
+/// usual cap on the reject multiplier.
+#[cfg(feature = "lm-damping")]
+pub const LMDAMP_ACCEPT_FLOOR: f64 = 1.0 / 3.0;
+#[cfg(feature = "lm-damping")]
+pub const LMDAMP_SHRINK_FLOOR_LOOSE: f64 = 0.1;
+#[cfg(feature = "lm-damping")]
+pub const LMDAMP_GROWTH_START: f64 = 2.0;
+#[cfg(feature = "lm-damping")]
+pub const LMDAMP_GROWTH_CAP4: f64 = 4.0;
+#[cfg(feature = "lm-damping")]
+pub const LMDAMP_NU_CAP: f64 = 1024.0;
+#[cfg(feature = "lm-damping")]
+pub const LMDAMP_MARQUARDT: f64 = 10.0;
+#[cfg(feature = "lm-damping")]
+pub const LMDAMP_RESET_AFTER: usize = 3;
+
 /// Lagged/inexact Jacobian (`lag-jac` only): after an exact Jacobian +
 /// factorisation, up to `LAG_MAX` chord iterations reuse it with a fresh
 /// gradient `J_old^T r_new` each time (acceptance always on true residuals).
