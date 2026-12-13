@@ -584,6 +584,15 @@ geomean 1.074, total-wall 1.54x. p32 alone is geomean-only (2.01x/1.97x);
 p64 and p99 pass individually. The p2 timed row is ~unit speed (its value
 is the frontier rescues).
 
+Final three-feature run (spectral + lin + struct-init, panel v3 at
+42debab): p8 mixtures 2x PASS (5.10x/6.34x), coupled_tanh p>=32 2x PASS
+(2.30x/2.22x), no group loses S, no group wall-regresses >5%. Frontier S
+0 -> 57 (struct-init 34/36 shapes - am_carrier 9/9, chirp 7/7, lorentzian
+8/8, pseudo_voigt 10/10 - plus spectral 23 mixture rescues), zero lost.
+Panel+frontier S 1099 -> 1122. struct-init is automatic at compile time
+under its feature, so it is active in both arms of that run; its effect is
+the default arm's frontier row vs the earlier struct-less 0/201 baseline.
+
 The spectral estimator is safe for weighted noise-free mixtures (weights
 ignored at no accuracy cost) but not for phase-offset K=5 or noisy data; the
 constant-aware estimator v2 fixes K=3 phase frequencies only. Details in the
