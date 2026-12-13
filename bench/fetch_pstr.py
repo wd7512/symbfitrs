@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import hashlib
 import io
+import time
+import urllib.error
 import urllib.request
 import zipfile
+from http.client import IncompleteRead
 from pathlib import Path
 
 import numpy as np
@@ -59,13 +62,33 @@ def prepared_csv(data: np.ndarray) -> bytes:
     return out.getvalue().encode()
 
 
+def download() -> bytes:
+    """Retry transient transport errors only. Integrity failures are final."""
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(URL, timeout=60) as response:
+                return response.read()
+        except (OSError, IncompleteRead) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code not in (
+                408,
+                429,
+                500,
+                502,
+                503,
+                504,
+            ):
+                raise
+            if attempt == 2:
+                raise RuntimeError("PSTR input unavailable after three attempts") from exc
+            time.sleep(2 ** (attempt + 1))
+    raise AssertionError("unreachable")
+
+
 def main() -> None:
     cached = ROOT / "src" / "joe_99m.zip"
-    if cached.exists() and hashlib.sha256(cached.read_bytes()).hexdigest() == SHA256:
-        raw = cached.read_bytes()
-    else:
-        with urllib.request.urlopen(URL, timeout=120) as response:
-            raw = response.read()
+    raw = cached.read_bytes() if cached.exists() else b""
+    if hashlib.sha256(raw).hexdigest() != SHA256:
+        raw = download()
         if hashlib.sha256(raw).hexdigest() != SHA256:
             raise ValueError("joe_99m.zip: SHA-256 mismatch against the pinned source digest")
         cached.parent.mkdir(parents=True, exist_ok=True)

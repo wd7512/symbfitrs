@@ -82,7 +82,7 @@ def suite_curves(
                 for t, ls in zip(g.hist_t_ms, g.hist_loss, strict=True)
             ]
         )
-        out[solver] = ((best - g.ref.to_numpy()[:, None]) <= g.tol.to_numpy()[:, None]).mean(0)
+        out[str(solver)] = ((best - g.ref.to_numpy()[:, None]) <= g.tol.to_numpy()[:, None]).mean(0)
     return out
 
 
