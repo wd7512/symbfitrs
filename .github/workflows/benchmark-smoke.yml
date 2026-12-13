@@ -45,6 +45,8 @@ jobs:
         run: uv run --offline --no-sync -m bench.prepare
       - name: Fetch PSTR pilot data (fetched-only, SHA-256 pinned, never bundled)
         run: uv run --no-sync python -m bench.fetch_pstr
+      - name: Resolve pinned v4 cases with all datasets present
+        run: uv run --offline --no-sync python -m pytest -q tests/unit/test_gate_panel.py
       - name: Suites (native and through the package)
         env:
           SYMBFITRS_CERES: "1"
