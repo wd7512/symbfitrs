@@ -27,9 +27,7 @@ not certified component values.
 
 Total: 12 fixed and 13 competitive problems, two starts each, 50 fits
 per solver. Default pilot budgets 1–1000 ms; smoke uses 3 orders and
-a 100 ms cap. These are optional research configs plus CI smoke,
-not a panel change or default release sweep. Promotion belongs to the
-separate panel v4 work. All three spectra are retained; duplicate frequencies,
+a 100 ms cap. The compact configuration supplies 50 cases for panel v4. All three spectra are retained; duplicate frequencies,
 nonfinite observations, zero impedance or nonpositive frequencies fail closed.
 The original acquisition order is preserved. RNG consumption: fixed-start
 Gaussian draws followed by free-start uniform draws per battery and order;
