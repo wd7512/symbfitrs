@@ -18,9 +18,10 @@ pub mod linalg;
 pub mod problem;
 #[cfg(feature = "python")]
 mod python;
+pub(crate) mod shape_start;
 pub mod solvers;
 pub mod special;
-pub(crate) mod spectral;
+pub mod spectral;
 pub mod tape;
 pub mod tracker;
 

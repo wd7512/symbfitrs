@@ -118,13 +118,12 @@ impl CompiledModel {
 /// saturation to `u64::MAX`. Fractional milliseconds are kept, via
 /// `Duration::try_from_secs_f64`, not truncated to whole milliseconds.
 fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
-    match budget_ms {
-        b if b.is_nan() || b < 0.0 => Some(t0),
-        b if b.is_finite() => Duration::try_from_secs_f64(b / 1e3)
-            .ok()
-            .and_then(|d| t0.checked_add(d)),
-        _ => None,
+    if budget_ms.is_nan() || budget_ms < 0.0 {
+        return Some(t0);
     }
+    Duration::try_from_secs_f64(budget_ms / 1e3)
+        .ok()
+        .and_then(|d| t0.checked_add(d))
 }
 
 /// A bounded fit starts inside the box: the solvers begin here and
@@ -138,23 +137,55 @@ fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
     }
 }
 
-/// The caller's start, defaulting to ones and checked against the
-/// model's parameter count.
-fn start_theta(p0: Option<Vec<f64>>, p: usize) -> Result<Vec<f64>, String> {
-    let theta0 = p0.unwrap_or_else(|| vec![1.0; p]);
-    if theta0.len() != p {
-        return Err(format!(
-            "p0 has {} values, the model has {p} parameters",
-            theta0.len()
-        ));
+// Structural start for recognised shapes, gated inside `staged`; the work
+// floor keeps it off small fits where its overhead cannot pay. The candidate
+// is clamped FIRST and accepted only if the actual problem loss of the
+// clamped candidate still beats the (already clamped) start, so the loss
+// guarantee `staged` checked pre-clamp is never voided by the box.
+fn staged_start(
+    c: &CompiledModel,
+    prob: &mut Problem,
+    theta0: &mut Vec<f64>,
+    opts: &Option<Opts>,
+    dl: Option<Instant>,
+) {
+    if let Some(shape) = &c.shape {
+        if prob.m.saturating_mul(theta0.len()) >= crate::shape_start::MIN_WORK {
+            if let Some(mut cand) = crate::shape_start::staged(shape, prob, theta0, dl) {
+                // The pre-clamp guard inside `staged` stands unless the box
+                // changes the candidate: only then is the actual-model pair
+                // (clamped candidate, clamped start) evaluated, so an
+                // unbounded fit pays no extra residual pass.
+                let mut clamped = cand.clone();
+                clamp_start(&mut clamped, opts);
+                if clamped != cand {
+                    cand = clamped;
+                    let mut buf = vec![0.0; prob.m];
+                    let (sc, s0) = (
+                        prob.residual(&cand, &mut buf),
+                        prob.residual(theta0, &mut buf),
+                    );
+                    if !(prob.loss(sc).is_finite() && prob.loss(sc) < prob.loss(s0)) {
+                        return;
+                    }
+                }
+                *theta0 = cand;
+            }
+        }
     }
-    Ok(theta0)
+}
+
+fn p0_error(got: usize, p: usize) -> String {
+    format!("p0 has {got} values, the model has {p} parameters")
 }
 
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let mut theta0 = start_theta(data.p0, p)?;
+    let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
+    if theta0.len() != p {
+        return Err(p0_error(theta0.len(), p));
+    }
     let opts = (options.lower.is_some() || options.upper.is_some())
         .then(|| solver_opts(p, options))
         .transpose()?;
@@ -176,6 +207,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         };
         crate::spectral::apply(&mut prob, &mut theta0, start);
     }
+    staged_start(c, &mut prob, &mut theta0, &opts, deadline);
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         prob.inv_scale,

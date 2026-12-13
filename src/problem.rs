@@ -209,6 +209,11 @@ impl Problem {
     pub fn loss(&self, sse: f64) -> f64 {
         sse * self.inv_scale
     }
+
+    /// First data column (for single-variable start estimators).
+    pub(crate) fn column0(&self) -> Option<&[f64]> {
+        self.x.first().map(Vec::as_slice)
+    }
 }
 
 #[cfg(test)]
