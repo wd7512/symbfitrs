@@ -565,6 +565,22 @@ results (Apple M5 Pro, generic aarch64; all bins under bench/trigexplore/):
 
 Grid recurrences (ceiling 1.6-1.8x before step noise), reparameterisation (1.00x; ordered-gap 0.26x), multi-start (S-raiser only), exact-Hessian Newton (crawl 0.013x), sketch trial screening (reject ratio below break-even), trivial-op fusion (~1.0x), row permutation for libm fast paths (segment 2x only in an unconfirmed regime; fit <=1.25x), intra-fit parallelism (gate pins 1 CPU), fast-log/log1p (in-tape <=0x), lagged Jacobian (best 1.31x), dogleg (loses the far case's gate), phase-stop (no floor satisfies param_tol), mixed precision + refinement (floor is singular-value truncation), Anderson acceleration (0 step reduction at gate-passing configs), algebraic simplification (0/595 suite expressions affected), closed-form Gram (3-6% share), parameter-SIMD (CSE already shares), binding overhead (1.22x, not 2x), segment-table hybrids (rejected except cheap-erf), stacking levers (saturation: lin-init alone dominates).
 
+### Panel v3 validation (official timed panel, disposable worktree at origin/dev)
+
+Full 1,066 timed cases, gate repeats and solved() criterion, features injected
+into a scratch worktree only:
+
+| feature | eligible cases | geomean | median | %>=2x | S lost/saved |
+|---|---|---|---|---|---|
+| spectral-init (p in [6,16]) | 16 (p8 mixtures) | **6.73x** | **10.49x** | 87.5% | 0 / 0 (18/19 frontier rescues) |
+| lin-init (p>=16 gate) | 56 (coupled_tanh p32+) | 1.87x | 1.91x | 30.4% | 0 / 0 |
+| lin-init (ungated, earlier) | 1066 | 0.705x | 0.645 | 2.1% | 0 / 0 |
+
+The spectral estimator is safe for weighted noise-free mixtures (weights
+ignored at no accuracy cost) but not for phase-offset K=5 or noisy data; the
+constant-aware estimator v2 fixes K=3 phase frequencies only. Details in the
+"Rounds 4-5" section above and issue #237.
+
 ### Lessons that transfer
 
 1. Structural initialisation beats evaluation speed: it removes steps instead of making steps faster.
