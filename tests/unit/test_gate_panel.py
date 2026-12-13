@@ -23,7 +23,7 @@ requires_data = pytest.mark.skipif(
             EXTERNAL / "pstr_investment" / "panel.csv",
         )
     ),
-    reason="the Tier 3 builder needs data/external; uv run -m bench.prepare",
+    reason="run bench.prepare and bench.fetch_pstr to restore all panel inputs",
 )
 
 

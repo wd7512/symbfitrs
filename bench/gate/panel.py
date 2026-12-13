@@ -33,6 +33,7 @@ import argparse
 import hashlib
 import json
 import math
+from copy import deepcopy
 from pathlib import Path
 
 from .quality import FINISHED, solved
@@ -161,7 +162,7 @@ def with_weighted_reproducer(chosen):
     """Admit the weighted reproducer to panel+STC (panel-v3/v4 addition)."""
     if WEIGHTED_REPRODUCER in chosen["panel"]:
         return chosen
-    chosen = {k: (dict(v) if k == "repeats" else list(v)) for k, v in chosen.items()}
+    chosen = deepcopy(chosen)
     if WEIGHTED_REPRODUCER in chosen["frontier"]:
         chosen["frontier"].remove(WEIGHTED_REPRODUCER)
         chosen["frontier_stc"] = chosen["frontier"][::STC_STEP]
