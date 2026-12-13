@@ -30,6 +30,23 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Linearisation start (opt-in, default `false`): the driver first
+    /// inspects the compiled model's output register structurally
+    /// (`lininit::structural_gate`): only a literal link
+    /// (identity/tanh/sin/exp/sigmoid) of an affine-in-parameters argument
+    /// is eligible at all — a black-box affinity check alone false-accepted
+    /// on `sin_mixture` p=32 (zero Jacobian at 0 plus sigmoid clamp collapse
+    /// scored residual exactly 0.0 and lost 9 strict solves; see `lininit`
+    /// module docs). For an eligible model the driver probes the model and
+    /// its Jacobian at `0` plus the model at one fixed pseudo-random point
+    /// below `LIN_INIT_PROBES_FULL_P` parameters (three at/above it; see
+    /// `lininit::affinity_probe_count`); if the structural link inverse
+    /// (`g^{-1}`) makes the probed values affine in the parameters below
+    /// 1e-10 on every probe, it solves that linear system for a candidate
+    /// start and uses it only when its initial loss is at most
+    /// `LIN_INIT_ACCEPT_RATIO` (1e-6) times the current start's loss.
+    /// Ineligible models keep `p0` without spending probe evaluations.
+    pub linear_init: bool,
 }
 
 impl Default for FitOptions {
@@ -45,6 +62,7 @@ impl FitOptions {
             record_history,
             lower: None,
             upper: None,
+            linear_init: false,
         }
     }
 }
@@ -131,7 +149,53 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
     }
+    // Linearisation start (opt-in): retain targets/weights (the probe runs
+    // through the bound problem below, see `lininit`; the problem binds
+    // every data column, so there is no variable-count gate). Probe time
+    // comes out of the fit budget via the same t0 deadline. Gated:
+    // `p < LIN_INIT_MIN_P` keeps the caller's start untouched, because the
+    // probe overhead dominates the sub-0.2 ms fits those small models
+    // finish in (see `constants`).
+    let lin_data = (options.linear_init && p >= crate::constants::LIN_INIT_MIN_P)
+        .then(|| (data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    let lin_candidate = lin_data.as_ref().and_then(|(y, w)| {
+        crate::lininit::linearised_start_gated(
+            &mut prob,
+            y,
+            w.as_deref(),
+            crate::lininit::structural_gate(&c.f),
+        )
+    });
+    // Loss guard: clamp the candidate into any bound box, then accept it
+    // only if finite, strictly better than the start it would replace, and
+    // better by the hardened relative margin `LIN_INIT_ACCEPT_RATIO` — a
+    // merely-better initial loss is not enough evidence that the candidate
+    // sits in a better basin (the measured sin_mixture false accept beat
+    // far starts by factors of only 0.12..0.91 in loss; genuine
+    // coupled_tanh candidates improve by >= ~21 orders of magnitude). One
+    // residual each; otherwise theta0 is kept untouched. The start loss is
+    // computed here (this block's own eval), not shared with any pre-gate.
+    if let Some(mut cand) = lin_candidate {
+        if let Some(o) = &opts {
+            for (i, v) in cand.iter_mut().enumerate() {
+                let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+                *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+            }
+        }
+        let mut buf = vec![0.0; prob.m];
+        let sse_cand = prob.residual(&cand, &mut buf);
+        let loss_cand = prob.loss(sse_cand);
+        let sse_p0 = prob.residual(&theta0, &mut buf);
+        let loss_p0 = prob.loss(sse_p0);
+        if cand.iter().all(|v| v.is_finite())
+            && loss_cand.is_finite()
+            && loss_cand < loss_p0
+            && loss_cand <= crate::constants::LIN_INIT_ACCEPT_RATIO * loss_p0
+        {
+            theta0 = cand;
+        }
+    }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         prob.inv_scale,
@@ -275,7 +339,14 @@ mod tests {
             record_history: false,
             lower,
             upper,
+            ..FitOptions::default()
         }
+    }
+
+    #[test]
+    fn linear_init_defaults_off() {
+        assert!(!FitOptions::default().linear_init);
+        assert!(!FitOptions::new(5.0, false).linear_init);
     }
 
     #[test]
