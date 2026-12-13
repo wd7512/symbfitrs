@@ -30,6 +30,8 @@ fast-pow = []
 fast-erf = []
 fast-tanh = []
 mixedprec = []
+phase-stop = []
+mixedprec-refine = ["mixedprec"]
 
 [dependencies]
 nalgebra = "0.35"

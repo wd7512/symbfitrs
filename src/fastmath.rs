@@ -9,12 +9,14 @@
 //!   erfcx polynomial on [2,6], Pade[8/8] erfcx beyond (abs err ~9e-16).
 //! * `fast-tanh`: tanh via the exp policy: sign(x)*(1-e)/(1+e), e = exp(-2|x|).
 //!
-//! No per-element libm fallback branches (they scalarise tape loops). Lanes
-//! outside each kernel's domain (|x| huge for exp, x <= 0 for pow, non-finite
-//! for tanh) may return finite garbage instead of the libm value; a production
-//! version pairs kernels with a fixup scan over those lanes (validated for
-//! trig in bench/trigexplore/micro/src/bin/alias.rs). NaN propagates through
-//! exp/erf arithmetic.
+//! No per-element libm fallback branches (they scalarise tape loops; measured
+//! in bench/trigexplore/micro/src/bin/alias.rs). Lanes outside each kernel's
+//! domain (|x| huge for exp, x <= 0 for pow, non-finite for tanh/erf) may
+//! return finite garbage instead of the libm value, so the tape evaluator
+//! pairs each kernel with a separate fixup scan ([`exp_needs_fixup`] and
+//! friends): the branchless kernel runs over all lanes first, then flagged
+//! lanes are recomputed with libm into their output slots. In-domain lanes
+//! match libm to kernel accuracy; flagged lanes match libm exactly.
 
 #![allow(dead_code)]
 
@@ -27,6 +29,15 @@ const SQRT_2: f64 = 1.4142135623730951;
 const TWO_OVER_LN2: f64 = 2.8853900817779268;
 const TWO_OVER_SQRT_PI: f64 = 1.1283791670955126;
 const SQRT_PI: f64 = 1.772453850905516;
+
+/// exp-kernel safe range for its argument. The kernel clamps the binary
+/// exponent k to [-1022, 1023], so it is faithful only while the unclamped
+/// nearest k lies in that range, i.e. argument in [-1022.5, 1023.5] * ln2
+/// = [-708.74, 709.44]; [-708, 709] sits strictly inside (Taylor argument
+/// |r| <= ln2/2 there, subnormal results excluded). Lanes outside overflow
+/// to +inf / underflow to 0 in libm but return finite garbage here.
+const EXP_FIXUP_LO: f64 = -708.0;
+const EXP_FIXUP_HI: f64 = 709.0;
 
 #[inline(always)]
 fn nearest(y: f64) -> f64 {
@@ -71,6 +82,14 @@ pub(crate) fn exp_eval(x: f64) -> f64 {
     }
 }
 
+/// Whether the tape fixup scan must recompute exp(x) with libm: x outside
+/// [`EXP_FIXUP_LO`]..=[`EXP_FIXUP_HI`], or non-finite (NaN included: the
+/// comparisons are false for NaN, so the negation flags it).
+#[inline]
+pub(crate) fn exp_needs_fixup(x: f64) -> bool {
+    !(x >= EXP_FIXUP_LO && x <= EXP_FIXUP_HI)
+}
+
 // ---- log2 / pow ---------------------------------------------------------------
 
 #[inline(always)]
@@ -111,6 +130,32 @@ pub(crate) fn pow_eval(x: f64, y: f64) -> f64 {
     {
         x.powf(y)
     }
+}
+
+/// Whether the tape fixup scan must recompute pow(x, y) with libm.
+///
+/// Flagged: base not a normal positive (x <= 0 incl. -0, NaN, or subnormal —
+/// `log2_kernel`'s bit extraction assumes a normal mantissa), either operand
+/// non-finite (covers pow(1, NaN) = 1 and pow(inf, 0) = 1), or the exp
+/// argument z = y*log2(x)*ln2 leaving the exp kernel's safe range. The
+/// overflow test uses the exponent interval log2(x) in [e, e+1) (e from the
+/// bit pattern) instead of recomputing `log2_kernel` in the scan: it is
+/// conservative only within one exponent step of the boundary, where the
+/// flagged lane is recomputed exactly anyway.
+#[inline]
+pub(crate) fn pow_needs_fixup(x: f64, y: f64) -> bool {
+    if !(x >= f64::MIN_POSITIVE) || !x.is_finite() || !y.is_finite() {
+        return true;
+    }
+    let e = ((x.to_bits() >> 52) & 0x7ff) as i64 - 1023;
+    let lo = e as f64 * LN2;
+    let hi = lo + LN2;
+    let (zlo, zhi) = if y >= 0.0 {
+        (y * lo, y * hi)
+    } else {
+        (y * hi, y * lo)
+    };
+    zlo < EXP_FIXUP_LO || zhi > EXP_FIXUP_HI
 }
 
 // ---- erf / erfc ----------------------------------------------------------------
@@ -255,6 +300,18 @@ pub(crate) fn erfc_eval(x: f64) -> f64 {
     }
 }
 
+/// Whether the tape fixup scan must recompute erf/erfc(x) with libm. The v3
+/// kernels are absolute-accurate (~9e-16) on all ordinary finite x — erf
+/// saturates to +-1 and erfc's internal exp(-x*x) garbage stays below
+/// ~1e-160 for |x| <= 1e6 — but at extreme finite |x| that exp argument
+/// overflows the clamped exp kernel and resurrects garbage, so |x| > 1e6
+/// (and non-finite x, where the kernels return NaN instead of +-1/0/2) is
+/// flagged. -0 is flagged too: the sign branch returns +0 for erf(-0).
+#[inline]
+pub(crate) fn erf_needs_fixup(x: f64) -> bool {
+    !(x.abs() <= 1e6) || (x == 0.0 && x.is_sign_negative())
+}
+
 // ---- tanh -----------------------------------------------------------------------
 
 #[inline(always)]
@@ -281,6 +338,15 @@ pub(crate) fn tanh_eval(x: f64) -> f64 {
     {
         x.tanh()
     }
+}
+
+/// Whether the tape fixup scan must recompute tanh(x) with libm. The kernel
+/// saturates |x| >= 20 branchlessly and is correct for +-inf, but NaN lanes
+/// return 1.0 (`NaN.min(20)` is 20 and the sign test is false), and -0
+/// returns +0 — both are flagged here.
+#[inline]
+pub(crate) fn tanh_needs_fixup(x: f64) -> bool {
+    !x.is_finite() || (x == 0.0 && x.is_sign_negative())
 }
 
 #[cfg(test)]
@@ -327,6 +393,95 @@ mod tests {
             .map(|&x| (tanh_kernel(x) - x.tanh()).abs())
             .fold(0.0, f64::max);
         assert!(e < 1e-13, "tanh abs {e}");
+    }
+
+    #[test]
+    fn fixup_predicates_cover_out_of_domain_lanes() {
+        // exp: faithful on [-708, 709], garbage (clamped k) outside it.
+        for x in [-708.0, -100.0, 0.0, 100.0, 709.0] {
+            assert!(!exp_needs_fixup(x), "exp {x}");
+        }
+        for x in [-709.0, 710.0, f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+            assert!(exp_needs_fixup(x), "exp {x}");
+        }
+        assert_eq!(710.0f64.exp(), f64::INFINITY);
+        assert_eq!((-800.0f64).exp(), 0.0);
+        // tanh: only non-finite (NaN kernel lane returns 1.0) and -0 flagged.
+        for x in [
+            -100.0,
+            -1.0,
+            0.0,
+            1.0,
+            100.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            assert_eq!(tanh_needs_fixup(x), !x.is_finite(), "tanh {x}");
+        }
+        assert!(tanh_needs_fixup(f64::NAN));
+        assert!(tanh_needs_fixup(-0.0));
+        assert_eq!(tanh_kernel(f64::NAN), 1.0);
+        // erf/erfc: |x| > 1e6, non-finite, and -0 flagged.
+        for x in [-1e6, -8.0, 0.0, 8.0, 1e6] {
+            assert!(!erf_needs_fixup(x), "erf {x}");
+        }
+        for x in [
+            -1e6 - 1.0,
+            1e6 + 1.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            -0.0,
+        ] {
+            assert!(erf_needs_fixup(x), "erf {x}");
+        }
+        assert!(erf_kernel(f64::INFINITY).is_nan());
+        // pow: base <= 0 / subnormal / non-finite operands / overflow lanes.
+        for (x, y) in [(2.0, 3.0), (0.5, -2.0), (1.0, 0.0), (10.0, 2.5)] {
+            assert!(!pow_needs_fixup(x, y), "pow {x}^{y}");
+        }
+        for (x, y) in [
+            (0.0, 0.0),
+            (0.0, -1.0),
+            (-0.0, 2.0),
+            (-8.0, 3.0),
+            (f64::from_bits(1), 1.0), // smallest subnormal base
+            (f64::NAN, 1.0),
+            (2.0, f64::NAN),
+            (1.0, f64::INFINITY),
+            (f64::INFINITY, 0.0),
+            (2.0, 2000.0),
+            (2.0, -2000.0),
+            (10.0, 400.0),
+        ] {
+            assert!(pow_needs_fixup(x, y), "pow {x}^{y}");
+        }
+    }
+
+    #[test]
+    fn pow_fixup_predicate_is_sound_on_grid() {
+        // Unflagged lanes must have their exp argument inside the safe range;
+        // lanes clearly outside it must be flagged (interval conservatism
+        // only flagged some in-range lanes near the boundary, never missed).
+        for ei in (-300..=300).step_by(7) {
+            for frac in [0.0f64, 0.25, 0.5, 0.999999] {
+                let x = f64::from_bits(
+                    (((ei + 1023) as u64) << 52) | ((frac * (1u64 << 52) as f64) as u64),
+                );
+                for y in [-2500.0, -100.0, -3.0, -0.5, 0.0, 0.7, 3.0, 100.0, 2500.0] {
+                    let z = y * log2_kernel(x) * LN2;
+                    if !pow_needs_fixup(x, y) {
+                        assert!(
+                            z >= EXP_FIXUP_LO - 1e-6 && z <= EXP_FIXUP_HI + 1e-6,
+                            "unflagged pow {x}^{y} z={z}"
+                        );
+                    }
+                    if z > EXP_FIXUP_HI + 1.0 || z < EXP_FIXUP_LO - 1.0 {
+                        assert!(pow_needs_fixup(x, y), "missed pow {x}^{y} z={z}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

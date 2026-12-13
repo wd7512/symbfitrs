@@ -1,0 +1,54 @@
+   Compiling trig-micro v0.0.0 (/Users/ky23812/.local/share/opencode/worktree/c7f661/trig-pade-explore/bench/trigexplore/micro)
+    Finished `release` profile [optimized] target(s) in 1.25s
+     Running `bench/trigexplore/micro/target/release/sortedness`
+kernel sanity: sinK7 max|err| vs libm on [-100,100] = 2.22e-16; exp12 max rel on [-40,40] = 3.15e-16
+
+== sin slice-map ns/elem, args sorted base [0,4pi] (mono = max(ascent,descent) adjacent frac) ==
+order               mono       libm     kernT7       best
+sorted            1.0000       1.68       1.60 1.5980796813964844  kernel
+negated(b<0)      1.0000       1.67       1.58 1.5835962295532227  kernel
+reversed          1.0000       1.67       1.58 1.5795631408691406  kernel
+block1024         0.9995       1.67       1.58 1.584172248840332  kernel
+block128          0.9961       1.72       1.59 1.5889005661010742  kernel
+block16           0.9687       2.02       1.60 1.5984973907470703  kernel
+block4            0.8753       2.74       1.60 1.6039609909057617  kernel
+sawtooth64        0.9844       1.89       1.59 1.5893378257751465  kernel
+shuffled          0.5001       5.23       1.59 1.5890398025512695  kernel
+
+== exp slice-map ns/elem, args sorted base [-20,20] (negated==reversed for symmetric range, dropped) ==
+order               mono       libm     kern12       best
+sorted            1.0000       1.38       1.40 1.377364158630371  libm
+reversed          1.0000       1.42       1.41 1.4072656631469727  kernel
+block1024         0.9995       1.38       1.40 1.3770060539245605  libm
+block128          0.9961       1.41       1.40 1.4003715515136719  kernel
+block16           0.9687       1.63       1.40 1.3988018035888672  kernel
+block4            0.8753       2.34       1.41 1.4063520431518555  kernel
+sawtooth64        0.9844       1.58       1.40 1.4036498069763184  kernel
+shuffled          0.5001       4.20       1.41 1.4063119888305664  kernel
+
+== pow slice-map ns/elem, x base [0.05,10] sorted, scalar exponent 1.7 (tape binary shape) ==
+order               mono       libm       kern
+sorted            1.0000       4.17       4.20
+block16           0.9687       4.14       4.20
+block4            0.8753       4.14       4.19
+shuffled          0.5001       4.13       4.29
+
+== detection cost ==
+full O(m) scan (sorted): 0.147 ns/elem  => one pass over m=262144 costs 38531 ns
+full O(m) scan (shuffled): 0.147 ns/elem  => one pass over m=262144 costs 38526 ns
+sampled k=   64 pairs: 37 ns/call (sorted) 40 ns/call (shuffled); est at m=5000: 0.007 ns/elem equiv
+sampled k=  256 pairs: 99 ns/call (sorted) 99 ns/call (shuffled); est at m=5000: 0.020 ns/elem equiv
+sampled k= 1024 pairs: 344 ns/call (sorted) 342 ns/call (shuffled); est at m=5000: 0.069 ns/elem equiv
+reference one sin map eval (sorted): libm 1.68 ns/elem (441245 ns over m), kernel 1.64 (430339 ns)
+reference one sin map eval (shuffled): libm 5.28 ns/elem (1384135 ns over m), kernel 1.60 (419026 ns)
+
+sampled mono estimates (k=256) per sin level:
+  sorted           full=1.0000 sampled256=1.0000
+  negated(b<0)     full=1.0000 sampled256=1.0000
+  reversed         full=1.0000 sampled256=1.0000
+  block1024        full=0.9995 sampled256=0.9961
+  block128         full=0.9961 sampled256=0.9961
+  block16          full=0.9687 sampled256=0.9609
+  block4           full=0.8753 sampled256=0.8984
+  sawtooth64       full=0.9844 sampled256=0.9844
+  shuffled         full=0.5001 sampled256=0.5039

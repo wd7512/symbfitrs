@@ -66,7 +66,10 @@ fn run<F: Lsq, const BOUNDED: bool>(
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
-    let floor = o.loss_floor / f.tracker().inv_scale;
+    #[cfg(feature = "phase-stop")]
+    let (floor, ftol, xtol) = (crate::constants::PHASE_LOSS_FLOOR.max(o.loss_floor) / f.tracker().inv_scale, crate::constants::PHASE_FTOL, crate::constants::PHASE_XTOL);
+    #[cfg(not(feature = "phase-stop"))]
+    let (floor, ftol, xtol) = (o.loss_floor / f.tracker().inv_scale, o.ftol, o.xtol);
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
@@ -116,7 +119,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             } else {
                 fac.step(jsr, damping.lambda, &mut step)
             };
-            if step.norm() <= o.xtol * (o.xtol + xs_norm) {
+            if step.norm() <= xtol * (xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
             for i in 0..n {
@@ -158,7 +161,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             }
         };
         // accepted
-        let small_f = sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
+        let small_f = sse - sse_t <= ftol * sse && pred <= ftol * sse;
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
@@ -382,5 +385,19 @@ mod tests {
         assert_eq!(stub.tr.steps, 0);
         assert_eq!(stub.tr.n_nonfinite, 1);
         assert_eq!(stub.tr.best_theta, None);
+    }
+
+    #[cfg(feature = "phase-stop")]
+    #[test]
+    fn phase_stop_halts_at_the_phase_floor() {
+        let (status, stub) = run_stub(None, false, false);
+        assert_eq!(status, Status::Converged);
+        assert!(
+            stub.tr.best_loss <= crate::constants::PHASE_LOSS_FLOOR,
+            "best loss {} above phase floor",
+            stub.tr.best_loss
+        );
+        let theta = stub.tr.best_theta.expect("a best point was recorded");
+        assert!(theta[0].abs() <= 1e-8, "theta {theta:?} not at the floor");
     }
 }

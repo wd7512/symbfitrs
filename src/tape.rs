@@ -202,6 +202,124 @@ fn binary(
     }
 }
 
+/// Selected-impl form of [`unary`] for the fastmath ops. `use_kernel` is
+/// the per-instruction selection point (today the compile-time fast-*
+/// feature via `cfg!()` at the call site; a future per-Bound sortedness
+/// bit computed at bind time would AND into this same argument — selection
+/// is per instruction, never per element). Kernel mode: the branchless
+/// kernel runs over every lane in a first loop of exactly `unary`'s shape
+/// (same `split_at_mut` + `input` plumbing, so auto-vectorisation is
+/// preserved — measured necessity in bench/trigexplore alias.rs), then a
+/// scan recomputes only the lanes `needs` flags with the exact function.
+/// The libm call lives in the scan, never in the kernel loop: a
+/// per-element fallback branch there scalarises the whole loop.
+/// Disjointness (dst vs src) comes from the same `split_at_mut` split
+/// `unary` uses, so the scan can re-read inputs after the kernel pass
+/// without any offset arithmetic. Exact mode is plain `unary(exact)`.
+#[inline(always)]
+fn unary_selected(
+    buf: &mut [f64],
+    out: usize,
+    a: usize,
+    w: usize,
+    kernel: impl Fn(f64) -> f64,
+    needs: impl Fn(f64) -> bool,
+    exact: impl Fn(f64) -> f64,
+    use_kernel: bool,
+) {
+    if !use_kernel {
+        unary(buf, out, a, w, exact);
+        return;
+    }
+    let (pre, tail) = buf.split_at_mut(out);
+    let (dst, post) = tail.split_at_mut(w);
+    let src = input(pre, post, w, (a, w));
+    for (d, &s) in dst.iter_mut().zip(src) {
+        *d = kernel(s);
+    }
+    for (d, &s) in dst.iter_mut().zip(src) {
+        if needs(s) {
+            *d = exact(s);
+        }
+    }
+}
+
+/// Selected-impl form of [`binary`] for pow, with the same two-loop
+/// structure as [`unary_selected`]: every broadcast shape runs the
+/// branchless kernel first, then the scan re-derives each lane's operands
+/// from the retained input slices and recomputes flagged lanes exactly.
+/// Exact mode is plain `binary(exact)`.
+#[inline(always)]
+fn binary_selected(
+    buf: &mut [f64],
+    out: usize,
+    [(a, wa), (b, wb)]: [(usize, usize); 2],
+    w: usize,
+    kernel: impl Fn(f64, f64) -> f64,
+    needs: impl Fn(f64, f64) -> bool,
+    exact: impl Fn(f64, f64) -> f64,
+    use_kernel: bool,
+) {
+    if !use_kernel {
+        binary(buf, out, [(a, wa), (b, wb)], w, exact);
+        return;
+    }
+    let (pre, tail) = buf.split_at_mut(out);
+    let (dst, post) = tail.split_at_mut(w);
+    let a = input(pre, post, w, (a, wa));
+    let b = input(pre, post, w, (b, wb));
+    match (wa == 1, wb == 1) {
+        (true, true) => dst[0] = kernel(a[0], b[0]),
+        (true, false) => {
+            let x = a[0];
+            for (d, &y) in dst.iter_mut().zip(b) {
+                *d = kernel(x, y);
+            }
+        }
+        (false, true) => {
+            let y = b[0];
+            for (d, &x) in dst.iter_mut().zip(a) {
+                *d = kernel(x, y);
+            }
+        }
+        (false, false) => {
+            for ((d, &x), &y) in dst.iter_mut().zip(a).zip(b) {
+                *d = kernel(x, y);
+            }
+        }
+    }
+    match (wa == 1, wb == 1) {
+        (true, true) => {
+            if needs(a[0], b[0]) {
+                dst[0] = exact(a[0], b[0]);
+            }
+        }
+        (true, false) => {
+            let x = a[0];
+            for (d, &y) in dst.iter_mut().zip(b) {
+                if needs(x, y) {
+                    *d = exact(x, y);
+                }
+            }
+        }
+        (false, true) => {
+            let y = b[0];
+            for (d, &x) in dst.iter_mut().zip(a) {
+                if needs(x, y) {
+                    *d = exact(x, y);
+                }
+            }
+        }
+        (false, false) => {
+            for ((d, &x), &y) in dst.iter_mut().zip(a).zip(b) {
+                if needs(x, y) {
+                    *d = exact(x, y);
+                }
+            }
+        }
+    }
+}
+
 fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, usize) {
     let args = |op: &Op| op.args().into_iter().flatten().map(|r| r as usize);
     let mut last = vec![usize::MAX; width.len()];
@@ -291,12 +409,30 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
         },
         3 => unary(buf, out, a, wa, |x| -x),
         4 => unary(buf, out, a, wa, f64::sqrt),
-        5 => unary(buf, out, a, wa, crate::fastmath::exp_eval),
+        5 => unary_selected(
+            buf,
+            out,
+            a,
+            wa,
+            crate::fastmath::exp_eval,
+            crate::fastmath::exp_needs_fixup,
+            f64::exp,
+            cfg!(feature = "fast-exp"),
+        ),
         6 => unary(buf, out, a, wa, f64::ln),
         7 => unary(buf, out, a, wa, crate::trig::sin_eval),
         8 => unary(buf, out, a, wa, crate::trig::cos_eval),
         9 => unary(buf, out, a, wa, f64::tan),
-        10 => unary(buf, out, a, wa, crate::fastmath::tanh_eval),
+        10 => unary_selected(
+            buf,
+            out,
+            a,
+            wa,
+            crate::fastmath::tanh_eval,
+            crate::fastmath::tanh_needs_fixup,
+            f64::tanh,
+            cfg!(feature = "fast-tanh"),
+        ),
         11 => unary(buf, out, a, wa, f64::sinh),
         12 => unary(buf, out, a, wa, f64::cosh),
         13 => unary(buf, out, a, wa, f64::atan),
@@ -304,8 +440,26 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
         15 => unary(buf, out, a, wa, f64::acos),
         16 => unary(buf, out, a, wa, f64::abs),
         17 => unary(buf, out, a, wa, sign),
-        18 => unary(buf, out, a, wa, crate::fastmath::erf_eval),
-        19 => unary(buf, out, a, wa, crate::fastmath::erfc_eval),
+        18 => unary_selected(
+            buf,
+            out,
+            a,
+            wa,
+            crate::fastmath::erf_eval,
+            crate::fastmath::erf_needs_fixup,
+            libm::erf,
+            cfg!(feature = "fast-erf"),
+        ),
+        19 => unary_selected(
+            buf,
+            out,
+            a,
+            wa,
+            crate::fastmath::erfc_eval,
+            crate::fastmath::erf_needs_fixup,
+            libm::erfc,
+            cfg!(feature = "fast-erf"),
+        ),
         20 => unary(buf, out, a, wa, step),
         21 => unary(buf, out, a, wa, wrap),
         22 => binary(buf, out, args, w, |x, y| x + y),
@@ -313,7 +467,16 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
         24 => binary(buf, out, args, w, |x, y| x * y),
         25 => binary(buf, out, args, w, |x, y| if x == 0.0 { 0.0 } else { x * y }),
         26 => binary(buf, out, args, w, |x, y| x / y),
-        27 => binary(buf, out, args, w, crate::fastmath::pow_eval),
+        27 => binary_selected(
+            buf,
+            out,
+            args,
+            w,
+            crate::fastmath::pow_eval,
+            crate::fastmath::pow_needs_fixup,
+            f64::powf,
+            cfg!(feature = "fast-pow"),
+        ),
         28 => binary(buf, out, args, w, f64::max),
         29 => binary(buf, out, args, w, f64::min),
         30 => binary(buf, out, args, w, f64::atan2),
@@ -765,6 +928,183 @@ mod tests {
         // Negative and zero inputs: out-of-domain unary results (NaN),
         // division by zero and negative-base powers must still agree bit for bit.
         assert_bit_identical(prog, &[vec![-1.0, -0.25, 0.0, 0.5]], &[&[-0.8], &[0.0]]);
+    }
+
+    /// Fastmath fixup scan: flagged lanes must match libm bit for bit
+    /// through Bound::eval (feature builds), in-domain lanes to kernel
+    /// accuracy; with no fastmath features everything is exact libm and
+    /// both assertions hold trivially.
+    #[test]
+    fn fastmath_fixup_lanes_match_libm_exactly() {
+        fn eval_un(u: Un, xs: &[f64]) -> Vec<f64> {
+            let p = Program {
+                ops: vec![
+                    Op::Var(0),
+                    Op::Param(0),
+                    Op::Bin(Bin::Mul, 0, 1),
+                    Op::Un(u, 2),
+                ],
+                outputs: vec![vec![3]],
+            };
+            let mut b = Bound::new(Arc::new(p), &[xs.to_vec()], xs.len(), 1).unwrap();
+            b.eval(&[1.0]);
+            let mut out = vec![0.0; xs.len()];
+            b.output_into(0, &mut out);
+            out
+        }
+        fn check(
+            got: &[f64],
+            xs: &[f64],
+            expected: &[f64],
+            flagged: impl Fn(f64) -> bool,
+            rel: bool,
+        ) {
+            for (i, &x) in xs.iter().enumerate() {
+                let (g, e) = (got[i], expected[i]);
+                if flagged(x) {
+                    if e.is_nan() {
+                        assert!(g.is_nan(), "lane {i} x={x}: {g} vs {e}");
+                    } else {
+                        assert_eq!(g.to_bits(), e.to_bits(), "flagged lane {i} x={x}");
+                    }
+                } else if rel {
+                    assert!(((g - e) / e).abs() < 1e-12, "lane {i} x={x}: {g} vs {e}");
+                } else {
+                    assert!((g - e).abs() < 1e-12, "lane {i} x={x}: {g} vs {e}");
+                }
+            }
+        }
+        let inf = f64::INFINITY;
+        let xs = [
+            -800.0,
+            -709.0,
+            -708.0,
+            -1.0,
+            0.0,
+            1.0,
+            709.0,
+            710.0,
+            800.0,
+            inf,
+            -inf,
+            f64::NAN,
+        ];
+        let exp: Vec<f64> = xs.iter().map(|&x| x.exp()).collect();
+        check(
+            &eval_un(Un::Exp, &xs),
+            &xs,
+            &exp,
+            crate::fastmath::exp_needs_fixup,
+            true,
+        );
+        let xs = [-inf, -100.0, -1.0, -0.0, 0.0, 1.0, 100.0, inf, f64::NAN];
+        let th: Vec<f64> = xs.iter().map(|&x| x.tanh()).collect();
+        check(
+            &eval_un(Un::Tanh, &xs),
+            &xs,
+            &th,
+            crate::fastmath::tanh_needs_fixup,
+            false,
+        );
+        let xs = [
+            -inf,
+            -1e20,
+            -2.0,
+            -0.0,
+            0.0,
+            0.5,
+            2.0,
+            8.0,
+            1e20,
+            inf,
+            f64::NAN,
+        ];
+        let ef: Vec<f64> = xs.iter().map(|&x| libm::erf(x)).collect();
+        check(
+            &eval_un(Un::Erf, &xs),
+            &xs,
+            &ef,
+            crate::fastmath::erf_needs_fixup,
+            false,
+        );
+        let ec: Vec<f64> = xs.iter().map(|&x| libm::erfc(x)).collect();
+        check(
+            &eval_un(Un::Erfc, &xs),
+            &xs,
+            &ec,
+            crate::fastmath::erf_needs_fixup,
+            false,
+        );
+        // pow: base column and exponent column (exponent scaled by param 1).
+        let base = [
+            0.0,
+            0.0,
+            0.0,
+            -0.0,
+            -2.0,
+            -2.0,
+            2.0,
+            2.0,
+            1.0,
+            inf,
+            inf,
+            f64::NAN,
+            2.0,
+            f64::from_bits(1),
+            2.0,
+            0.5,
+            10.0,
+        ];
+        let expo = [
+            0.0,
+            -1.0,
+            2.0,
+            2.0,
+            3.0,
+            0.5,
+            2000.0,
+            -2000.0,
+            inf,
+            0.0,
+            -1.0,
+            1.0,
+            f64::NAN,
+            1.0,
+            3.0,
+            -2.0,
+            2.5,
+        ];
+        let p = Program {
+            ops: vec![
+                Op::Var(0),
+                Op::Var(1),
+                Op::Param(0),
+                Op::Bin(Bin::Mul, 1, 2),
+                Op::Bin(Bin::Pow, 0, 3),
+            ],
+            outputs: vec![vec![4]],
+        };
+        let mut b =
+            Bound::new(Arc::new(p), &[base.to_vec(), expo.to_vec()], base.len(), 1).unwrap();
+        b.eval(&[1.0]);
+        let mut got = vec![0.0; base.len()];
+        b.output_into(0, &mut got);
+        for i in 0..base.len() {
+            let e = base[i].powf(expo[i]);
+            if crate::fastmath::pow_needs_fixup(base[i], expo[i]) {
+                if e.is_nan() {
+                    assert!(got[i].is_nan(), "pow lane {i}: {} vs {e}", got[i]);
+                } else {
+                    assert_eq!(got[i].to_bits(), e.to_bits(), "pow flagged lane {i}");
+                }
+            } else {
+                assert!(
+                    ((got[i] - e) / e).abs() < 1e-12,
+                    "pow lane {i}: {} vs {e}",
+                    got[i]
+                );
+            }
+        }
     }
 
     /// Enumerates compiled tapes (f/fj/sep/fj_nonlin), hence long.

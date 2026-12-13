@@ -177,6 +177,28 @@ impl Factor {
         pred
     }
 
+    /// Solve (AᵀA + λI) x = rhs spectrally over the kept singular values:
+    /// x = V diag(1/(σ²+λ)) Vᵀ rhs. Used as the f32 factor's correction solve
+    /// in mixed-precision refinement, where rhs is a parameter-space residual.
+    #[cfg(feature = "mixedprec-refine")]
+    fn solve_damped(&self, rhs: &DVector<f64>, lambda: f64, out: &mut DVector<f64>) {
+        out.fill(0.0);
+        for i in 0..self.s.len() {
+            let s = self.s[i];
+            if s <= self.tol {
+                continue;
+            }
+            let denom = s * s + lambda;
+            if !(denom > 0.0 && denom.is_finite()) {
+                continue;
+            }
+            let coef = self.v.column(i).dot(rhs) / denom;
+            if coef.is_finite() {
+                out.axpy(coef, &self.v.column(i), 1.0);
+            }
+        }
+    }
+
     /// Least-squares solution of A x = c for the same A when U was kept: x = V Σ⁺ Uᵀ c.
     pub fn solve_with_g(&self, out: &mut DVector<f64>) {
         out.fill(0.0);
@@ -200,6 +222,12 @@ pub(crate) enum LmFactor {
     Normal32 {
         ata: DMatrix<f32>,
         g: DVector<f64>,
+    },
+    /// f32 SVD factor carrying the true f64 gradient Aᵀb, for one refinement pass.
+    #[cfg(feature = "mixedprec-refine")]
+    Svd32 {
+        factor: Factor,
+        grad: DVector<f64>,
     },
     Svd(Factor),
 }
@@ -330,7 +358,15 @@ impl LmFactor {
         }
         #[cfg(feature = "mixedprec")]
         if let Some(f) = factor32(a, b) {
-            return Some((f.smax, Self::Svd(f)));
+            let smax = f.smax;
+            #[cfg(feature = "mixedprec-refine")]
+            {
+                let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
+                if g.iter().all(|v| v.is_finite()) {
+                    return Some((smax, Self::Svd32 { factor: f, grad: g }));
+                }
+            }
+            return Some((smax, Self::Svd(f)));
         }
         factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
     }
@@ -338,6 +374,30 @@ impl LmFactor {
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
+            #[cfg(feature = "mixedprec-refine")]
+            Self::Svd32 { factor, grad } => {
+                factor.step(lambda, out);
+                if a.ncols() == out.len() {
+                    // One refinement pass: residual of the damped normal equations in
+                    // f64 through the original A and the true gradient, correction
+                    // through the same (f32-derived) spectral factor.
+                    let mut r = a.tr_mul(&(a * &*out));
+                    for ((entry, &gradient), &step) in r.iter_mut().zip(grad.iter()).zip(out.iter())
+                    {
+                        *entry = (-*entry - gradient) - step * lambda;
+                    }
+                    let mut corr = DVector::zeros(out.len());
+                    factor.solve_damped(&r, lambda, &mut corr);
+                    *out += corr;
+                }
+                let pred = -grad.dot(out) + lambda * out.norm_squared();
+                if pred.is_finite() {
+                    pred
+                } else {
+                    out.fill(0.0);
+                    0.0
+                }
+            }
             #[cfg(feature = "mixedprec")]
             Self::Normal32 { ata, g } => {
                 let mut damped = ata.clone();
@@ -352,6 +412,21 @@ impl LmFactor {
                 chol.solve_mut(&mut rhs);
                 for i in 0..out.len() {
                     out[i] = rhs[i] as f64;
+                }
+                #[cfg(feature = "mixedprec-refine")]
+                if a.ncols() == out.len() {
+                    // One iterative-refinement pass in f64 through the original A,
+                    // mirroring the small-fit `refine` below: residual
+                    // -g - (AᵀA δ + λδ), correction from the same f32 factor.
+                    let mut r = a.tr_mul(&(a * &*out));
+                    for ((entry, &gradient), &step) in r.iter_mut().zip(g.iter()).zip(out.iter()) {
+                        *entry = (-*entry - gradient) - step * lambda;
+                    }
+                    let mut r32 = DVector::from_iterator(r.len(), r.iter().map(|&x| x as f32));
+                    chol.solve_mut(&mut r32);
+                    for i in 0..out.len() {
+                        out[i] += r32[i] as f64;
+                    }
                 }
                 let pred = -g.dot(out) + lambda * out.norm_squared();
                 if pred.is_finite() {
@@ -541,6 +616,94 @@ mod tests {
             let want = gram.cholesky().unwrap().solve(&g);
             assert!((&step - want).norm() < 1e-12);
             assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-12);
+        }
+    }
+
+    #[cfg(feature = "mixedprec-refine")]
+    #[test]
+    fn refined_normal32_step_matches_f64_normal_step() {
+        // Well-conditioned tall system on the f32 normal-equations path.
+        let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
+        let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
+        let (_, factor) = LmFactor::new(&a, &b, None).unwrap();
+        assert!(matches!(factor, LmFactor::Normal32 { .. }));
+        let g = a.tr_mul(&b);
+        let ata64 = gram(&a);
+        for lambda in [0.0, 1e-6, 0.2, 10.0] {
+            let mut refined = DVector::zeros(2);
+            factor.step(&a, lambda, &mut refined);
+            let mut damped64 = ata64.clone();
+            for i in 0..damped64.ncols() {
+                damped64[(i, i)] += lambda;
+            }
+            let neg_g = -&g;
+            let want = damped64.cholesky().unwrap().solve(&neg_g);
+            // The unrefined f32 step, reproduced directly.
+            let mut damped32 = gram_f32(&a);
+            for i in 0..damped32.ncols() {
+                damped32[(i, i)] += lambda as f32;
+            }
+            let mut rhs32 = DVector::from_iterator(g.len(), g.iter().map(|&x| -(x as f32)));
+            damped32.cholesky().unwrap().solve_mut(&mut rhs32);
+            let unrefined = DVector::from_iterator(rhs32.len(), rhs32.iter().map(|&x| x as f64));
+            let refined_err = (&refined - &want).norm();
+            let unrefined_err = (&unrefined - &want).norm();
+            assert!(
+                refined_err < 1e-10,
+                "refined step err {refined_err:e} at lambda {lambda:e}"
+            );
+            assert!(
+                unrefined_err > 1e-9 && unrefined_err > 10.0 * refined_err,
+                "unrefined err {unrefined_err:e} should dwarf refined {refined_err:e}"
+            );
+        }
+    }
+
+    #[cfg(feature = "mixedprec-refine")]
+    #[test]
+    fn refined_svd32_step_matches_f64_solve() {
+        // Disparate column scales: Cholesky pivot ratio fails the normal paths,
+        // singular values stay above the f32 rank tolerance, so Svd32 is taken.
+        let a = DMatrix::from_row_slice(
+            6,
+            3,
+            &[
+                10.0, 0.1, 0.01,
+                10.0, -0.1, 0.02,
+                10.0, 0.1, -0.03,
+                10.0, -0.1, 0.01,
+                10.0, 0.1, -0.02,
+                10.0, -0.1, 0.01,
+            ],
+        );
+        let b = DVector::from_vec(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        let (_, factor) = LmFactor::new(&a, &b, None).unwrap();
+        assert!(matches!(factor, LmFactor::Svd32 { .. }));
+        let grad = a.tr_mul(&b);
+        let ata64 = gram(&a);
+        for lambda in [0.0, 0.6, 60.0] {
+            let mut refined = DVector::zeros(3);
+            factor.step(&a, lambda, &mut refined);
+            let mut unrefined = DVector::zeros(3);
+            if let LmFactor::Svd32 { factor: f, .. } = &factor {
+                f.step(lambda, &mut unrefined);
+            }
+            let mut damped64 = ata64.clone();
+            for i in 0..damped64.ncols() {
+                damped64[(i, i)] += lambda;
+            }
+            let neg_g = -&grad;
+            let want = damped64.cholesky().unwrap().solve(&neg_g);
+            let refined_err = (&refined - &want).norm();
+            let unrefined_err = (&unrefined - &want).norm();
+            assert!(
+                refined_err < 1e-9,
+                "refined svd32 err {refined_err:e} at lambda {lambda:e}"
+            );
+            assert!(
+                unrefined_err > 10.0 * refined_err && unrefined_err > 1e-9,
+                "unrefined svd32 err {unrefined_err:e} should dwarf refined {refined_err:e}"
+            );
         }
     }
 }

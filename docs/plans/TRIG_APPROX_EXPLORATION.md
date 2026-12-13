@@ -419,6 +419,131 @@ from this round were productionised, it would be `fast-tanh`/`fast-erf`
 behind the round-1 design (per-fit policy, branchless kernels + fixup
 scan), expecting low-single-digit panel-level gains at best.
 
+## Round 3: eight parallel workstreams (subagents)
+
+Four implementation prototypes (phased stopping, mixed-precision refinement,
+erf/tanh fixup kernels, gate-target audit) and four micro/research probes
+(segment-table hybrids, fast log, sortedness policy, tape-block fusion).
+All defaults remain bit-identical (44 lib tests pass; feature builds fail
+only the known by-design tests: 2 tape bit-identity under `fast-*`,
+1 damping-variant assert under `mixedprec*`). Prototype line budgets now:
+`tape.rs` 519/380, `linalg.rs` 505/320, `solvers/core.rs` 220/220 — all
+productionisations need owner-lane budget raises.
+
+### Gate-target audit (changes the calculus)
+
+- Gate targets are **1e-16** for 824/1065 timed cases (gate synthetics
+  `workload.py:85`; scale/shapes via slack formula `:192-202`) — six orders
+  stricter than bench-report strict (1e-10). `solved()` also requires
+  parameter error ≤1e-5/1e-4 and status ∈ {converged, stalled}
+  (`quality.py:21-36`). Bench ≠ gate; bench-validated thresholds don't transfer.
+- Panel op presence (timed LTC): exp ~44%, tanh ~17%, sin/cos ~14%,
+  dynamic pow ~11%, **erf/erfc <0.5%**. Panel fits finish ≤6.25 ms by
+  selection (82% <0.2 ms); the 5,361-step showcase is not a panel case.
+- Precedent: PR #200 loosened ftol/xtol 1e-15→1e-12 with S unchanged —
+  relative loosening is the validated lever; absolute floors are not.
+
+### Phased stopping (`phase-stop` feature, `solvers/core.rs`)
+
+Waste vs loss targets is real (p=10 near: 0.44 ms to 1e-16 of 24.5 ms
+total) but **unattainable under the joint gate criterion**: the crawl buys
+parameter accuracy in a flat valley (Δθ 1.13 @1e-16 → 0.31 @1e-18 → 0.03
+@1e-20 → 3e-8 @1e-31); no absolute floor satisfies param_tol ≤1e-4 (even
+1e-20 fails it). Relative loosening alone saved **0 steps** on crawls
+(per-step progress ~0.1% ≫ ftol), only −12% on stationary chirp. Verdict:
+don't productionise the floor; relative loosening beyond PR #200 is
+param-safe but expected gain is below the 1% speed bar.
+
+### Mixed-precision refinement (`mixedprec-refine`, `linalg.rs`)
+
+One f64 iterative-refinement iteration per f32-factor step (both Normal32
+and Svd32 paths; flagship cases are 76% Svd32). Numerically excellent —
+step error 1e-7 → ~1e-13, unit-tested — but the p=10 floor is
+**truncation**, not step inaccuracy: one singular value sits at
+σ/σmax≈1.8e-7, below the f32 rank tol 7.6e-6 in every factorisation.
+Re-admitting it (experiment) restores the exact 5,360-step crawl at exact
+cost. As shipped: p=10 far loss 2.7e-16 **fails** the 1e-16 gate target;
+parameters genuinely wrong (best-permutation error 1.14/3.09 vs tol 1e-5);
+p=99 still +61% vs exact. Verdict: **productionise neither mixedprec
+variant; keep exact.** (Supersedes the Round-2 "conditional" framing.)
+
+### erf/tanh branchless kernels + fixup scan (`tape.rs` dispatchers)
+
+`unary_selected`/`binary_selected` run the branchless kernel for all lanes,
+then a second scan recomputes flagged lanes with libm (thresholds justified
+per op in `src/fastmath.rs`; flagged lanes bit-exact, tested incl.
+inf/NaN/−0/subnormal pow bases). Scan costs: exp +0.33, pow +1.03, erf
++0.35, tanh +0.43 ns/elem. In-tape vs exact: **erf −19% survives**; tanh
+−9% alone but **+20% under `fastall`** (inner exp inherits the exp kernel —
+a production `fast-tanh` must not compose that way); exp +24%, pow +28%
+(sorted inputs). Fit-level parity everywhere. The dispatcher is
+production-shaped and composes with a future per-Bound sortedness bit
+(tag-encoded at decode) and a fused-Log1p pattern. Tape cost: +139 lines
+over budget.
+
+### Sortedness-aware policy (micro + panel audit)
+
+Branchless kernels are order-insensitive; libm degrades from parity at
+mono ≥0.99 to 3.0–3.3× when shuffled (anti-sorted = sorted, so b<0 is
+safe). Detection: 512 sampled adjacent pairs (~190 ns at bind), threshold
+mono<0.99 → kernel. Panel: ~84% monotonic columns; shuffled concentrates
+in Stringer (2.4% panel, **40% of frontier**), shapes-xyz, stacked panels.
+Verdict: worth building as *risk isolation* — keeps the monotonic majority
+bit-exact libm (avoiding round-1 step-count noise where kernels buy
+nothing) and captures the shuffled cliff where fits are hard. Failure mode
+is performance-only if restricted to full-precision kernels. Pow excluded
+(order-insensitive in tape shape).
+
+### Segment-table hybrids (`bench/trigexplore/micro/src/bin/segment.rs`)
+
+Small table + short polynomial loses to pure polynomials at matched
+accuracy for exp (−10% full, worse cheap) and sin (−13…60%; angle-sum
+structurally can't beat one Horner pair) — index+load latency, no NEON
+f64 gather. Single exception: **cheap-erf segment Taylor S64/D4** (2.5 KB,
+abs err 1.1e-7) beats A&S polynomial 1.5–1.8× (1.07 vs 1.9 ns/elem) —
+extends round 2's cheap-erf LUT exception at 25× smaller footprint.
+Coarse-phase accuracy class only.
+
+### Fast log / log1p (`bench/trigexplore/micro/src/bin/fastlog.rs`)
+
+Strongest kernel result so far. ln via split-HI/LO FMA atanh-9: ~4 ulp abs,
+1.5× vs `f64::ln` sorted-map. **log1p range-reduced rr9** (atanh argument
+formed from x directly): full accuracy incl. tiny-x (abs 4.4e-16 on
+[−0.9,10]), **2.0× vs `ln_1p` sorted, 3.4× shuffled**. Direct-series log1p
+needs 24 terms and domain-gates — reject. Caveats: exploiting rr9 needs a
+fused Log1p tape pattern (`log(1+d·x)` is the common shape; Log-tag swap
+alone still wins 1.5× via ln_split9); fixup flags mandatory (subnormal/
+non-finite lanes otherwise return finite garbage, incl. NaN→finite —
+measured). Fit-level dilution/step-noise caveats from rounds 1–2 apply;
+panel log prevalence wasn't bucketed in the audit.
+
+### Fused tape blocks (`bench/trigexplore/micro/src/bin/fusion.rs`)
+
+Bandwidth hypothesis **rejected for trig tapes**: fusion gains are flat
+from m=100 to m=500k while per-op tapes sustain only ~31 GB/s (compute-
+floored). Shape A (damped fj-like) gains ~30% from fusion, of which ~75%
+is sincos-sharing (per-op computes the pair twice); shape B (sinmix sep)
+≤1.06× kernel (loses ≤4% at m≤500); shape C (20-op arithmetic chain) gains
+3–5× at all sizes (pure traffic, synthetic worst case). The split_at_mut/
+input() indirection itself costs **~0%** (clean-vs-tape single ops within
+noise); small gaps are dispatch/loop-count overhead. Targeted survivors:
+a **fused SinCos instruction** for same-argument pairs in fj tapes
+(ceiling ~1.35× on A-type evals) and trivial-op block fusion only if real
+panel tapes contain long transcendental-free chains.
+
+### Updated ranking (gate-informed)
+
+| # | Idea | Status |
+|---|---|---|
+| 1 | tanh kernel via libm inner exp (fixup scan attached) | −9% in-tape, full accuracy; 17% of panel. Must not inherit fast-exp |
+| 2 | log1p rr9 + fused Log1p tape pattern | 2× sorted micro; needs in-crate prototype + pattern fusion; panel prevalence unmeasured |
+| 3 | Sortedness gate (bind-time mono bit → per-op kernel/libm) | Risk isolation for 1–2 & exp; captures shuffled frontier (Stringer 40%) |
+| 4 | exp deg-12 kernel | Parity sorted locally; x86 gate decides |
+| 5 | Fused SinCos tape instruction | ~1.35× ceiling on fj-type evals; small, targeted |
+| 6 | Relative ftol loosening beyond PR #200 | Param-safe; expected <1% (below speed bar) |
+| 7 | erf kernel | −19% in-tape but <0.5% of timed panel — demoted by audit |
+| — | Mixed-precision (both variants), phase floor, Bhaskara/cheap defaults, pow kernel (tape shape), LUTs, segment exp/sin, small-arg, Estrin trig | **Rejected on evidence above** |
+
 ## Reproduction
 
 ```bash
@@ -426,6 +551,11 @@ scan), expecting low-single-digit panel-level gains at best.
 cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin trig-micro
 cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin alias
 cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin fastmath
+cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin segment
+cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin fastlog
+cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin sortedness
+cargo run --release --offline --manifest-path bench/trigexplore/micro/Cargo.toml --bin fusion
+cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --bin phasebench
 
 # fit-level A/B (exact build; add --features approx|cheap|bhaskara|fastexp|fastpow|fasterf|fasttanh|fastall|mixedprec)
 cargo run --release --offline --manifest-path bench/trigexplore/fitbench/Cargo.toml --bin fit-bench

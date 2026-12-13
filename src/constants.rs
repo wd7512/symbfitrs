@@ -13,6 +13,17 @@ pub const GTOL: f64 = 1e-15;
 pub const TAU: f64 = 1e-3;
 /// Loss at or below which a fit stops as an exact solution (`loss_floor`).
 pub const LOSS_FLOOR: f64 = 1e-32;
+/// Phase-stop loss floor (`phase-stop` feature only, ignored otherwise): stop once the
+/// reported loss is at or below this, instead of polishing to `LOSS_FLOOR`. Set 100x below
+/// the strictest audited gate ref-0 target (`target_loss` 1e-16, bench/gate/workload.py),
+/// leaving margin for denom conversion; bench strict is 1e-10.
+pub const PHASE_LOSS_FLOOR: f64 = 1e-18;
+/// Phase-stop relative tolerances (`phase-stop` only): looser ftol/xtol than `FTOL`/`XTOL`
+/// (precedent: PR #200 loosened 1e-15 -> 1e-12 with S unchanged). Scale-free: stops when
+/// steps/improvements are relatively tiny, irrespective of absolute loss scale.
+pub const PHASE_FTOL: f64 = 1e-9;
+/// Phase-stop `xtol` counterpart; see `PHASE_FTOL`.
+pub const PHASE_XTOL: f64 = 1e-10;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
 

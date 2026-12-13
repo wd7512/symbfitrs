@@ -14,6 +14,8 @@ fasterf = ["symbfitrs/fast-erf"]
 fasttanh = ["symbfitrs/fast-tanh"]
 fastall = ["fastexp", "fastpow", "fasterf", "fasttanh"]
 mixedprec = ["symbfitrs/mixedprec"]
+phase-stop = ["symbfitrs/phase-stop"]
+mixedprec-refine = ["symbfitrs/mixedprec-refine"]
 
 [dependencies]
 symbfitrs = { path = "../../.." }
