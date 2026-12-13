@@ -570,11 +570,19 @@ Grid recurrences (ceiling 1.6-1.8x before step noise), reparameterisation (1.00x
 Full 1,066 timed cases, gate repeats and solved() criterion, features injected
 into a scratch worktree only:
 
-| feature | eligible cases | geomean | median | %>=2x | S lost/saved |
+| feature | class | geomean | median | %>=2x | S lost/saved |
 |---|---|---|---|---|---|
-| spectral-init (p in [6,16]) | 16 (p8 mixtures) | **6.73x** | **10.49x** | 87.5% | 0 / 0 (18/19 frontier rescues) |
-| lin-init (p>=16 gate) | 56 (coupled_tanh p32+) | 1.87x | 1.91x | 30.4% | 0 / 0 |
+| spectral-init (p in [2,16], K=1 fast path) | p8 mixtures (16) | **6.87x** | **10.90x** | 87.5% | 0 / 0 |
+| spectral-init | p2 mixtures (36) | 1.04x | 1.05x | 0% | 0 / 0 (4/4 frontier rescues) |
+| lin-init + CGLS (p>=16) | coupled_tanh p>=32 (56) | **2.32x** | **2.28x** | 64.3% | 0 / 0 |
 | lin-init (ungated, earlier) | 1066 | 0.705x | 0.645 | 2.1% | 0 / 0 |
+
+Combined configuration (both features): p8 mixtures PASS (6.87x/10.90x),
+coupled_tanh p>=32 PASS (2.32x/2.28x), no interaction, panel S parity, and
+frontier S 0 -> 22 (combined panel+frontier S 1065 -> 1087). ALL-panel
+geomean 1.074, total-wall 1.54x. p32 alone is geomean-only (2.01x/1.97x);
+p64 and p99 pass individually. The p2 timed row is ~unit speed (its value
+is the frontier rescues).
 
 The spectral estimator is safe for weighted noise-free mixtures (weights
 ignored at no accuracy cost) but not for phase-offset K=5 or noisy data; the
