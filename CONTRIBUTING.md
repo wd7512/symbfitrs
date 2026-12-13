@@ -87,6 +87,26 @@ Follow everything above. In addition:
 Good targets: speed on the panel's slower families, frontier cases, and open issues such as
 #183.
 
+### Keep it lean
+
+A gate pass proves a gain, not that the code deserves to stay. The lean norm is tens of
+lines — e.g. wrap-by-modulo (#213) was +38/−1. Larger diffs carry the burden of proof.
+
+- **One mechanism, one proven gain per PR.** If two mechanisms each pass alone, split them.
+- **Implement only what measured in this PR.** Patterns, links, arms or public APIs with
+  zero measured gain are deleted before merge, not hidden behind a feature flag: flag-off
+  dead code is still debt, and a flag that differs between the Rust and Python builds is
+  two products.
+- **Don't port explore branches wholesale.** Translate the proven algorithm fresh and
+  compactly into the current architecture and budgets; a cherry-picked module imports its
+  whole history with it.
+- **Line budgets are ceilings, not targets.** Raising one (`tests/unit/test_architecture.py`)
+  to fit new code is `needs-owner` and never rides along silently with a gain claim.
+- **Report the cost of the gain:** production lines separately from tests/bench, plus lines
+  per gained case (accuracy) or per % of M (speed). Around 200+ production lines needs a
+  per-component justification in the PR body, or a split, or a smaller design.
+- **Prefer deletion.** When behaviour is unchanged, `Gate: simplify` should shrink the code.
+
 ## Advice
 
 - **Optional features should cost nothing when off. Decide per fit, not per step.** Choose
