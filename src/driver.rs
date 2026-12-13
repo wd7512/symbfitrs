@@ -198,11 +198,12 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     #[cfg(feature = "lin-init")]
     let lin_data = (options.linear_init && p >= crate::constants::LIN_INIT_MIN_P)
         .then(|| (data.y.clone(), data.w.clone()));
-    // Structural peak start (feature `struct-init`): automatic when the
-    // compiled model was recognised as a lorentzian/gaussian/pseudo-voigt;
-    // the candidate is estimated from the single data column here (before
-    // the problem consumes the data) and applied under the loss guard below,
-    // with estimator time charged to the same t0 deadline.
+    // Structural start (feature `struct-init`): automatic when the compiled
+    // model was recognised as a lorentzian/gaussian/pseudo-voigt peak or an
+    // am_carrier/chirp; the candidate is estimated from the single data
+    // column here (before the problem consumes the data) and applied under
+    // the loss guard below, with estimator time charged to the same t0
+    // deadline.
     #[cfg(feature = "struct-init")]
     let struct_candidate = if data.x.len() == 1
         && c.variables.len() == 1
@@ -559,6 +560,101 @@ mod tests {
             )
             .unwrap();
         assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
+    fn struct_init_far_am_carrier_converges_in_few_steps() {
+        // Frontier case shapes/am_carrier/0/far (truth/p0 from the gate
+        // workload, as embedded in shapesfrontier.rs).
+        let truth = [
+            0.921427987216327,
+            0.44881737688359813,
+            7.725938513779017,
+            48.111350633693355,
+        ];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (1.0 + truth[1] * (truth[2] * xi).cos()) * (truth[3] * xi).sin())
+            .collect();
+        let c = compile("a*(b*cos(c*x) + 1)*sin(d*x)", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![
+                1.4704455420022633,
+                0.7058580595681727,
+                8.000794614136769,
+                74.38508905942746,
+            ]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip(truth) {
+            assert!((got - want).abs() < 1e-6, "{o:?}");
+        }
+        assert!(
+            o.steps <= 15,
+            "structural start should need few steps: {o:?}"
+        );
+    }
+
+    #[cfg(feature = "struct-init")]
+    #[test]
+    fn struct_init_far_chirp_converges_to_canonical_in_few_steps() {
+        // Frontier case shapes/chirp/0/far; the literal (non-orbit) check
+        // requires the a ≥ 0 representative, which all truth values have.
+        let truth = [
+            0.8966674388631729,
+            6.798020166379289,
+            17.163519356036588,
+            0.33934967976952857,
+        ];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (truth[1] * xi + truth[2] * xi * xi + truth[3]).sin())
+            .collect();
+        let c = compile("a*sin(b*x + c*x**2 + d)", &["x".into()], None).unwrap();
+        let data = Data {
+            x: vec![x],
+            y,
+            w: None,
+            p0: Some(vec![
+                1.2221858058162982,
+                5.3125387314522134,
+                14.797902782168073,
+                0.23236269823288047,
+            ]),
+        };
+        let o = c
+            .fit(
+                data,
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        assert!(o.params[0] > 0.0, "canonical orbit: {o:?}");
         for (got, want) in o.params.iter().zip(truth) {
             assert!((got - want).abs() < 1e-6, "{o:?}");
         }

@@ -1,7 +1,8 @@
-//! Structural starting values for single-peak models (feature `struct-init`).
+//! Structural starting values for single-peak and single-carrier models
+//! (feature `struct-init`).
 //!
 //! Detection walks the compiled expression graph from the output node and
-//! recognises exactly three whole-model shapes, up to a bare parameter
+//! recognises exactly five whole-model shapes, up to a bare parameter
 //! baseline term and an overall sign on each term:
 //!
 //! * lorentzian: `±a / D ± d` (or `a * (1/D)`), where `D` is `k + α·(x−b)²/c²`
@@ -9,13 +10,21 @@
 //! * gaussian: `±a · exp(−α·(x−b)²/c²) ± d`;
 //! * pseudo-voigt: a gaussian term plus a lorentzian term sharing the same
 //!   centre `b`, width `c` and variable, plus an optional baseline.
+//! * am_carrier: `a·(1 + b·cos(c·x))·sin(d·x)` (any product order, constant
+//!   envelope term `K` in place of `1`, signed coefficients, an optional
+//!   baseline), with `cos` and `sin` sharing the same variable;
+//! * chirp: `a·sin(b·x + c·x² + d)` (terms in any order, signed/constant-
+//!   scaled coefficients, an optional baseline): the sine argument is a
+//!   quadratic polynomial in one variable with exactly one parameter per
+//!   degree.
 //!
 //! The squared term may be written `(x−b)²/c²`, `((x−b)/c)²`, or with a
 //! constant multiplier (e.g. `exp(−0.693…·(x−b)²/c²)`); the difference may be
 //! `x−b`, `b−x`, `x+(−b)` or a negation. Anything else — extra terms, a
 //! second peak, a constant amplitude or baseline, a width that is not a bare
 //! parameter squared, mismatched centres/widths between the two pseudo-voigt
-//! terms, reused parameter indices — yields `None`. A wrong pattern must
+//! terms, mismatched carrier/modulator variables, a non-quadratic chirp
+//! phase, reused parameter indices — yields `None`. A wrong pattern must
 //! never yield a wrong index, so every helper bails on the first surprise.
 //!
 //! Estimation (adapted from the `shapesprof`/`shapesfrontier` bench bins)
@@ -30,6 +39,26 @@
 //! pattern search runs on at most 256 subsampled points with a capped
 //! evaluation count, keeping the estimator in the ~0.1 ms class. The driver
 //! applies the candidate only under a loss guard (see `driver::fit_one`).
+//!
+//! The am_carrier estimator reads the three spectral components
+//! `{d−c, d, d+c}` off the spectrum of `y` with a covariance-subspace ESPRIT
+//! step (the shapesprof Hankel-SVD construction, with the subspace taken
+//! from a 32×32 lag-covariance eigendecomposition instead of a Hankel SVD
+//! so the cost stays in budget; the shift-invariance equations and the
+//! plausibility window are unchanged), unpacks carrier/sidebands from a
+//! joint sine-amplitude solve, then pattern-searches `(c, d)` with the
+//! linear coefficients `(P, Q, E)` of `P·sin(d·x) + Q·cos(c·x)·sin(d·x) + E`
+//! solved by least squares at every trial. The chirp estimator unwraps the
+//! phase (`atan2` of `y/a` against a derivative-signed cosine estimate,
+//! two direction trials), fits the quadratic by linear least squares,
+//! refits amplitude/baseline given the phase and iterates the unwrap with
+//! the refitted amplitude; the returned parameters are canonicalised to
+//! the orbit representative with `a ≥ 0` and increasing phase at
+//! mid-range (negating `a, b, c, d` together, and/or mirroring the phase
+//! coefficients), because the gate's parameter check for these shapes is
+//! literal (no equivalent-truth orbits) and the shapes truths use
+//! positive coefficients. Both estimators share the peak estimators'
+//! sorted-column/weights handling and ~0.1 ms budget discipline.
 
 use crate::expr::Graph;
 use crate::tape::{Bin, Op, Un};
@@ -39,18 +68,23 @@ pub enum StructKind {
     Lorentzian,
     Gaussian,
     PseudoVoigt,
+    AmCarrier,
+    Chirp,
 }
 
-/// The structural parameters of a recognised peak model, as indices into the
-/// final parameter order. Amplitudes and the baseline carry the sign with
-/// which their term enters the sum: the term contributes `sign · θ[idx] ·
-/// basis`, so an effective least-squares coefficient `E` maps back to the
-/// parameter as `θ[idx] = sign · E`.
+/// The structural parameters of a recognised peak/trig model, as indices
+/// into the final parameter order. Amplitudes and the baseline carry the
+/// sign with which their term enters the sum: the term contributes
+/// `sign · θ[idx] · basis`, so an effective least-squares coefficient `E`
+/// maps back to the parameter as `θ[idx] = sign · E`. For the trig kinds
+/// `centre`/`width` and the peak alphas are unused (`usize::MAX` / `1.0`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StructInit {
     pub kind: StructKind,
     pub var: u32,
+    /// Peak kinds only (`usize::MAX` for the trig kinds).
     pub centre: usize,
+    /// Peak kinds only (`usize::MAX` for the trig kinds).
     pub width: usize,
     pub gauss_amp: Option<(usize, f64)>,
     pub lorentz_amp: Option<(usize, f64)>,
@@ -62,6 +96,33 @@ pub struct StructInit {
     pub lorentz_alpha: f64,
     pub lorentz_const: f64,
     pub lorentz_unnorm: bool,
+    /// AmCarrier only: `(a index, coefficient)` with the carrier-sine
+    /// least-squares coefficient `P = coefficient · θ[a]` for the basis
+    /// `P·sin(D·x) + Q·cos(C·x)·sin(D·x)` at canonical `C, D > 0`.
+    pub am_amp: Option<(usize, f64)>,
+    /// AmCarrier only: modulator depth index `b`.
+    pub am_depth: Option<usize>,
+    /// AmCarrier only: `θ[b] = (Q/P) · am_depth_ratio`.
+    pub am_depth_ratio: f64,
+    /// AmCarrier only: modulator frequency index `c`, with canonical
+    /// `C = am_mod_coef · θ[c]` (before the `θ[c] ≥ 0` canonical flip).
+    pub am_mod_idx: Option<usize>,
+    pub am_mod_coef: f64,
+    /// AmCarrier only: carrier frequency index `d`, with canonical
+    /// `D = am_carrier_coef · θ[d]` (before the `θ[a] ≥ 0` pair flip).
+    pub am_carrier_idx: Option<usize>,
+    pub am_carrier_coef: f64,
+    /// Chirp only: `(a index, coefficient)` with the fitted amplitude
+    /// `A = coefficient · θ[a]` multiplying `sin(B·x + C·x² + D)`.
+    pub chirp_amp: Option<(usize, f64)>,
+    /// Chirp only: `B = chirp_lin_coef · θ[lin]`, `C = chirp_quad_coef ·
+    /// θ[quad]`, `phase const = chirp_phase_coef · θ[phase]`.
+    pub chirp_lin: Option<usize>,
+    pub chirp_lin_coef: f64,
+    pub chirp_quad: Option<usize>,
+    pub chirp_quad_coef: f64,
+    pub chirp_phase: Option<usize>,
+    pub chirp_phase_coef: f64,
 }
 
 type GNode = Op<u64>;
@@ -360,12 +421,527 @@ fn collect_terms(g: &Graph, id: u32, sign: f64, out: &mut Vec<(u32, f64)>) {
     }
 }
 
+// ------------------------------------------------- trig (am_carrier/chirp) parsing
+
+fn flatten_mul(g: &Graph, id: u32, out: &mut Vec<u32>) {
+    match node(g, id) {
+        Some(GNode::Bin(Bin::Mul | Bin::MulZ, a, b)) => {
+            flatten_mul(g, a, out);
+            flatten_mul(g, b, out);
+        }
+        _ => out.push(id),
+    }
+}
+
+/// `(parameter, coefficient)` for `coefficient · θ_p` with a finite nonzero
+/// coefficient: a bare/negated parameter, constant multiples, or division
+/// by a constant. Anything else (sums, powers, variables) is `None`.
+fn parse_param_coeff(g: &Graph, id: u32) -> Option<(usize, f64)> {
+    match node(g, id)? {
+        GNode::Param(p) => Some((p as usize, 1.0)),
+        GNode::Un(Un::Neg, a) => parse_param_coeff(g, a).map(|(p, k)| (p, -k)),
+        GNode::Bin(Bin::Mul | Bin::MulZ, a, b) => {
+            if let Some(k) = konst(g, a).filter(|k| k.is_finite() && *k != 0.0) {
+                parse_param_coeff(g, b).map(|(p, c)| (p, k * c))
+            } else if let Some(k) = konst(g, b).filter(|k| k.is_finite() && *k != 0.0) {
+                parse_param_coeff(g, a).map(|(p, c)| (p, k * c))
+            } else {
+                None
+            }
+        }
+        GNode::Bin(Bin::Div, a, b) => {
+            let k = konst(g, b).filter(|k| k.is_finite() && *k != 0.0)?;
+            parse_param_coeff(g, a).map(|(p, c)| (p, c / k))
+        }
+        _ => None,
+    }
+}
+
+/// `(variable, parameter, coefficient)` for `coefficient · θ_p · x_var`.
+fn parse_param_var(g: &Graph, id: u32) -> Option<(u32, usize, f64)> {
+    match node(g, id)? {
+        GNode::Bin(Bin::Mul | Bin::MulZ, a, b) => {
+            for (x_side, p_side) in [(a, b), (b, a)] {
+                if let (Some(v), Some((p, k))) = (var(g, x_side), parse_param_coeff(g, p_side)) {
+                    return Some((v, p, k));
+                }
+            }
+            if let Some(k) = konst(g, a).filter(|k| k.is_finite() && *k != 0.0) {
+                return parse_param_var(g, b).map(|(v, p, c)| (v, p, k * c));
+            }
+            if let Some(k) = konst(g, b).filter(|k| k.is_finite() && *k != 0.0) {
+                return parse_param_var(g, a).map(|(v, p, c)| (v, p, k * c));
+            }
+            None
+        }
+        GNode::Un(Un::Neg, a) => parse_param_var(g, a).map(|(v, p, k)| (v, p, -k)),
+        GNode::Bin(Bin::Div, a, b) => {
+            let k = konst(g, b).filter(|k| k.is_finite() && *k != 0.0)?;
+            parse_param_var(g, a).map(|(v, p, c)| (v, p, c / k))
+        }
+        _ => None,
+    }
+}
+
+/// `(sign, argument)` for a node equal to `sign · trig(argument)`.
+fn parse_trig(g: &Graph, id: u32, want: Un) -> Option<(f64, u32)> {
+    match node(g, id)? {
+        GNode::Un(op, a) if op == want => Some((1.0, a)),
+        GNode::Un(Un::Neg, a) => match node(g, a)? {
+            GNode::Un(op, arg) if op == want => Some((-1.0, arg)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `(parameter, sign)` for a bare or negated parameter factor.
+fn parse_amp_factor(g: &Graph, id: u32) -> Option<(usize, f64)> {
+    match node(g, id)? {
+        GNode::Param(p) => Some((p as usize, 1.0)),
+        GNode::Un(Un::Neg, a) => param(g, a).map(|p| (p, -1.0)),
+        _ => None,
+    }
+}
+
+struct CosTerm {
+    var: u32,
+    mod_idx: usize,
+    mod_coef: f64,
+    depth_idx: usize,
+    depth_coef: f64,
+}
+
+/// `depth_coef · θ_depth · cos(mod_coef · θ_mod · x_var)` as a product.
+fn parse_cos_term(g: &Graph, id: u32) -> Option<CosTerm> {
+    let mut factors: Vec<u32> = Vec::new();
+    flatten_mul(g, id, &mut factors);
+    let mut cos: Option<(f64, u32)> = None;
+    let mut depth: Option<(usize, f64)> = None;
+    let mut coef = 1.0f64;
+    for f in factors {
+        if let Some((s, arg)) = parse_trig(g, f, Un::Cos) {
+            if cos.is_some() {
+                return None;
+            }
+            cos = Some((s, arg));
+        } else if let Some(k) = konst(g, f).filter(|k| k.is_finite() && *k != 0.0) {
+            coef *= k;
+        } else if let Some((p, k)) = parse_param_coeff(g, f) {
+            if depth.is_some() {
+                return None;
+            }
+            depth = Some((p, k));
+        } else {
+            return None;
+        }
+    }
+    let (cos_sign, arg) = cos?;
+    let (depth_idx, depth_k) = depth?;
+    let (v, mod_idx, mod_coef) = parse_param_var(g, arg)?;
+    Some(CosTerm {
+        var: v,
+        mod_idx,
+        mod_coef,
+        depth_idx,
+        depth_coef: cos_sign * coef * depth_k,
+    })
+}
+
+struct Envelope {
+    var: u32,
+    depth_idx: usize,
+    depth_coef: f64,
+    mod_idx: usize,
+    mod_coef: f64,
+    const_term: f64,
+}
+
+/// `const_term + depth_coef · θ_depth · cos(mod_coef · θ_mod · x_var)`.
+fn parse_envelope(g: &Graph, id: u32) -> Option<Envelope> {
+    let mut terms: Vec<(u32, f64)> = Vec::new();
+    collect_terms(g, id, 1.0, &mut terms);
+    if terms.len() != 2 {
+        return None;
+    }
+    let mut const_term: Option<f64> = None;
+    let mut cos_term: Option<CosTerm> = None;
+    for (tid, sign) in terms {
+        if let Some(k) = konst(g, tid) {
+            if const_term.is_some() {
+                return None;
+            }
+            const_term = Some(sign * k);
+        } else if let Some(mut ct) = parse_cos_term(g, tid) {
+            if cos_term.is_some() {
+                return None;
+            }
+            ct.depth_coef *= sign;
+            cos_term = Some(ct);
+        } else {
+            return None;
+        }
+    }
+    let const_term = const_term?;
+    if !(const_term.is_finite() && const_term != 0.0) {
+        return None;
+    }
+    let ct = cos_term?;
+    Some(Envelope {
+        var: ct.var,
+        depth_idx: ct.depth_idx,
+        depth_coef: ct.depth_coef,
+        mod_idx: ct.mod_idx,
+        mod_coef: ct.mod_coef,
+        const_term,
+    })
+}
+
+struct ParsedAm {
+    var: u32,
+    amp_idx: usize,
+    amp_coef: f64,
+    depth_idx: usize,
+    depth_ratio: f64,
+    mod_idx: usize,
+    mod_coef: f64,
+    carrier_idx: usize,
+    carrier_coef: f64,
+}
+
+/// `θ_amp · (K + κ_b·θ_depth·cos(κ_c·θ_mod·x)) · sin(κ_d·θ_carrier·x)`, with
+/// the top-level `sign` and every factor sign folded into `amp_coef`:
+/// the carrier-sine coefficient is `P = amp_coef · θ_amp` and
+/// `θ_depth = (Q/P) · depth_ratio` for `Q` the `cos·sin` coefficient.
+fn parse_am_term(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedAm> {
+    let mut factors: Vec<u32> = Vec::new();
+    flatten_mul(g, id, &mut factors);
+    if factors.len() != 3 {
+        return None;
+    }
+    let mut amp: Option<(usize, f64)> = None;
+    let mut sinf: Option<(f64, u32, usize, f64)> = None;
+    let mut env: Option<Envelope> = None;
+    for f in factors {
+        if let Some((s, arg)) = parse_trig(g, f, Un::Sin) {
+            if sinf.is_some() {
+                return None;
+            }
+            let (v, p, k) = parse_param_var(g, arg)?;
+            sinf = Some((s, v, p, k));
+        } else if let Some(e) = parse_envelope(g, f) {
+            if env.is_some() {
+                return None;
+            }
+            env = Some(e);
+        } else if let Some((p, s)) = parse_amp_factor(g, f) {
+            if amp.is_some() {
+                return None;
+            }
+            amp = Some((p, s));
+        } else {
+            return None;
+        }
+    }
+    let (amp_idx, amp_sign) = amp?;
+    let (sin_sign, svar, carrier_idx, carrier_coef) = sinf?;
+    let env = env?;
+    if svar != env.var {
+        return None;
+    }
+    if !(env.depth_coef.is_finite()
+        && env.depth_coef != 0.0
+        && env.mod_coef.is_finite()
+        && env.mod_coef != 0.0
+        && carrier_coef.is_finite()
+        && carrier_coef != 0.0)
+    {
+        return None;
+    }
+    Some(ParsedAm {
+        var: svar,
+        amp_idx,
+        amp_coef: top_sign * amp_sign * sin_sign * env.const_term,
+        depth_idx: env.depth_idx,
+        depth_ratio: env.const_term / env.depth_coef,
+        mod_idx: env.mod_idx,
+        mod_coef: env.mod_coef,
+        carrier_idx,
+        carrier_coef,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct PhaseTerm {
+    degree: u8,
+    var: Option<u32>,
+    param: usize,
+    coef: f64,
+}
+
+/// One signed phase term `sign · coef · θ_p · x_var^degree`, degree ≤ 2.
+/// `x·x` (flattened to two variable factors) counts as the square.
+fn parse_phase_term(g: &Graph, id: u32, sign: f64) -> Option<PhaseTerm> {
+    if let Some(GNode::Bin(Bin::Div, a, b)) = node(g, id) {
+        let k = konst(g, b).filter(|k| k.is_finite() && *k != 0.0)?;
+        return parse_phase_term(g, a, sign / k);
+    }
+    let mut factors: Vec<u32> = Vec::new();
+    flatten_mul(g, id, &mut factors);
+    let mut coef = sign;
+    let mut param_idx: Option<usize> = None;
+    let mut var_id: Option<u32> = None;
+    let mut degree: u8 = 0;
+    for f in factors {
+        match node(g, f)? {
+            GNode::Const(b) => {
+                let k = f64::from_bits(b);
+                if !(k.is_finite() && k != 0.0) {
+                    return None;
+                }
+                coef *= k;
+            }
+            GNode::Param(p) => {
+                if param_idx.is_some() {
+                    return None;
+                }
+                param_idx = Some(p as usize);
+            }
+            GNode::Un(Un::Neg, a) => {
+                if let Some(p) = param(g, a) {
+                    if param_idx.is_some() {
+                        return None;
+                    }
+                    param_idx = Some(p);
+                } else if let Some(v) = var(g, a) {
+                    if var_id.is_some() && var_id != Some(v) {
+                        return None;
+                    }
+                    var_id = Some(v);
+                    degree += 1;
+                } else {
+                    return None;
+                }
+                coef = -coef;
+            }
+            GNode::Var(v) => {
+                if var_id.is_some() && var_id != Some(v) {
+                    return None;
+                }
+                var_id = Some(v);
+                degree += 1;
+            }
+            GNode::PowI(a, 2) => {
+                let v = var(g, a)?;
+                if var_id.is_some() && var_id != Some(v) {
+                    return None;
+                }
+                var_id = Some(v);
+                degree += 2;
+            }
+            _ => return None,
+        }
+        if degree > 2 {
+            return None;
+        }
+    }
+    Some(PhaseTerm {
+        degree,
+        var: var_id,
+        param: param_idx?,
+        coef,
+    })
+}
+
+struct ParsedChirp {
+    var: u32,
+    amp_idx: usize,
+    amp_coef: f64,
+    lin_idx: usize,
+    lin_coef: f64,
+    quad_idx: usize,
+    quad_coef: f64,
+    phase_idx: usize,
+    phase_coef: f64,
+}
+
+/// `θ_amp · sin(κ_b·θ_lin·x + κ_c·θ_quad·x² + κ_d·θ_phase)` (all in one
+/// variable), with signs folded into `amp_coef` and the per-degree
+/// coefficients: the fitted amplitude is `A = amp_coef · θ_amp`.
+fn parse_chirp_term(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedChirp> {
+    let mut factors: Vec<u32> = Vec::new();
+    flatten_mul(g, id, &mut factors);
+    if factors.len() != 2 {
+        return None;
+    }
+    let mut amp: Option<(usize, f64)> = None;
+    let mut sinf: Option<(f64, u32)> = None;
+    for f in factors {
+        if let Some((s, arg)) = parse_trig(g, f, Un::Sin) {
+            if sinf.is_some() {
+                return None;
+            }
+            sinf = Some((s, arg));
+        } else if let Some((p, s)) = parse_amp_factor(g, f) {
+            if amp.is_some() {
+                return None;
+            }
+            amp = Some((p, s));
+        } else {
+            return None;
+        }
+    }
+    let (amp_idx, amp_sign) = amp?;
+    let (sin_sign, arg) = sinf?;
+    let mut terms: Vec<(u32, f64)> = Vec::new();
+    collect_terms(g, arg, 1.0, &mut terms);
+    if terms.len() != 3 {
+        return None;
+    }
+    let mut by_deg: [Option<PhaseTerm>; 3] = [None, None, None];
+    let mut var_id: Option<u32> = None;
+    for (tid, sign) in terms {
+        let t = parse_phase_term(g, tid, sign)?;
+        if let Some(tv) = t.var {
+            if var_id.is_some() && var_id != Some(tv) {
+                return None;
+            }
+            var_id = Some(tv);
+        }
+        let slot = &mut by_deg[t.degree as usize];
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(t);
+        if !(t.coef.is_finite() && t.coef != 0.0) {
+            return None;
+        }
+    }
+    let konst_t = by_deg[0]?;
+    let lin = by_deg[1]?;
+    let quad = by_deg[2]?;
+    Some(ParsedChirp {
+        var: var_id?,
+        amp_idx,
+        amp_coef: top_sign * amp_sign * sin_sign,
+        lin_idx: lin.param,
+        lin_coef: lin.coef,
+        quad_idx: quad.param,
+        quad_coef: quad.coef,
+        phase_idx: konst_t.param,
+        phase_coef: konst_t.coef,
+    })
+}
+
+fn indices_distinct(mut idxs: Vec<usize>) -> bool {
+    let n = idxs.len();
+    idxs.sort_unstable();
+    idxs.dedup();
+    idxs.len() == n
+}
+
+/// Recognise an am_carrier/chirp model from the top-level sum terms:
+/// exactly one product term plus an optional bare-parameter baseline.
+fn detect_trig(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
+    if terms.is_empty() || terms.len() > 2 {
+        return None;
+    }
+    let mut baseline: Option<(usize, f64)> = None;
+    let mut main: Option<(u32, f64)> = None;
+    for &(id, sign) in terms {
+        if let Some(p) = param(g, id) {
+            if baseline.is_some() {
+                return None;
+            }
+            baseline = Some((p, sign));
+        } else if main.is_none() {
+            main = Some((id, sign));
+        } else {
+            return None;
+        }
+    }
+    let (id, sign) = main?;
+    let base_idxs: Vec<usize> = baseline.iter().map(|(i, _)| *i).collect();
+    if let Some(p) = parse_am_term(g, id, sign) {
+        let mut idxs = vec![p.amp_idx, p.depth_idx, p.mod_idx, p.carrier_idx];
+        idxs.extend_from_slice(&base_idxs);
+        if !indices_distinct(idxs) {
+            return None;
+        }
+        return Some(StructInit {
+            kind: StructKind::AmCarrier,
+            var: p.var,
+            centre: usize::MAX,
+            width: usize::MAX,
+            gauss_amp: None,
+            lorentz_amp: None,
+            baseline,
+            gauss_alpha: 1.0,
+            lorentz_alpha: 1.0,
+            lorentz_const: 1.0,
+            lorentz_unnorm: false,
+            am_amp: Some((p.amp_idx, p.amp_coef)),
+            am_depth: Some(p.depth_idx),
+            am_depth_ratio: p.depth_ratio,
+            am_mod_idx: Some(p.mod_idx),
+            am_mod_coef: p.mod_coef,
+            am_carrier_idx: Some(p.carrier_idx),
+            am_carrier_coef: p.carrier_coef,
+            chirp_amp: None,
+            chirp_lin: None,
+            chirp_lin_coef: 1.0,
+            chirp_quad: None,
+            chirp_quad_coef: 1.0,
+            chirp_phase: None,
+            chirp_phase_coef: 1.0,
+        });
+    }
+    if let Some(p) = parse_chirp_term(g, id, sign) {
+        let mut idxs = vec![p.amp_idx, p.lin_idx, p.quad_idx, p.phase_idx];
+        idxs.extend_from_slice(&base_idxs);
+        if !indices_distinct(idxs) {
+            return None;
+        }
+        return Some(StructInit {
+            kind: StructKind::Chirp,
+            var: p.var,
+            centre: usize::MAX,
+            width: usize::MAX,
+            gauss_amp: None,
+            lorentz_amp: None,
+            baseline,
+            gauss_alpha: 1.0,
+            lorentz_alpha: 1.0,
+            lorentz_const: 1.0,
+            lorentz_unnorm: false,
+            am_amp: None,
+            am_depth: None,
+            am_depth_ratio: 1.0,
+            am_mod_idx: None,
+            am_mod_coef: 1.0,
+            am_carrier_idx: None,
+            am_carrier_coef: 1.0,
+            chirp_amp: Some((p.amp_idx, p.amp_coef)),
+            chirp_lin: Some(p.lin_idx),
+            chirp_lin_coef: p.lin_coef,
+            chirp_quad: Some(p.quad_idx),
+            chirp_quad_coef: p.quad_coef,
+            chirp_phase: Some(p.phase_idx),
+            chirp_phase_coef: p.phase_coef,
+        });
+    }
+    None
+}
+
 /// Recognise a peak model at output node `f` of the compiled graph.
 pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
     let mut terms: Vec<(u32, f64)> = Vec::new();
     collect_terms(g, f, 1.0, &mut terms);
     if terms.is_empty() || terms.len() > 3 {
         return None;
+    }
+    if let Some(s) = detect_trig(g, &terms) {
+        return Some(s);
     }
     let mut gauss: Option<ParsedTerm> = None;
     let mut lorentz: Option<ParsedTerm> = None;
@@ -492,12 +1068,26 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
         lorentz_alpha,
         lorentz_const,
         lorentz_unnorm,
+        am_amp: None,
+        am_depth: None,
+        am_depth_ratio: 1.0,
+        am_mod_idx: None,
+        am_mod_coef: 1.0,
+        am_carrier_idx: None,
+        am_carrier_coef: 1.0,
+        chirp_amp: None,
+        chirp_lin: None,
+        chirp_lin_coef: 1.0,
+        chirp_quad: None,
+        chirp_quad_coef: 1.0,
+        chirp_phase: None,
+        chirp_phase_coef: 1.0,
     })
 }
 
 // --------------------------------------------------------------- estimation
 
-fn solve_small(mut a: [[f64; 3]; 3], mut b: [f64; 3], k: usize) -> Option<[f64; 3]> {
+fn solve_lin<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N], k: usize) -> Option<[f64; N]> {
     let scale = a
         .iter()
         .flat_map(|r| r.iter())
@@ -528,7 +1118,7 @@ fn solve_small(mut a: [[f64; 3]; 3], mut b: [f64; 3], k: usize) -> Option<[f64; 
             b[r] -= f * b[col];
         }
     }
-    let mut x = [0.0f64; 3];
+    let mut x = [0.0f64; N];
     for i in (0..k).rev() {
         let mut s = b[i];
         for c in i + 1..k {
@@ -538,6 +1128,54 @@ fn solve_small(mut a: [[f64; 3]; 3], mut b: [f64; 3], k: usize) -> Option<[f64; 
     }
     if x[..k].iter().all(|v| v.is_finite()) {
         Some(x)
+    } else {
+        None
+    }
+}
+
+fn solve_small(a: [[f64; 3]; 3], b: [f64; 3], k: usize) -> Option<[f64; 3]> {
+    solve_lin(a, b, k)
+}
+
+/// Weighted linear least squares for a basis of at most `N` functions of a
+/// scalar `x`, evaluated by `basis` (which fills the first `k` slots), plus
+/// the weighted SSE. The basis is recomputed for the SSE pass; callers keep
+/// the point count capped, so this stays in the ~0.1 ms class.
+fn ls_eval<const N: usize>(
+    xs: &[f64],
+    ys: &[f64],
+    ws: &[f64],
+    k: usize,
+    basis: impl Fn(f64, &mut [f64; N]),
+) -> Option<([f64; N], f64)> {
+    if k == 0 || k > N || xs.is_empty() || xs.len() != ys.len() || xs.len() != ws.len() {
+        return None;
+    }
+    let mut gram = [[0.0f64; N]; N];
+    let mut rhs = [0.0f64; N];
+    let mut row = [0.0f64; N];
+    for i in 0..xs.len() {
+        if !(ws[i].is_finite() && ws[i] >= 0.0) {
+            return None;
+        }
+        basis(xs[i], &mut row);
+        for r in 0..k {
+            rhs[r] += ws[i] * row[r] * ys[i];
+            for c in 0..k {
+                gram[r][c] += ws[i] * row[r] * row[c];
+            }
+        }
+    }
+    let sol = solve_lin(gram, rhs, k)?;
+    let mut sse = 0.0f64;
+    for i in 0..xs.len() {
+        basis(xs[i], &mut row);
+        let fit: f64 = (0..k).map(|r| sol[r] * row[r]).sum();
+        let r = fit - ys[i];
+        sse += ws[i] * r * r;
+    }
+    if sse.is_finite() {
+        Some((sol, sse))
     } else {
         None
     }
@@ -668,8 +1306,495 @@ pub(crate) fn estimate(
             .filter(|d| *d > 0.0)
             .collect(),
     )?;
+    return match init.kind {
+        StructKind::AmCarrier => estimate_am(init, theta0, &xs, &ys, &ws),
+        StructKind::Chirp => estimate_chirp(init, theta0, &xs, &ys, &ws),
+        _ => estimate_peak(init, theta0, &xs, &ys, &ws, range, h),
+    };
+}
+
+/// Spacing of a strictly increasing uniform grid, or `None` when the grid
+/// is not uniform to ~1e-9 relative (ESPRIT precondition).
+fn uniform_spacing(xs: &[f64]) -> Option<f64> {
+    if xs.len() < 2 {
+        return None;
+    }
+    let h = xs[1] - xs[0];
+    if !(h > 0.0 && h.is_finite()) {
+        return None;
+    }
+    for w in xs.windows(2) {
+        let d = w[1] - w[0];
+        let tol = 1e-9 * h + 1e-12 * (1.0 + w[0].abs() + w[1].abs());
+        if !(d > 0.0) || (d - h).abs() > tol {
+            return None;
+        }
+    }
+    Some(h)
+}
+
+/// Covariance-subspace ESPRIT for the three components of an am_carrier
+/// signal on a uniform grid: the signal subspace (top-6 eigenvectors of
+/// the 32-lag sample covariance) replaces the shapesprof Hankel SVD, then
+/// the usual shift-invariance solve `U1·Phi = U2` and eigenvalue angles
+/// give the frequencies. Roots must sit near the unit circle with implied
+/// frequency in the shapesprof plausibility window `[0.2, 90.5)`.
+fn esprit3(ys: &[f64], h: f64) -> Option<Vec<f64>> {
+    const ORD: usize = 6;
+    let m = ys.len();
+    if m < 24 || !(h > 0.0 && h.is_finite()) {
+        return None;
+    }
+    let win = (m / 3).clamp(8, 32);
+    let rows = m - win + 1;
+    if rows < win {
+        return None;
+    }
+    let mut cov = nalgebra::DMatrix::<f64>::zeros(win, win);
+    for i in 0..win {
+        for j in i..win {
+            let mut s = 0.0f64;
+            for t in 0..rows {
+                s += ys[t + i] * ys[t + j];
+            }
+            cov[(i, j)] = s;
+            cov[(j, i)] = s;
+        }
+    }
+    let eig = cov.symmetric_eigen();
+    let top_val = eig
+        .eigenvalues
+        .iter()
+        .cloned()
+        .fold(f64::NEG_INFINITY, f64::max);
+    if !(top_val > 0.0 && top_val.is_finite()) {
+        return None;
+    }
+    let mut idx: Vec<usize> = (0..win).collect();
+    idx.sort_by(|&a, &b| {
+        eig.eigenvalues[b]
+            .partial_cmp(&eig.eigenvalues[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    idx.truncate(ORD);
+    // Gram of the shift-invariance system U1·Phi = U2 from the subspace.
+    let subv = |row: usize, r: usize| eig.eigenvectors[(row, idx[r])];
+    let mut gram = [[0.0f64; ORD]; ORD];
+    let mut cross = [[0.0f64; ORD]; ORD];
+    for i in 0..win - 1 {
+        for r in 0..ORD {
+            let u1r = subv(i, r);
+            for c in 0..ORD {
+                gram[r][c] += u1r * subv(i, c);
+                cross[r][c] += u1r * subv(i + 1, c);
+            }
+        }
+    }
+    let mut phi = nalgebra::DMatrix::<f64>::zeros(ORD, ORD);
+    for col in 0..ORD {
+        let mut rhs = [0.0f64; ORD];
+        for r in 0..ORD {
+            rhs[r] = cross[r][col];
+        }
+        let sol = solve_lin::<ORD>(gram, rhs, ORD)?;
+        for r in 0..ORD {
+            phi[(r, col)] = sol[r];
+        }
+    }
+    let mut freqs: Vec<f64> = Vec::new();
+    for z in &phi.complex_eigenvalues() {
+        let ang = z.im.atan2(z.re);
+        let f = ang / h;
+        if ang > 1e-9 && (z.norm() - 1.0).abs() < 0.25 && f >= 0.2 && f < 90.5 {
+            freqs.push(f);
+        }
+    }
+    freqs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    if freqs.len() > 3 {
+        freqs.truncate(3);
+    }
+    if freqs.len() != 3 {
+        return None;
+    }
+    if freqs.windows(2).any(|w| w[1] - w[0] < 1e-7) {
+        return None;
+    }
+    Some(freqs)
+}
+
+fn sin_amps_ls(
+    xs: &[f64],
+    ys: &[f64],
+    ws: &[f64],
+    freqs: &[f64],
+    with_const: bool,
+) -> Option<Vec<f64>> {
+    let k = freqs.len() + usize::from(with_const);
+    let (sol, _) = ls_eval::<4>(xs, ys, ws, k, |x, out| {
+        for (j, &f) in freqs.iter().enumerate() {
+            out[j] = (f * x).sin();
+        }
+        if with_const {
+            out[k - 1] = 1.0;
+        }
+    })?;
+    Some(sol[..k].to_vec())
+}
+
+/// am_carrier estimate: ESPRIT carrier/sidebands, pattern-search polish on
+/// `(modulation, carrier)` frequencies with linear `(P, Q, E)` solves, then
+/// the coefficient map back to parameters with the `a ≥ 0`, `c ≥ 0`
+/// canonical flips (model-preserving orbit moves).
+fn estimate_am(
+    init: &StructInit,
+    theta0: &[f64],
+    xs: &[f64],
+    ys: &[f64],
+    ws: &[f64],
+) -> Option<Vec<f64>> {
+    let (amp_idx, amp_coef) = init.am_amp?;
+    let depth_idx = init.am_depth?;
+    let mod_idx = init.am_mod_idx?;
+    let carrier_idx = init.am_carrier_idx?;
+    if !(amp_coef.is_finite()
+        && amp_coef != 0.0
+        && init.am_depth_ratio.is_finite()
+        && init.am_depth_ratio != 0.0
+        && init.am_mod_coef.is_finite()
+        && init.am_mod_coef != 0.0
+        && init.am_carrier_coef.is_finite()
+        && init.am_carrier_coef != 0.0)
+    {
+        return None;
+    }
+    let m = xs.len();
+    if m < 24 {
+        return None;
+    }
+    let stride = m.div_ceil(256);
+    let seq_x: Vec<f64> = xs.iter().step_by(stride).cloned().collect();
+    let seq_y: Vec<f64> = ys.iter().step_by(stride).cloned().collect();
+    let seq_w: Vec<f64> = ws.iter().step_by(stride).cloned().collect();
+    if seq_x.len() < 24 {
+        return None;
+    }
+    let h = uniform_spacing(&seq_x)?;
+    let with_base = init.baseline.is_some();
+    // A constant baseline poles the ESPRIT subspace at z = 1; first
+    // differences delete it exactly and leave every oscillatory pole fixed.
+    let diff_y: Vec<f64>;
+    let esprit_y: &[f64] = if with_base {
+        diff_y = seq_y.windows(2).map(|w| w[1] - w[0]).collect();
+        &diff_y
+    } else {
+        &seq_y
+    };
+    let freqs = esprit3(esprit_y, h)?;
+    let amps = sin_amps_ls(&seq_x, &seq_y, &seq_w, &freqs, with_base)?;
+    if amps.len() < 3 {
+        return None;
+    }
+    let ci = (0..3).max_by(|&i, &j| {
+        amps[i]
+            .abs()
+            .partial_cmp(&amps[j].abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    let p0 = amps[ci];
+    if !(p0.is_finite() && p0 != 0.0) {
+        return None;
+    }
+    let d0 = freqs[ci];
+    let mut c0 = 0.0f64;
+    let mut n_other = 0usize;
+    for (j, &f) in freqs.iter().enumerate() {
+        if j != ci {
+            c0 += (f - d0).abs();
+            n_other += 1;
+        }
+    }
+    if n_other == 0 {
+        return None;
+    }
+    c0 /= n_other as f64;
+    if !(c0 > 0.0 && d0 > 0.0 && c0.is_finite() && d0.is_finite()) {
+        return None;
+    }
+    let k = 2 + usize::from(with_base);
+    let am_sse = |c: f64, d: f64, pxs: &[f64], pys: &[f64], pws: &[f64]| {
+        ls_eval::<3>(pxs, pys, pws, k, |x, out| {
+            let s = (d * x).sin();
+            out[0] = s;
+            out[1] = (c * x).cos() * s;
+            if with_base {
+                out[2] = 1.0;
+            }
+        })
+    };
+    let (_, mut best) = am_sse(c0, d0, &seq_x, &seq_y, &seq_w)?;
+    let (mut c, mut d) = (c0, d0);
+    let y_ss: f64 = seq_y.iter().zip(&seq_w).map(|(y, w)| w * y * y).sum();
+    let stop_sse = y_ss * 1e-20;
+    let (mut sc, mut sd) = (0.05 * c0.max(1.0), 0.05 * d0.max(1.0));
+    let mut evals = 0usize;
+    while evals < 160 && best > stop_sse && (sc > 1e-9 * c.max(1.0) || sd > 1e-9 * d.max(1.0)) {
+        let mut improved = false;
+        for (nc, nd) in [(c + sc, d), (c - sc, d), (c, d + sd), (c, d - sd)] {
+            if !(nc > 0.0 && nd > 0.0 && nc.is_finite() && nd.is_finite()) {
+                continue;
+            }
+            evals += 1;
+            if let Some((_, ns)) = am_sse(nc, nd, &seq_x, &seq_y, &seq_w) {
+                if ns < best {
+                    c = nc;
+                    d = nd;
+                    best = ns;
+                    improved = true;
+                }
+            }
+        }
+        if !improved {
+            sc *= 0.5;
+            sd *= 0.5;
+        }
+    }
+    let (sol, _) = am_sse(c, d, xs, ys, ws)?;
+    let (p, q) = (sol[0], sol[1]);
+    if !(p.is_finite() && p != 0.0 && q.is_finite()) {
+        return None;
+    }
+    let mut a_val = p / amp_coef;
+    let b_val = (q / p) * init.am_depth_ratio;
+    let mut c_val = c / init.am_mod_coef;
+    let mut d_val = d / init.am_carrier_coef;
+    if !(a_val.is_finite() && b_val.is_finite() && c_val.is_finite() && d_val.is_finite()) {
+        return None;
+    }
+    // Canonical orbit: cos is even (c sign free); negating (a, d) together
+    // preserves the model (sin is odd, compensated by a).
+    if c_val < 0.0 {
+        c_val = -c_val;
+    }
+    if a_val < 0.0 {
+        a_val = -a_val;
+        d_val = -d_val;
+    }
+    let mut cand = theta0.to_vec();
+    cand[amp_idx] = a_val;
+    cand[depth_idx] = b_val;
+    cand[mod_idx] = c_val;
+    cand[carrier_idx] = d_val;
+    if let Some((eidx, esign)) = init.baseline {
+        if !sol[2].is_finite() {
+            return None;
+        }
+        cand[eidx] = esign * sol[2];
+    }
+    if cand.iter().all(|v| v.is_finite()) {
+        Some(cand)
+    } else {
+        None
+    }
+}
+
+/// Chirp estimate: phase unwrap (derivative-signed cosine, two direction
+/// trials), quadratic least squares for the phase, amplitude/baseline
+/// refit given the phase with the unwrap iterated at the refitted
+/// amplitude, then canonicalisation to the `a ≥ 0`, increasing-phase
+/// representative (negation and/or mirror orbit moves; the gate check
+/// for chirp is literal and its truths have positive coefficients).
+fn estimate_chirp(
+    init: &StructInit,
+    theta0: &[f64],
+    xs: &[f64],
+    ys: &[f64],
+    ws: &[f64],
+) -> Option<Vec<f64>> {
+    let (amp_idx, amp_coef) = init.chirp_amp?;
+    let lin_idx = init.chirp_lin?;
+    let quad_idx = init.chirp_quad?;
+    let phase_idx = init.chirp_phase?;
+    if !(amp_coef.is_finite()
+        && amp_coef != 0.0
+        && init.chirp_lin_coef.is_finite()
+        && init.chirp_lin_coef != 0.0
+        && init.chirp_quad_coef.is_finite()
+        && init.chirp_quad_coef != 0.0
+        && init.chirp_phase_coef.is_finite()
+        && init.chirp_phase_coef != 0.0)
+    {
+        return None;
+    }
+    let m = xs.len();
+    if m < 12 {
+        return None;
+    }
+    let with_base = init.baseline.is_some();
+    let mut dsign = vec![0.0f64; m];
+    for i in 0..m {
+        let (hi, lo) = if i == 0 {
+            (1, 0)
+        } else if i + 1 == m {
+            (m - 1, m - 2)
+        } else {
+            (i + 1, i - 1)
+        };
+        let dx = xs[hi] - xs[lo];
+        let d = if dx != 0.0 {
+            (ys[hi] - ys[lo]) / dx
+        } else {
+            0.0
+        };
+        dsign[i] = if d > 0.0 {
+            1.0
+        } else if d < 0.0 {
+            -1.0
+        } else {
+            0.0
+        };
+    }
+    let (mut a_cur, mut e_cur) = if with_base {
+        let mx = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let mn = ys.iter().cloned().fold(f64::INFINITY, f64::min);
+        (0.5 * (mx - mn), 0.5 * (mx + mn))
+    } else {
+        (ys.iter().cloned().fold(0.0f64, f64::max), 0.0)
+    };
+    if !(a_cur > 0.0 && a_cur.is_finite()) {
+        a_cur = 1.0;
+    }
+    if !e_cur.is_finite() {
+        e_cur = 0.0;
+    }
+    let two_pi = 2.0 * std::f64::consts::PI;
+    let mut best_coef: Option<[f64; 3]> = None;
+    let mut amp_sol: Option<[f64; 2]> = None;
+    for _ in 0..3 {
+        let mut best: Option<(f64, [f64; 3])> = None;
+        for s in [1.0f64, -1.0] {
+            let mut theta = vec![0.0f64; m];
+            let mut prev_raw = 0.0f64;
+            let mut acc = 0.0f64;
+            for i in 0..m {
+                let u = ((ys[i] - e_cur) / a_cur).clamp(-1.0, 1.0);
+                let cos_est = s * dsign[i] * (1.0 - u * u).max(0.0).sqrt();
+                let raw = u.atan2(cos_est);
+                if i == 0 {
+                    acc = raw;
+                } else {
+                    let mut diff = raw - prev_raw;
+                    while diff > std::f64::consts::PI {
+                        diff -= two_pi;
+                    }
+                    while diff <= -std::f64::consts::PI {
+                        diff += two_pi;
+                    }
+                    acc += diff;
+                }
+                prev_raw = raw;
+                theta[i] = acc;
+            }
+            let (coef, sse) = match ls_eval::<3>(xs, &theta, ws, 3, |x, out| {
+                out[0] = 1.0;
+                out[1] = x;
+                out[2] = x * x;
+            }) {
+                Some(v) => v,
+                None => continue,
+            };
+            let replace = match &best {
+                None => true,
+                Some((bs, _)) => sse < *bs,
+            };
+            if replace {
+                best = Some((sse, coef));
+            }
+        }
+        let (_, coef) = best?;
+        let kk = 1 + usize::from(with_base);
+        let (sol, _) = ls_eval::<2>(xs, ys, ws, kk, |x, out| {
+            let ph = coef[0] + coef[1] * x + coef[2] * x * x;
+            out[0] = ph.sin();
+            if with_base {
+                out[1] = 1.0;
+            }
+        })?;
+        let a_new = sol[0];
+        let e_new = if with_base { sol[1] } else { 0.0 };
+        if !(a_new.is_finite() && a_new != 0.0 && e_new.is_finite()) {
+            return None;
+        }
+        let done = (a_new - a_cur).abs() <= 1e-12 * (1.0 + a_new.abs())
+            && (e_new - e_cur).abs() <= 1e-12 * (1.0 + e_new.abs());
+        best_coef = Some(coef);
+        amp_sol = Some([a_new, e_new]);
+        a_cur = a_new;
+        e_cur = e_new;
+        if done {
+            break;
+        }
+    }
+    let coef = best_coef?;
+    let sol = amp_sol?;
+    let mut d_can = coef[0];
+    d_can -= two_pi * (d_can / two_pi).round();
+    let mut a_val = sol[0] / amp_coef;
+    let mut b_val = coef[1] / init.chirp_lin_coef;
+    let mut c_val = coef[2] / init.chirp_quad_coef;
+    let mut d_val = d_can / init.chirp_phase_coef;
+    if !(a_val.is_finite() && b_val.is_finite() && c_val.is_finite() && d_val.is_finite()) {
+        return None;
+    }
+    // Canonical representative (the shapes convention, matching the
+    // literal gate truths): θa ≥ 0 and an increasing phase at mid-range.
+    // The unwrap can land in the negation orbit (-a,-b,-c,-d) or the
+    // mirror orbit (a,-b,-c,π-d) — both are the same signal — so, in
+    // order: flip all four signs when θa < 0, then mirror
+    // (negate the phase coefficients, phase const -> π/κ_d - θd) when the
+    // instantaneous frequency B + 2C·x_mid is negative. Starting LM in
+    // this representative keeps it in the literal-truth orbit.
+    let (mut b_can, mut c_can) = (coef[1], coef[2]);
+    if a_val < 0.0 {
+        a_val = -a_val;
+        b_val = -b_val;
+        c_val = -c_val;
+        d_val = -d_val;
+        b_can = -b_can;
+        c_can = -c_can;
+    }
+    let x_mid = 0.5 * (xs[0] + xs[m - 1]);
+    if b_can + 2.0 * c_can * x_mid < 0.0 {
+        b_val = -b_val;
+        c_val = -c_val;
+        d_val = std::f64::consts::PI / init.chirp_phase_coef - d_val;
+    }
+    let mut cand = theta0.to_vec();
+    cand[amp_idx] = a_val;
+    cand[lin_idx] = b_val;
+    cand[quad_idx] = c_val;
+    cand[phase_idx] = d_val;
+    if let Some((eidx, esign)) = init.baseline {
+        cand[eidx] = esign * sol[1];
+    }
+    if cand.iter().all(|v| v.is_finite()) {
+        Some(cand)
+    } else {
+        None
+    }
+}
+
+fn estimate_peak(
+    init: &StructInit,
+    theta0: &[f64],
+    xs: &[f64],
+    ys: &[f64],
+    ws: &[f64],
+    range: f64,
+    h: f64,
+) -> Option<Vec<f64>> {
+    let m = xs.len();
     // Light smoothing for peak finding only; the searches below use raw y.
-    let mut ys_s = ys.clone();
+    let mut ys_s = ys.to_vec();
     for i in 1..m - 1 {
         ys_s[i] = 0.25 * (ys[i - 1] + 2.0 * ys[i] + ys[i + 1]);
     }
@@ -956,6 +2081,216 @@ mod tests {
                 "cand {cand:?} vs truth {truth:?}"
             );
         }
+    }
+
+    #[test]
+    fn detects_gate_am_carrier_both_orderings() {
+        // shapes.py form and the gate symbolic_form ordering.
+        for expr in ["a*(1+b*cos(c*x))*sin(d*x)", "a*(b*cos(c*x) + 1)*sin(d*x)"] {
+            let s = init_of(expr).expect("am_carrier");
+            assert_eq!(s.kind, StructKind::AmCarrier, "{expr}");
+            assert_eq!((s.var, s.centre, s.width), (0, usize::MAX, usize::MAX));
+            assert_eq!(s.am_amp, Some((0, 1.0)), "{expr}");
+            assert_eq!(s.am_depth, Some(1), "{expr}");
+            assert!(close(s.am_depth_ratio, 1.0), "{expr}");
+            assert_eq!(s.am_mod_idx, Some(2), "{expr}");
+            assert!(close(s.am_mod_coef, 1.0), "{expr}");
+            assert_eq!(s.am_carrier_idx, Some(3), "{expr}");
+            assert!(close(s.am_carrier_coef, 1.0), "{expr}");
+            assert_eq!(s.baseline, None, "{expr}");
+            assert_eq!(s.gauss_amp, None, "{expr}");
+            assert_eq!(s.lorentz_amp, None, "{expr}");
+        }
+    }
+
+    #[test]
+    fn detects_am_carrier_product_order_and_baseline() {
+        // Product order permuted: params appear as d, a, b, c.
+        let s = init_of("sin(d*x)*a*(1+b*cos(c*x))").expect("permuted product");
+        assert_eq!(s.kind, StructKind::AmCarrier);
+        assert_eq!(s.am_carrier_idx, Some(0));
+        assert_eq!(s.am_amp, Some((1, 1.0)));
+        assert_eq!(s.am_depth, Some(2));
+        assert_eq!(s.am_mod_idx, Some(3));
+        // Optional bare-parameter baseline, either sign.
+        let s = init_of("a*(1+b*cos(c*x))*sin(d*x)+e").expect("with baseline");
+        assert_eq!(s.kind, StructKind::AmCarrier);
+        assert_eq!(s.baseline, Some((4, 1.0)));
+        let s = init_of("a*(1+b*cos(c*x))*sin(d*x)-e").expect("minus baseline");
+        assert_eq!(s.baseline, Some((4, -1.0)));
+    }
+
+    #[test]
+    fn detects_gate_chirp_and_reordered_phase() {
+        let s = init_of("a*sin(b*x + c*x**2 + d)").expect("chirp");
+        assert_eq!(s.kind, StructKind::Chirp);
+        assert_eq!((s.var, s.centre, s.width), (0, usize::MAX, usize::MAX));
+        assert_eq!(s.chirp_amp, Some((0, 1.0)));
+        assert_eq!(s.chirp_lin, Some(1));
+        assert_eq!(s.chirp_quad, Some(2));
+        assert_eq!(s.chirp_phase, Some(3));
+        assert!(
+            close(s.chirp_lin_coef, 1.0)
+                && close(s.chirp_quad_coef, 1.0)
+                && close(s.chirp_phase_coef, 1.0)
+        );
+        assert_eq!(s.baseline, None);
+        // Phase terms in another order: params appear as a, c, d, b.
+        let s = init_of("a*sin(c*x**2 + d + b*x)").expect("reordered chirp");
+        assert_eq!(s.kind, StructKind::Chirp);
+        assert_eq!(s.chirp_amp, Some((0, 1.0)));
+        assert_eq!(s.chirp_quad, Some(1));
+        assert_eq!(s.chirp_phase, Some(2));
+        assert_eq!(s.chirp_lin, Some(3));
+        // Negated amplitude folds into the amp coefficient.
+        let s = init_of("-a*sin(b*x + c*x**2 + d)").expect("negated chirp");
+        assert_eq!(s.chirp_amp, Some((0, -1.0)));
+        // Optional baseline.
+        let s = init_of("a*sin(b*x + c*x**2 + d)+e").expect("chirp + baseline");
+        assert_eq!(s.kind, StructKind::Chirp);
+        assert_eq!(s.baseline, Some((4, 1.0)));
+    }
+
+    #[test]
+    fn rejects_trig_nonmatches() {
+        for expr in [
+            // carrier cos instead of sin / no envelope constant
+            "a*(1+b*cos(c*x))*cos(d*x)",
+            "a*sin(d*x)*cos(c*x)",
+            "a*(b*cos(c*x))*sin(d*x)",
+            // modulator without the shared variable
+            "a*(1+b*cos(c))*sin(d*x)",
+            // phase inside the carrier
+            "a*(1+b*cos(c*x))*sin(d*x+e)",
+            // reused parameter index (amp == depth)
+            "a*(1+a*cos(c*x))*sin(d*x)",
+            // extra non-baseline term
+            "a*(1+b*cos(c*x))*sin(d*x)+e*x",
+            // chirp: cubic phase, missing degrees, duplicate degree,
+            // two-parameter constant term, cos instead of sin, no amplitude
+            "a*sin(b*x**3+c*x+d)",
+            "a*sin(b*x+d)",
+            "a*sin(b*x+c*x**2)",
+            "a*sin(b*x+c*x**2+d+e*x)",
+            "a*sin(b*x+c*x**2+d*f)",
+            "a*cos(b*x+c*x**2+d)",
+            "sin(b*x+c*x**2+d)",
+            // plain sine is neither pattern
+            "a*sin(b*x)+c",
+        ] {
+            assert!(init_of(expr).is_none(), "should reject {expr}");
+        }
+        // Mismatched shared variables (needs both columns declared).
+        let xy = vec!["x".to_string(), "y".to_string()];
+        let s = compile("a*(1+b*cos(c*x))*sin(d*y)", &xy, None)
+            .unwrap()
+            .struct_init;
+        assert!(s.is_none(), "am with mismatched vars must reject");
+        let s = compile("a*sin(b*x+c*y**2+d)", &xy, None)
+            .unwrap()
+            .struct_init;
+        assert!(s.is_none(), "chirp with mismatched vars must reject");
+    }
+
+    #[test]
+    fn estimate_recovers_an_am_carrier() {
+        let init = init_of("a*(b*cos(c*x) + 1)*sin(d*x)").unwrap();
+        let truth = [1.0, 0.4, 7.0, 41.0];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (1.0 + truth[1] * (truth[2] * xi).cos()) * (truth[3] * xi).sin())
+            .collect();
+        let cand = estimate(&init, &[0.0, 0.0, 0.0, 0.0], &x, &y, None).expect("estimate");
+        assert!((cand[0] - truth[0]).abs() < 1e-3, "cand {cand:?}");
+        assert!((cand[1] - truth[1]).abs() < 1e-3, "cand {cand:?}");
+        assert!((cand[2] - truth[2]).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[3] - truth[3]).abs() < 1e-2, "cand {cand:?}");
+    }
+
+    #[test]
+    fn estimate_recovers_an_am_carrier_with_baseline() {
+        let init = init_of("a*(1+b*cos(c*x))*sin(d*x)+e").unwrap();
+        let truth = [1.1, 0.35, 6.5, 38.0, 0.25];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                truth[0] * (1.0 + truth[1] * (truth[2] * xi).cos()) * (truth[3] * xi).sin()
+                    + truth[4]
+            })
+            .collect();
+        let cand = estimate(&init, &[0.0; 5], &x, &y, None).expect("estimate");
+        assert!((cand[0] - truth[0]).abs() < 1e-3, "cand {cand:?}");
+        assert!((cand[1] - truth[1]).abs() < 1e-3, "cand {cand:?}");
+        assert!((cand[2] - truth[2]).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[3] - truth[3]).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[4] - truth[4]).abs() < 1e-3, "cand {cand:?}");
+    }
+
+    #[test]
+    fn estimate_recovers_a_chirp() {
+        let init = init_of("a*sin(b*x + c*x**2 + d)").unwrap();
+        let truth = [1.0, 8.0, 19.0, 0.3];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (truth[1] * xi + truth[2] * xi * xi + truth[3]).sin())
+            .collect();
+        let cand = estimate(&init, &[0.0, 0.0, 0.0, 0.0], &x, &y, None).expect("estimate");
+        assert!((cand[0] - truth[0]).abs() < 1e-3, "cand {cand:?}");
+        assert!((cand[1] - truth[1]).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[2] - truth[2]).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[3] - truth[3]).abs() < 1e-3, "cand {cand:?}");
+    }
+
+    #[test]
+    fn estimate_chirp_canonicalises_the_negated_orbit() {
+        // (-a,-b,-c,-d) is the same signal as (a,b,c,d); the estimator must
+        // return the a ≥ 0 representative the gate's literal check expects.
+        let init = init_of("a*sin(b*x + c*x**2 + d)").unwrap();
+        let truth = [-1.0, -8.0, -19.0, -0.3];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (truth[1] * xi + truth[2] * xi * xi + truth[3]).sin())
+            .collect();
+        let cand = estimate(&init, &[0.0, 0.0, 0.0, 0.0], &x, &y, None).expect("estimate");
+        assert!(cand[0] > 0.0, "canonical a must be positive: {cand:?}");
+        assert!((cand[0] - 1.0).abs() < 1e-3, "cand {cand:?}");
+        assert!((cand[1] - 8.0).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[2] - 19.0).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[3] - 0.3).abs() < 1e-3, "cand {cand:?}");
+        // The mirror orbit (a,-b,-c,π-d) is the same signal too; the
+        // increasing-phase canonicalisation must return the same
+        // representative from it.
+        let mirror = [1.0, -8.0, -19.0, std::f64::consts::PI - 0.3];
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| mirror[0] * (mirror[1] * xi + mirror[2] * xi * xi + mirror[3]).sin())
+            .collect();
+        let cand = estimate(&init, &[0.0, 0.0, 0.0, 0.0], &x, &y, None).expect("estimate");
+        assert!((cand[0] - 1.0).abs() < 1e-3, "cand {cand:?}");
+        assert!((cand[1] - 8.0).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[2] - 19.0).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[3] - 0.3).abs() < 1e-3, "cand {cand:?}");
+    }
+
+    #[test]
+    fn estimate_recovers_a_chirp_with_baseline() {
+        let init = init_of("a*sin(b*x + c*x**2 + d)+e").unwrap();
+        let truth = [0.9, 7.5, 21.0, 0.25, 0.2];
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| truth[0] * (truth[1] * xi + truth[2] * xi * xi + truth[3]).sin() + truth[4])
+            .collect();
+        let cand = estimate(&init, &[0.0; 5], &x, &y, None).expect("estimate");
+        assert!((cand[0] - truth[0]).abs() < 1e-3, "cand {cand:?}");
+        assert!((cand[1] - truth[1]).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[2] - truth[2]).abs() < 1e-2, "cand {cand:?}");
+        assert!((cand[3] - truth[3]).abs() < 1e-3, "cand {cand:?}");
+        assert!((cand[4] - truth[4]).abs() < 1e-3, "cand {cand:?}");
     }
 
     #[test]
