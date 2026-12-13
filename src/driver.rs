@@ -273,9 +273,23 @@ pub struct FitJob {
     pub options: FitOptions,
 }
 
+/// When true, a batch whose effective thread count is 1 runs in the calling
+/// thread instead of spawning a worker behind per-job mutex slots. Measured
+/// (`bench/trigexplore/fitbench/src/bin/poolbench.rs`, Apple M5 Pro): the
+/// spawned-thread path costs ~16 us of spawn plus per-job mutex and
+/// cold-cache effects — 10-30% of batch wall for tiny fits (3-9 us/job),
+/// recovered almost entirely by the in-place loop (1.1-1.3x at N=1000,
+/// bit-identical results). Effective thread count >= 2 keeps the dynamic
+/// mutex-slot path below unchanged: static per-thread queues measured at
+/// parity on homogeneous batches and 0.47x on an adversarial heterogeneous
+/// batch (lost work stealing), so they are not used. Set to false to
+/// restore the original spawned-thread behaviour for every thread count.
+const BATCH_SINGLE_THREAD_IN_PLACE: bool = true;
+
 /// Run `jobs` on `threads` threads, results in job order. Each job's budget starts when a thread
 /// picks it up. `done` counts finished jobs; setting `cancel` stops picking up new ones (their
-/// results are `Err("cancelled")`).
+/// results are `Err("cancelled")`). With an effective thread count of 1 the jobs run
+/// sequentially in the calling thread (see `BATCH_SINGLE_THREAD_IN_PLACE`).
 pub fn fit_many(
     jobs: Vec<FitJob>,
     threads: usize,
@@ -283,7 +297,7 @@ pub fn fit_many(
     cancel: &AtomicBool,
 ) -> Vec<Result<FitResult, String>> {
     let mut models = HashMap::new();
-    let slots: Vec<_> = jobs
+    let prep: Vec<_> = jobs
         .into_iter()
         .map(|job| {
             let FitJob {
@@ -298,16 +312,31 @@ pub fn fit_many(
                     .clone(),
                 FitModel::Compiled(c) => Ok(c),
             };
-            Mutex::new(Some((model, data, options)))
+            (model, data, options)
         })
         .collect();
+    let effective = threads.clamp(1, prep.len().max(1));
+    if BATCH_SINGLE_THREAD_IN_PLACE && effective == 1 {
+        let n = prep.len();
+        let mut results = Vec::with_capacity(n);
+        for (model, data, options) in prep {
+            if cancel.load(Ordering::Relaxed) {
+                results.extend((results.len()..n).map(|_| Err("cancelled".into())));
+                return results;
+            }
+            results.push(model.and_then(|c| c.fit(data, &options)));
+            done.fetch_add(1, Ordering::Relaxed);
+        }
+        return results;
+    }
+    let slots: Vec<_> = prep.into_iter().map(|j| Mutex::new(Some(j))).collect();
     let results: Vec<_> = slots
         .iter()
         .map(|_| Mutex::new(Err("cancelled".into())))
         .collect();
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
-        for _ in 0..threads.clamp(1, slots.len().max(1)) {
+        for _ in 0..effective {
             s.spawn(|| loop {
                 if cancel.load(Ordering::Relaxed) {
                     return;
