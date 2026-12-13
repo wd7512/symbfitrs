@@ -656,6 +656,13 @@ tapes never pair (slot reuse), and its ceiling is 1.35x tape-level.
   closed-form geometric-sum Gram blocks, 3-iteration Newton polish).
   Estimator 26 us; pooled wall 0.242 -> 0.084 ms = **2.88x**, gates
   unchanged (single problem, 2 records; oracle ceiling 6.08x).
+- **High-K profile refinement**: coordinate golden search on the joint
+  linear-LS profile from ESPRIT/Prony starts (leave-one-out orthonormal
+  trials; 1.7-15 ms estimator) rescues **0/40** p32/p64 mixture frontier
+  records - the same 0/40 as plain and ESPRIT-only starts. Any K-1 subset
+  already fits y to ~1e-24 MSE, so the profile is flat to numerical noise:
+  the ~5-6 effective resolvable directions cap every estimator of this form,
+  not just ESPRIT. Identifiability, not start quality.
 - **Other NIST structural starts** (Gauss1-3, Hahn1, ENSO-ESPRIT,
   Bennett5): negative - class-total 0.203x and gates 12/12 -> 8/12; the
   slowest NIST problems are already at their optimum or trap the
