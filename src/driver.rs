@@ -150,6 +150,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     #[cfg(feature = "struct-init")]
     let struct_detected = data.x.len() == 1
         && c.variables.len() == 1
+        && data.y.len().saturating_mul(p) >= crate::constants::STRUCT_INIT_MIN_WORK
         && c.struct_init.as_ref().is_some_and(|si| {
             si.var == 0
                 && (crate::structinit::kind_is_proven(si.kind)
@@ -750,11 +751,17 @@ mod tests {
         use crate::structinit::{stage_allows, StructKind};
         let peak = StructKind::Gaussian;
         let multi = StructKind::MultiPeak;
-        // Proven kinds: the 0.01 pre-gate alone decides, at any work.
+        // Proven kinds: the 0.75 pre-gate decides, above the work floor.
         assert!(!stage_allows(peak, 0.005, 1.0, 128, 4));
         assert!(!stage_allows(peak, 0.01, 1.0, 128, 4));
         assert!(!stage_allows(peak, 0.5, 1.0, 128, 4));
-        assert!(stage_allows(peak, 0.7, 1.0, 128, 4));
+        assert!(!stage_allows(peak, 0.7, 1.0, 128, 4));
+        assert!(stage_allows(peak, 0.8, 1.0, 128, 4));
+        // Work floor: m*p < 384 never stages (gauss-exact is 100*3);
+        // at exactly 384 it does (synthetic-gaussian shapes work).
+        assert!(!stage_allows(peak, 10.0, 1.0, 100, 3));
+        assert!(!stage_allows(peak, f64::NAN, 1.0, 100, 3));
+        assert!(stage_allows(peak, 10.0, 1.0, 128, 3));
         assert!(stage_allows(peak, f64::NAN, 1.0, 128, 4));
         assert!(!stage_allows(peak, 0.0, 0.0, 128, 4));
         assert!(stage_allows(peak, 1e-30, 0.0, 128, 4));

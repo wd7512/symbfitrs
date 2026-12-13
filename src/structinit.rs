@@ -2865,18 +2865,20 @@ pub(crate) fn kind_is_proven(kind: StructKind) -> bool {
     )
 }
 
-/// Two-stage fit-time gate for the estimator: stage 1 is the loss pre-gate
+/// Fit-time gate for the estimator. Stage 0 is the work floor
+/// (`STRUCT_INIT_MIN_WORK`, every kind; the driver also checks it before
+/// cloning or evaluating anything): below it the estimator's fixed cost
+/// cannot pay for itself. Stage 1 is the loss pre-gate
 /// (`loss(theta0)` against `STRUCT_INIT_PREGATE_RATIO * var(y_eff)`, one
 /// residual eval at the clamped start). Stage 2 applies only to extended
 /// kinds: growth kinds require a worse-than-mean start
 /// (`STRUCT_INIT_EXTENDED_RATIO`), multi-peak kinds a catastrophic one
-/// (`STRUCT_INIT_MULTIPEAK_RATIO`), and the work `m * p` must reach
-/// `STRUCT_INIT_EXTENDED_MIN_WORK`. Proven kinds stop after stage 1, so no
-/// work/ratio threshold can skip a shapes-frontier rescue (their `m * p`
-/// overlaps panel shapes exactly). A non-finite start loss always runs.
-// Work floor shipped at 0 (see constants); the comparison is the documented knob.
-#[allow(clippy::absurd_extreme_comparisons)]
+/// (`STRUCT_INIT_MULTIPEAK_RATIO`). A non-finite start loss always runs
+/// (above the work floor).
 pub(crate) fn stage_allows(kind: StructKind, loss_p0: f64, scale: f64, m: usize, p: usize) -> bool {
+    if m.saturating_mul(p) < crate::constants::STRUCT_INIT_MIN_WORK {
+        return false;
+    }
     if !loss_p0.is_finite() || !scale.is_finite() {
         return true;
     }
@@ -2885,10 +2887,35 @@ pub(crate) fn stage_allows(kind: StructKind, loss_p0: f64, scale: f64, m: usize,
         StructKind::Gompertz | StructKind::Logistic => crate::constants::STRUCT_INIT_EXTENDED_RATIO,
         _ => crate::constants::STRUCT_INIT_PREGATE_RATIO,
     };
-    if loss_p0 <= ratio * scale {
+    loss_p0 > ratio * scale
+}
+
+/// Cheap pre-check before the full residual eval: on a strided subsample
+/// (~32 points) `loss(theta0) / var` below
+/// `STRUCT_INIT_SUBSAMPLE_SKIP_RATIO` means the start is near enough
+/// that the full pre-gate would skip the estimator anyway — return true
+/// to skip both. Anything else (or too few points to subsample) falls
+/// through to the unchanged full path in `apply_struct_start`.
+fn subsample_skips(
+    c: &Compiled,
+    theta0: &[f64],
+    sx: &[f64],
+    sy: &[f64],
+    sw: Option<&[f64]>,
+) -> bool {
+    let stride = sx.len().div_ceil(32);
+    if stride < 2 {
         return false;
     }
-    kind_is_proven(kind) || m.saturating_mul(p) >= crate::constants::STRUCT_INIT_EXTENDED_MIN_WORK
+    let pick = |v: &[f64]| v.iter().step_by(stride).copied().collect::<Vec<_>>();
+    let Ok(mut sub) = Problem::new(c, vec![pick(sx)], pick(sy), sw.map(pick)) else {
+        return false;
+    };
+    let mut buf = vec![0.0; sub.m];
+    let sse = sub.residual(theta0, &mut buf);
+    let loss = sub.loss(sse);
+    loss.is_finite()
+        && loss < crate::constants::STRUCT_INIT_SUBSAMPLE_SKIP_RATIO * y_variance(&sub.y_eff)
 }
 
 /// Population variance of the (weighted) targets: predicting the mean gives
@@ -2952,6 +2979,9 @@ pub(crate) fn apply_struct_start(
         return;
     };
     if !kind_is_proven(si.kind) && !cfg!(feature = "struct-init-extended") {
+        return;
+    }
+    if subsample_skips(c, theta0, sx, sy, sw) {
         return;
     }
     let mut buf = vec![0.0; prob.m];
