@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
 use crate::fit::{fit, fit_with};
@@ -110,28 +110,72 @@ impl CompiledModel {
     }
 }
 
-fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
-    let t0 = Instant::now();
-    let p = c.params.len();
-    let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
+/// Absolute deadline for the spectral estimator, so it cannot overrun
+/// the budget the Tracker (created in `fit_one`) will enforce. NaN or
+/// negative budgets are already expired, matching `Tracker::new`'s
+/// `(ms * 1e6) as u64` saturation to zero; +inf/huge budgets overflow
+/// to `None` (unbounded) instead of panicking, matching that same
+/// saturation to `u64::MAX`. Fractional milliseconds are kept, via
+/// `Duration::try_from_secs_f64`, not truncated to whole milliseconds.
+fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
+    match budget_ms {
+        b if b.is_nan() || b < 0.0 => Some(t0),
+        b if b.is_finite() => Duration::try_from_secs_f64(b / 1e3)
+            .ok()
+            .and_then(|d| t0.checked_add(d)),
+        _ => None,
+    }
+}
+
+/// A bounded fit starts inside the box: the solvers begin here and
+/// an unrecorded fit returns it. Unbounded fits skip the pass.
+fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
+    if let Some(o) = opts {
+        for (i, v) in theta0.iter_mut().enumerate() {
+            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+        }
+    }
+}
+
+/// The caller's start, defaulting to ones and checked against the
+/// model's parameter count.
+fn start_theta(p0: Option<Vec<f64>>, p: usize) -> Result<Vec<f64>, String> {
+    let theta0 = p0.unwrap_or_else(|| vec![1.0; p]);
     if theta0.len() != p {
         return Err(format!(
             "p0 has {} values, the model has {p} parameters",
             theta0.len()
         ));
     }
+    Ok(theta0)
+}
+
+fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
+    let t0 = Instant::now();
+    let p = c.params.len();
+    let mut theta0 = start_theta(data.p0, p)?;
     let opts = (options.lower.is_some() || options.upper.is_some())
         .then(|| solver_opts(p, options))
         .transpose()?;
-    // A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
-    // returns it. Unbounded fits skip the pass.
-    if let Some(o) = &opts {
-        for (i, v) in theta0.iter_mut().enumerate() {
-            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-        }
-    }
+    clamp_start(&mut theta0, &opts);
+    // Spectral start data (detected mixtures only, small models):
+    // cloned before the problem consumes them; estimator time comes
+    // out of the same budget via the tracker deadline below.
+    let spec_data = ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some())
+        .then(|| (data.x[0].clone(), data.y.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    // The estimator shares this budget via the fit deadline.
+    let deadline = fit_deadline(t0, options.budget_ms);
+    if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
+        let start = crate::spectral::Start {
+            opts: &opts,
+            det,
+            xy: (sx, sy),
+            deadline,
+        };
+        crate::spectral::apply(&mut prob, &mut theta0, start);
+    }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         prob.inv_scale,
@@ -267,6 +311,28 @@ mod tests {
             assert!((got - want).abs() < 1e-8, "{o:?}");
         }
         assert!(o.loss < 1e-20);
+    }
+
+    #[test]
+    fn fit_deadline_keeps_fractional_ms_and_edge_budgets() {
+        let t0 = Instant::now();
+        // Fractional budgets keep sub-millisecond precision: 0.9ms is
+        // still live 0.5ms in, where whole-millisecond truncation
+        // expired it immediately.
+        for (budget_ms, lo_us, hi_us) in [(0.9, 850u128, 950u128), (1.5, 1450, 1550)] {
+            let d = fit_deadline(t0, budget_ms).unwrap();
+            let us = d.duration_since(t0).as_micros();
+            assert!((lo_us..=hi_us).contains(&us), "{budget_ms}ms -> {us}us");
+        }
+        assert!(fit_deadline(t0, 0.9).unwrap() > t0 + Duration::from_micros(500));
+        // Already-expired budgets mirror Tracker::new's zero saturation.
+        for budget_ms in [0.0, -1.0, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(fit_deadline(t0, budget_ms), Some(t0), "{budget_ms}");
+        }
+        // Unbounded budgets: +inf and finite-but-overflowing durations.
+        for budget_ms in [f64::INFINITY, 1e300] {
+            assert_eq!(fit_deadline(t0, budget_ms), None, "{budget_ms}");
+        }
     }
 
     fn options(lower: Option<Vec<f64>>, upper: Option<Vec<f64>>) -> FitOptions {

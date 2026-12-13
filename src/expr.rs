@@ -605,6 +605,27 @@ impl Parser<'_> {
     }
 }
 
+/// The separable tape `[c, Φ_0, …]` for `f`, or `None` without linear parameters.
+fn separable_program(
+    g: &mut Graph,
+    f: Id,
+    grads: &[Id],
+    linear: &[usize],
+    n: usize,
+) -> Option<Program> {
+    if linear.is_empty() {
+        return None;
+    }
+    let mut zero = vec![false; n];
+    for &k in linear {
+        zero[k] = true;
+    }
+    let c = g.zeroed(f, &zero, &mut HashMap::new());
+    let mut outs = vec![c];
+    outs.extend(linear.iter().map(|&k| grads[k]));
+    Some(g.program(&outs))
+}
+
 /// A compiled model: tapes for the model, its Jacobian and its separable parts.
 #[derive(Clone, Debug)]
 pub struct Compiled {
@@ -619,6 +640,8 @@ pub struct Compiled {
     pub(crate) fj_nonlin: Option<Arc<Program>>,
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Arc<Program>>,
+    /// Compile-time mixture verdict for the spectral start; `None` for other models.
+    pub(crate) spectral: Option<crate::spectral::Detected>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -666,25 +689,17 @@ pub fn compile(
             linear.push(j);
         }
     }
-    let sep = if linear.is_empty() {
-        None
-    } else {
-        let mut zero = vec![false; n];
-        for &k in &linear {
-            zero[k] = true;
-        }
-        let c = g.zeroed(f, &zero, &mut HashMap::new());
-        let mut outs = vec![c];
-        outs.extend(linear.iter().map(|&k| grads[k]));
-        Some(g.program(&outs))
-    };
+    let sep = separable_program(&mut g, f, &grads, &linear, n);
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
+    let model = Arc::new(g.program(&[f]));
+    let spectral = crate::spectral::detect(&model, n);
     Ok(Compiled {
-        f: Arc::new(g.program(&[f])),
+        f: model,
         fj: Arc::new(g.program(&fj_out)),
         fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
         sep: sep.map(Arc::new),
+        spectral,
         params,
         variables: variables.to_vec(),
         linear,

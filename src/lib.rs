@@ -20,6 +20,7 @@ pub mod problem;
 mod python;
 pub mod solvers;
 pub mod special;
+pub(crate) mod spectral;
 pub mod tape;
 pub mod tracker;
 

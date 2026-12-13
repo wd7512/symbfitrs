@@ -1,0 +1,1 @@
+Speed: default-on spectral start for structurally detected sin/exp mixtures (>=2 same-kind terms, unified Hankel-pencil estimator, strict loss guard; XPS peaks excluded structurally). Clean rewrite of the spectral arm of #252.
