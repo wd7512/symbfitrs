@@ -42,6 +42,16 @@
 //!   `r + a/(1+exp(log(10)·exp(s)·(x−c)))` parses through the same signed
 //!   affine-exponent path (its rate coefficient is positive, selecting the
 //!   complementary parameterisation rep in the estimator).
+//! * voigt (Debye relaxation sum, feature-gated multi-column entry): the
+//!   stacked real/imag impedance form
+//!   `r0·u + ell·v·x + Σ_j a_j·(u − v·x·exp(t_j))/(1 + x²·exp(2·t_j))`
+//!   over three data columns (`x` frequency, `u`/`v` the real/imag
+//!   selector columns), with `u`, `v`, `x` distinct variables. Detection
+//!   is exact-shape only (the denominator is `1 + x²·exp(2·t)`, the
+//!   numerator `u − v·x·exp(t)` sharing that `t`); the single-column
+//!   [`estimate`] entry never fires for it — [`estimate_voigt`] takes
+//!   all three columns and validates the selector columns are exact
+//!   0/1 complements before searching the log-relaxation times.
 //!
 //! The squared term may be written `(x−b)²/c²`, `((x−b)/c)²`, or with a
 //! constant multiplier (e.g. `exp(−0.693…·(x−b)²/c²)`); the difference may be
@@ -142,6 +152,16 @@ pub enum StructKind {
     MultiPeak,
     Gompertz,
     Logistic,
+    Voigt,
+}
+
+/// One Debye relaxation term of a `Voigt` sum: the term contributes
+/// `amp.1 · θ[amp.0] · (u − v·x·exp(θ[tau])) / (1 + x²·exp(2·θ[tau]))`
+/// (or the `(x·exp(θ[tau]))²` denominator spelling).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoigtTerm {
+    pub amp: (usize, f64),
+    pub tau: usize,
 }
 
 /// One term of a `MultiPeak` sum. The effective centre is
@@ -261,6 +281,18 @@ pub struct StructInit {
     /// exponential (`o·exp(K·(x−C0))`, negative in every accepted form);
     /// `1.0` otherwise.
     pub growth_outer_coef: f64,
+    /// `Voigt` only: the Debye relaxation terms in expression order
+    /// (empty for every other kind); `var` is the frequency column and
+    /// `voigt_u`/`voigt_v` the real/imag selector columns.
+    pub voigt_terms: Vec<VoigtTerm>,
+    pub voigt_u: u32,
+    pub voigt_v: u32,
+    /// `Voigt` only: series-resistance `(index, sign)` for the `r0·u`
+    /// term and `(index, sign)` for the inductive `ell·v·x` term; an
+    /// effective least-squares coefficient `E` maps back as
+    /// `θ[idx] = sign · E`.
+    pub voigt_r0: Option<(usize, f64)>,
+    pub voigt_ell: Option<(usize, f64)>,
 }
 
 type GNode = Op<u64>;
@@ -1678,6 +1710,11 @@ fn detect_growth(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
         growth_centre,
         growth_centre_coef,
         growth_outer_coef,
+        voigt_terms: Vec::new(),
+        voigt_u: u32::MAX,
+        voigt_v: u32::MAX,
+        voigt_r0: None,
+        voigt_ell: None,
     })
 }
 
@@ -1754,6 +1791,11 @@ fn detect_trig(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
             growth_centre: None,
             growth_centre_coef: 1.0,
             growth_outer_coef: 1.0,
+            voigt_terms: Vec::new(),
+            voigt_u: u32::MAX,
+            voigt_v: u32::MAX,
+            voigt_r0: None,
+            voigt_ell: None,
         });
     }
     if let Some(p) = parse_chirp_term(g, id, sign) {
@@ -1800,15 +1842,331 @@ fn detect_trig(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
             growth_centre: None,
             growth_centre_coef: 1.0,
             growth_outer_coef: 1.0,
+            voigt_terms: Vec::new(),
+            voigt_u: u32::MAX,
+            voigt_v: u32::MAX,
+            voigt_r0: None,
+            voigt_ell: None,
         });
     }
     None
+}
+
+// ------------------------------------------------- voigt (Debye) parsing
+
+/// Maximum number of Debye relaxation terms in a recognised `Voigt` sum
+/// (the impedance suite's largest model order).
+const VOIGT_MAX_TERMS: usize = 10;
+
+/// `θ_t` for a syntactic `exp(θ_t)` node.
+fn parse_exp_param(g: &Graph, id: u32) -> Option<usize> {
+    match node(g, id)? {
+        GNode::Un(Un::Exp, a) => param(g, a),
+        _ => None,
+    }
+}
+
+/// `θ_t` for a syntactic `exp(2·θ_t)` node (either factor order, the
+/// constant exactly `2`).
+fn parse_exp_two_param(g: &Graph, id: u32) -> Option<usize> {
+    let arg = match node(g, id)? {
+        GNode::Un(Un::Exp, a) => a,
+        _ => return None,
+    };
+    match node(g, arg)? {
+        GNode::Bin(Bin::Mul, a, b) => {
+            if konst(g, a) == Some(2.0) {
+                param(g, b)
+            } else if konst(g, b) == Some(2.0) {
+                param(g, a)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+struct ParsedVoigtTerm {
+    amp: (usize, f64),
+    tau: usize,
+    xvar: u32,
+    uvar: u32,
+    vvar: u32,
+}
+
+/// `(x variable, tau index)` for a denominator quadratic `x²·exp(2·t)` or
+/// `(x·exp(t))²`.
+fn parse_voigt_quad(g: &Graph, id: u32) -> Option<(u32, usize)> {
+    match node(g, id)? {
+        GNode::Bin(Bin::Mul, a, b) => {
+            for (p_side, e_side) in [(a, b), (b, a)] {
+                if let GNode::PowI(inner, 2) = node(g, p_side)? {
+                    if let (Some(xv), Some(t)) =
+                        (var(g, inner), parse_exp_two_param(g, e_side))
+                    {
+                        return Some((xv, t));
+                    }
+                }
+            }
+            None
+        }
+        GNode::PowI(inner, 2) => {
+            if let GNode::Bin(Bin::Mul, a, b) = node(g, inner)? {
+                for (x_side, e_side) in [(a, b), (b, a)] {
+                    if let (Some(xv), Some(t)) = (var(g, x_side), parse_exp_param(g, e_side)) {
+                        return Some((xv, t));
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// One relaxation term `amp·(u − v·x·exp(t))/(1 + x²·exp(2·t))` under a
+/// top-level sign: the numerator's positive part must be the bare `u`
+/// variable and its negative part the product `v·x·exp(t)` (three factors,
+/// two distinct variables and the exponential), and the denominator must
+/// be exactly `1 + quad` with the same `x` and `t`.
+fn parse_voigt_relax(g: &Graph, id: u32, top_sign: f64) -> Option<ParsedVoigtTerm> {
+    let (num, den) = match node(g, id)? {
+        GNode::Bin(Bin::Div, a, b) => (a, b),
+        _ => return None,
+    };
+    let mut amp: Option<(usize, f64)> = None;
+    let mut sub: Option<u32> = None;
+    if let GNode::Bin(Bin::Mul | Bin::MulZ, a, b) = node(g, num)? {
+        for (p_side, s_side) in [(a, b), (b, a)] {
+            if let Some((idx, asign)) = parse_amp_factor(g, p_side) {
+                amp = Some((idx, top_sign * asign));
+                sub = Some(s_side);
+                break;
+            }
+        }
+    }
+    let amp = amp?;
+    let sub = sub?;
+    let mut nterms: Vec<(u32, f64)> = Vec::new();
+    collect_terms(g, sub, 1.0, &mut nterms);
+    if nterms.len() != 2 {
+        return None;
+    }
+    let mut uvar: Option<u32> = None;
+    let mut prod_vars: Vec<u32> = Vec::new();
+    let mut tau: Option<usize> = None;
+    for (tid, sign) in nterms {
+        if sign > 0.0 {
+            if uvar.is_some() {
+                return None;
+            }
+            uvar = Some(var(g, tid)?);
+        } else {
+            let mut factors: Vec<u32> = Vec::new();
+            flatten_mul(g, tid, &mut factors);
+            if factors.len() != 3 {
+                return None;
+            }
+            for f in factors {
+                match node(g, f)? {
+                    GNode::Var(v) => prod_vars.push(v),
+                    GNode::Un(Un::Exp, _) => {
+                        if tau.is_some() {
+                            return None;
+                        }
+                        tau = Some(parse_exp_param(g, f)?);
+                    }
+                    _ => return None,
+                }
+            }
+        }
+    }
+    let uvar = uvar?;
+    let tau = tau?;
+    if prod_vars.len() != 2 || prod_vars[0] == prod_vars[1] {
+        return None;
+    }
+    // Denominator: exactly `1 + quad` in either operand order.
+    let quad_id = match node(g, den)? {
+        GNode::Bin(Bin::Add, a, b) => {
+            if konst(g, a) == Some(1.0) {
+                b
+            } else if konst(g, b) == Some(1.0) {
+                a
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    let (xvar, dtau) = parse_voigt_quad(g, quad_id)?;
+    if dtau != tau {
+        return None;
+    }
+    let vvar = if prod_vars[0] == xvar {
+        prod_vars[1]
+    } else if prod_vars[1] == xvar {
+        prod_vars[0]
+    } else {
+        return None;
+    };
+    if uvar == xvar || uvar == vvar {
+        return None;
+    }
+    Some(ParsedVoigtTerm {
+        amp,
+        tau,
+        xvar,
+        uvar,
+        vvar,
+    })
+}
+
+/// Recognise a stacked Debye relaxation sum: exactly one `r0·u` term,
+/// one `ell·v·x` term and 1-[`VOIGT_MAX_TERMS`] relaxation terms, all
+/// over three distinct variables, with every parameter index distinct.
+fn detect_voigt(g: &Graph, terms: &[(u32, f64)]) -> Option<StructInit> {
+    if terms.len() < 3 || terms.len() > VOIGT_MAX_TERMS + 2 {
+        return None;
+    }
+    let mut r0: Option<(usize, f64)> = None;
+    let mut r0_var: Option<u32> = None;
+    let mut ell: Option<(usize, f64)> = None;
+    let mut ell_vars: Option<(u32, u32)> = None;
+    let mut relax: Vec<ParsedVoigtTerm> = Vec::new();
+    for &(id, sign) in terms {
+        let mut factors: Vec<u32> = Vec::new();
+        flatten_mul(g, id, &mut factors);
+        if factors.len() == 2 {
+            // `r0·u`: a bare parameter times the selector variable.
+            let (p, v) = parse_param_times_var(g, id)?;
+            if r0.is_some() {
+                return None;
+            }
+            r0 = Some((p, sign));
+            r0_var = Some(v);
+            continue;
+        }
+        if factors.len() == 3 {
+            // `ell·v·x`: one parameter factor and two distinct variables.
+            let mut pidx: Option<usize> = None;
+            let mut vs: Vec<u32> = Vec::new();
+            let mut ok = true;
+            for &f in &factors {
+                if let Some(p) = param(g, f) {
+                    if pidx.is_some() {
+                        ok = false;
+                    }
+                    pidx = Some(p);
+                } else if let Some(v) = var(g, f) {
+                    vs.push(v);
+                } else {
+                    ok = false;
+                }
+            }
+            if !ok || pidx.is_none() || vs.len() != 2 || vs[0] == vs[1] {
+                return None;
+            }
+            if ell.is_some() {
+                return None;
+            }
+            ell = Some((pidx?, sign));
+            ell_vars = Some((vs[0], vs[1]));
+            continue;
+        }
+        relax.push(parse_voigt_relax(g, id, sign)?);
+    }
+    let r0 = r0?;
+    let uvar = r0_var?;
+    let ell = ell?;
+    let (ev0, ev1) = ell_vars?;
+    if relax.is_empty() || relax.len() > VOIGT_MAX_TERMS {
+        return None;
+    }
+    let xvar = relax[0].xvar;
+    if relax.iter().any(|t| t.xvar != xvar || t.uvar != uvar) {
+        return None;
+    }
+    let vvar = if ev0 == xvar && ev1 != xvar {
+        ev1
+    } else if ev1 == xvar && ev0 != xvar {
+        ev0
+    } else {
+        return None;
+    };
+    if relax.iter().any(|t| t.vvar != vvar) {
+        return None;
+    }
+    let mut idxs = vec![r0.0, ell.0];
+    for t in &relax {
+        idxs.push(t.amp.0);
+        idxs.push(t.tau);
+    }
+    if !indices_distinct(idxs) {
+        return None;
+    }
+    Some(StructInit {
+        kind: StructKind::Voigt,
+        var: xvar,
+        centre: usize::MAX,
+        width: usize::MAX,
+        gauss_amp: None,
+        lorentz_amp: None,
+        baseline: None,
+        baseline_slope: None,
+        peaks: Vec::new(),
+        gauss_alpha: 1.0,
+        lorentz_alpha: 1.0,
+        lorentz_const: 1.0,
+        lorentz_unnorm: false,
+        am_amp: None,
+        am_depth: None,
+        am_depth_ratio: 1.0,
+        am_mod_idx: None,
+        am_mod_coef: 1.0,
+        am_carrier_idx: None,
+        am_carrier_coef: 1.0,
+        chirp_amp: None,
+        chirp_lin: None,
+        chirp_lin_coef: 1.0,
+        chirp_quad: None,
+        chirp_quad_coef: 1.0,
+        chirp_phase: None,
+        chirp_phase_coef: 1.0,
+        growth_amp: None,
+        growth_b: None,
+        growth_c: None,
+        growth_rate: None,
+        growth_rate_is_exp: false,
+        growth_rate_coef: 1.0,
+        growth_exp_coef: 1.0,
+        growth_centre: None,
+        growth_centre_coef: 1.0,
+        growth_outer_coef: 1.0,
+        voigt_terms: relax
+            .into_iter()
+            .map(|t| VoigtTerm {
+                amp: t.amp,
+                tau: t.tau,
+            })
+            .collect(),
+        voigt_u: uvar,
+        voigt_v: vvar,
+        voigt_r0: Some(r0),
+        voigt_ell: Some(ell),
+    })
 }
 
 /// Recognise a peak model at output node `f` of the compiled graph.
 pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
     let mut terms: Vec<(u32, f64)> = Vec::new();
     collect_terms(g, f, 1.0, &mut terms);
+    // Voigt (Debye) sums run to VOIGT_MAX_TERMS + 2 top-level terms and
+    // three variables; checked before the single-variable term cap.
+    if let Some(s) = detect_voigt(g, &terms) {
+        return Some(s);
+    }
     // At most MULTI_PEAK_MAX peaks plus a bare baseline and an affine slope.
     if terms.is_empty() || terms.len() > MULTI_PEAK_MAX + 2 {
         return None;
@@ -2022,6 +2380,11 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
             growth_centre: None,
             growth_centre_coef: 1.0,
             growth_outer_coef: 1.0,
+            voigt_terms: Vec::new(),
+            voigt_u: u32::MAX,
+            voigt_v: u32::MAX,
+            voigt_r0: None,
+            voigt_ell: None,
         });
     }
     let mut gauss: Option<&ParsedTerm> = None;
@@ -2161,6 +2524,11 @@ pub(crate) fn detect(g: &Graph, f: u32) -> Option<StructInit> {
         growth_centre: None,
         growth_centre_coef: 1.0,
         growth_outer_coef: 1.0,
+        voigt_terms: Vec::new(),
+        voigt_u: u32::MAX,
+        voigt_v: u32::MAX,
+        voigt_r0: None,
+        voigt_ell: None,
     })
 }
 
@@ -2390,8 +2758,252 @@ pub(crate) fn estimate(
         StructKind::Chirp => estimate_chirp(init, theta0, &xs, &ys, &ws),
         StructKind::Gompertz | StructKind::Logistic => estimate_growth(init, theta0, &xs, &ys, &ws),
         StructKind::MultiPeak => estimate_multi_peak(init, theta0, &xs, &ys, &ws, range, h),
+        // Voigt sums are multi-column: only `estimate_voigt` fires.
+        StructKind::Voigt => None,
         _ => estimate_peak(init, theta0, &xs, &ys, &ws, range, h),
     };
+}
+
+/// One stacked row for the Voigt estimator: selector side, frequency and
+/// its log, target and squared weight.
+struct VoigtRow {
+    lnx: f64,
+    x: f64,
+    is_u: bool,
+    y: f64,
+    wsq: f64,
+}
+
+/// Debye parts at `s = ln(x) + t`: `(1/(1+e^{2s}), e^s/(1+e^{2s}))`,
+/// both stably evaluated for either sign of `s`.
+fn debye_parts(s: f64) -> (f64, f64) {
+    if s >= 0.0 {
+        let e = (-s).exp();
+        let e2 = e * e;
+        (e2 / (1.0 + e2), e / (1.0 + e2))
+    } else {
+        let e = s.exp();
+        let e2 = e * e;
+        (1.0 / (1.0 + e2), e / (1.0 + e2))
+    }
+}
+
+/// Weighted linear least squares for the Voigt linear coefficients
+/// `(r0, ell, a_0, …, a_{k-1})` at trial log-relaxation times `taus`,
+/// plus the weighted SSE. Basis rows are staged in `buf`.
+fn voigt_profile(
+    rows: &[VoigtRow],
+    taus: &[f64],
+    buf: &mut Vec<[f64; MULTI_COL_MAX]>,
+) -> Option<([f64; MULTI_COL_MAX], f64)> {
+    let k = taus.len();
+    let cols = k + 2;
+    if k == 0 || k > VOIGT_MAX_TERMS || cols > MULTI_COL_MAX || rows.is_empty() {
+        return None;
+    }
+    if buf.len() < rows.len() {
+        buf.resize(rows.len(), [0.0; MULTI_COL_MAX]);
+    }
+    let mut gram = [[0.0f64; MULTI_COL_MAX]; MULTI_COL_MAX];
+    let mut rhs = [0.0f64; MULTI_COL_MAX];
+    for (i, row) in rows.iter().enumerate() {
+        let out = &mut buf[i];
+        out[0] = if row.is_u { 1.0 } else { 0.0 };
+        out[1] = if row.is_u { 0.0 } else { row.x };
+        for (j, &t) in taus.iter().enumerate() {
+            let (re, im) = debye_parts(row.lnx + t);
+            out[2 + j] = if row.is_u { re } else { -im };
+        }
+        let w = row.wsq;
+        for r in 0..cols {
+            rhs[r] += w * out[r] * row.y;
+            for c in 0..cols {
+                gram[r][c] += w * out[r] * out[c];
+            }
+        }
+    }
+    let sol = solve_lin::<MULTI_COL_MAX>(gram, rhs, cols)?;
+    let mut sse = 0.0f64;
+    for (i, row) in rows.iter().enumerate() {
+        let fit: f64 = (0..cols).map(|r| sol[r] * buf[i][r]).sum();
+        let r = fit - row.y;
+        sse += row.wsq * r * r;
+    }
+    if sse.is_finite() {
+        Some((sol, sse))
+    } else {
+        None
+    }
+}
+
+/// Voigt (stacked Debye) estimate from all three data columns
+/// (`cols[init.var]` frequencies, `cols[init.voigt_u]`/`cols[init.voigt_v]`
+/// the exact 0/1 selector columns): seeds the log-relaxation times at
+/// both the given start and a uniform grid over `ln(x)`, keeps the
+/// better profiled SSE, then coordinate pattern-searches the times with
+/// the linear coefficients `(r0, ell, a_j)` solved by weighted least
+/// squares at every trial (capped evaluations, at most 512 rows). The
+/// candidate therefore never scores worse, on these rows, than the
+/// profiled start; the caller still applies its loss guard. `None` on
+/// any non-selector column, non-positive frequency, non-finite datum,
+/// or singular profile system.
+pub fn estimate_voigt(
+    init: &StructInit,
+    theta0: &[f64],
+    cols: &[Vec<f64>],
+    y: &[f64],
+    w: Option<&[f64]>,
+) -> Option<Vec<f64>> {
+    if init.kind != StructKind::Voigt {
+        return None;
+    }
+    let k = init.voigt_terms.len();
+    let (r0_idx, r0_sign) = init.voigt_r0?;
+    let (ell_idx, ell_sign) = init.voigt_ell?;
+    if !(1..=VOIGT_MAX_TERMS).contains(&k)
+        || init.var == init.voigt_u
+        || init.var == init.voigt_v
+        || init.voigt_u == init.voigt_v
+    {
+        return None;
+    }
+    let (xi, ui, vi) = (init.var as usize, init.voigt_u as usize, init.voigt_v as usize);
+    if xi >= cols.len() || ui >= cols.len() || vi >= cols.len() {
+        return None;
+    }
+    let m = y.len();
+    if m < 16 || cols[xi].len() != m || cols[ui].len() != m || cols[vi].len() != m {
+        return None;
+    }
+    if let Some(w) = w {
+        if w.len() != m {
+            return None;
+        }
+    }
+    let idx_ok = |idx: usize| idx < theta0.len();
+    if !idx_ok(r0_idx)
+        || !idx_ok(ell_idx)
+        || !init
+            .voigt_terms
+            .iter()
+            .all(|t| idx_ok(t.amp.0) && idx_ok(t.tau) && theta0[t.tau].is_finite())
+    {
+        return None;
+    }
+    let stride = m.div_ceil(512).max(1);
+    let mut rows: Vec<VoigtRow> = Vec::new();
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for i in (0..m).step_by(stride) {
+        let (x, u, v) = (cols[xi][i], cols[ui][i], cols[vi][i]);
+        let is_u = match (u, v) {
+            (1.0, 0.0) => true,
+            (0.0, 1.0) => false,
+            _ => return None,
+        };
+        if !(x > 0.0 && x.is_finite() && y[i].is_finite()) {
+            return None;
+        }
+        let wsq = match w {
+            Some(w) => {
+                if !(w[i].is_finite() && w[i] >= 0.0) {
+                    return None;
+                }
+                w[i] * w[i]
+            }
+            None => 1.0,
+        };
+        let lnx = x.ln();
+        lo = lo.min(lnx);
+        hi = hi.max(lnx);
+        rows.push(VoigtRow {
+            lnx,
+            x,
+            is_u,
+            y: y[i],
+            wsq,
+        });
+    }
+    let span = hi - lo;
+    if !(span > 0.0 && span.is_finite()) || rows.len() < 16 {
+        return None;
+    }
+    let taus0: Vec<f64> = init.voigt_terms.iter().map(|t| theta0[t.tau]).collect();
+    let grid: Vec<f64> = (0..k)
+        .map(|j| -(lo + (j as f64 + 0.5) * span / k as f64))
+        .collect();
+    let mut buf: Vec<[f64; MULTI_COL_MAX]> = vec![[0.0; MULTI_COL_MAX]; rows.len()];
+    let mut best: Option<(f64, Vec<f64>)> = None;
+    for seed in [taus0, grid] {
+        if let Some((_, sse)) = voigt_profile(&rows, &seed, &mut buf) {
+            if best.as_ref().is_none_or(|(bs, _)| sse < *bs) {
+                best = Some((sse, seed));
+            }
+        }
+    }
+    let (mut best_sse, mut taus) = best?;
+    let y_ss: f64 = rows.iter().map(|r| r.wsq * r.y * r.y).sum();
+    let stop_sse = y_ss * 1e-18;
+    let mut step = (span / (2.0 * k as f64)).clamp(0.05, 1.0);
+    let mut evals = 0usize;
+    while evals < 600 && best_sse > stop_sse && step > 1e-5 {
+        let mut improved = false;
+        for j in 0..k {
+            for sgn in [1.0f64, -1.0] {
+                if evals >= 600 {
+                    break;
+                }
+                let mut trial = taus.clone();
+                trial[j] += sgn * step;
+                if !trial[j].is_finite() {
+                    continue;
+                }
+                evals += 1;
+                if let Some((_, sse)) = voigt_profile(&rows, &trial, &mut buf) {
+                    if sse < best_sse {
+                        taus = trial;
+                        best_sse = sse;
+                        improved = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !improved {
+            step *= 0.5;
+        }
+    }
+    let (sol, _) = voigt_profile(&rows, &taus, &mut buf)?;
+    let mut cand = theta0.to_vec();
+    cand[r0_idx] = r0_sign * sol[0];
+    cand[ell_idx] = ell_sign * sol[1];
+    for (j, t) in init.voigt_terms.iter().enumerate() {
+        cand[t.amp.0] = t.amp.1 * sol[2 + j];
+        cand[t.tau] = taus[j];
+    }
+    if cand.iter().all(|v| v.is_finite()) {
+        Some(cand)
+    } else {
+        None
+    }
+}
+
+/// [`estimate_voigt`] for a compiled model whose detected structural
+/// pattern is a Voigt sum; `None` for every other pattern (and when the
+/// `struct-init` feature is off the detection never ran). This is the
+/// entry bench bins use to time the estimator end-to-end (the driver
+/// path itself only consumes single-column patterns).
+pub fn estimate_voigt_compiled(
+    c: &crate::expr::Compiled,
+    theta0: &[f64],
+    cols: &[Vec<f64>],
+    y: &[f64],
+    w: Option<&[f64]>,
+) -> Option<Vec<f64>> {
+    let si = c.struct_init.as_ref()?;
+    if si.kind != StructKind::Voigt {
+        return None;
+    }
+    estimate_voigt(si, theta0, cols, y, w)
 }
 
 /// Spacing of a strictly increasing uniform grid, or `None` when the grid
@@ -5544,5 +6156,137 @@ mod tests {
                 "cand {cand:?} vs truth {truth:?}"
             );
         }
+    }
+
+    fn init_of3(expr: &str) -> Option<StructInit> {
+        let vars = vec!["x".to_string(), "u".to_string(), "v".to_string()];
+        compile(expr, &vars, None).unwrap().struct_init
+    }
+
+    #[test]
+    fn detects_voigt_exported_forms() {
+        // bench/fitter/export.py printed form of impedance.py's free model
+        // at k=1. Params in first-use order: a0, t0, ell, r0.
+        let s = init_of3("a0*(u - v*x*exp(t0))/(x**2*exp(2*t0) + 1) + ell*v*x + r0*u")
+            .expect("voigt k=1");
+        assert_eq!(s.kind, StructKind::Voigt);
+        assert_eq!((s.var, s.voigt_u, s.voigt_v), (0, 1, 2));
+        assert_eq!(s.voigt_r0, Some((3, 1.0)));
+        assert_eq!(s.voigt_ell, Some((2, 1.0)));
+        assert_eq!(s.voigt_terms.len(), 1);
+        assert_eq!(s.voigt_terms[0].amp, (0, 1.0));
+        assert_eq!(s.voigt_terms[0].tau, 1);
+        // k=2 with terms in the suite's parameter order.
+        let params: Vec<String> = ["r0", "ell", "a0", "a1", "t0", "t1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let vars = vec!["x".to_string(), "u".to_string(), "v".to_string()];
+        let c = compile(
+            "a0*(u - v*x*exp(t0))/(x**2*exp(2*t0) + 1) + a1*(u - v*x*exp(t1))/(x**2*exp(2*t1) + 1) + ell*v*x + r0*u",
+            &vars,
+            Some(&params),
+        )
+        .unwrap();
+        let s = c.struct_init.expect("voigt k=2");
+        assert_eq!(s.kind, StructKind::Voigt);
+        assert_eq!(s.voigt_terms.len(), 2);
+        assert_eq!((s.voigt_terms[0].amp.0, s.voigt_terms[0].tau), (2, 4));
+        assert_eq!((s.voigt_terms[1].amp.0, s.voigt_terms[1].tau), (3, 5));
+        assert_eq!(s.voigt_r0, Some((0, 1.0)));
+        assert_eq!(s.voigt_ell, Some((1, 1.0)));
+        // (x*exp(t))**2 denominator spelling.
+        let s = init_of3("a0*(u - v*x*exp(t0))/(1+(x*exp(t0))**2) + ell*v*x + r0*u")
+            .expect("voigt squared spelling");
+        assert_eq!(s.kind, StructKind::Voigt);
+    }
+
+    #[test]
+    fn rejects_voigt_nonmatches() {
+        for expr in [
+            // Fixed-time form: constant relaxation rates, no tau parameter.
+            "a0*(u - 707.1067811865473*v*x)/(499999.99999999965*x**2 + 1) + ell*v*x + r0*u",
+            // Numerator sign flipped: (u + v*q) is a different basis.
+            "a0*(u + v*x*exp(t0))/(x**2*exp(2*t0) + 1) + ell*v*x + r0*u",
+            // Denominator constant is not exactly 1.
+            "a0*(u - v*x*exp(t0))/(x**2*exp(2*t0) + 2) + ell*v*x + r0*u",
+            // Denominator exponent not 2*t.
+            "a0*(u - v*x*exp(t0))/(x**2*exp(t0) + 1) + ell*v*x + r0*u",
+            // Missing inductive term.
+            "a0*(u - v*x*exp(t0))/(x**2*exp(2*t0) + 1) + r0*u",
+            // Amplitude reuses the tau index.
+            "t0*(u - v*x*exp(t0))/(x**2*exp(2*t0) + 1) + ell*v*x + r0*u",
+            // Parallel-RLC circuit form (single expanded fraction).
+            "(u*exp(r) + v*(x*(-x**2*exp(c + l) + 1)*exp(l) - x*exp(r)*exp(c + r)))/(x**2*exp(2*c + 2*r) + (-x**2*exp(c + l) + 1)**2)",
+        ] {
+            assert!(init_of3(expr).is_none(), "should reject {expr}");
+        }
+    }
+
+    #[test]
+    fn estimate_recovers_a_voigt_sum() {
+        // Stacked Debye data: 72 log-spaced frequencies in (e^-13, 1],
+        // real block then imaginary block (the suite's layout).
+        // Params (suite order): r0, ell, a0, a1, t0, t1.
+        let init = {
+            let params: Vec<String> = ["r0", "ell", "a0", "a1", "t0", "t1"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            let vars = vec!["x".to_string(), "u".to_string(), "v".to_string()];
+            compile(
+                "a0*(u - v*x*exp(t0))/(x**2*exp(2*t0) + 1) + a1*(u - v*x*exp(t1))/(x**2*exp(2*t1) + 1) + ell*v*x + r0*u",
+                &vars,
+                Some(&params),
+            )
+            .unwrap()
+            .struct_init
+            .expect("voigt")
+        };
+        let truth = [0.04, 0.03, 0.010, 0.006, 4.0, 9.0];
+        let n = 72usize;
+        let xs: Vec<f64> = (0..n).map(|i| (-13.0 + 13.0 * i as f64 / (n - 1) as f64).exp()).collect();
+        let mut cols: Vec<Vec<f64>> = vec![Vec::new(), Vec::new(), Vec::new()];
+        let mut y: Vec<f64> = Vec::new();
+        for (side, ui, vi) in [(0usize, 1.0, 0.0), (1usize, 0.0, 1.0)] {
+            for &x in &xs {
+                let mut v = if side == 0 { truth[0] } else { truth[1] * x };
+                for j in 0..2 {
+                    let q = x * truth[4 + j].exp();
+                    v += truth[2 + j] * (ui - vi * q) / (1.0 + q * q);
+                }
+                cols[0].push(x);
+                cols[1].push(ui);
+                cols[2].push(vi);
+                y.push(v);
+            }
+        }
+        // Zero start: the grid seed must carry the estimate.
+        let cand = estimate_voigt(&init, &[0.0; 6], &cols, &y, None).expect("voigt estimate");
+        let (mut got_taus, mut want_taus) = (
+            vec![cand[4], cand[5]],
+            vec![truth[4], truth[5]],
+        );
+        got_taus.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        want_taus.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        for (got, want) in got_taus.iter().zip(&want_taus) {
+            assert!((got - want).abs() < 0.25, "taus {cand:?} vs truth {truth:?}");
+        }
+        assert!((cand[0] - truth[0]).abs() < 5e-3, "cand {cand:?}");
+        assert!((cand[1] - truth[1]).abs() < 5e-3, "cand {cand:?}");
+    }
+
+    #[test]
+    fn estimate_voigt_rejects_non_selector_columns() {
+        let init = init_of3("a0*(u - v*x*exp(t0))/(x**2*exp(2*t0) + 1) + ell*v*x + r0*u").unwrap();
+        let m = 32usize;
+        let xs: Vec<f64> = (0..m).map(|i| (-6.0 + 6.0 * i as f64 / (m - 1) as f64).exp()).collect();
+        let cols = vec![
+            xs.clone(),
+            vec![0.5; m],
+            vec![0.5; m],
+        ];
+        let y = vec![0.1; m];
+        assert!(estimate_voigt(&init, &[0.0; 4], &cols, &y, None).is_none());
     }
 }
