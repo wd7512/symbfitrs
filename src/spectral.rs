@@ -27,6 +27,14 @@
 //! are filled from a fixed deterministic grid farthest-first, as in the
 //! exploration bench bin this code is adapted from.
 //!
+//! Cheap kind routing ([`spectral_estimate`], used by the driver): an
+//! O(m) shape check ([`exp_like`]) decides the estimator order. On
+//! exp-like data a validated Prony estimate runs first -- ESPRIT would
+//! otherwise burn a full Hankel SVD (~28 us at m=24) only to reject the
+//! real roots and fall back to Prony anyway. On all other data ESPRIT
+//! runs first, exactly as before. See [`exp_like`] for the rule and the
+//! measured separation behind it.
+//!
 //! The sinusoid estimator is constant-aware (v2): a constant term is a
 //! rank-1 Hankel component (pole at `z = 1`), so on odd-`p` (constant-
 //! bearing) mixtures the rank-`2k` ESPRIT subspace is misspecified and its
@@ -516,6 +524,212 @@ fn prony_k1(x: &[f64], y: &[f64], h: f64) -> Option<Vec<f64>> {
     }
 }
 
+/// One stride of the Prony recurrence solve: decimate by `stride`, solve
+/// the order-`k` recurrence by least squares, take companion eigenvalues,
+/// and filter roots (near-real, `0.02 < r < 1`, rate in `[0.01, 50]`);
+/// missing slots are log-grid filled and the result sorted ascending.
+/// Returns `(rates, valid)` where `valid` is the root-filter count before
+/// filling, or `None` when the stride is infeasible (fewer than `2k`
+/// decimated samples, or a non-positive decimated step).
+fn prony_stride_rates(x: &[f64], y: &[f64], k: usize, stride: usize) -> Option<(Vec<f64>, usize)> {
+    let seq: Vec<f64> = y.iter().step_by(stride).copied().collect();
+    let n = seq.len();
+    if n < 2 * k || stride >= x.len() {
+        return None; // need at least k recurrence equations
+    }
+    let h = x[stride] - x[0];
+    if h <= 0.0 {
+        return None;
+    }
+    // Hankel recurrence system: z_t = sum_j c_j z_{t-k+j}, t = k..n
+    let eqs = n - k;
+    let mut a = DMatrix::<f64>::zeros(eqs, k);
+    let mut bvec = vec![0.0f64; eqs];
+    for (row, t) in (k..n).enumerate() {
+        for j in 0..k {
+            a[(row, j)] = seq[t - k + j];
+        }
+        bvec[row] = seq[t];
+    }
+    let coef = solve_ls(&a, &bvec);
+
+    // Companion matrix: subdiagonal ones, last column = coef.
+    let mut comp = DMatrix::<f64>::zeros(k, k);
+    for i in 1..k {
+        comp[(i, i - 1)] = 1.0;
+    }
+    for i in 0..k {
+        comp[(i, k - 1)] = coef[i];
+    }
+    let eig = comp.complex_eigenvalues();
+
+    let mut rates: Vec<f64> = Vec::new();
+    for i in 0..k {
+        let z = eig[i];
+        let rate_ok = z.im.abs() <= 1e-3 * (1.0 + z.re.abs()) && z.re > 0.02 && z.re < 1.0;
+        if rate_ok {
+            let b = -(z.re.ln()) / h;
+            if b.is_finite() && (0.01..50.0).contains(&b) {
+                rates.push(b);
+            }
+        }
+    }
+    let valid = rates.len();
+    let mut rates = fill_rates(&rates, k);
+    rates.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    Some((rates, valid))
+}
+
+/// Cheap-path stride rule: the smallest power of two `>= m / (4k)`, at
+/// least 1 and at most 8, so the decimated length lies in `(2k, 4k]` (the
+/// recurrence system is overdetermined by 1-3x) whenever the caps allow.
+/// Small strides cluster the per-step roots `e^{-b·h·stride}` near 1
+/// (companion-polynomial conditioning degrades, worst at larger `k`);
+/// large strides push fast roots toward 0 and shrink the equation count.
+/// Measured on Lanczos-like data (m=24..64, k=2..5): this rule tracks the
+/// full scan's accuracy on clean data (median relative rate error ~1e-11
+/// at k=3) where the smaller-stride rule `pow2 <= m/(4k)` degrades at
+/// k=5, m=64 (12/16 cases within 1e-3 vs 15/16).
+fn prony_cheap_stride(m: usize, k: usize) -> usize {
+    let target = (m / (4 * k.max(1))).max(1);
+    let mut stride = 1usize;
+    while stride < target && stride < 8 {
+        stride *= 2;
+    }
+    stride
+}
+
+/// Robust baseline for the kind-routing shape check: the median of the
+/// pooled first and last [`SPECTRAL_EXP_LIKE_ENDS`] samples. `None` on
+/// empty or non-finite input. Deterministic (fixed-size sort).
+fn ends_median(y: &[f64]) -> Option<f64> {
+    use crate::constants::SPECTRAL_EXP_LIKE_ENDS;
+    if y.is_empty() || !y.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let e = SPECTRAL_EXP_LIKE_ENDS.min(y.len());
+    let mut ends: Vec<f64> = Vec::with_capacity(2 * e);
+    ends.extend_from_slice(&y[..e]);
+    ends.extend_from_slice(&y[y.len() - e..]);
+    ends.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = ends.len();
+    if n % 2 == 1 {
+        Some(ends[n / 2])
+    } else {
+        Some(0.5 * (ends[n / 2 - 1] + ends[n / 2]))
+    }
+}
+
+/// Sign changes of `y - ends_median(y)` (exact zeros skipped, as in
+/// [`esprit_k1`]'s crossing count). `None` iff [`ends_median`] is `None`.
+pub fn sign_changes_after_ends_median(y: &[f64]) -> Option<usize> {
+    let base = ends_median(y)?;
+    let mut crossings = 0usize;
+    let mut prev = 0.0f64;
+    for &v in y {
+        let s = v - base;
+        if s != 0.0 {
+            if prev != 0.0 && (s < 0.0) != (prev < 0.0) {
+                crossings += 1;
+            }
+            prev = s;
+        }
+    }
+    Some(crossings)
+}
+
+/// Direction changes (local extrema) of `y`: sign changes of the first
+/// differences, zero differences skipped. `None` on non-finite input.
+pub fn direction_changes(y: &[f64]) -> Option<usize> {
+    if !y.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let mut changes = 0usize;
+    let mut prev = 0.0f64;
+    for w in y.windows(2) {
+        let d = w[1] - w[0];
+        if d != 0.0 {
+            if prev != 0.0 && (d < 0.0) != (prev < 0.0) {
+                changes += 1;
+            }
+            prev = d;
+        }
+    }
+    Some(changes)
+}
+
+/// O(m) exp-like shape check for kind routing: is `y` shaped like a
+/// decaying-exponential mixture (few baseline crossings, near-monotone)
+/// rather than an oscillatory mixture? True iff `k >= 2`, `m >= 8`, all
+/// values finite, crossings of `y - ends_median(y)` at most
+/// [`SPECTRAL_EXP_LIKE_MAX_CROSSINGS`] and direction changes at most
+/// [`SPECTRAL_EXP_LIKE_MAX_EXTREMA`]. The thresholds are measured, not
+/// derived from `k`: on the suite generators (unit span, sinusoid
+/// frequencies <= 4*pi) crossings alone do not separate the kinds (~35%
+/// of sin mixtures cross an ends-median baseline only once, like exp
+/// data), while direction changes do (exp: median 0, <= 1 in >= 98% of
+/// cases including mixed-sign amplitudes and digit-rounded Lanczos
+/// data; sin with `k >= 2`: median 3, <= 1 in ~1-3%). False negatives
+/// (e.g. an exp mixture with several turns) cost only the missed
+/// shortcut -- the caller keeps the ESPRIT-first order. Deterministic;
+/// no RNG.
+pub fn exp_like(y: &[f64], k: usize) -> bool {
+    use crate::constants::{SPECTRAL_EXP_LIKE_MAX_CROSSINGS, SPECTRAL_EXP_LIKE_MAX_EXTREMA};
+    if k < 2 || y.len() < 8 {
+        return false;
+    }
+    let (Some(crossings), Some(extrema)) = (
+        sign_changes_after_ends_median(y),
+        direction_changes(y),
+    ) else {
+        return false;
+    };
+    crossings <= SPECTRAL_EXP_LIKE_MAX_CROSSINGS && extrema <= SPECTRAL_EXP_LIKE_MAX_EXTREMA
+}
+
+/// Validated Prony attempt for the routed path: the single cheap stride
+/// ([`prony_cheap_stride`]) at any `m`, accepted only when every root
+/// passes the validity filter (`valid == k`, no grid-filled slots).
+/// Sinusoid data (complex root pairs) essentially never satisfies this,
+/// so a misrouted sin case falls back to ESPRIT instead of taking filled
+/// Prony guesses; clean exp data satisfies it at the cheap-path sizes
+/// where routing matters (m <= `PRONY_CHEAP_MAX_M`). `k == 1` delegates
+/// to the self-validating [`prony_k1`] (the routed path does not select
+/// it -- see [`spectral_estimate`] -- but the helper stays total).
+fn prony_first(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
+    let h = uniform_step(x, y, k)?;
+    if k == 1 {
+        return prony_k1(x, y, h);
+    }
+    let (rates, valid) = prony_stride_rates(x, y, k, prony_cheap_stride(y.len(), k))?;
+    if valid == k {
+        Some(rates)
+    } else {
+        None
+    }
+}
+
+/// Routed spectral estimate used by the driver: exp-like data (see
+/// [`exp_like`]) tries the validated cheap Prony path ([`prony_first`])
+/// first and falls back to ESPRIT, then to the full Prony scan, only if
+/// that returns `None`; all other data keeps the ESPRIT-first order
+/// ([`esprit_frequencies`] then [`prony_rates`]) unchanged. The routed
+/// attempt never changes the result on sinusoid data: [`prony_first`]
+/// rejects it (`valid < k`) and ESPRIT then runs exactly as before.
+/// On clean exp data the result is the cheap-stride Prony estimate --
+/// the same values `prony_rates` returns via its own cheap path at
+/// `m <= PRONY_CHEAP_MAX_M` -- without paying ESPRIT's Hankel SVD first
+/// (measured ~28 us at m=24, vs ~1.5 us for the whole routed estimate;
+/// bench bin `kindroute`).
+pub fn spectral_estimate(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
+    if exp_like(y, k) {
+        if let Some(rates) = prony_first(x, y, k) {
+            return Some(rates);
+        }
+    }
+    esprit_frequencies(x, y, k).or_else(|| prony_rates(x, y, k))
+}
+
 /// Estimate `k` decay rates of `y[t] = sum_i a_i exp(-b_i x[t])` on a
 /// uniform grid via Prony's method: the samples satisfy an order-`k`
 /// linear recurrence; solve for its coefficients by least squares on a
@@ -532,59 +746,39 @@ fn prony_k1(x: &[f64], y: &[f64], h: f64) -> Option<Vec<f64>> {
 /// yields a valid root, so the caller can keep its own start (e.g. on
 /// sinusoid data, whose roots are complex pairs). Returns `k` rates sorted
 /// ascending. `k == 1` takes the cheap [`prony_k1`] path (no SVD).
+///
+/// Cheap small-`m` path (`m <= PRONY_CHEAP_MAX_M`): a single stride from
+/// [`prony_cheap_stride`] is tried first, without the `exp_mse` scoring
+/// (the scoring solve costs about as much as the recurrence solve itself
+/// at these sizes: measured 1.1 us vs 0.6 us on the m=24 Lanczos system).
+/// The result is accepted only when every root passes the validity
+/// filter (`valid == k`, so no grid-filled slots); otherwise execution
+/// falls through to the full scan above, unchanged. At m=24, k=3 the
+/// estimator drops from ~8.2 us (four strides, each an SVD solve + an
+/// eigendecomposition + a scoring solve) to ~1.5 us, which is what makes
+/// a Prony start net >2x on the microsecond Lanczos fits (see
+/// `PRONY_CHEAP_MAX_M` in `constants`).
 pub fn prony_rates(x: &[f64], y: &[f64], k: usize) -> Option<Vec<f64>> {
     let h = uniform_step(x, y, k)?;
     if k == 1 {
         return prony_k1(x, y, h);
     }
+    if x.len() <= crate::constants::PRONY_CHEAP_MAX_M {
+        if let Some((rates, valid)) =
+            prony_stride_rates(x, y, k, prony_cheap_stride(x.len(), k))
+        {
+            if valid == k {
+                return Some(rates);
+            }
+        }
+        // Infeasible or partially valid: fall through to the full scan.
+    }
     let mut best: Option<(f64, Vec<f64>, usize, usize)> = None; // (mse, rates, valid, stride)
 
     for &stride in &[1usize, 2, 4, 8] {
-        let seq: Vec<f64> = y.iter().step_by(stride).copied().collect();
-        let n = seq.len();
-        if n < 2 * k || stride >= x.len() {
-            continue; // need at least k recurrence equations
-        }
-        let h = x[stride] - x[0];
-        if h <= 0.0 {
+        let Some((rates, valid)) = prony_stride_rates(x, y, k, stride) else {
             continue;
-        }
-        // Hankel recurrence system: z_t = sum_j c_j z_{t-k+j}, t = k..n
-        let eqs = n - k;
-        let mut a = DMatrix::<f64>::zeros(eqs, k);
-        let mut bvec = vec![0.0f64; eqs];
-        for (row, t) in (k..n).enumerate() {
-            for j in 0..k {
-                a[(row, j)] = seq[t - k + j];
-            }
-            bvec[row] = seq[t];
-        }
-        let coef = solve_ls(&a, &bvec);
-
-        // Companion matrix: subdiagonal ones, last column = coef.
-        let mut comp = DMatrix::<f64>::zeros(k, k);
-        for i in 1..k {
-            comp[(i, i - 1)] = 1.0;
-        }
-        for i in 0..k {
-            comp[(i, k - 1)] = coef[i];
-        }
-        let eig = comp.complex_eigenvalues();
-
-        let mut rates: Vec<f64> = Vec::new();
-        for i in 0..k {
-            let z = eig[i];
-            let rate_ok = z.im.abs() <= 1e-3 * (1.0 + z.re.abs()) && z.re > 0.02 && z.re < 1.0;
-            if rate_ok {
-                let b = -(z.re.ln()) / h;
-                if b.is_finite() && (0.01..50.0).contains(&b) {
-                    rates.push(b);
-                }
-            }
-        }
-        let valid = rates.len();
-        let mut rates = fill_rates(&rates, k);
-        rates.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        };
         let mse = exp_mse(x, y, &rates);
         let replace = match &best {
             None => true,
@@ -686,6 +880,64 @@ mod tests {
     }
 
     #[test]
+    fn prony_cheap_stride_rule() {
+        // Smallest pow2 >= m/(4k), in [1, 8]: decimated length in (2k, 4k].
+        assert_eq!(prony_cheap_stride(24, 3), 2);
+        assert_eq!(prony_cheap_stride(32, 3), 2);
+        assert_eq!(prony_cheap_stride(64, 3), 8);
+        assert_eq!(prony_cheap_stride(64, 5), 4);
+        assert_eq!(prony_cheap_stride(24, 5), 1);
+        assert_eq!(prony_cheap_stride(64, 2), 8);
+        assert_eq!(prony_cheap_stride(16, 2), 2);
+    }
+
+    #[test]
+    fn prony_cheap_small_m_recovers_lanczos_rates() {
+        // The cheap path (m=24 <= PRONY_CHEAP_MAX_M, stride 2 for k=3) must
+        // recover the Lanczos1 generating rates to <1e-6 (measured ~2e-9).
+        let x = linspace(24, 0.0, 1.15);
+        let amps = [0.0951, 0.8607, 1.5576];
+        let rates = [1.0, 3.0, 5.0];
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| amps.iter().zip(rates).map(|(&a, b)| a * (-b * xi).exp()).sum())
+            .collect();
+        let est = prony_rates(&x, &y, 3).expect("clean Lanczos-like exp mixture");
+        assert_close_sorted(&est, &rates);
+        // The cheap stride result is exactly the stride-2 result.
+        assert_eq!(est, prony_stride_rates(&x, &y, 3, 2).unwrap().0);
+
+        // m=64, k=5 exercises the cheap path at the threshold (stride 4).
+        let x = linspace(64, 0.0, 1.0);
+        let amps = [1.1, 0.6, 1.4, 0.8, 1.0];
+        let rates = [0.5, 1.2, 2.5, 4.0, 5.5];
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| amps.iter().zip(rates).map(|(&a, b)| a * (-b * xi).exp()).sum())
+            .collect();
+        let est = prony_rates(&x, &y, 5).expect("clean k=5 exp mixture");
+        for (g, w) in est.iter().zip(&rates) {
+            assert!((g - w).abs() < 1e-3, "est {est:?}, want {rates:?}");
+        }
+
+        // Sinusoid data at small m exercises the valid<k fall-through.
+        let x = linspace(24, 0.0, 1.15);
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| (2.0 * xi).sin() + (5.0 * xi).sin() + (9.0 * xi).sin())
+            .collect();
+        // On this sin mixture every stride has exactly one valid root
+        // (valid=1 < k=3), so the cheap stride-2 result must NOT be taken:
+        // prony_rates falls through to the full scan (whose mse winner is
+        // the stride-1 filled rates, the pre-cheap-path behaviour).
+        let cheap = prony_stride_rates(&x, &y, 3, prony_cheap_stride(x.len(), 3)).unwrap();
+        assert_eq!(cheap.1, 1);
+        let est = prony_rates(&x, &y, 3).expect("full-scan fallback result");
+        assert_eq!(est, prony_stride_rates(&x, &y, 3, 1).unwrap().0);
+        assert_ne!(est, cheap.0);
+    }
+
+    #[test]
     fn esprit_k1_recovers_single_frequency_and_rejects_exp() {
         let x = linspace(64, 0.0, 1.0);
         for &b in &[1.0f64, 2.5, 6.0, 12.0] {
@@ -713,6 +965,63 @@ mod tests {
             prony_rates(&x, &y, 1).is_none(),
             "sin data must be rejected"
         );
+    }
+
+    #[test]
+    fn kind_routing_shape_counts() {
+        // Monotone decay: one baseline crossing, no direction change.
+        let mono: Vec<f64> = (0..24).map(|i| (-3.0 * i as f64 / 23.0).exp()).collect();
+        assert_eq!(sign_changes_after_ends_median(&mono), Some(1));
+        assert_eq!(direction_changes(&mono), Some(0));
+        assert!(exp_like(&mono, 3));
+        // Alternating signal: many of both.
+        let alt: Vec<f64> = (0..24).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        assert_eq!(direction_changes(&alt), Some(22));
+        assert!(!exp_like(&alt, 3));
+        // The k == 1 gate: routing never selects Prony-first there.
+        assert!(!exp_like(&mono, 1));
+        // Non-finite / too-short data is never exp-like.
+        let mut bad = mono.clone();
+        bad[3] = f64::NAN;
+        assert!(!exp_like(&bad, 3));
+        assert_eq!(sign_changes_after_ends_median(&bad), None);
+        assert_eq!(direction_changes(&bad), None);
+        assert!(!exp_like(&mono[..7], 3));
+    }
+
+    #[test]
+    fn spectral_estimate_routes_exp_to_prony_and_sin_to_esprit() {
+        // Lanczos-shaped exp mixture (m=24 <= PRONY_CHEAP_MAX_M): the
+        // routed estimate is the cheap-stride Prony result, identical to
+        // what prony_rates returns via its own cheap path.
+        let x = linspace(24, 0.0, 1.15);
+        let amps = [0.0951, 0.8607, 1.5576];
+        let rates = [1.0, 3.0, 5.0];
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| amps.iter().zip(rates).map(|(&a, b)| a * (-b * xi).exp()).sum())
+            .collect();
+        assert!(exp_like(&y, 3), "clean exp mixture must route to Prony");
+        let est = spectral_estimate(&x, &y, 3).expect("routed exp estimate");
+        assert_close_sorted(&est, &rates);
+        assert_eq!(est, prony_rates(&x, &y, 3).expect("prony estimate"));
+        assert_eq!(est, prony_first(&x, &y, 3).expect("validated prony"));
+
+        // Sin mixture (p=8 shape, k=4): not exp-like, and even on the
+        // routed path the validated Prony attempt rejects the complex
+        // roots, so the estimate is bit-identical to plain ESPRIT.
+        let x = linspace(64, 0.0, 1.0);
+        let amps = [1.0, -0.7, 1.3, 0.9];
+        let freqs = [2.0, 5.0, 9.0, 11.5];
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| amps.iter().zip(freqs).map(|(&a, b)| a * (b * xi).sin()).sum())
+            .collect();
+        assert!(!exp_like(&y, 4), "sin mixture must not route to Prony");
+        assert_eq!(prony_first(&x, &y, 4), None);
+        let est = spectral_estimate(&x, &y, 4).expect("routed sin estimate");
+        assert_eq!(est, esprit_frequencies(&x, &y, 4).expect("esprit estimate"));
+        assert_close_sorted(&est, &freqs);
     }
 
     #[test]

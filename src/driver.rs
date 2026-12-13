@@ -192,8 +192,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         }
     }
     // Spectral start (prototype): the caller declared which parameters are
-    // frequencies/rates; estimate them from the single data column (ESPRIT
-    // for undamped sinusoids, Prony as fallback for decaying exponentials)
+    // frequencies/rates; estimate them from the single data column via the
+    // kind-routed estimator (`spectral_estimate`: validated cheap Prony
+    // first on exp-like data, ESPRIT-first otherwise -- see `spectral`)
     // and override only those start entries, keeping the rest from p0. The
     // expression is not inspected, so a model mixing both kinds in one
     // index list is unsupported; both estimators returning None (e.g.
@@ -206,8 +207,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     if let Some(idx) = &options.spectral_init {
         let gated = p >= crate::constants::SPECTRAL_MIN_P && p <= crate::constants::SPECTRAL_MAX_P;
         if data.x.len() == 1 && gated && !idx.is_empty() && idx.iter().all(|&i| i < p) {
-            let est = crate::spectral::esprit_frequencies(&data.x[0], &data.y, idx.len())
-                .or_else(|| crate::spectral::prony_rates(&data.x[0], &data.y, idx.len()));
+            let est = crate::spectral::spectral_estimate(&data.x[0], &data.y, idx.len());
             if let Some(est) = est {
                 for (&i, &v) in idx.iter().zip(&est) {
                     theta0[i] = v;
