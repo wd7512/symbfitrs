@@ -131,7 +131,15 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
     }
+    // Spectral start data (detected mixtures only, small models):
+    // cloned before the problem consumes them; estimator time comes
+    // out of the same budget via the tracker deadline below.
+    let spec_data = ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some())
+        .then(|| (data.x[0].clone(), data.y.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
+        crate::spectral::apply(&mut prob, &mut theta0, &opts, det, (sx, sy));
+    }
     let mut tr = Tracker::new(
         options.budget_ms - t0.elapsed().as_secs_f64() * 1e3,
         prob.inv_scale,

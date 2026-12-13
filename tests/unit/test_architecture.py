@@ -39,6 +39,7 @@ BUDGETS = {
     "src/solvers/full.rs": 90,
     "src/solvers/core.rs": 220,
     "src/solvers/varpro.rs": 220,
+    "src/spectral.rs": 340,
     "src/expr.rs": 750,
     "python/symbfitrs/__init__.py": 250,
     "python/symbfitrs/diagnose.py": 155,
