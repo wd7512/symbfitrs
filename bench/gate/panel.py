@@ -28,6 +28,15 @@ the v4 workload (see ``docs/how-to/how-to-change-the-panel.md``): per-group
 stratum caps in ``PANEL_CAPS``, all reproducers forced into STC, and empirical
 suites taking their STC subset suite-globally. See the calibration record for
 activation criteria.
+
+Panel v5 retains the v4 membership verbatim and adds the deterministic
+piecewise cases (``piecewise/...``, #264) to the frontier only: builds
+predating the syntax cannot compile them, so release evidence can never
+qualify them under ``select()``; eligibility is the corrected-build rule on
+the new cases only (solved within ``COMFORT`` in every candidate run, compile
+failure in every base run; see ``source.addition`` in the panel file and
+``docs/calibration/panel-v5.md``). The timed panel and STC subset are
+unchanged, so no recalibration is needed.
 """
 
 import argparse
@@ -38,10 +47,16 @@ from copy import deepcopy
 from pathlib import Path
 
 from .quality import FINISHED, solved
-from .workload import build_compact_v4_workload, build_compact_workload, canonical
+from .workload import (
+    build_compact_v4_workload,
+    build_compact_v5_workload,
+    build_compact_workload,
+    canonical,
+)
 
 PANEL_DIR = Path(__file__).resolve().parents[1] / "panel"
-PANEL_FILE = PANEL_DIR / "panel-v4.json"
+PANEL_FILE = PANEL_DIR / "panel-v5.json"
+PANEL_V4_FILE = PANEL_DIR / "panel-v4.json"
 COMFORT = 0.25
 WHOLE_GROUPS = ("mgh", "nist", "fitbenchmarking", "reproducer")
 STRATUM_CAP = 64
@@ -71,12 +86,14 @@ PANEL_STC_GLOBAL_STEP = 15
 REPEAT_REDUCTION_DIVISOR = 6
 
 # Pinned digests of the resolved case lists (workload.canonical). A change to any of
-# them means a new panel version, approved by the owner.
+# them means a new panel version, approved by the owner. (Panel-v5 values; the v4
+# file digest is kept so the v5 builder can verify the membership it retains.)
 PANEL_SHA256 = "82d28333a6bfa30782f0cf9e280fea1b38af3ce3f970a1af42a5750c3b1561a6"
 STC_SHA256 = "317f7e77c8088ab78d467faf4c8821d2bbb183e325730d1a693f166b7dac721a"
-FRONTIER_SHA256 = "ed3d00fbd7a32348053c483b176c4f48f29e55a233de6ad0d7b7095a66c37703"
+FRONTIER_SHA256 = "594cae5c7557b88ad58192f592d59f184f8307198716ee3a7821904767023370"
 # The file itself (membership, STC frontier and repeats).
-PANEL_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa"
+PANEL_FILE_SHA256 = "7514d81ee18ae54d497160a696137135d7c7822fc228f9217062b036295b5dda"
+PANEL_V4_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa"
 
 
 def stratum(case_id: str) -> str:
@@ -176,6 +193,38 @@ def with_weighted_reproducer(chosen):
     return chosen
 
 
+PIECEWISE_PREFIX = "piecewise/"
+# #264 evidence for the piecewise frontier addition (panel v5): the candidate
+# build (#265) solves every piecewise case in every run within COMFORT; the
+# 0.3.4 release build cannot compile the expressions and records a failure.
+# Recorded evidence: docs/calibration/piecewise-panel-v5-evidence.json.
+PIECEWISE_ADDITION = {
+    "prefix": PIECEWISE_PREFIX,
+    "issue": 264,
+    "base": "panel-v4 membership verbatim; only the piecewise cases added, to the frontier",
+    "evidence_runs": 3,
+    "eligibility": (
+        "on the new cases only: solved() and time_ms <= COMFORT*budget in every "
+        "candidate run; status 'failure' (compile) in every base (0.3.4) run"
+    ),
+}
+
+
+def with_piecewise_frontier(chosen, cases):
+    """Admit every ``piecewise/...`` workload case to the frontier, in workload order."""
+    piecewise = [c["id"] for c in cases if c["id"].startswith(PIECEWISE_PREFIX)]
+    if not piecewise:
+        return chosen
+    chosen = deepcopy(chosen)
+    wanted = set(chosen["frontier"]) | set(piecewise)
+    order = {c["id"]: i for i, c in enumerate(cases)}
+    chosen["frontier"] = sorted(wanted, key=lambda cid: order[cid])
+    chosen["frontier_stc"] = chosen["frontier"][::STC_STEP]
+    for key in ("panel", "stc"):
+        chosen[key] = [cid for cid in chosen[key] if not cid.startswith(PIECEWISE_PREFIX)]
+    return chosen
+
+
 def load(path: Path = PANEL_FILE, pinned: bool = True) -> dict:
     content = path.read_bytes()
     if pinned and hashlib.sha256(content).hexdigest() != PANEL_FILE_SHA256:
@@ -184,7 +233,7 @@ def load(path: Path = PANEL_FILE, pinned: bool = True) -> dict:
 
 
 def resolve(ids: list[str], workload: list[dict] | None = None) -> list[dict]:
-    by_id = {case["id"]: case for case in (workload or build_compact_v4_workload())}
+    by_id = {case["id"]: case for case in (workload or build_compact_v5_workload())}
     missing = [cid for cid in ids if cid not in by_id]
     if missing:
         raise ValueError(f"panel ids missing from the workload: {missing[:5]}")
@@ -203,12 +252,12 @@ def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
     Returns ``timed`` (panel cases, with ``repeats``) and ``frontier``.
     """
     spec = load()
-    workload = workload or build_compact_v4_workload()
+    workload = workload or build_compact_v5_workload()
     pins = {"panel": PANEL_SHA256, "stc": STC_SHA256, "frontier": FRONTIER_SHA256}
     resolved = {name: resolve(spec[name], workload) for name in pins}
     for name, pin in pins.items():
         if canonical(resolved[name]) != pin:
-            raise ValueError(f"panel-v4 {name} cases changed: a new panel version is required")
+            raise ValueError(f"panel-v5 {name} cases changed: a new panel version is required")
     timed = resolved["stc" if stage == "stc" else "panel"]
     frontier = resolve(spec["frontier_stc"], workload) if stage == "stc" else resolved["frontier"]
     repeats = spec["repeats"]
@@ -222,11 +271,12 @@ def _evidence(args):
     """Fit the workload with an installed build ``runs`` times (quality records)."""
     from .workers import ask, worker, write_cases
 
-    cases = (
-        build_compact_v4_workload()
-        if getattr(args, "workload", "compact") == "v4"
-        else build_compact_workload()
-    )
+    builders = {
+        "compact": build_compact_workload,
+        "v4": build_compact_v4_workload,
+        "v5": build_compact_v5_workload,
+    }
+    cases = builders[getattr(args, "workload", "v5")]()
     path = write_cases(cases, args.out.with_suffix(".cases.json"))
     runs = []
     with worker(args.python, path) as proc:
@@ -245,27 +295,49 @@ def v4_repeats(repeats):
 
 
 def _build(args):
-    cases = build_compact_v4_workload()
-    runs = [run for path in args.evidence for run in json.loads(path.read_text())["runs"]]
-    chosen = with_weighted_reproducer(
-        select(
-            cases,
-            runs,
-            caps=PANEL_CAPS,
-            stc_all=PANEL_STC_ALL,
-            stc_suite_global=PANEL_STC_SUITE_GLOBAL,
-            stc_global_step=PANEL_STC_GLOBAL_STEP,
-        )
-    )
-    chosen["repeats"] = v4_repeats(chosen["repeats"])
+    """Write panel-v5: v4 membership verbatim plus the piecewise frontier cases.
+
+    Evidence files are calibration records (``builds.candidate.runs`` /
+    ``builds.base.runs`` over the piecewise cases; see
+    ``docs/calibration/piecewise-panel-v5-evidence.json``). Eligibility is
+    checked here, not assumed: every piecewise case solved within COMFORT in
+    every candidate run and a compile failure in every base run.
+    """
+    cases = build_compact_v5_workload()
+    piecewise = [c for c in cases if c["id"].startswith(PIECEWISE_PREFIX)]
+    cand_runs, base_runs = [], []
     digest = hashlib.sha256()
     for path in sorted(args.evidence):
         digest.update(path.read_bytes())
+        doc = json.loads(path.read_text())
+        cand_runs.extend(doc["builds"]["candidate"]["runs"])
+        base_runs.extend(doc["builds"]["base"]["runs"])
+    if not cand_runs or not base_runs:
+        raise ValueError("piecewise evidence needs candidate and base runs")
+    slowest = 0.0
+    for case in piecewise:
+        for runs, label in ((cand_runs, "candidate"), (base_runs, "base")):
+            for run in runs:
+                record = {r["id"]: r for r in run}[case["id"]]
+                if label == "candidate":
+                    if not solved(case, record) or record["time_ms"] > COMFORT * case["budget_ms"]:
+                        raise ValueError(f"{case['id']} is not a comfortable candidate solve")
+                    slowest = max(slowest, record["time_ms"])
+                elif record["status"] != "failure":
+                    raise ValueError(f"{case['id']} does not fail to compile on the base build")
+    content = PANEL_V4_FILE.read_bytes()
+    if hashlib.sha256(content).hexdigest() != PANEL_V4_FILE_SHA256:
+        raise ValueError("panel-v4 file changed: v5 retains its membership verbatim")
+    v4 = json.loads(content)
+    chosen = with_piecewise_frontier(
+        {k: deepcopy(v4[k]) for k in ("panel", "stc", "frontier", "frontier_stc", "repeats")},
+        cases,
+    )
     spec = {
-        "version": 4,
+        "version": 5,
         "source": {
             "build": args.source,
-            "runs": len(runs),
+            "runs": len(cand_runs) + len(base_runs),
             "evidence_sha256": digest.hexdigest(),
             "tier3_canonical_sha256": canonical(cases),  # the workload digest; key kept from Tier 3
             "rule": {
@@ -281,8 +353,15 @@ def _build(args):
                 "max_repeats": MAX_REPEATS,
                 "repeat_reduction_divisor": REPEAT_REDUCTION_DIVISOR,
             },
-            "candidate": "D2-rebuilt-trim",
+            "candidate": "v4-membership-verbatim-plus-piecewise-frontier",
             "addition": WEIGHTED_ADDITION,
+            "frontier_addition": {
+                **PIECEWISE_ADDITION,
+                "cases": [c["id"] for c in piecewise],
+                "evidence_sha256": digest.hexdigest(),
+                "evidence_runs": len(cand_runs),
+                "slowest_ms": slowest,
+            },
         },
         **chosen,
     }
@@ -290,6 +369,7 @@ def _build(args):
     by_id = {case["id"]: case for case in cases}
     for name in ("panel", "stc", "frontier"):
         print(name, len(chosen[name]), canonical([by_id[c] for c in chosen[name]]))
+    print("panel_file", hashlib.sha256(PANEL_FILE.read_bytes()).hexdigest())
 
 
 def main(argv=None):
@@ -298,10 +378,10 @@ def main(argv=None):
     ev = sub.add_parser("evidence", help="record quality runs of one installed build")
     ev.add_argument("--python", required=True, help="the build's venv interpreter")
     ev.add_argument("--runs", type=int, default=3)
-    ev.add_argument("--workload", choices=("compact", "v4"), default="v4")
+    ev.add_argument("--workload", choices=("compact", "v4", "v5"), default="v5")
     ev.add_argument("--mult", type=float, default=1.0, help="deadline multiple of the budget")
     ev.add_argument("--out", type=Path, required=True)
-    bd = sub.add_parser("build", help="write panel-v4.json from evidence files")
+    bd = sub.add_parser("build", help="write panel-v5.json from piecewise evidence files")
     bd.add_argument("evidence", type=Path, nargs="+")
     bd.add_argument("--source", required=True, help="the build the evidence came from")
     cs = sub.add_parser("cases", help="write one stage's resolved cases as JSON")
