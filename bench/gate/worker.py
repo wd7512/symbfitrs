@@ -60,7 +60,27 @@ class Cases:
     def fit(self, i, budget_ms):
         row = self.rows[i]
         x, y = self.data[i]
-        return self.model(i).fit(x, y, p0=row["p0"], weights=row["weights"], budget_ms=budget_ms)
+        started = time.perf_counter()
+        try:
+            model = self.model(i)
+        except ValueError:
+            # A build that cannot compile the expression cannot solve the case:
+            # record it unsolved instead of aborting the whole run (panel v5, #264).
+            return _CompileFailure((time.perf_counter() - started) * 1e3)
+        return model.fit(x, y, p0=row["p0"], weights=row["weights"], budget_ms=budget_ms)
+
+
+class _CompileFailure:
+    """The recordable shape of a fit that never started (expression did not compile)."""
+
+    def __init__(self, time_ms):
+        self.params = []
+        self.status = "failure"
+        self.loss = math.inf
+        self.nfev = 0
+        self.steps = 0
+        self.n_nonfinite = 0
+        self.time_ms = time_ms
 
 
 def record(row, result):
