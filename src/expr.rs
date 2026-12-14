@@ -24,16 +24,21 @@ type Id = u32;
 type Node = Op<u64>;
 
 impl<C> Op<C> {
-    pub(crate) fn args(&self) -> [Option<u32>; 3] {
+    // Visit only actual operands; materialising three optional registers penalises every bind.
+    #[inline]
+    pub(crate) fn visit_args(&self, mut visit: impl FnMut(u32)) {
         match *self {
-            Self::Const(_) | Self::Var(_) | Self::Param(_) => [None; 3],
-            Self::Bin(_, a, b) => [Some(a), (a != b).then_some(b), None],
-            Self::Select(a, b, c) => [
-                Some(a),
-                (a != b).then_some(b),
-                (c != a && c != b).then_some(c),
-            ],
-            Self::Un(_, a) | Self::PowI(a, _) => [Some(a), None, None],
+            Self::Const(_) | Self::Var(_) | Self::Param(_) => {}
+            Self::Un(_, a) | Self::PowI(a, _) => visit(a),
+            Self::Bin(_, a, b) => {
+                visit(a);
+                visit(b);
+            }
+            Self::Select(a, b, c) => {
+                visit(a);
+                visit(b);
+                visit(c);
+            }
         }
     }
 }
@@ -432,10 +437,8 @@ impl Graph {
         for j in 0..n {
             let d = &deps[grads[j] as usize];
             let hits = |k: usize| d[k / 64] >> (k % 64) & 1 == 1;
-            if switches[j / 64] & (1 << (j % 64)) == 0
-                && !hits(j)
-                && !linear.iter().any(|&k| hits(k))
-            {
+            let switch = switches[j / 64] & (1 << (j % 64)) != 0;
+            if !switch && !hits(j) && !linear.iter().any(|&k| hits(k)) {
                 linear.push(j);
             }
         }
@@ -451,11 +454,11 @@ impl Graph {
             if let Node::Param(k) = *n {
                 d[k as usize / 64] |= 1 << (k % 64);
             }
-            for a in n.args().into_iter().flatten() {
+            n.visit_args(|a| {
                 for (w, x) in d.iter_mut().zip(&deps[a as usize]) {
                     *w |= x;
                 }
-            }
+            });
             deps.push(d);
         }
         deps
@@ -469,7 +472,7 @@ impl Graph {
             if std::mem::replace(&mut needed[i as usize], true) {
                 continue;
             }
-            stack.extend(self.nodes[i as usize].args().into_iter().flatten());
+            self.nodes[i as usize].visit_args(|a| stack.push(a));
         }
         let mut reg = vec![u32::MAX; self.nodes.len()];
         let mut ops = Vec::new();

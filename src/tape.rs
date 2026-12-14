@@ -176,14 +176,12 @@ fn binary(
     }
 }
 
-fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, usize) {
-    let args = |op: &Op| op.args().into_iter().flatten().map(|r| r as usize);
-    let mut last = vec![usize::MAX; width.len()];
-    for (i, op) in prog.ops.iter().enumerate() {
-        for r in args(op) {
-            last[r] = i;
-        }
-    }
+fn offsets(
+    prog: &Program,
+    width: &[usize],
+    dynamic: &[bool],
+    mut last: Vec<usize>,
+) -> (Vec<usize>, usize) {
     for &r in prog.outputs.iter().flatten() {
         last[r as usize] = usize::MAX;
     }
@@ -202,11 +200,13 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
             off.push(total);
             total = total.saturating_add(width[i]);
         }
-        for r in args(op) {
+        op.visit_args(|r| {
+            let r = r as usize;
+            // A duplicate operand cannot free twice: the new link is MAX or an earlier register (< i).
             if dynamic[r] && last[r] == i {
                 last[r] = std::mem::replace(&mut free[pool(r)], r);
             }
-        }
+        });
     }
     (off, total)
 }
@@ -330,6 +330,7 @@ impl Bound {
         let n = prog.ops.len();
         let mut width = vec![1usize; n];
         let mut is_dyn = vec![false; n];
+        let mut last = vec![usize::MAX; n];
         for (i, op) in prog.ops.iter().enumerate() {
             match *op {
                 Op::Var(j) => {
@@ -344,15 +345,14 @@ impl Bound {
                     }
                     is_dyn[i] = true;
                 }
-                _ => {
-                    for r in op.args().into_iter().flatten() {
-                        width[i] = width[i].max(width[r as usize]);
-                        is_dyn[i] |= is_dyn[r as usize];
-                    }
-                }
+                _ => op.visit_args(|r| {
+                    last[r as usize] = i;
+                    width[i] = width[i].max(width[r as usize]);
+                    is_dyn[i] |= is_dyn[r as usize];
+                }),
             }
         }
-        let (off, total) = offsets(&prog, &width, &is_dyn);
+        let (off, total) = offsets(&prog, &width, &is_dyn, last);
         // Operand offsets use 31 bits. Reject oversized layouts before narrowing or allocating.
         if total > MAX_SLOTS {
             return Err("expression tape exceeds the 31-bit buffer limit".into());
