@@ -5,6 +5,9 @@
 //! stored once, so the DAG is already common-subexpression-eliminated and in topological order.
 //! A [`Program`] is the DAG's nodes reachable from the requested outputs.
 //!
+//! Comparisons `< <= > >=` bind below arithmetic and yield 0 or 1. `where(c,a,b)` selects
+//! a for nonzero c, b for zero and propagates NaN. Both arms run; only the chosen derivative
+//! contributes. `clip(x,lo,hi)` expands to `min(max(x,lo),hi)`.
 //! Grammar: numbers, names, `+ - * / ^ **`, parentheses, unary minus, and the functions
 //! `exp log ln sqrt sin cos tan tanh sinh cosh atan arctan asin arcsin acos arccos abs sign
 //! erf erfc` and two-argument `max min pow`. `pi` is π. A name is a variable when listed as one
@@ -19,6 +22,26 @@ use crate::tape::{Bin, Op, Program, Un};
 type Id = u32;
 
 type Node = Op<u64>;
+
+impl<C> Op<C> {
+    // Visit only actual operands; materialising three optional registers penalises every bind.
+    #[inline]
+    pub(crate) fn visit_args(&self, mut visit: impl FnMut(u32)) {
+        match *self {
+            Self::Const(_) | Self::Var(_) | Self::Param(_) => {}
+            Self::Un(_, a) | Self::PowI(a, _) => visit(a),
+            Self::Bin(_, a, b) => {
+                visit(a);
+                visit(b);
+            }
+            Self::Select(a, b, c) => {
+                visit(a);
+                visit(b);
+                visit(c);
+            }
+        }
+    }
+}
 
 fn un_f(op: Un, x: f64) -> f64 {
     match op {
@@ -44,8 +67,18 @@ fn un_f(op: Un, x: f64) -> f64 {
     }
 }
 
+pub(crate) fn compare(x: f64, y: f64, result: bool) -> f64 {
+    if x.is_nan() || y.is_nan() {
+        f64::NAN
+    } else {
+        f64::from(result)
+    }
+}
+
 fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
     match op {
+        Bin::Lt => compare(a, b, a < b),
+        Bin::Le => compare(a, b, a <= b),
         Bin::Add => a + b,
         Bin::Sub => a - b,
         Bin::Mul => a * b,
@@ -98,6 +131,23 @@ impl Graph {
             }
         }
         self.add(Node::Un(op, a))
+    }
+
+    fn select(&mut self, c: Id, a: Id, b: Id) -> Id {
+        if let Some(x) = self.konst(c) {
+            return match x {
+                0.0 => b,
+                v if v.is_nan() => c,
+                _ => a,
+            };
+        }
+        if matches!(self.nodes[c as usize], Node::Bin(Bin::Lt | Bin::Le, _, _))
+            && self.konst(a) == Some(1.0)
+            && self.konst(b) == Some(0.0)
+        {
+            return c;
+        }
+        self.add(Node::Select(c, a, b))
     }
 
     fn neg(&mut self, a: Id) -> Id {
@@ -173,6 +223,16 @@ impl Graph {
                     self.bin(Bin::Mul, g, da)
                 }
             }
+            Node::Select(c, a, b) => {
+                let da = self.diff(a, j, memo);
+                let db = self.diff(b, j, memo);
+                // Keep unrelated derivatives structurally zero for linear detection.
+                if da == db {
+                    da
+                } else {
+                    self.select(c, da, db)
+                }
+            }
             Node::Bin(op, a, b) => {
                 let da = self.diff(a, j, memo);
                 let db = self.diff(b, j, memo);
@@ -243,6 +303,7 @@ impl Graph {
 
     fn bin_deriv(&mut self, op: Bin, [a, b]: [Id; 2], [da, db]: [Id; 2], f: Id) -> Id {
         match op {
+            Bin::Lt | Bin::Le => self.c(0.0),
             Bin::Add => self.bin(Bin::Add, da, db),
             Bin::Sub => self.bin(Bin::Sub, da, db),
             Bin::Mul | Bin::MulZ => {
@@ -318,6 +379,11 @@ impl Graph {
             return r;
         }
         let r = match self.nodes[id as usize] {
+            Node::Select(c, a, b) => {
+                let a = self.zeroed(a, zero, memo);
+                let b = self.zeroed(b, zero, memo);
+                self.select(c, a, b)
+            }
             Node::Param(k) if zero[k as usize] => self.c(0.0),
             Node::Const(_) | Node::Var(_) | Node::Param(_) => id,
             Node::Un(op, a) => {
@@ -338,25 +404,61 @@ impl Graph {
         r
     }
 
+    fn nonlinear_derivatives(&self, grads: &[Id], linear: &[usize]) -> Option<Arc<Program>> {
+        if linear.len() < 4 || linear.len() == grads.len() {
+            return None;
+        }
+        let outputs: Vec<_> = grads
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(j, derivative)| (!linear.contains(&j)).then_some(derivative))
+            .collect();
+        Some(Arc::new(self.program(&outputs)))
+    }
+
+    fn linear_params(&self, f: Id, grads: &[Id]) -> Vec<usize> {
+        let n = grads.len();
+        // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
+        let deps = self.depends(n);
+        // A switch parameter can have zero derivative without being linear.
+        let mut switches = vec![0u64; n.div_ceil(64)];
+        for (i, node) in self.nodes[..=f as usize].iter().enumerate() {
+            let cond = match *node {
+                Node::Select(c, _, _) => c as usize,
+                Node::Bin(Bin::Lt | Bin::Le, _, _) => i,
+                _ => continue,
+            };
+            for (word, bits) in switches.iter_mut().zip(&deps[cond]) {
+                *word |= bits;
+            }
+        }
+        let mut linear: Vec<usize> = Vec::new();
+        for j in 0..n {
+            let d = &deps[grads[j] as usize];
+            let hits = |k: usize| d[k / 64] >> (k % 64) & 1 == 1;
+            let switch = switches[j / 64] & (1 << (j % 64)) != 0;
+            if !switch && !hits(j) && !linear.iter().any(|&k| hits(k)) {
+                linear.push(j);
+            }
+        }
+        linear
+    }
+
     /// Parameters each node depends on (bitsets over parameter indices).
     fn depends(&self, n_params: usize) -> Vec<Vec<u64>> {
         let words = n_params.div_ceil(64).max(1);
         let mut deps: Vec<Vec<u64>> = Vec::with_capacity(self.nodes.len());
         for n in &self.nodes {
             let mut d = vec![0u64; words];
-            match *n {
-                Node::Param(k) => d[k as usize / 64] |= 1 << (k % 64),
-                Node::Un(_, a) | Node::PowI(a, _) => d.copy_from_slice(&deps[a as usize]),
-                Node::Bin(_, a, b) => {
-                    for (w, (x, y)) in d
-                        .iter_mut()
-                        .zip(deps[a as usize].iter().zip(&deps[b as usize]))
-                    {
-                        *w = x | y;
-                    }
-                }
-                Node::Const(_) | Node::Var(_) => {}
+            if let Node::Param(k) = *n {
+                d[k as usize / 64] |= 1 << (k % 64);
             }
+            n.visit_args(|a| {
+                for (w, x) in d.iter_mut().zip(&deps[a as usize]) {
+                    *w |= x;
+                }
+            });
             deps.push(d);
         }
         deps
@@ -370,11 +472,7 @@ impl Graph {
             if std::mem::replace(&mut needed[i as usize], true) {
                 continue;
             }
-            match self.nodes[i as usize] {
-                Node::Un(_, a) | Node::PowI(a, _) => stack.push(a),
-                Node::Bin(_, a, b) => stack.extend([a, b]),
-                _ => {}
-            }
+            self.nodes[i as usize].visit_args(|a| stack.push(a));
         }
         let mut reg = vec![u32::MAX; self.nodes.len()];
         let mut ops = Vec::new();
@@ -384,6 +482,7 @@ impl Graph {
             }
             let r = |id: Id| reg[id as usize];
             let op = match *n {
+                Node::Select(c, a, b) => Op::Select(r(c), r(a), r(b)),
                 Node::Const(b) => Op::Const(f64::from_bits(b)),
                 Node::Var(j) => Op::Var(j),
                 Node::Param(j) => Op::Param(j),
@@ -407,6 +506,7 @@ impl Graph {
 enum Tok {
     Num(f64),
     Name(String),
+    Compare(char, bool),
     Op(char), // + - * / ^ ( ) ,
 }
 
@@ -450,6 +550,10 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
         } else if ch == '*' && c.get(i + 1) == Some(&'*') {
             out.push(Tok::Op('^'));
             i += 2;
+        } else if matches!(ch, '<' | '>') {
+            let inclusive = c.get(i + 1) == Some(&'=');
+            out.push(Tok::Compare(ch, inclusive));
+            i += 1 + usize::from(inclusive);
         } else if "+-*/^(),".contains(ch) {
             out.push(Tok::Op(ch));
             i += 1;
@@ -496,17 +600,32 @@ impl Parser<'_> {
             None => "end of expression".into(),
             Some(Tok::Num(v)) => format!("{v}"),
             Some(Tok::Name(n)) => format!("{n:?}"),
+            Some(Tok::Compare(..)) => "comparison".into(),
             Some(Tok::Op(c)) => format!("{c:?}"),
         }
     }
 
-    fn expression(&mut self, minimum: u8) -> Result<Id, String> {
+    fn expression(&mut self) -> Result<Id, String> {
+        let a = self.arithmetic(0)?;
+        let Some(&Tok::Compare(ch, inclusive)) = self.peek() else {
+            return Ok(a);
+        };
+        self.pos += 1;
+        let b = self.arithmetic(0)?;
+        if matches!(self.peek(), Some(Tok::Compare(..))) {
+            return Err("chained comparisons are not supported".into());
+        }
+        let (x, y) = if ch == '<' { (a, b) } else { (b, a) };
+        Ok(self.g.bin(if inclusive { Bin::Le } else { Bin::Lt }, x, y))
+    }
+
+    fn arithmetic(&mut self, minimum: u8) -> Result<Id, String> {
         const POWER: u8 = 2;
         let mut left = if self.eat('-') {
-            let value = self.expression(POWER)?;
+            let value = self.arithmetic(POWER)?;
             self.g.neg(value)
         } else if self.eat('+') {
-            self.expression(POWER)?
+            self.arithmetic(POWER)?
         } else {
             self.atom()?
         };
@@ -524,7 +643,7 @@ impl Parser<'_> {
             }
             self.pos += 1;
             // Powers associate to the right. The other operators associate to the left.
-            let right = self.expression(precedence + u8::from(op != Bin::Pow))?;
+            let right = self.arithmetic(precedence + u8::from(op != Bin::Pow))?;
             left = self.g.bin(op, left, right);
         }
     }
@@ -537,7 +656,7 @@ impl Parser<'_> {
             }
             Some(Tok::Op('(')) => {
                 self.pos += 1;
-                let e = self.expression(0)?;
+                let e = self.expression()?;
                 self.expect(')')?;
                 Ok(e)
             }
@@ -556,7 +675,8 @@ impl Parser<'_> {
                 let j = match self.params.iter().position(|p| *p == name) {
                     Some(j) => j,
                     None if FUNCS.iter().any(|(f, _)| *f == name)
-                        || ["max", "min", "pow", "atan2", "expwerfc"].contains(&name.as_str()) =>
+                        || ["max", "min", "pow", "atan2", "expwerfc", "where", "clip"]
+                            .contains(&name.as_str()) =>
                     {
                         return Err(format!("{name} is a function: write {name}(...)"));
                     }
@@ -574,11 +694,21 @@ impl Parser<'_> {
 
     fn call(&mut self, name: &str) -> Result<Id, String> {
         self.expect('(')?;
-        let mut args = vec![self.expression(0)?];
+        let mut args = vec![self.expression()?];
         while self.eat(',') {
-            args.push(self.expression(0)?);
+            args.push(self.expression()?);
         }
         self.expect(')')?;
+        if matches!(name, "where" | "clip") {
+            let [a, b, c] = args[..] else {
+                return Err(format!("{name} takes 3 arguments, got {}", args.len()));
+            };
+            if name == "where" {
+                return Ok(self.g.select(a, b, c));
+            }
+            let lower = self.g.bin(Bin::Max, a, b);
+            return Ok(self.g.bin(Bin::Min, lower, c));
+        }
         let bin = match name {
             "max" => Some(Bin::Max),
             "min" => Some(Bin::Min),
@@ -668,7 +798,7 @@ pub fn compile(
         params: params.map(<[String]>::to_vec).unwrap_or_default(),
         fixed_params: params.is_some(),
     };
-    let f = ps.expression(0)?;
+    let f = ps.expression()?;
     if ps.pos < ps.toks.len() {
         return Err(format!("unexpected {} after the expression", ps.found()));
     }
@@ -682,16 +812,7 @@ pub fn compile(
         .map(|j| g.diff(f, j, &mut HashMap::new()))
         .collect();
 
-    // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
-    let deps = g.depends(n);
-    let mut linear: Vec<usize> = Vec::new();
-    for j in 0..n {
-        let d = &deps[grads[j] as usize];
-        let hits = |k: usize| d[k / 64] >> (k % 64) & 1 == 1;
-        if !hits(j) && !linear.iter().any(|&k| hits(k)) {
-            linear.push(j);
-        }
-    }
+    let linear = g.linear_params(f, &grads);
     let sep = separable_program(&mut g, f, &grads, &linear, n);
     let mut fj_out = vec![f];
     fj_out.extend(&grads);
@@ -702,7 +823,7 @@ pub fn compile(
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),
-        fj_nonlin: Program::nonlinear_derivatives(&g, &grads, &linear),
+        fj_nonlin: g.nonlinear_derivatives(&grads, &linear),
         sep: sep.map(Arc::new),
         spectral,
         params,

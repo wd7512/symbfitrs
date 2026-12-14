@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use crate::expr::Graph;
+use crate::expr::compare;
 use crate::special::{expwerfc, sign, step, wrap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,6 +53,8 @@ pub enum Bin {
     Min,
     Atan2,
     ExpWErfc,
+    Lt,
+    Le,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -63,41 +65,13 @@ pub enum Op<C = f64> {
     Un(Un, u32),
     Bin(Bin, u32, u32),
     PowI(u32, i32),
-}
-
-impl Op {
-    fn args(&self) -> [Option<u32>; 2] {
-        match *self {
-            Self::Const(_) | Self::Var(_) | Self::Param(_) => [None, None],
-            Self::Bin(_, a, b) => [Some(a), (a != b).then_some(b)],
-            Self::Un(_, a) | Self::PowI(a, _) => [Some(a), None],
-        }
-    }
+    Select(u32, u32, u32),
 }
 
 #[derive(Clone, Debug)]
 pub struct Program {
     pub ops: Vec<Op>,
     pub outputs: Vec<Vec<u32>>,
-}
-
-impl Program {
-    pub(crate) fn nonlinear_derivatives(
-        g: &Graph,
-        grads: &[u32],
-        linear: &[usize],
-    ) -> Option<Arc<Self>> {
-        if linear.len() < 4 || linear.len() == grads.len() {
-            return None;
-        }
-        let outputs: Vec<_> = grads
-            .iter()
-            .copied()
-            .enumerate()
-            .filter_map(|(j, derivative)| (!linear.contains(&j)).then_some(derivative))
-            .collect();
-        Some(Arc::new(g.program(&outputs)))
-    }
 }
 
 /// A program bound to data: widths, offsets and pre-evaluated static registers.
@@ -114,10 +88,10 @@ pub struct Bound {
 /// One parameter-dependent op, pre-decoded at bind time.
 ///
 /// `tag` selects the operation: 0 Const, 1 Param, 2 PowI, 3..=21 Un and
-/// 22..=31 Bin, both in enum declaration order. `out` is the destination
+/// 22..=33 Bin, 34 Select, both in enum declaration order. `out` is the destination
 /// buffer offset; `a`/`b` are operand locations ([`encode_loc`]), except
 /// that Param stores its theta index in `a` and PowI stores its exponent
-/// bits in `b`; `c` holds a Const value.
+/// bits in `b`; `c` holds a Const value or the bits of the third Select location.
 #[derive(Clone, Copy, Debug, Default)]
 struct Instr {
     tag: u8,
@@ -202,14 +176,12 @@ fn binary(
     }
 }
 
-fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, usize) {
-    let args = |op: &Op| op.args().into_iter().flatten().map(|r| r as usize);
-    let mut last = vec![usize::MAX; width.len()];
-    for (i, op) in prog.ops.iter().enumerate() {
-        for r in args(op) {
-            last[r] = i;
-        }
-    }
+fn offsets(
+    prog: &Program,
+    width: &[usize],
+    dynamic: &[bool],
+    mut last: Vec<usize>,
+) -> (Vec<usize>, usize) {
     for &r in prog.outputs.iter().flatten() {
         last[r as usize] = usize::MAX;
     }
@@ -228,45 +200,63 @@ fn offsets(prog: &Program, width: &[usize], dynamic: &[bool]) -> (Vec<usize>, us
             off.push(total);
             total = total.saturating_add(width[i]);
         }
-        for r in args(op) {
+        op.visit_args(|r| {
+            let r = r as usize;
+            // A duplicate operand cannot free twice: the new link is MAX or an earlier register (< i).
             if dynamic[r] && last[r] == i {
                 last[r] = std::mem::replace(&mut free[pool(r)], r);
             }
-        }
+        });
     }
     (off, total)
 }
 
 /// Decode op `i` into an [`Instr`] using the resolved `off`/`width`.
 fn decode(op: &Op, i: usize, off: &[usize], width: &[usize]) -> Instr {
-    let mut ins = Instr {
-        out: off[i] as u32,
-        ..Default::default()
+    let loc = |r: u32| encode_loc(off[r as usize], width[r as usize]);
+    let (tag, a, b, c) = match *op {
+        Op::Const(c) => (0, 0, 0, c),
+        Op::Var(_) => unreachable!("data copied at bind time"),
+        Op::Param(j) => (1, j, 0, 0.0),
+        Op::PowI(x, n) => (2, loc(x), n as u32, 0.0),
+        Op::Un(u, x) => (3 + u as u8, loc(x), 0, 0.0),
+        Op::Bin(op, x, y) => (22 + op as u8, loc(x), loc(y), 0.0),
+        Op::Select(c, x, y) => (34, loc(c), loc(x), f64::from_bits(loc(y) as u64)),
     };
-    match *op {
-        Op::Const(c) => ins.c = c,
-        // Var registers are copied into the buffer at bind time, never decoded.
-        Op::Var(_) => panic!("Var registers are copied at bind time, not decoded"),
-        Op::Param(j) => {
-            ins.tag = 1;
-            ins.a = j;
+    let out = off[i] as u32;
+    Instr { tag, out, a, b, c }
+}
+
+const _: () = assert!(std::mem::size_of::<Instr>() == 24);
+
+fn select(buf: &mut [f64], out: usize, [c, a, b]: [(usize, usize); 3]) {
+    let w = c.1.max(a.1).max(b.1);
+    let (pre, tail) = buf.split_at_mut(out);
+    let (dst, post) = tail.split_at_mut(w);
+    let [c, a, b] = [c, a, b].map(|loc| input(pre, post, w, loc));
+    let choose = |x: f64, yes, no| match x {
+        0.0 => no,
+        v if v.is_nan() => v,
+        _ => yes,
+    };
+    match (c, a, b) {
+        ([x], _, _) if x.is_nan() => dst.fill(*x),
+        ([x], _, _) => match if *x != 0.0 { a } else { b } {
+            [v] => dst.fill(*v),
+            src => dst.copy_from_slice(src),
+        },
+        (_, [yes], [no]) => {
+            for (d, &x) in dst.iter_mut().zip(c) {
+                *d = choose(x, *yes, *no);
+            }
         }
-        Op::Un(u, a) => {
-            ins.tag = 3 + u as u8;
-            ins.a = encode_loc(off[a as usize], width[a as usize]);
-        }
-        Op::Bin(b, a, c) => {
-            ins.tag = 22 + b as u8;
-            ins.a = encode_loc(off[a as usize], width[a as usize]);
-            ins.b = encode_loc(off[c as usize], width[c as usize]);
-        }
-        Op::PowI(a, n) => {
-            ins.tag = 2;
-            ins.a = encode_loc(off[a as usize], width[a as usize]);
-            ins.b = n as u32;
+        _ => {
+            let at = |v: &[f64], i| v[if v.len() == 1 { 0 } else { i }];
+            for (i, (d, &x)) in dst.iter_mut().zip(c).enumerate() {
+                *d = choose(x, at(a, i), at(b, i));
+            }
         }
     }
-    ins
 }
 
 /// Execute one pre-decoded instruction. Each arm applies exactly the
@@ -318,6 +308,13 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
         29 => binary(buf, out, args, w, f64::min),
         30 => binary(buf, out, args, w, f64::atan2),
         31 => binary(buf, out, args, w, expwerfc),
+        32 => binary(buf, out, args, w, |x, y| compare(x, y, x < y)),
+        33 => binary(buf, out, args, w, |x, y| compare(x, y, x <= y)),
+        34 => select(
+            buf,
+            out,
+            [args[0], args[1], decode_loc(ins.c.to_bits() as u32, m)],
+        ),
         _ => unreachable!(),
     }
 }
@@ -333,6 +330,7 @@ impl Bound {
         let n = prog.ops.len();
         let mut width = vec![1usize; n];
         let mut is_dyn = vec![false; n];
+        let mut last = vec![usize::MAX; n];
         for (i, op) in prog.ops.iter().enumerate() {
             match *op {
                 Op::Var(j) => {
@@ -347,15 +345,14 @@ impl Bound {
                     }
                     is_dyn[i] = true;
                 }
-                _ => {
-                    for r in op.args().into_iter().flatten() {
-                        width[i] = width[i].max(width[r as usize]);
-                        is_dyn[i] |= is_dyn[r as usize];
-                    }
-                }
+                _ => op.visit_args(|r| {
+                    last[r as usize] = i;
+                    width[i] = width[i].max(width[r as usize]);
+                    is_dyn[i] |= is_dyn[r as usize];
+                }),
             }
         }
-        let (off, total) = offsets(&prog, &width, &is_dyn);
+        let (off, total) = offsets(&prog, &width, &is_dyn, last);
         // Operand offsets use 31 bits. Reject oversized layouts before narrowing or allocating.
         if total > MAX_SLOTS {
             return Err("expression tape exceeds the 31-bit buffer limit".into());
@@ -572,6 +569,8 @@ mod tests {
             Bin::Min => x.min(y),
             Bin::Atan2 => x.atan2(y),
             Bin::ExpWErfc => expwerfc(x, y),
+            Bin::Lt => compare(x, y, x < y),
+            Bin::Le => compare(x, y, x <= y),
         }
     }
 
@@ -587,48 +586,38 @@ mod tests {
 
     fn reference(prog: &Program, vars: &[Vec<f64>], theta: &[f64]) -> Vec<Vec<f64>> {
         let m = vars.first().map_or(0, Vec::len);
-        let mut width: Vec<usize> = Vec::with_capacity(prog.ops.len());
         let mut regs: Vec<Vec<f64>> = Vec::with_capacity(prog.ops.len());
-        let at = |regs: &[Vec<f64>], r: u32, i: usize| {
-            let v = &regs[r as usize];
-            if v.len() == 1 {
-                v[0]
-            } else {
-                v[i]
-            }
-        };
         for op in &prog.ops {
-            match *op {
-                Op::Const(c) => {
-                    width.push(1);
-                    regs.push(vec![c]);
-                }
-                Op::Var(j) => {
-                    width.push(m);
-                    regs.push(vars[j as usize][..m].to_vec());
-                }
-                Op::Param(j) => {
-                    width.push(1);
-                    regs.push(vec![theta[j as usize]]);
-                }
-                Op::Un(u, a) => {
-                    width.push(width[a as usize]);
-                    regs.push(regs[a as usize].iter().map(|&x| apply_un(u, x)).collect());
-                }
-                Op::PowI(a, n) => {
-                    width.push(width[a as usize]);
-                    regs.push(regs[a as usize].iter().map(|&x| apply_powi(x, n)).collect());
+            let reg = |r: u32| &regs[r as usize];
+            let at = |r: u32, i: usize| {
+                let v = reg(r);
+                v[if v.len() == 1 { 0 } else { i }]
+            };
+            let values = match *op {
+                Op::Const(c) => vec![c],
+                Op::Var(j) => vars[j as usize][..m].to_vec(),
+                Op::Param(j) => vec![theta[j as usize]],
+                Op::Un(u, a) => reg(a).iter().map(|&x| apply_un(u, x)).collect(),
+                Op::PowI(a, n) => reg(a).iter().map(|&x| apply_powi(x, n)).collect(),
+                Op::Select(c, a, b) => {
+                    let w = reg(c).len().max(reg(a).len()).max(reg(b).len());
+                    (0..w)
+                        .map(|i| {
+                            let x = at(c, i);
+                            if x.is_nan() {
+                                x
+                            } else {
+                                at(if x != 0.0 { a } else { b }, i)
+                            }
+                        })
+                        .collect()
                 }
                 Op::Bin(b, a, c) => {
-                    let w = width[a as usize].max(width[c as usize]);
-                    width.push(w);
-                    regs.push(
-                        (0..w)
-                            .map(|i| apply_bin(b, at(&regs, a, i), at(&regs, c, i)))
-                            .collect(),
-                    );
+                    let w = reg(a).len().max(reg(c).len());
+                    (0..w).map(|i| apply_bin(b, at(a, i), at(c, i))).collect()
                 }
-            }
+            };
+            regs.push(values);
         }
         prog.outputs
             .iter()
@@ -698,7 +687,7 @@ mod tests {
             Un::Step,
             Un::Wrap,
         ];
-        const BINS: [Bin; 10] = [
+        const BINS: [Bin; 12] = [
             Bin::Add,
             Bin::Sub,
             Bin::Mul,
@@ -709,6 +698,8 @@ mod tests {
             Bin::Min,
             Bin::Atan2,
             Bin::ExpWErfc,
+            Bin::Lt,
+            Bin::Le,
         ];
         let mut ops: Vec<Op> = Vec::new();
         let var = push_op(&mut ops, Op::Var(0));
@@ -723,6 +714,14 @@ mod tests {
         for u in UNS {
             outputs.push(vec![push_op(&mut ops, Op::Un(u, sv))]);
             outputs.push(vec![push_op(&mut ops, Op::Un(u, ss))]);
+        }
+        let mask = push_op(&mut ops, Op::Bin(Bin::Lt, sv, ss));
+        for cond in [zero, ss, sv, mask] {
+            for a in [ss, sv] {
+                for b in [ss, sv] {
+                    outputs.push(vec![push_op(&mut ops, Op::Select(cond, a, b))]);
+                }
+            }
         }
         for b in BINS {
             for (a, c) in [(sv, sv), (sv, ss), (ss, sv), (ss, ss)] {
