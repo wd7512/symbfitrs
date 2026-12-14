@@ -73,6 +73,7 @@ fn dependence(prog: &Program) -> Vec<u8> {
                 (s, 1) => s,
                 _ => 2,
             },
+            Op::Select(..) => 2,
             Op::Bin(b, a, c) => {
                 let (sa, sb) = (cl(a), cl(c));
                 let ex = match prog.ops.get(c as usize) {
