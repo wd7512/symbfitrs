@@ -3,6 +3,18 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.3.5 (2026-12-14)
+
+- Piecewise expressions (#264): ordered comparisons `<`, `<=`, `>`, `>=`
+  evaluate to 0 or 1 (NaN when either side is NaN; chained comparisons are
+  rejected), `where(condition, a, b)` selects `a` for a nonzero condition
+  and `b` for zero (NaN propagates) with only the selected branch's
+  derivative contributing, and `clip(x, low, high)` is
+  `min(max(x, low), high)`. Both `where` arms are evaluated, so selection
+  shields invalid inactive branches (e.g. `log` of a negative) from the
+  value and the Jacobian. An asymmetric tuning curve now compiles directly:
+  `a*exp(-0.5*(abs(wrap(x-c))/where(wrap(x-c)>=0, wr, wl))**p)`.
+
 ## 0.3.4 (2026-12-13)
 
 Three default-on starting-value mechanisms, each guarded by the caller's
