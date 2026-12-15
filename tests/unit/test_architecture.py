@@ -43,9 +43,9 @@ BUDGETS = {
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     "src/expr.rs": 750,
-    # +8: output-bounds check moved from Rust/pyo3 into Python at the simplicity
-    # reviewer's direction; cannot fit 250 without dropping the empty-grid guard.
-    "python/symbfitrs/__init__.py": 258,
+    # +19 (owner-approved, #273): output-bounds check and its public docstring live in
+    # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
+    "python/symbfitrs/__init__.py": 267,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
