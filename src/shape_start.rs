@@ -15,6 +15,7 @@
 //! x-range is rejected; staging only when the candidate's loss beats `p0`.
 
 use crate::problem::Problem;
+use crate::solvers::core::Opts;
 use crate::tape::{Bin, Op, Program, Un};
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::time::Instant;
@@ -624,6 +625,44 @@ pub(crate) fn staged(s: &Shape, pr: &Problem, p0: &[f64], dl: Option<Instant>) -
     let cand_loss = loss_over(s, &cand, pr, y, 1);
     (cand.iter().all(|v| v.is_finite()) && cand_loss.is_finite() && cand_loss < loss0)
         .then_some(cand)
+}
+
+// Structural start for recognised shapes, gated inside `staged`; the work
+// floor keeps it off small fits where its overhead cannot pay. The candidate
+// is clamped FIRST and accepted only if the actual problem loss of the
+// clamped candidate still beats the (already clamped) start, so the loss
+// guarantee `staged` checked pre-clamp is never voided by the box.
+pub(crate) fn staged_start(
+    c: &crate::expr::Compiled,
+    prob: &mut Problem,
+    theta0: &mut Vec<f64>,
+    opts: &Option<Opts>,
+    dl: Option<Instant>,
+) {
+    let Some(shape) = &c.shape else { return };
+    if prob.m.saturating_mul(theta0.len()) < MIN_WORK {
+        return;
+    }
+    let Some(mut cand) = staged(shape, prob, theta0, dl) else {
+        return;
+    };
+    // The pre-clamp guard inside `staged` stands unless the box changes the
+    // candidate: only then is the actual-model pair (clamped candidate, clamped
+    // start) evaluated, so an unbounded fit pays no extra residual pass.
+    let mut clamped = cand.clone();
+    crate::fit::clamp_start(&mut clamped, opts);
+    if clamped != cand {
+        cand = clamped;
+        let mut buf = vec![0.0; prob.m];
+        let (sc, s0) = (
+            prob.residual(&cand, &mut buf),
+            prob.residual(theta0, &mut buf),
+        );
+        if !(prob.loss(sc).is_finite() && prob.loss(sc) < prob.loss(s0)) {
+            return;
+        }
+    }
+    *theta0 = cand;
 }
 
 #[cfg(test)]

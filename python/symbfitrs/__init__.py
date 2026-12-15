@@ -29,7 +29,8 @@ class FitResult:
     """Best parameters found and how the fit ended.
 
     `status` is "converged", "stalled" (no further progress), "deadline" (budget spent; `params`
-    is the best so far), "failure" or "error" (the job could not run; see `message`).
+    is the best so far), "failure" or "error" (the job could not run; see `message`). When the fit
+    converged, `reason` names the stopping criterion ("ftol", "xtol", "gtol", "exact" or "linear").
     """
 
     names: tuple[str, ...]
@@ -42,6 +43,7 @@ class FitResult:
     steps: int = 0
     n_nonfinite: int = 0
     _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
+    reason: str = ""
 
     @property
     def history_ms(self) -> np.ndarray:
@@ -113,9 +115,24 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
-    names, params = tuple(names), np.asarray(params)
-    return FitResult(names, params, loss, status, message, nfev, ms, steps, nonfinite, history)
+    # Fill __dict__ directly: the frozen __init__'s per-field object.__setattr__ cost ~0.5 µs
+    # per fit, a visible share of small fits (FitResult has no __post_init__ to skip).
+    names, params, loss, status, message, reason, (nfev, ms, steps, nonfinite, history) = raw
+    result = object.__new__(FitResult)
+    result.__dict__.update(
+        names=tuple(names),
+        params=np.asarray(params),
+        loss=loss,
+        status=status,
+        message=message,
+        nfev=nfev,
+        time_ms=ms,
+        steps=steps,
+        n_nonfinite=nonfinite,
+        _history=history,
+        reason=reason,
+    )
+    return result
 
 
 class Model:
@@ -139,25 +156,29 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
+    # fmt: off
     def fit(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, ftol=None,
+        xtol=None, gtol=None
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
-        unbounded, and lo == hi fixes a parameter.
-        """
+        unbounded, and lo == hi fixes a parameter. `ftol`/`xtol`/`gtol` override the stopping
+        tolerances (finite and non-negative; see `FitResult.reason`)."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
+        return _result(self._core.fit(data, float(budget_ms), False, lower, upper, ftol, xtol, gtol))
 
     def fit_with_history(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, ftol=None,
+        xtol=None, gtol=None
     ) -> FitResult:
-        """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
+        """Fit, record elapsed times and strictly improving losses, and allow `bounds` and tolerances."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), True, lower, upper))
+        return _result(self._core.fit(data, float(budget_ms), True, lower, upper, ftol, xtol, gtol))
+    # fmt: on
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
@@ -266,6 +287,9 @@ class Pool:
         progress: bool = True,
         record_history: bool = False,
         bounds=None,
+        ftol=None,
+        xtol=None,
+        gtol=None,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights[, bounds]]]). Results come back in
         job order; a job that cannot run gets status "error" instead of stopping the batch.
@@ -274,7 +298,8 @@ class Pool:
         `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
         that matches no job raises ValueError. A job's own `bounds` overrides the shared `bounds`
         for each parameter it names; a name its model does not have makes that job an error.
-        """
+        `ftol`, `xtol` and `gtol` set the stopping tolerances for every job (see `FitResult`);
+        an invalid tolerance makes each job "error"."""
         variables = list(variables)
         bounds = dict(bounds or {})
         seen, raw, errors, params_cache = set(), [], {}, {}
@@ -316,7 +341,7 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            options = float(budget_ms), record_history
+            options = float(budget_ms), record_history, ftol, xtol, gtol
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

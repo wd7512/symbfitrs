@@ -79,7 +79,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut progressed = false;
     loop {
         if sse <= floor {
-            return Ok(Status::Converged);
+            return Ok(f.tracker().converged("exact"));
         }
         if !f.jacobian(&x, &mut js)? {
             return Ok(f.tracker().nonfinite_abort(progressed));
@@ -96,7 +96,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             (None, base)
         };
         if cosine <= o.gtol {
-            return Ok(Status::Converged);
+            return Ok(f.tracker().converged("gtol"));
         }
         let selected = if BOUNDED {
             let free = free.as_ref().expect("bounded run has a free set");
@@ -117,7 +117,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 fac.step(jsr, damping.lambda, &mut step)
             };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
-                return Ok(Status::Converged);
+                return Ok(f.tracker().converged("xtol"));
             }
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
@@ -166,7 +166,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
         f.tracker().steps += 1;
         progressed = true;
         if small_f {
-            return Ok(Status::Converged);
+            return Ok(f.tracker().converged("ftol"));
         }
     }
 }
