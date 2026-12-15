@@ -138,11 +138,10 @@ fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
 /// A bounded fit starts inside the box: the solvers begin here and
 /// an unrecorded fit returns it. Unbounded fits skip the pass.
 fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
-    if let Some(o) = opts {
-        for (i, v) in theta0.iter_mut().enumerate() {
-            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-        }
+    let Some(o) = opts else { return };
+    for (i, v) in theta0.iter_mut().enumerate() {
+        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+        *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
     }
 }
 
@@ -213,6 +212,14 @@ fn try_tanh_start(
     }
 }
 
+fn panic_failure(e: Box<dyn std::any::Any + Send>) -> Status {
+    let msg = e.downcast_ref::<String>().map_or_else(
+        || e.downcast_ref::<&str>().copied().unwrap_or_default(),
+        String::as_str,
+    );
+    Status::Failure(format!("panicked: {msg}"))
+}
+
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
@@ -223,20 +230,27 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     }
     let opts = solver_opts(p, options)?;
     clamp_start(&mut theta0, &opts);
+    // Work-limited fits count every evaluation, so the uncounted estimator
+    // starts below must not run for them: their spectral/tanh gates stay off
+    // and the staged deadline is already expired. Deadline-only fits keep them.
+    let budgeted = options.max_iterations.is_some() || options.max_nfev.is_some();
     // Spectral start data (detected mixtures only, small models):
     // cloned before the problem consumes them; estimator time comes
     // out of the same budget via the tracker deadline below.
-    let spec_data = ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some())
-        .then(|| (data.x[0].clone(), data.y.clone()));
+    let spec_data =
+        ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some() && !budgeted)
+            .then(|| (data.x[0].clone(), data.y.clone()));
     // Tanh start gate: enough parameters, not purely linear, and the output
     // structurally `±tanh(affine)` before any clone or probe happens.
-    let tanh_gate = (p >= crate::tanh_init::MIN_P && c.linear.len() < p)
+    let tanh_gate = (p >= crate::tanh_init::MIN_P && c.linear.len() < p && !budgeted)
         .then(|| crate::tanh_init::root_sign(&c.f))
         .flatten()
         .map(|sign| (sign, data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    // The estimators share this budget via the fit deadline.
-    let deadline = fit_deadline(t0, options.budget_ms);
+    // The estimators share this budget via the fit deadline; a work-limited
+    // fit passes a zero budget, which fit_deadline treats as already expired,
+    // so staging gives up immediately.
+    let deadline = fit_deadline(t0, if budgeted { 0.0 } else { options.budget_ms });
     if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
         let start = crate::spectral::Start {
             opts: &opts,
@@ -256,13 +270,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
         None => fit(&mut prob, &theta0, &mut tr),
     }))
-    .unwrap_or_else(|e| {
-        let msg = e.downcast_ref::<String>().map_or_else(
-            || e.downcast_ref::<&str>().copied().unwrap_or_default(),
-            String::as_str,
-        );
-        Status::Failure(format!("panicked: {msg}"))
-    });
+    .unwrap_or_else(panic_failure);
     let message = match &status {
         Status::Failure(m) => m.clone(),
         _ => String::new(),
@@ -734,5 +742,54 @@ mod tests {
         // The rejection-heavy log job really stopped on the evaluation limit.
         assert_eq!(one[1].status, "max_nfev", "{:?}", one[1]);
         assert!(one[1].n_nonfinite > 0, "{:?}", one[1]);
+    }
+
+    #[test]
+    fn work_limits_skip_the_uncounted_start_estimators() {
+        let c = compile("a/(1 + (-b + x)**2/c**2) + d", &["x".into()], None).unwrap();
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|t| 2.0 / (1.0 + (-0.5 + t).powi(2) / 0.01) + 0.3)
+            .collect();
+        let data = || Data {
+            x: vec![x.clone()],
+            y: y.clone(),
+            p0: Some(vec![9.0; 4]),
+            ..Default::default()
+        };
+        // The staged estimator would otherwise move the start to near the
+        // truth (about [2.01, 0.50, 0.096, 0.32]) without spending any budget.
+        let zero = c.fit(data(), &work_options(None, Some(0))).unwrap();
+        assert_eq!(
+            (zero.status, zero.nfev, zero.steps),
+            ("max_nfev", 0, 0),
+            "{zero:?}"
+        );
+        assert_eq!(zero.params, vec![9.0; 4], "{zero:?}");
+        assert!(zero.loss.is_nan(), "{zero:?}");
+        let one = c.fit(data(), &work_options(None, Some(1))).unwrap();
+        assert_eq!(
+            (one.status, one.nfev, one.steps),
+            ("max_nfev", 1, 0),
+            "{one:?}"
+        );
+        // The one evaluation is VarPro's initial projection at the caller's
+        // nonlinear start, not at the estimator's (b, c) near (0.5, 0.1).
+        assert_eq!(&one.params[1..3], &[9.0, 9.0], "{one:?}");
+        assert!(one.loss.is_finite(), "{one:?}");
+        let held = c.fit(data(), &work_options(Some(0), None)).unwrap();
+        assert_eq!(
+            (held.status, held.steps, held.nfev),
+            ("max_iterations", 0, 1),
+            "{held:?}"
+        );
+        assert_eq!(&held.params[1..3], &[9.0, 9.0], "{held:?}");
+        // Deadline-only (uncapped) fits keep the estimators and still converge.
+        let free = c.fit(data(), &work_options(None, None)).unwrap();
+        assert_eq!(free.status, "converged", "{free:?}");
+        for (got, want) in free.params.iter().zip([2.0, 0.5, 0.1, 0.3]) {
+            assert!((got - want).abs() < 1e-6, "{free:?}");
+        }
     }
 }
