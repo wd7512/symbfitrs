@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use nalgebra::DMatrix;
 
-use crate::expr::Compiled;
-use crate::tape::{Bound, Program};
+use crate::driver::Data;
+use crate::expr::{bin_f, un_f, Compiled};
+use crate::tape::{Bound, Op, Program};
 
 #[inline]
 fn weighted_difference(a: f64, b: f64, w: f64) -> f64 {
@@ -186,6 +187,11 @@ impl Problem {
         let f = self.f.get(&self.x, self.m, self.p);
         f.eval(theta);
         f.output_into(0, out);
+        self.weighted_sse(out)
+    }
+
+    /// Σ r² for predictions in `out`, in place converted to weighted residuals.
+    fn weighted_sse(&self, out: &mut [f64]) -> f64 {
         let mut sse = 0.0;
         if let (Some(w), Some(y)) = (&self.w, &self.raw_y) {
             for ((o, y), w) in out.iter_mut().zip(y).zip(w) {
@@ -199,6 +205,22 @@ impl Problem {
             }
         }
         sse
+    }
+
+    /// Loss if the expression ran in float32 on this data; see [`eval_f32`].
+    fn loss_f32(&mut self, theta: &[f64]) -> f64 {
+        let mut pred = eval_f32(&self.f.0, &self.x, theta, self.m);
+        self.loss(self.weighted_sse(&mut pred))
+    }
+
+    fn weight_columns(&self, s: &mut [f64]) {
+        if let Some(w) = &self.w {
+            for chunk in s.chunks_mut(self.m) {
+                for (v, wi) in chunk.iter_mut().zip(w) {
+                    *v *= wi;
+                }
+            }
+        }
     }
 
     pub fn derivative_tape(&mut self) -> &mut Bound {
@@ -215,13 +237,7 @@ impl Problem {
             let col = &mut s[j * m..(j + 1) * m];
             fj.output_into(1 + j, col);
         }
-        if let Some(w) = &self.w {
-            for j in 0..self.p {
-                for (v, wi) in s[j * m..(j + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
-        }
+        self.weight_columns(s);
     }
 
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
@@ -238,13 +254,7 @@ impl Problem {
             let register = if nonlinear_only { c } else { j + 1 };
             tape.output_into(register, &mut s[c * m..(c + 1) * m]);
         }
-        if let Some(w) = &self.w {
-            for c in 0..self.nonlin.len() {
-                for (v, wi) in s[c * m..(c + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
-        }
+        self.weight_columns(s);
     }
 
     /// Weighted target `w (y − c)` and basis `w Φ` at θ (α ignored).
@@ -269,11 +279,7 @@ impl Problem {
             for ((v, yi), wi) in target.iter_mut().zip(y).zip(w) {
                 *v = weighted_difference(*yi, *v, *wi);
             }
-            for k in 0..self.lin.len() {
-                for (v, wi) in s[k * m..(k + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
+            self.weight_columns(s);
         } else {
             for (v, y) in target.iter_mut().zip(&self.y_eff) {
                 *v = y - *v;
@@ -288,6 +294,81 @@ impl Problem {
     /// First data column (for single-variable start estimators).
     pub(crate) fn column0(&self) -> Option<&[f64]> {
         self.x.first().map(Vec::as_slice)
+    }
+}
+
+/// Evaluate output 0 of `prog` with every register in float32, returned promoted to float64. Data,
+/// parameters and constants are cast to float32 on entry and each op's
+/// result is rounded to float32 before the next op, with scalars broadcast
+/// exactly as in [`Bound::eval`]; casts of out-of-range values give
+/// infinity, which then propagates per IEEE arithmetic. Ops are evaluated
+/// in float64 on the float32 operands and rounded back: for `+ - * /` and
+/// sqrt that is bit-identical to float32 arithmetic (the float64 product /
+/// sum / quotient of float32 operands needs no second rounding), and for
+/// transcendentals it is within 1 ulp of a native float32 libm. This is a
+/// plain per-register interpreter (no slot reuse); rescoring is opt-in and
+/// per candidate, never on the solver's hot path.
+fn eval_f32(prog: &Program, vars: &[Vec<f64>], theta: &[f64], m: usize) -> Vec<f64> {
+    let at = |v: &[f32], i: usize| v[if v.len() == 1 { 0 } else { i }];
+    let mut rs: Vec<Vec<f32>> = Vec::with_capacity(prog.ops.len());
+    for op in &prog.ops {
+        let values = match *op {
+            Op::Const(c) => vec![c as f32],
+            Op::Var(j) => vars[j as usize].iter().map(|&v| v as f32).collect(),
+            Op::Param(j) => vec![theta[j as usize] as f32],
+            Op::Un(u, a) => rs[a as usize]
+                .iter()
+                .map(|&x| un_f(u, x as f64) as f32)
+                .collect(),
+            Op::PowI(a, n) => rs[a as usize]
+                .iter()
+                .map(|&x| (x as f64).powi(n) as f32)
+                .collect(),
+            Op::Bin(b, a, c) => {
+                let (x, y) = (&rs[a as usize], &rs[c as usize]);
+                let w = x.len().max(y.len());
+                (0..w)
+                    .map(|i| bin_f(b, at(x, i) as f64, at(y, i) as f64) as f32)
+                    .collect()
+            }
+            Op::Select(c, a, b) => {
+                let (cond, yes, no) = (&rs[c as usize], &rs[a as usize], &rs[b as usize]);
+                let w = cond.len().max(yes.len()).max(no.len());
+                (0..w)
+                    .map(|i| match at(cond, i) {
+                        v if v.is_nan() => v,
+                        v if v != 0.0 => at(yes, i),
+                        _ => at(no, i),
+                    })
+                    .collect()
+            }
+        };
+        rs.push(values);
+    }
+    match rs[prog.outputs[0][0] as usize].as_slice() {
+        [x] => vec![f64::from(*x); m],
+        v => v.iter().map(|&x| f64::from(x)).collect(),
+    }
+}
+
+impl Compiled {
+    /// Both losses of every candidate on one dataset, in candidate order:
+    /// `(float64 loss, float32 loss)` as in `Problem::loss_f32`. Rank by
+    /// the float32 loss (non-finite last) to select for float32 deployment
+    /// while retaining the float64 loss for comparison. `data.p0` is unused.
+    pub fn rescore(&self, data: Data, candidates: &[Vec<f64>]) -> Result<Vec<(f64, f64)>, String> {
+        let p = self.params.len();
+        if let Some(c) = candidates.iter().find(|c| c.len() != p) {
+            return Err(format!("candidate length {} != {} parameters", c.len(), p));
+        }
+        let mut prob = Problem::new(self, data.x, data.y, data.w)?;
+        let mut buf = vec![0.0; prob.m];
+        let mut scores = Vec::with_capacity(candidates.len());
+        for theta in candidates {
+            let sse = prob.residual(theta, &mut buf);
+            scores.push((prob.loss(sse), prob.loss_f32(theta)));
+        }
+        Ok(scores)
     }
 }
 
@@ -310,6 +391,66 @@ mod tests {
         prob.residual(&[0.0], &mut residual);
         assert!((residual[0] - 0.2).abs() < 1e-15);
         assert!((residual[1] - 2.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn float32_rescoring_reverses_a_cancellation_ranking() {
+        // y = 1 + x. Candidate 0 reaches it by cancelling 1e8-scale terms
+        // that differ by 1: exact in float64, lost when a and b are cast to
+        // float32 (spacing 8 there). Candidate 1 is well conditioned but
+        // slightly off in float64, and stays slightly off in float32.
+        let model = compile("a - b + c*x", &["x".into()], None).unwrap();
+        let (x, y) = (vec![0.0, 1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0, 4.0]);
+        let cands = vec![
+            vec![100_000_001.0, 100_000_000.0, 1.0],
+            vec![1.0, 0.0, 1.001],
+            vec![1e39, 1e39, 1.0],
+        ];
+        let data = |x: Vec<f64>, y: Vec<f64>| Data {
+            x: vec![x],
+            y,
+            ..Default::default()
+        };
+        let s = model.rescore(data(x.clone(), y.clone()), &cands).unwrap();
+        // Independent float32 reference, op by op, scored in float64.
+        let reference = |t: &[f64]| {
+            let (a, b, c) = (t[0] as f32, t[1] as f32, t[2] as f32);
+            let sse: f64 = x
+                .iter()
+                .zip(&y)
+                .map(|(&xi, &yi)| {
+                    let r = f64::from(a - b + c * xi as f32) - yi;
+                    r * r
+                })
+                .sum();
+            sse / x.len() as f64
+        };
+        assert_eq!(s[0].0, 0.0);
+        assert_eq!(s[0].1, reference(&cands[0]));
+        assert_eq!(s[0].1, 1.0); // cast of the final float64 prediction would give 0
+        assert!(s[1].0 > 0.0 && (s[1].1 - reference(&cands[1])).abs() < 1e-12);
+        assert!(
+            s[0].0 < s[1].0 && s[1].1 < s[0].1,
+            "rankings reverse: {s:?}"
+        );
+        assert!(s[2].1.is_nan(), "float32 overflow (inf - inf): {s:?}");
+        // Well-conditioned control: both rankings agree, at the reference values.
+        let control = [vec![2.0, 1.0, 1.0], vec![1.0, 0.0, 1.001]];
+        let s = model.rescore(data(x.clone(), y.clone()), &control).unwrap();
+        assert_eq!(s[0], (0.0, 0.0));
+        assert!(s[0].0 < s[1].0 && s[0].1 < s[1].1, "{s:?}");
+        assert!((s[1].1 - reference(&control[1])).abs() < 1e-12);
+        assert!(model
+            .rescore(data(vec![0.0], vec![0.0]), &[vec![1.0, 2.0]])
+            .is_err());
+        let sel = compile("where(x > a, b, c)", &["x".into()], None).unwrap();
+        let s = sel
+            .rescore(
+                data(vec![0.0, 1.0, 2.0], vec![20.0, 10.0, 10.0]),
+                &[vec![0.5, 10.0, 20.0]],
+            )
+            .unwrap();
+        assert_eq!(s, vec![(0.0, 0.0)]);
     }
 
     #[test]

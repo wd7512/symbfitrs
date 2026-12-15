@@ -19,7 +19,7 @@ from .diagnose import Diagnostics, diagnose
 from .diagnose import parse_bounds as _bounds
 from .profile import ProfileResult, profile
 
-__all__ = ["Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
+__all__ = ["BoundsReport", "Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
 __version__ = version("symbfitrs")
 
 
@@ -69,6 +69,15 @@ class FitResult:
 
     def as_dict(self) -> dict[str, float]:
         return dict(zip(self.names, self.params.tolist(), strict=True))
+
+
+@dataclass(frozen=True)
+class BoundsReport:
+    feasible: bool
+    worst_index: int | None
+    worst_value: float | None
+    worst_violation: float
+    n_nonfinite: int
 
 
 def _bytes(a, n: int | None, what: str) -> bytes:
@@ -179,29 +188,50 @@ class Model:
         """Return one observation per row and one parameter per column."""
         return self._evaluate(x, params, True).T
 
+    def rescore(self, x, y, candidates, *, weights=None) -> list[tuple[float, float]]:
+        """(float64, float32) loss per candidate, in candidate order. The expression runs in
+        float32; scoring (targets, weights, sum) stays float64, and overflow is non-finite."""
+        xs, yb, w, _ = _args(self.variables, x, y, weights, None)
+        return self._core.rescore((xs, yb, w, None), [list(map(float, c)) for c in candidates])
+
+    def validate_output_bounds(self, x, params, *, lower=None, upper=None, mode="report"):
+        """Check predictions at `params` on `x` against `lower`/`upper`; sampled points only. "reject" raises with report."""
+        if mode not in ("report", "reject"):
+            raise ValueError(f"mode must be 'report' or 'reject', got {mode!r}")
+        cols = _columns(x, self.variables)
+        if cols and np.asarray(cols[0]).size == 0:
+            raise ValueError("grid x must have at least one point")
+        values = self.predict(x, getattr(params, "params", params))
+        lo = np.full(values.size, -np.inf) if lower is None else np.asarray(lower, float).ravel()
+        hi = np.full(values.size, np.inf) if upper is None else np.asarray(upper, float).ravel()
+        if lo.size not in (1, values.size) or hi.size not in (1, values.size):
+            raise ValueError(f"lower/upper must have 1 or {values.size} values")
+        if np.isnan(lo).any() or np.isnan(hi).any():
+            raise ValueError("output bounds are NaN")
+        if (lo > hi).any():
+            raise ValueError("lower output limit exceeds upper output limit")
+        viol = np.where(np.isfinite(values), np.maximum(lo - values, values - hi).clip(0), np.inf)
+        i = int(np.argmax(viol))
+        worst = float(viol[i])
+        worst_value = float(values[i]) if worst else None
+        n_nonfinite = int((~np.isfinite(values)).sum())
+        report = BoundsReport(worst == 0, i if worst else None, worst_value, worst, n_nonfinite)
+        if mode == "reject" and not report.feasible:
+            error = ValueError(f"output bounds violated at grid index {report.worst_index}")
+            error.report = report  # ty: ignore[missing-attribute]
+            raise error
+        return report
+
+    # fmt: off
     def diagnose(  # noqa: PLR0913
-        self,
-        x,
-        y,
-        result,
-        *,
-        weights=None,
-        bounds=None,
-        cond_warn: float = 1e8,
+        self, x, y, result, *, weights=None, bounds=None, cond_warn: float = 1e8,
         corr_warn: float = 0.999,
     ) -> Diagnostics:
         """How well the data determine the parameters of a fit: rank, conditioning,
         non-identifiable combinations, covariance and standard errors (see `Diagnostics`)."""
-        return diagnose(
-            self,
-            x,
-            y,
-            result,
-            weights=weights,
-            bounds=bounds,
-            cond_warn=cond_warn,
-            corr_warn=corr_warn,
-        )
+        return diagnose(self, x, y, result, weights=weights, bounds=bounds,
+                        cond_warn=cond_warn, corr_warn=corr_warn)
+    # fmt: on
 
     # fmt: off
     def profile(  # noqa: PLR0913
@@ -222,8 +252,17 @@ def compile(  # noqa: A001 (the natural name for the API)
 ) -> Model:
     """Parse `expr`. Names in `variables` are data; every other name is a parameter, in order
     of first appearance unless `params` gives the order. Supports + - * / ^ (or **), exp, log,
-    sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, abs, sign, erf, erfc, max, min, pow
-    and pi. Raises ValueError on a malformed expression."""
+    sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, atan2(y, x), abs, sign, erf, erfc,
+    max, min, pow, wrap(z), where(c, a, b), clip(x, lo, hi) and pi. Comparisons `< <= > >=`
+    bind below arithmetic, yield 1.0 or 0.0 (NaN if either side is NaN), have zero derivative
+    and cannot be chained. `wrap(z)` maps `z` into [-pi, pi); its derivative is 1 even at the
+    jump. `where(c, a, b)` selects `a` when `c` is nonzero and `b` when `c` is zero, and is NaN
+    when `c` is NaN. Both branches are evaluated, but only the selected value and derivative
+    contribute (a NaN in the unselected branch is discarded), so a parameter used only to move
+    the switch has zero derivative. `clip(x, lo, hi)` is `min(max(x, lo), hi)`. For example,
+    `a*exp(-0.5*(wrap(x-c)/where(wrap(x-c) >= 0, right, left))**2)` is a peak whose width is
+    `right` where `wrap(x-c) >= 0`, i.e. within half a turn above `c`, and `left` below it.
+    Raises ValueError on a malformed expression."""
     core = _core.compile(expr, list(variables), None if params is None else list(params))
     return Model(core, expr)
 
