@@ -48,8 +48,8 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
 /// original closed-form loop; only the bounded instantiation carries the active-set work.
-/// Work limits are plain runtime checks: a third const parameter doubled the compiled LM
-/// loop, and that extra code measured slower on the timing gate than the checks themselves.
+/// Work limits are plain runtime checks rather than a `BUDGETED` const parameter, which
+/// doubled the compiled LM loop.
 #[allow(clippy::too_many_lines)]
 fn run<F: Lsq, const BOUNDED: bool>(
     f: &mut F,
