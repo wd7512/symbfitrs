@@ -175,23 +175,32 @@ class Model:
         return self._evaluate(x, params, True).T
 
     def validate_output_bounds(self, x, params, *, lower=None, upper=None, mode="report"):
-        """Check grid predictions at `params` (a vector or `FitResult`) against scalar or pointwise
-        `lower`/`upper` (None = unbounded). "report" returns the `BoundsReport`, leaving any fit
-        untouched; "reject" raises `ValueError` carrying it on any escape or non-finite value.
-        Only sampled grid points are checked, so violations between them can be missed."""
+        """Check grid predictions at `params` (a vector or `FitResult`) against scalar/pointwise
+        `lower`/`upper`; only sampled points are checked. "reject" raises with report attached."""
         if mode not in ("report", "reject"):
             raise ValueError(f"mode must be 'report' or 'reject', got {mode!r}")
         cols = _columns(x, self.variables)
         if cols and np.asarray(cols[0]).size == 0:
             raise ValueError("grid x must have at least one point")
         values = self.predict(x, getattr(params, "params", params))
-        lower = None if lower is None else _bytes(np.atleast_1d(lower), None, "lower")
-        upper = None if upper is None else _bytes(np.atleast_1d(upper), None, "upper")
-        checked = self._core.check_bounds(_bytes(values, None, "values"), lower, upper)
-        report = BoundsReport(*checked)
+        lo = np.full(values.size, -np.inf) if lower is None else np.asarray(lower, float).ravel()
+        hi = np.full(values.size, np.inf) if upper is None else np.asarray(upper, float).ravel()
+        if lo.size not in (1, values.size) or hi.size not in (1, values.size):
+            raise ValueError(f"lower/upper must have 1 or {values.size} values")
+        if np.isnan(lo).any() or np.isnan(hi).any():
+            raise ValueError("output bounds are NaN")
+        if (lo > hi).any():
+            raise ValueError("lower output limit exceeds upper output limit")
+        finite = np.isfinite(values)
+        viol = np.where(finite, np.clip(np.maximum(lo - values, values - hi), 0, None), np.inf)
+        i = int(np.argmax(viol))
+        worst = float(viol[i])
+        worst_value = float(values[i]) if worst else None
+        n_nonfinite = int((~finite).sum())
+        report = BoundsReport(worst == 0, i if worst else None, worst_value, worst, n_nonfinite)
         if mode == "reject" and not report.feasible:
             error = ValueError(f"output bounds violated at grid index {report.worst_index}")
-            error.report = report
+            error.report = report  # ty: ignore[missing-attribute]
             raise error
         return report
 

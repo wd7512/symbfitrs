@@ -38,7 +38,6 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
 }
 
 type Stats = (usize, f64, usize, usize, Option<(Vec<f64>, Vec<f64>)>);
-type BoundsOutcome = (bool, Option<usize>, Option<f64>, f64, usize);
 type PyOutcome = (Vec<String>, Vec<f64>, f64, &'static str, String, Stats);
 
 fn out(r: FitResult) -> PyOutcome {
@@ -92,27 +91,6 @@ impl Model {
             }
             Ok(columns)
         })
-    }
-
-    fn check_bounds(
-        &self,
-        values: Vec<u8>,
-        lower: Option<Vec<u8>>,
-        upper: Option<Vec<u8>>,
-    ) -> PyResult<BoundsOutcome> {
-        let values = f64s(&values)?;
-        let lower = lower.as_deref().map(f64s).transpose()?;
-        let upper = upper.as_deref().map(f64s).transpose()?;
-        let check =
-            crate::problem::check_output_bounds(&values, lower.as_deref(), upper.as_deref())
-                .map_err(PyValueError::new_err)?;
-        Ok((
-            check.feasible,
-            check.worst_index,
-            check.worst_value,
-            check.worst_violation,
-            check.n_nonfinite,
-        ))
     }
 
     #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None))]
