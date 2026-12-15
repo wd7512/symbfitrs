@@ -141,12 +141,6 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
-    def _fit(self, x, y, p0, weights, budget_ms, bounds, transforms, history):  # noqa: PLR0913
-        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
-        xf = None if transforms is None else _transforms(self.params, transforms)
-        data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), history, lower, upper, xf))
-
     def fit(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, transforms=None
     ) -> FitResult:
@@ -157,15 +151,20 @@ class Model:
         z = log θ (so θ > 0) and `("logit", lo, hi)` optimises z = logit θ on (lo, hi):
         starts and results stay in physical units, a start outside the domain is a
         ValueError, bounds are mapped into the optimised space (a log bound at or below
-        zero is unreachable, logit bounds are the interval itself), and transforming a
-        linear parameter disables variable projection for that fit (full LM instead)."""
-        return self._fit(x, y, p0, weights, budget_ms, bounds, transforms, False)
+        zero is unreachable, logit bounds are the interval itself), and transforming a linear parameter disables variable projection for that fit (full LM instead)."""
+        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
+        xf = None if transforms is None else _transforms(self.params, transforms)
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, transforms=None
     ) -> FitResult:
         """Fit, record elapsed times and improving losses; allow `bounds`/`transforms`."""
-        return self._fit(x, y, p0, weights, budget_ms, bounds, transforms, True)
+        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
+        xf = None if transforms is None else _transforms(self.params, transforms)
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, float(budget_ms), True, lower, upper, xf))
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]

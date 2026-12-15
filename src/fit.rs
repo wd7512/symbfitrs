@@ -61,14 +61,13 @@ pub(crate) fn fit_with(
     let xf = opts.transforms.as_deref();
     // A bound on a linear parameter, or a transform on one (which makes it
     // nonlinear in the optimised variable), turns variable projection off.
-    let linear_constrained = prob.lin.iter().any(|&i| {
-        xf.is_some_and(|t| t[i].is_some())
-            || opts
-                .lower
+    let linear_constrained = xf.is_some_and(|t| prob.lin.iter().any(|&i| t[i].is_some()))
+        || prob.lin.iter().any(|&i| {
+            opts.lower
                 .as_ref()
                 .is_some_and(|b| b[i] != f64::NEG_INFINITY)
-            || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
-    });
+                || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
+        });
     let Some((theta0, opts_z)) = z_space(opts, theta0) else {
         return Status::Failure("start outside a transformed parameter's domain".into());
     };
