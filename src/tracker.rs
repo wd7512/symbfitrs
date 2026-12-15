@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use crate::solvers::core::Opts;
 use crate::solvers::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,9 @@ pub struct Tracker {
     pub steps: usize,
     pub record_history: bool,
     pub n_nonfinite: usize,
+    /// Which stopping criterion converged the fit: `ftol`, `xtol`, `gtol`, `exact` or
+    /// `linear`; `""` until a fit converges.
+    pub reason: &'static str,
 }
 
 impl Tracker {
@@ -48,6 +52,7 @@ impl Tracker {
             steps: 0,
             record_history: true,
             n_nonfinite: 0,
+            reason: "",
         }
     }
 
@@ -135,6 +140,26 @@ impl Tracker {
             Status::Failure("non-finite Jacobian".into())
         }
     }
+
+    /// Record why the fit converged and return the convergent status.
+    pub fn converged(&mut self, reason: &'static str) -> Status {
+        self.reason = reason;
+        Status::Converged
+    }
+}
+
+/// Apply optional `ftol`/`xtol`/`gtol` over a solver's defaults, once per fit (never per
+/// step). Each tolerance must be finite and non-negative; 0 disables that stopping test.
+pub(crate) fn apply_tolerances(mut opts: Opts, tol: [Option<f64>; 3]) -> Result<Opts, String> {
+    let slots = [&mut opts.ftol, &mut opts.xtol, &mut opts.gtol];
+    for ((name, slot), val) in ["ftol", "xtol", "gtol"].into_iter().zip(slots).zip(tol) {
+        match val {
+            None => {}
+            Some(v) if v.is_finite() && v >= 0.0 => *slot = v,
+            Some(v) => return Err(format!("{name} must be finite and non-negative, got {v}")),
+        }
+    }
+    Ok(opts)
 }
 
 /// Sampling interval for a problem of `m` residuals and `p` parameters. The work
