@@ -230,8 +230,17 @@ def compile(  # noqa: A001 (the natural name for the API)
 ) -> Model:
     """Parse `expr`. Names in `variables` are data; every other name is a parameter, in order
     of first appearance unless `params` gives the order. Supports + - * / ^ (or **), exp, log,
-    sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, abs, sign, erf, erfc, max, min, pow
-    and pi. Raises ValueError on a malformed expression."""
+    sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, atan2(y, x), abs, sign, erf, erfc,
+    max, min, pow, wrap(z), where(c, a, b), clip(x, lo, hi) and pi. Comparisons `< <= > >=`
+    bind below arithmetic, yield 1.0 or 0.0 (NaN if either side is NaN), have zero derivative
+    and cannot be chained. `wrap(z)` maps `z` into [-pi, pi); its derivative is 1 even at the
+    jump. `where(c, a, b)` selects `a` when `c` is nonzero and `b` when `c` is zero, and is NaN
+    when `c` is NaN. Both branches are evaluated, but only the selected value and derivative
+    contribute (a NaN in the unselected branch is discarded), so a parameter used only to move
+    the switch has zero derivative. `clip(x, lo, hi)` is `min(max(x, lo), hi)`. For example,
+    `a*exp(-0.5*(wrap(x-c)/where(wrap(x-c) >= 0, right, left))**2)` is a peak whose width is
+    `right` where `wrap(x-c) >= 0`, i.e. within half a turn above `c`, and `left` below it.
+    Raises ValueError on a malformed expression."""
     core = _core.compile(expr, list(variables), None if params is None else list(params))
     return Model(core, expr)
 
