@@ -55,11 +55,8 @@ impl FitOptions {
     }
 }
 
-/// Validate the bounds once per fit and hand them to the solver (`None` when unbounded).
-fn solver_opts(p: usize, o: &FitOptions) -> Result<Option<Opts>, String> {
-    if o.lower.is_none() && o.upper.is_none() {
-        return Ok(None);
-    }
+/// Validate the bounds once per fit and hand them to the solver.
+fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
             return Err(format!(
@@ -80,11 +77,11 @@ fn solver_opts(p: usize, o: &FitOptions) -> Result<Option<Opts>, String> {
     {
         return Err(format!("bounds for parameter {i} are NaN"));
     }
-    Ok(Some(Opts {
+    Ok(Opts {
         lower: o.lower.clone(),
         upper: o.upper.clone(),
         ..Opts::default()
-    }))
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -228,7 +225,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         let got = theta0.len();
         return Err(format!("p0 has {got} values, the model has {p} parameters"));
     }
-    let opts = solver_opts(p, options)?;
+    let opts = (options.lower.is_some() || options.upper.is_some())
+        .then(|| solver_opts(p, options))
+        .transpose()?;
     clamp_start(&mut theta0, &opts);
     // Work-limited fits count every evaluation, so the uncounted estimator
     // starts below must not run for them: their spectral/tanh gates stay off

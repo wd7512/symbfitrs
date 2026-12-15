@@ -110,9 +110,8 @@ def _budget(budget_ms, max_iterations, max_nfev):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
-    names, params = tuple(names), np.asarray(params)
-    return FitResult(names, params, loss, status, message, nfev, ms, steps, nonfinite, history)
+    names, params, loss, status, message, stats = raw
+    return FitResult(tuple(names), np.asarray(params), loss, status, message, *stats)
 
 
 class Model:
@@ -148,9 +147,10 @@ class Model:
         counts only accepted updates (linear route: none). `bounds={name: (lo, hi)}` keeps params in their box (None side free, lo==hi fixes)."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(
-            self._core.fit(data, *_budget(budget_ms, max_iterations, max_nfev), False, lower, upper)
-        )
+        if budget_ms is not None and max_iterations is None and max_nfev is None:
+            return _result(self._core.fit(data, float(budget_ms), None, None, False, lower, upper))
+        budget = _budget(budget_ms, max_iterations, max_nfev)
+        return _result(self._core.fit(data, *budget, False, lower, upper))
 
     # fmt: off
     def fit_with_history(  # noqa: PLR0913
@@ -161,9 +161,10 @@ class Model:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds` and work limits as in `fit`."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(
-            self._core.fit(data, *_budget(budget_ms, max_iterations, max_nfev), True, lower, upper)
-        )
+        if budget_ms is not None and max_iterations is None and max_nfev is None:
+            return _result(self._core.fit(data, float(budget_ms), None, None, True, lower, upper))
+        budget = _budget(budget_ms, max_iterations, max_nfev)
+        return _result(self._core.fit(data, *budget, True, lower, upper))
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
