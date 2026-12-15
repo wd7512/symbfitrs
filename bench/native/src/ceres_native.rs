@@ -68,6 +68,7 @@ pub fn encode(prog: &Program) -> Result<Encoded, String> {
                     // only derivative tapes use it; encode sees the forward program
                     Bin::Lt | Bin::Le => return Err("comparison has no Ceres op".into()),
                     Bin::MulZ => return Err("MulZ has no Ceres op".into()),
+                    Bin::Mod => return Err("mod has no Ceres op".into()),
                 };
                 (code, x as i32, y as i32, 0.0)
             }
