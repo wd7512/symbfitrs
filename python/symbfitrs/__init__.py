@@ -143,8 +143,7 @@ class Model:
 
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
         unbounded, and lo == hi fixes a parameter. `ftol`/`xtol`/`gtol` override the stopping
-        tolerances (finite and non-negative; 0 disables that test; see `FitResult.reason`).
-        """
+        tolerances (finite and non-negative; see `FitResult.reason`)."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
         return _result(self._core.fit(data, float(budget_ms), False, lower, upper, ftol, xtol, gtol))
@@ -240,44 +239,47 @@ class Pool:
         xtol=None,
         gtol=None,
     ) -> list[FitResult]:
-        """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
-        that cannot run gets status "error" instead of stopping the batch. Each job's budget
-        starts when a thread picks it up. Repeated expressions are compiled once.
+        """Jobs are (expr_or_model, x, y[, p0[, weights[, bounds]]]). Results come back in
+        job order; a job that cannot run gets status "error" instead of stopping the batch.
+        Each job's budget starts when a thread picks it up. Repeated expressions are compiled once.
 
         `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
-        that matches no job raises ValueError. `ftol`, `xtol` and `gtol` set the stopping
-        tolerances for every job (see `FitResult`); an invalid tolerance makes each job "error".
-        """
+        that matches no job raises ValueError. A job's own `bounds` overrides the shared `bounds`
+        for each parameter it names; a name its model does not have makes that job an error.
+        `ftol`, `xtol` and `gtol` set the stopping tolerances for every job (see `FitResult`);
+        an invalid tolerance makes each job "error"."""
         variables = list(variables)
-        bounds = None if bounds is None else dict(bounds)
+        bounds = dict(bounds or {})
         seen, raw, errors, params_cache = set(), [], {}, {}
-        for i, (expr, x, y, *rest) in enumerate(jobs):
+        for i, job in enumerate(jobs):
             try:
+                expr, x, y, *rest = job
+                start = rest[0] if rest else None
+                weights = rest[1] if len(rest) > 1 else None
+                own = rest[2] if len(rest) > 2 else None
+                if len(rest) > 3:
+                    raise ValueError(f"job has {len(rest) + 3} fields; expected at most 6")
                 if isinstance(expr, Model):
                     model, names, params = expr._core, expr.variables, expr.params
                     expr = ""
                 else:
                     model, names = None, variables
-                    if bounds is None:
+                    if not bounds and not own:
                         params = []
                     else:
                         key = (expr, tuple(names))
                         if key not in params_cache:
                             params_cache[key] = _core.compile(expr, names, None).params
                         params = params_cache[key]
-                job_bounds = None
-                if bounds is not None:
-                    seen.update(params)
-                    relevant = {k: v for k, v in bounds.items() if k in params}
-                    if relevant:
-                        job_bounds = _bounds(params, relevant)
-                start = rest[0] if rest else None
-                weights = rest[1] if len(rest) > 1 else None
+                seen.update(params)
+                merged = {k: v for k, v in bounds.items() if k in params}
+                merged.update(own or {})
+                job_bounds = _bounds(params, merged) if merged else None
                 raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
             except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
                 errors[i] = str(e)
                 raw.append((None, "", [], ([], b"", None, None), None))
-        if bounds is not None:
+        if bounds:
             missing = sorted(set(bounds) - seen)
             if missing:
                 raise ValueError(f"no job has parameter {missing[0]!r}")
