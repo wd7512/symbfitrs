@@ -93,13 +93,15 @@ impl Model {
         })
     }
 
-    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None))]
+    #[pyo3(signature = (raw, budget_ms, max_iterations, max_nfev, history, lower=None, upper=None))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
         py: Python<'_>,
         raw: RawData,
-        budget_ms: f64,
+        budget_ms: Option<f64>,
+        max_iterations: Option<usize>,
+        max_nfev: Option<usize>,
         history: bool,
         lower: Option<Vec<f64>>,
         upper: Option<Vec<f64>>,
@@ -109,7 +111,9 @@ impl Model {
             self.0.fit(
                 d,
                 &FitOptions {
-                    budget_ms,
+                    budget_ms: budget_ms.unwrap_or(f64::INFINITY),
+                    max_iterations,
+                    max_nfev,
                     record_history: history,
                     lower,
                     upper,
@@ -129,7 +133,15 @@ fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> P
         .map_err(PyValueError::new_err)
 }
 
-fn raw_jobs(jobs: Vec<RawJob>, (budget_ms, record_history): (f64, bool)) -> PyResult<Vec<FitJob>> {
+fn raw_jobs(
+    jobs: Vec<RawJob>,
+    (budget_ms, max_iterations, max_nfev, record_history): (
+        Option<f64>,
+        Option<usize>,
+        Option<usize>,
+        bool,
+    ),
+) -> PyResult<Vec<FitJob>> {
     jobs.into_iter()
         .map(|(model, expr, variables, raw, bounds)| {
             let model = match model {
@@ -139,7 +151,8 @@ fn raw_jobs(jobs: Vec<RawJob>, (budget_ms, record_history): (f64, bool)) -> PyRe
             let data = data(raw)?;
             let (lower, upper) =
                 bounds.map_or((None, None), |(lower, upper)| (Some(lower), Some(upper)));
-            let mut options = FitOptions::new(budget_ms, record_history);
+            let mut options = FitOptions::new(budget_ms.unwrap_or(f64::INFINITY), record_history);
+            (options.max_iterations, options.max_nfev) = (max_iterations, max_nfev);
             (options.lower, options.upper) = (lower, upper);
             Ok(FitJob {
                 model,
@@ -158,7 +171,7 @@ fn raw_jobs(jobs: Vec<RawJob>, (budget_ms, record_history): (f64, bool)) -> PyRe
 fn fit_many(
     py: Python<'_>,
     jobs: Vec<RawJob>,
-    options: (f64, bool),
+    options: (Option<f64>, Option<usize>, Option<usize>, bool),
     threads: usize,
     progress: Option<Py<PyAny>>,
 ) -> PyResult<Vec<(Option<PyOutcome>, String)>> {

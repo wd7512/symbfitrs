@@ -75,6 +75,9 @@ pub(crate) fn fit_with(
 
 /// One projected solve with α = Φ⁺(y − c); the left basis is not needed.
 fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
+    if tr.nfev >= tr.max_nfev {
+        return Status::Limit("max_nfev");
+    }
     let solved = tr.timed(|| {
         let (m, k) = (prob.m, prob.lin.len());
         let theta0 = vec![0.0; prob.p];

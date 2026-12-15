@@ -28,8 +28,8 @@ __version__ = version("symbfitrs")
 class FitResult:
     """Best parameters found and how the fit ended.
 
-    `status` is "converged", "stalled" (no further progress), "deadline" (budget spent; `params`
-    is the best so far), "failure" or "error" (the job could not run; see `message`).
+    `status` is "converged", "stalled" (no further progress), "deadline", "max_iterations" or
+    "max_nfev" (that limit spent; `params` is the best so far), "failure" or "error" (see `message`).
     """
 
     names: tuple[str, ...]
@@ -103,6 +103,15 @@ def _args(variables, x, y, weights, p0):
     return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
+def _budget(budget_ms, max_iterations, max_nfev):
+    limits = (max_iterations, max_nfev)
+    if budget_ms is None and limits == (None, None):
+        raise ValueError("budget_ms=None requires max_iterations or max_nfev")
+    if any(v is not None and (not isinstance(v, int) or v < 0) for v in limits):
+        raise ValueError("max_iterations and max_nfev must be non-negative ints or None")
+    return (None if budget_ms is None else float(budget_ms), *limits)
+
+
 def _result(raw) -> FitResult:
     names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
     names, params = tuple(names), np.asarray(params)
@@ -130,25 +139,34 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
+    # fmt: off
     def fit(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
+        max_iterations: int | None = None, max_nfev: int | None = None, bounds=None
     ) -> FitResult:
-        """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
-
-        `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
-        unbounded, and lo == hi fixes a parameter.
-        """
+    # fmt: on
+        """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`, or with
+        no deadline when `budget_ms=None` (which then requires `max_iterations` or `max_nfev`).
+        `nfev` counts the initial evaluation and every rejected or non-finite trial; `steps`
+        counts only accepted updates (linear route: none). `bounds={name: (lo, hi)}` keeps params in their box (None side free, lo==hi fixes)."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
+        return _result(
+            self._core.fit(data, *_budget(budget_ms, max_iterations, max_nfev), False, lower, upper)
+        )
 
+    # fmt: off
     def fit_with_history(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
+        max_iterations: int | None = None, max_nfev: int | None = None, bounds=None
     ) -> FitResult:
-        """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
+    # fmt: on
+        """Fit, record elapsed times and strictly improving losses, and allow `bounds` and work limits as in `fit`."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), True, lower, upper))
+        return _result(
+            self._core.fit(data, *_budget(budget_ms, max_iterations, max_nfev), True, lower, upper)
+        )
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
@@ -223,18 +241,19 @@ class Pool:
         jobs: Iterable[tuple],
         *,
         variables: Sequence[str] = ("x",),
-        budget_ms: float = 5.0,
+        budget_ms: float | None = 5.0,
+        max_iterations: int | None = None,
+        max_nfev: int | None = None,
         progress: bool = True,
         record_history: bool = False,
         bounds=None,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
-        starts when a thread picks it up. Repeated expressions are compiled once.
-
-        `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
-        that matches no job raises ValueError.
-        """
+        starts when a thread picks it up; `budget_ms=None` drops the deadline and then requires
+        `max_iterations` or `max_nfev` (counted as in `Model.fit`), per job. Repeated expressions
+        are compiled once. `bounds={name: (lo, hi)}` applies to jobs with that name; an unmatched name raises."""
+        options = (*_budget(budget_ms, max_iterations, max_nfev), record_history)
         variables = list(variables)
         bounds = None if bounds is None else dict(bounds)
         seen, raw, errors, params_cache = set(), [], {}, {}
@@ -274,7 +293,6 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            options = float(budget_ms), record_history
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

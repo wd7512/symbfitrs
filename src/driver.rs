@@ -25,7 +25,11 @@ pub struct Data {
 
 #[derive(Clone, Debug)]
 pub struct FitOptions {
+    /// Wall-clock budget in ms; infinite means no deadline, so the work limits bound the fit.
     pub budget_ms: f64,
+    /// Caps on accepted LM steps and residual evaluations (`None` = uncapped); see `Tracker`.
+    pub max_iterations: Option<usize>,
+    pub max_nfev: Option<usize>,
     pub record_history: bool,
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
@@ -43,14 +47,19 @@ impl FitOptions {
         Self {
             budget_ms,
             record_history,
+            max_iterations: None,
+            max_nfev: None,
             lower: None,
             upper: None,
         }
     }
 }
 
-/// Validate the bounds once per fit and hand them to the solver.
-fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
+/// Validate the bounds once per fit and hand them to the solver (`None` when unbounded).
+fn solver_opts(p: usize, o: &FitOptions) -> Result<Option<Opts>, String> {
+    if o.lower.is_none() && o.upper.is_none() {
+        return Ok(None);
+    }
     for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
             return Err(format!(
@@ -71,11 +80,11 @@ fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     {
         return Err(format!("bounds for parameter {i} are NaN"));
     }
-    Ok(Opts {
+    Ok(Some(Opts {
         lower: o.lower.clone(),
         upper: o.upper.clone(),
         ..Opts::default()
-    })
+    }))
 }
 
 #[derive(Clone, Debug)]
@@ -86,7 +95,7 @@ pub struct FitResult {
     pub params: Vec<f64>,
     /// Mean of the squared (weighted) residuals at `params`.
     pub loss: f64,
-    /// converged | stalled | deadline | failure
+    /// converged | stalled | deadline | max_iterations | max_nfev | failure
     pub status: &'static str,
     pub message: String,
     pub nfev: usize,
@@ -204,27 +213,15 @@ fn try_tanh_start(
     }
 }
 
-fn p0_error(got: usize, p: usize) -> String {
-    format!("p0 has {got} values, the model has {p} parameters")
-}
-
-fn new_tracker(options: &FitOptions, t0: Instant, inv_scale: f64) -> Tracker {
-    let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
-    let mut tr = Tracker::new(left, inv_scale);
-    tr.record_history = options.record_history;
-    tr
-}
-
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
     let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
     if theta0.len() != p {
-        return Err(p0_error(theta0.len(), p));
+        let got = theta0.len();
+        return Err(format!("p0 has {got} values, the model has {p} parameters"));
     }
-    let opts = (options.lower.is_some() || options.upper.is_some())
-        .then(|| solver_opts(p, options))
-        .transpose()?;
+    let opts = solver_opts(p, options)?;
     clamp_start(&mut theta0, &opts);
     // Spectral start data (detected mixtures only, small models):
     // cloned before the problem consumes them; estimator time comes
@@ -251,28 +248,29 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     }
     try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
     staged_start(c, &mut prob, &mut theta0, &opts, deadline);
-    let mut tr = new_tracker(options, t0, prob.inv_scale);
+    let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
+    let mut tr = Tracker::new(left, prob.inv_scale);
+    tr.record_history = options.record_history;
+    tr.set_limits(options.max_iterations, options.max_nfev);
     let status = catch_unwind(AssertUnwindSafe(|| match &opts {
         Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
         None => fit(&mut prob, &theta0, &mut tr),
     }))
     .unwrap_or_else(|e| {
-        let msg = e
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| e.downcast_ref::<&str>().copied())
-            .unwrap_or_default();
+        let msg = e.downcast_ref::<String>().map_or_else(
+            || e.downcast_ref::<&str>().copied().unwrap_or_default(),
+            String::as_str,
+        );
         Status::Failure(format!("panicked: {msg}"))
     });
     let message = match &status {
         Status::Failure(m) => m.clone(),
         _ => String::new(),
     };
-    let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
     Ok(FitResult {
         names: c.params.clone(),
+        loss: tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss),
         params: tr.best_theta.unwrap_or(theta0),
-        loss,
         status: status.kind(),
         message,
         nfev: tr.nfev,
@@ -412,6 +410,7 @@ mod tests {
             record_history: false,
             lower,
             upper,
+            ..Default::default()
         }
     }
 
@@ -507,5 +506,233 @@ mod tests {
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());
         assert!((r[2].as_ref().unwrap().params[2] - 5.0).abs() < 1e-8);
+    }
+
+    fn work_options(max_iterations: Option<usize>, max_nfev: Option<usize>) -> FitOptions {
+        FitOptions {
+            budget_ms: f64::INFINITY,
+            max_iterations,
+            max_nfev,
+            ..Default::default()
+        }
+    }
+
+    fn log_data() -> Data {
+        let x: Vec<f64> = (0..60).map(|i| 0.1 + (4.9 / 59.0) * i as f64).collect();
+        let y = x.iter().map(|t| 2.0 * (1.5 * t).ln() + 1.0).collect();
+        Data {
+            x: vec![x],
+            y,
+            p0: Some(vec![1.0, 0.2, 0.0]),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn eval_budget_counts_initial_rejected_and_nonfinite_trials() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let mut d = exp_data(2.0, 0.7, 0.3);
+        d.p0 = Some(vec![1.0, 1.0, 0.0]);
+        let zero = c.fit(d.clone(), &work_options(None, Some(0))).unwrap();
+        assert_eq!(
+            (zero.status, zero.nfev, zero.steps),
+            ("max_nfev", 0, 0),
+            "{zero:?}"
+        );
+        assert!(zero.loss.is_nan(), "{zero:?}");
+        let one = c.fit(d, &work_options(None, Some(1))).unwrap();
+        assert_eq!(
+            (one.status, one.nfev, one.steps),
+            ("max_nfev", 1, 0),
+            "{one:?}"
+        );
+        assert!(one.loss.is_finite(), "{one:?}");
+        // The log fit's uncapped trajectory spends most evaluations on rejected,
+        // non-finite trials: far more evaluations than accepted steps, some non-finite.
+        let log = compile("a*log(b*x) + c", &["x".into()], None).unwrap();
+        let reference = log
+            .fit(log_data(), &work_options(None, Some(10000)))
+            .unwrap();
+        assert_eq!(reference.status, "converged", "{reference:?}");
+        assert!(reference.nfev > reference.steps + 1, "{reference:?}");
+        assert!(reference.n_nonfinite > 0, "{reference:?}");
+        let capped = log.fit(log_data(), &work_options(None, Some(7))).unwrap();
+        assert_eq!((capped.status, capped.nfev), ("max_nfev", 7), "{capped:?}");
+        assert!(capped.steps < reference.steps, "{capped:?}");
+        assert!(
+            capped.n_nonfinite > 0 && capped.n_nonfinite <= capped.nfev,
+            "{capped:?}"
+        );
+        assert!(capped.loss.is_finite(), "{capped:?}");
+    }
+
+    #[test]
+    fn iteration_budget_counts_accepted_steps_only() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let mut d = exp_data(2.0, 0.7, 0.3);
+        d.p0 = Some(vec![1.0, 1.0, 0.0]);
+        let zero = c.fit(d.clone(), &work_options(Some(0), None)).unwrap();
+        assert_eq!(
+            (zero.status, zero.steps, zero.nfev),
+            ("max_iterations", 0, 1),
+            "{zero:?}"
+        );
+        let two = c.fit(d.clone(), &work_options(Some(2), None)).unwrap();
+        assert_eq!((two.status, two.steps), ("max_iterations", 2), "{two:?}");
+        assert!(two.loss < zero.loss, "{two:?}");
+        let log = compile("a*log(b*x) + c", &["x".into()], None).unwrap();
+        let rejected = log.fit(log_data(), &work_options(Some(2), None)).unwrap();
+        assert_eq!(
+            (rejected.status, rejected.steps),
+            ("max_iterations", 2),
+            "{rejected:?}"
+        );
+        assert!(rejected.nfev > rejected.steps + 1, "{rejected:?}");
+        assert!(rejected.n_nonfinite > 0, "{rejected:?}");
+        // A cap beyond convergence changes nothing, and dropping the deadline
+        // keeps the trajectory of a generous deadline fit exactly.
+        let capped = c.fit(d.clone(), &work_options(Some(10000), None)).unwrap();
+        let timed = c
+            .fit(
+                d,
+                &FitOptions {
+                    budget_ms: 10000.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(capped.status, timed.status, "{capped:?}");
+        assert_eq!((capped.nfev, capped.steps), (timed.nfev, timed.steps));
+        assert_eq!(capped.params, timed.params);
+    }
+
+    #[test]
+    fn linear_route_counts_its_single_evaluation() {
+        let c = compile("a*x + c", &["x".into()], None).unwrap();
+        let x: Vec<f64> = (0..60).map(|i| 5.0 * i as f64 / 59.0).collect();
+        let y: Vec<f64> = x.iter().map(|t| 3.0 * t + 1.0).collect();
+        let data = || Data {
+            x: vec![x.clone()],
+            y: y.clone(),
+            ..Default::default()
+        };
+        let zero = c.fit(data(), &work_options(None, Some(0))).unwrap();
+        assert_eq!(
+            (zero.status, zero.nfev, zero.steps),
+            ("max_nfev", 0, 0),
+            "{zero:?}"
+        );
+        assert!(zero.loss.is_nan(), "{zero:?}");
+        let one = c.fit(data(), &work_options(None, Some(1))).unwrap();
+        assert_eq!(
+            (one.status, one.nfev, one.steps),
+            ("converged", 1, 0),
+            "{one:?}"
+        );
+        assert!(one.loss < 1e-25, "{one:?}");
+        // The exact linear solve accepts no LM steps, so an iteration cap of 0 does not block it.
+        let free = c.fit(data(), &work_options(Some(0), None)).unwrap();
+        assert_eq!((free.status, free.steps), ("converged", 0), "{free:?}");
+    }
+
+    #[test]
+    fn bounded_and_deadline_fits_respect_work_limits() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let mut d = exp_data(2.0, 0.7, 0.3);
+        d.p0 = Some(vec![1.0, 0.2, 0.0]);
+        let bounds = |extra: FitOptions| FitOptions {
+            lower: Some(vec![f64::NEG_INFINITY; 3]),
+            upper: Some(vec![f64::INFINITY, 0.5, f64::INFINITY]),
+            ..extra
+        };
+        let capped = c
+            .fit(d.clone(), &bounds(work_options(Some(0), None)))
+            .unwrap();
+        assert_eq!(
+            (capped.status, capped.steps),
+            ("max_iterations", 0),
+            "{capped:?}"
+        );
+        assert!(capped.params[1] <= 0.5, "{capped:?}");
+        let held = c
+            .fit(d.clone(), &bounds(work_options(None, Some(10000))))
+            .unwrap();
+        assert_eq!(held.status, "converged", "{held:?}");
+        assert!((held.params[1] - 0.5).abs() < 1e-12, "{held:?}");
+        let by_eval = c.fit(d.clone(), &work_options(Some(100), Some(2))).unwrap();
+        assert_eq!(
+            (by_eval.status, by_eval.nfev),
+            ("max_nfev", 2),
+            "{by_eval:?}"
+        );
+        let by_step = c.fit(d.clone(), &work_options(Some(1), Some(100))).unwrap();
+        assert_eq!(
+            (by_step.status, by_step.steps),
+            ("max_iterations", 1),
+            "{by_step:?}"
+        );
+        let timed = c
+            .fit(
+                d,
+                &FitOptions {
+                    budget_ms: 10000.0,
+                    max_nfev: Some(2),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!((timed.status, timed.nfev), ("max_nfev", 2), "{timed:?}");
+    }
+
+    #[test]
+    fn pooled_work_limits_are_reproducible_across_worker_counts() {
+        let vars = vec!["x".to_string()];
+        let mut exp = exp_data(2.0, 0.7, 0.3);
+        exp.p0 = Some(vec![1.0, 1.0, 0.0]);
+        let fx: Vec<f64> = (0..60).map(|i| 5.0 * i as f64 / 59.0).collect();
+        let fy = fx
+            .iter()
+            .map(|t| (-0.8 * t).exp() * (2.3 * t).sin() + 0.4)
+            .collect();
+        let full = Data {
+            x: vec![fx],
+            y: fy,
+            p0: Some(vec![0.5, 1.5, 0.0]),
+            ..Default::default()
+        };
+        let jobs = || {
+            vec![
+                ("a*exp(-b*x) + c", exp.clone()),
+                ("a*log(b*x) + c", log_data()),
+                ("exp(-a*x)*sin(b*x) + c", full.clone()),
+            ]
+            .into_iter()
+            .map(|(expr, data)| FitJob {
+                model: FitModel::Expression(expr.into(), vars.clone()),
+                data,
+                options: work_options(None, Some(7)),
+            })
+            .collect::<Vec<_>>()
+        };
+        let run = |threads: usize| {
+            let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
+            fit_many(jobs(), threads, &done, &cancel)
+                .into_iter()
+                .map(Result::unwrap)
+                .collect::<Vec<_>>()
+        };
+        let (one, four) = (run(1), run(4));
+        for (a, b) in one.iter().zip(&four) {
+            assert_eq!(
+                (a.status, a.nfev, a.steps, a.n_nonfinite),
+                (b.status, b.nfev, b.steps, b.n_nonfinite),
+                "{a:?} vs {b:?}"
+            );
+            assert_eq!(a.loss, b.loss, "{a:?} vs {b:?}");
+            assert_eq!(a.params, b.params, "{a:?} vs {b:?}");
+        }
+        // The rejection-heavy log job really stopped on the evaluation limit.
+        assert_eq!(one[1].status, "max_nfev", "{:?}", one[1]);
+        assert!(one[1].n_nonfinite > 0, "{:?}", one[1]);
     }
 }

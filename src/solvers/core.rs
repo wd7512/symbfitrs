@@ -38,10 +38,12 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    let solved = if o.lower.is_none() && o.upper.is_none() {
-        run::<F, false>(f, x0, o)
-    } else {
-        run::<F, true>(f, x0, o)
+    let budgeted = f.tracker().budgeted();
+    let solved = match (o.lower.is_none() && o.upper.is_none(), budgeted) {
+        (true, true) => run::<F, false, true>(f, x0, o),
+        (true, false) => run::<F, false, false>(f, x0, o),
+        (false, true) => run::<F, true, true>(f, x0, o),
+        (false, false) => run::<F, true, false>(f, x0, o),
     };
     match solved {
         Ok(s) => s,
@@ -51,8 +53,10 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
 /// original closed-form loop; only the bounded instantiation carries the active-set work.
+/// `BUDGETED` likewise chooses the work-limit checks once per fit: they exist only in the
+/// budgeted instantiation, so an uncapped fit pays nothing for them.
 #[allow(clippy::too_many_lines)]
-fn run<F: Lsq, const BOUNDED: bool>(
+fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
     o: &Opts,
@@ -60,7 +64,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let (n, m) = f.dims();
     let bounds = Bounds::new(n, &o.lower, &o.upper);
     let mut x = x0.clone(); // the driver clamps the start into any bounds
+    let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
+    if BUDGETED && f.tracker().nfev >= max_nfev {
+        return Ok(Status::Limit("max_nfev"));
+    }
     let mut sse = f.residual(&x, &mut r)?;
     if !sse.is_finite() {
         return Ok(Status::Failure("non-finite initial residual".into()));
@@ -75,18 +83,20 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
-    let mut damping = Damping::default();
-    let mut progressed = false;
+    let mut damping = Damping {
+        lambda: -1.0,
+        growth: 2.0,
+    };
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
         }
         if !f.jacobian(&x, &mut js)? {
-            return Ok(f.tracker().nonfinite_abort(progressed));
+            return Ok(f.tracker().nonfinite_abort());
         }
         let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
         else {
-            return Ok(f.tracker().nonfinite_abort(progressed));
+            return Ok(f.tracker().nonfinite_abort());
         };
         let (free, cosine) = if BOUNDED {
             let b = bounds.as_ref().expect("bounded run has bounds");
@@ -109,7 +119,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
-        damping.initialize(o.tau, scale);
+        if damping.lambda < 0.0 {
+            damping.lambda = o.tau * scale * scale;
+        }
         let (pred, sse_t) = loop {
             let mut pred = if BOUNDED {
                 fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
@@ -118,6 +130,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
             };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
+            }
+            if BUDGETED && f.tracker().steps >= max_iterations {
+                return Ok(Status::Limit("max_iterations"));
             }
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
@@ -143,6 +158,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
+            if BUDGETED && f.tracker().nfev >= max_nfev {
+                return Ok(Status::Limit("max_nfev"));
+            }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
                 let rho = if clipped && pred <= 0.0 {
@@ -164,7 +182,6 @@ fn run<F: Lsq, const BOUNDED: bool>(
         sse = sse_t;
         f.accept();
         f.tracker().steps += 1;
-        progressed = true;
         if small_f {
             return Ok(Status::Converged);
         }
@@ -213,22 +230,7 @@ struct Damping {
     growth: f64,
 }
 
-impl Default for Damping {
-    fn default() -> Self {
-        Self {
-            lambda: -1.0,
-            growth: 2.0,
-        }
-    }
-}
-
 impl Damping {
-    fn initialize(&mut self, tau: f64, smax: f64) {
-        if self.lambda < 0.0 {
-            self.lambda = tau * smax * smax;
-        }
-    }
-
     fn accept(&mut self, rho: f64) {
         self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
         self.growth = 2.0;

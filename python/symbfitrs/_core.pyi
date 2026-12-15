@@ -17,7 +17,9 @@ class Model:
     def fit(
         self,
         raw: RawData,
-        budget_ms: float,
+        budget_ms: float | None,
+        max_iterations: int | None,
+        max_nfev: int | None,
         history: bool,
         lower: list[float] | None = None,
         upper: list[float] | None = None,
@@ -29,7 +31,7 @@ RawJob = tuple[Model | None, str, list[str], RawData, RawBounds | None]
 def compile(expr: str, variables: list[str], params: list[str] | None = None) -> Model: ...
 def fit_many(
     jobs: list[RawJob],
-    options: tuple[float, bool],
+    options: tuple[float | None, int | None, int | None, bool],
     threads: int,
     progress: Callable[[int], object] | None = None,
 ) -> list[tuple[RawResult | None, str]]: ...

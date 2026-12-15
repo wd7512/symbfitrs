@@ -22,6 +22,8 @@ pub struct Tracker {
     /// `sampled_check` calls still to skip before the clock is sampled again.
     checks_to_skip: u32,
     pub(crate) inv_scale: f64,
+    pub max_iterations: usize,
+    pub max_nfev: usize,
     pub best_loss: f64,
     pub best_theta: Option<Vec<f64>>,
     pub hist_t_ms: Vec<f64>,
@@ -40,6 +42,8 @@ impl Tracker {
             check_every: None,
             checks_to_skip: 0,
             inv_scale,
+            max_iterations: usize::MAX,
+            max_nfev: usize::MAX,
             best_loss: f64::INFINITY,
             best_theta: None,
             hist_t_ms: Vec::new(),
@@ -49,6 +53,20 @@ impl Tracker {
             record_history: true,
             n_nonfinite: 0,
         }
+    }
+
+    /// Cap accepted steps (`steps`) and residual evaluations (`nfev`); `None` leaves a
+    /// counter uncapped. Counting is the counters' own: the initial evaluation, every
+    /// rejected trial and every non-finite trial each spend one evaluation, while only
+    /// accepted steps spend an iteration.
+    pub fn set_limits(&mut self, max_iterations: Option<usize>, max_nfev: Option<usize>) {
+        self.max_iterations = max_iterations.unwrap_or(usize::MAX);
+        self.max_nfev = max_nfev.unwrap_or(usize::MAX);
+    }
+
+    /// Whether either work counter is capped, chosen once per fit by the solver.
+    pub(crate) fn budgeted(&self) -> bool {
+        self.max_iterations != usize::MAX || self.max_nfev != usize::MAX
     }
 
     #[inline]
@@ -127,9 +145,9 @@ impl Tracker {
         loss
     }
 
-    pub fn nonfinite_abort(&mut self, progressed: bool) -> Status {
+    pub fn nonfinite_abort(&mut self) -> Status {
         self.n_nonfinite += 1;
-        if progressed {
+        if self.steps > 0 {
             Status::Stalled
         } else {
             Status::Failure("non-finite Jacobian".into())

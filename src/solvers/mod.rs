@@ -74,6 +74,7 @@ pub enum Status {
     Converged,
     Stalled,
     Deadline,
+    Limit(&'static str),
     Failure(String),
 }
 
@@ -83,6 +84,7 @@ impl Status {
             Status::Converged => "converged",
             Status::Stalled => "stalled",
             Status::Deadline => "deadline",
+            Status::Limit(limit) => limit,
             Status::Failure(_) => "failure",
         }
     }
