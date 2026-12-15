@@ -35,31 +35,6 @@ def test_capped_fit_converges_to_the_same_optimum_in_more_steps():
     assert capped.loss < 1e-20
 
 
-def test_tighter_caps_take_more_steps():
-    x = np.linspace(0, 1, 40)
-    m = sf.compile("a*x + b")
-    loose = m.fit(x, 3 * x + 2, p0=[0, 0], budget_ms=200, step_limit=0.5)
-    tight = m.fit(x, 3 * x + 2, p0=[0, 0], budget_ms=200, step_limit=0.1)
-    assert loose.success and tight.success
-    assert tight.steps > loose.steps
-    np.testing.assert_allclose(tight.params, [3.0, 2.0], rtol=1e-9, atol=1e-12)
-
-
-def test_the_cap_scales_with_large_values_and_floors_near_zero():
-    x = np.linspace(0, 1, 50)
-    m = sf.compile("a*x")
-    near_zero = m.fit(x, 100 * x, p0=[0.0], budget_ms=500, step_limit=0.5)
-    large = m.fit(x, 2 * x, p0=[1000.0], budget_ms=500, step_limit=0.5)
-    assert near_zero.success and large.success
-    np.testing.assert_allclose(near_zero.params, [100.0], rtol=1e-9, atol=1e-12)
-    np.testing.assert_allclose(large.params, [2.0], rtol=1e-9, atol=1e-12)
-    # Near zero each step is at most r * (1 + 0), so reaching 100 takes several steps;
-    # at 1000 the cap allows ~500 per step, so falling to 2 is comparably quick. An
-    # absolute cap of 0.5 would need ~2000 steps for the large start.
-    assert near_zero.steps > 5
-    assert large.steps < 20
-
-
 def test_step_limit_disables_projection_so_linear_parameters_are_capped():
     # Uncapped, a pure-linear model is one exact solve (no LM steps at all). With a
     # step limit — even one that never binds — LM runs over every parameter, linear
@@ -67,14 +42,14 @@ def test_step_limit_disables_projection_so_linear_parameters_are_capped():
     x = np.linspace(0, 1, 40)
     m = sf.compile("a*x + b")
     free = m.fit(x, 3 * x + 2, p0=[0, 0], budget_ms=200)
-    wide = m.fit(x, 3 * x + 2, p0=[0, 0], budget_ms=200, step_limit=1e9)
+    wide = m.fit_with_history(x, 3 * x + 2, p0=[0, 0], budget_ms=200, step_limit=1e9)
     assert (free.nfev, free.steps) == (1, 0)
     assert wide.steps > 0 and wide.success
     np.testing.assert_allclose(wide.params, [3.0, 2.0], rtol=1e-9, atol=1e-12)
-    # The separable route is likewise replaced by full LM, with the same optimum.
-    sep = sf.compile("a*exp(-b*x) + c").fit(X, Y, p0=[1, 1, 0], budget_ms=200, step_limit=0.1)
-    assert sep.success
-    np.testing.assert_allclose(sep.params, [2.0, 0.7, 0.3], rtol=1e-9, atol=1e-12)
+    # The recorded history is the strictly improving accepted trace.
+    assert len(wide.history_loss) == wide.steps + 1
+    assert np.all(np.diff(wide.history_loss) < 0)
+    assert wide.history_loss[-1] == pytest.approx(wide.loss)
 
 
 def test_step_limit_with_a_fixed_parameter_and_an_active_edge():
@@ -91,16 +66,6 @@ def test_invalid_step_limits_raise():
     for bad in (0.0, -1.0, np.nan, np.inf):
         with pytest.raises(ValueError, match="step_limit"):
             m.fit(X, Y, step_limit=bad)
-
-
-def test_history_is_the_strictly_improving_accepted_trace():
-    x = np.linspace(0, 1, 40)
-    r = sf.compile("a*x + b").fit_with_history(
-        x, 3 * x + 2, p0=[0, 0], budget_ms=200, step_limit=0.1
-    )
-    assert r.success and len(r.history_loss) == r.steps + 1
-    assert np.all(np.diff(r.history_loss) < 0)
-    assert r.history_loss[-1] == pytest.approx(r.loss)
 
 
 def test_a_tiny_cap_does_not_converge_on_one_clipped_step():

@@ -68,6 +68,7 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
+    let floor = o.loss_floor / f.tracker().inv_scale;
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
@@ -79,7 +80,7 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
     let mut damping = Damping::default();
     let mut progressed = false;
     loop {
-        if sse <= o.loss_floor / f.tracker().inv_scale {
+        if sse <= floor {
             return Ok(Status::Converged);
         }
         if !f.jacobian(&x, &mut js)? {
@@ -109,18 +110,18 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
         };
         let xs_norm = x.component_mul(&d).norm();
         damping.initialize(o.tau, scale);
-        let mut clipped_retry = false;
+        let mut retried = false;
         let (pred, sse_t, clipped) = loop {
             // `step_free` with no (or every) free variable is the plain step, so the
             // uncapped instantiation needs no second arm here.
             let mut pred = fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step);
             // If clipped trials were rejected this iteration, lambda was inflated by those
             // retries, so a tiny step is damping at work, not stationarity: stall.
-            if step.norm() <= o.xtol * (o.xtol + xs_norm) && (!CAPPED || !clipped_retry) {
+            if step.norm() <= o.xtol * (o.xtol + xs_norm) {
+                if CAPPED && retried {
+                    return Ok(Status::Stalled);
+                }
                 return Ok(Status::Converged);
-            }
-            if step.norm() <= o.xtol * (o.xtol + xs_norm) && CAPPED && clipped_retry {
-                return Ok(Status::Stalled);
             }
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
@@ -128,18 +129,18 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
             let mut clipped = false;
             if BOUNDED || CAPPED {
                 for j in 0..n {
-                    let raw = xt[j];
-                    let mut value = raw;
+                    let mut value = xt[j];
                     if BOUNDED {
                         let b = bounds.as_ref().expect("bounded run has bounds");
                         value = value.clamp(b.lo[j], b.hi[j]);
                     }
                     if CAPPED {
                         // The `CAPPED` dispatch guarantees `Some` here.
-                        let limit = o.step_limit.unwrap_or(0.0) * (1.0 + x[j].abs());
+                        let limit =
+                            o.step_limit.expect("capped run has a limit") * (1.0 + x[j].abs());
                         value = value.clamp(x[j] - limit, x[j] + limit);
                     }
-                    clipped |= value != raw;
+                    clipped |= value != xt[j];
                     xt[j] = value;
                 }
             }
@@ -163,7 +164,7 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
             if damping.exhausted(scale) {
                 return Ok(Status::Stalled);
             }
-            clipped_retry |= clipped;
+            retried |= clipped;
         };
         // accepted; a clipped step's tiny reduction is the clip, not convergence
         let small_f = !clipped && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
@@ -264,6 +265,9 @@ mod tests {
     // accepted iterate is x1 = 2 - 2 / 1.001 = 2 / 1001 with loss x1^2.
     struct Stub {
         tr: Tracker,
+        target: Vec<f64>,
+        last: DVector<f64>,
+        accepted: Vec<DVector<f64>>,
         fail_at: Option<usize>,
         bad_matrix: bool,
         nonfinite_initial: bool,
@@ -272,7 +276,7 @@ mod tests {
 
     impl Lsq for Stub {
         fn dims(&self) -> (usize, usize) {
-            (1, 1)
+            (self.target.len(), self.target.len())
         }
 
         fn tracker(&mut self) -> &mut Tracker {
@@ -280,17 +284,25 @@ mod tests {
         }
 
         fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
-            r[0] = x[0];
+            self.last = x.clone();
+            for (entry, (&xi, &t)) in r.iter_mut().zip(x.iter().zip(&self.target)) {
+                *entry = xi - t;
+            }
             let nonfinite_initial = self.nonfinite_initial;
+            let target = self.target.clone();
             let sse = self.tr.timed(|| {
                 if nonfinite_initial {
                     f64::INFINITY
                 } else {
-                    x[0] * x[0]
+                    x.iter().zip(&target).map(|(a, t)| (a - t).powi(2)).sum()
                 }
             })?;
             self.tr.record(x.as_slice(), sse);
             Ok(sse)
+        }
+
+        fn accept(&mut self) {
+            self.accepted.push(self.last.clone());
         }
 
         fn jacobian(&mut self, _x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
@@ -303,7 +315,11 @@ mod tests {
                 }
                 return Ok(false);
             }
-            j[(0, 0)] = 1.0;
+            for i in 0..j.nrows() {
+                for k in 0..j.ncols() {
+                    j[(i, k)] = if i == k { 1.0 } else { 0.0 };
+                }
+            }
             Ok(true)
         }
     }
@@ -315,6 +331,9 @@ mod tests {
     ) -> (Status, Stub) {
         let mut stub = Stub {
             tr: Tracker::new(1000.0, 1.0),
+            target: vec![0.0],
+            last: DVector::zeros(1),
+            accepted: Vec::new(),
             fail_at,
             bad_matrix,
             nonfinite_initial,
@@ -392,58 +411,19 @@ mod tests {
         assert_eq!(stub.tr.best_theta, None);
     }
 
-    // Residual r(x) = x - target with J = I. `accept` records the trace of accepted
-    // iterates (the solver calls it after the initial residual and each accepted trial).
-    struct TraceStub {
-        tr: Tracker,
-        target: Vec<f64>,
-        last: DVector<f64>,
-        accepted: Vec<DVector<f64>>,
-    }
-
-    impl Lsq for TraceStub {
-        fn dims(&self) -> (usize, usize) {
-            (self.target.len(), self.target.len())
-        }
-
-        fn tracker(&mut self) -> &mut Tracker {
-            &mut self.tr
-        }
-
-        fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
-            self.last = x.clone();
-            for (entry, (&xi, &t)) in r.iter_mut().zip(x.iter().zip(&self.target)) {
-                *entry = xi - t;
-            }
-            let target = self.target.clone();
-            let sse = self
-                .tr
-                .timed(|| x.iter().zip(&target).map(|(a, t)| (a - t).powi(2)).sum())?;
-            self.tr.record(x.as_slice(), sse);
-            Ok(sse)
-        }
-
-        fn accept(&mut self) {
-            self.accepted.push(self.last.clone());
-        }
-
-        fn jacobian(&mut self, _x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
-            self.tr.check()?;
-            for i in 0..j.nrows() {
-                for k in 0..j.ncols() {
-                    j[(i, k)] = if i == k { 1.0 } else { 0.0 };
-                }
-            }
-            Ok(true)
-        }
-    }
-
+    // With a general target, `Stub` is also the trace stub: r(x) = x - target with
+    // J = I, and `accept` (called after the initial residual and each accepted
+    // trial) records the trace of accepted iterates.
     fn run_trace(x0: &[f64], target: &[f64], o: &Opts) -> (Status, Vec<DVector<f64>>) {
-        let mut stub = TraceStub {
+        let mut stub = Stub {
             tr: Tracker::new(1000.0, 1.0),
             target: target.to_vec(),
             last: DVector::zeros(x0.len()),
             accepted: Vec::new(),
+            fail_at: None,
+            bad_matrix: false,
+            nonfinite_initial: false,
+            jac_calls: 0,
         };
         let status = solve(&mut stub, &DVector::from_column_slice(x0), o);
         (status, stub.accepted)

@@ -32,8 +32,8 @@ enum Route {
     Full,
 }
 
-fn route(prob: &Problem, linear_bounded: bool) -> Route {
-    if prob.lin.is_empty() || prob.sep.is_none() || linear_bounded {
+fn route(prob: &Problem, no_projection: bool) -> Route {
+    if prob.lin.is_empty() || prob.sep.is_none() || no_projection {
         Route::Full
     } else if prob.nonlin.is_empty() {
         Route::Linear
