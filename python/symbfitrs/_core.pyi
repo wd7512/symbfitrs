@@ -21,14 +21,14 @@ class Model:
         self,
         raw: RawData,
         budget_ms: float | None,
-        max_iterations: int | None,
-        max_nfev: int | None,
         history: bool,
         lower: list[float] | None = None,
         upper: list[float] | None = None,
         ftol: float | None = None,
         xtol: float | None = None,
         gtol: float | None = None,
+        max_iterations: int | None = None,
+        max_nfev: int | None = None,
     ) -> RawResult: ...
     def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
     def rescore(self, raw: RawData, candidates: list[list[float]]) -> list[tuple[float, float]]: ...

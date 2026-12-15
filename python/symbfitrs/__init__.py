@@ -180,9 +180,9 @@ class Model:
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
         if budget_ms is not None and max_iterations is None and max_nfev is None:
-            return _result(self._core.fit(data, float(budget_ms), None, None, False, lower, upper, ftol, xtol, gtol))
-        budget = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, *budget, False, lower, upper, ftol, xtol, gtol))
+            return _result(self._core.fit(data, float(budget_ms), False, lower, upper, ftol, xtol, gtol))
+        budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
+        return _result(self._core.fit(data, budget_ms, False, lower, upper, ftol, xtol, gtol, max_iterations, max_nfev))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
@@ -194,9 +194,9 @@ class Model:
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
         if budget_ms is not None and max_iterations is None and max_nfev is None:
-            return _result(self._core.fit(data, float(budget_ms), None, None, True, lower, upper, ftol, xtol, gtol))
-        budget = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, *budget, True, lower, upper, ftol, xtol, gtol))
+            return _result(self._core.fit(data, float(budget_ms), True, lower, upper, ftol, xtol, gtol))
+        budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
+        return _result(self._core.fit(data, budget_ms, True, lower, upper, ftol, xtol, gtol, max_iterations, max_nfev))
     # fmt: on
 
     def _evaluate(self, x, params, jacobian):

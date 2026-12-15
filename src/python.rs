@@ -123,21 +123,21 @@ impl Model {
             .map_err(PyValueError::new_err)
     }
 
-    #[pyo3(signature = (raw, budget_ms, max_iterations, max_nfev, history, lower=None, upper=None, ftol=None, xtol=None, gtol=None))]
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
         py: Python<'_>,
         raw: RawData,
         budget_ms: Option<f64>,
-        max_iterations: Option<usize>,
-        max_nfev: Option<usize>,
         history: bool,
         lower: Option<Vec<f64>>,
         upper: Option<Vec<f64>>,
         ftol: Option<f64>,
         xtol: Option<f64>,
         gtol: Option<f64>,
+        max_iterations: Option<usize>,
+        max_nfev: Option<usize>,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         py.detach(|| {

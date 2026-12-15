@@ -38,22 +38,20 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    let budgeted = f.tracker().max_iterations.is_some() || f.tracker().max_nfev.is_some();
-    let solved = match (o.lower.is_none() && o.upper.is_none(), budgeted) {
-        (true, true) => run::<F, false, true>(f, x0, o),
-        (true, false) => run::<F, false, false>(f, x0, o),
-        (false, true) => run::<F, true, true>(f, x0, o),
-        (false, false) => run::<F, true, false>(f, x0, o),
+    let solved = if o.lower.is_none() && o.upper.is_none() {
+        run::<F, false>(f, x0, o)
+    } else {
+        run::<F, true>(f, x0, o)
     };
     solved.unwrap_or(Status::Deadline)
 }
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
 /// original closed-form loop; only the bounded instantiation carries the active-set work.
-/// `BUDGETED` likewise chooses the work-limit checks once per fit: they exist only in the
-/// budgeted instantiation, so an uncapped fit pays nothing for them.
+/// Work limits are plain runtime checks: a third const parameter doubled the compiled LM
+/// loop, and that extra code measured slower on the timing gate than the checks themselves.
 #[allow(clippy::too_many_lines)]
-fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
+fn run<F: Lsq, const BOUNDED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
     o: &Opts,
@@ -63,7 +61,7 @@ fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
-    if BUDGETED && max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
+    if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
         return Ok(Status::Limit("max_nfev"));
     }
     let mut sse = f.residual(&x, &mut r)?;
@@ -129,7 +127,7 @@ fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(f.tracker().converged("xtol"));
             }
-            if BUDGETED && max_iterations.is_some_and(|m| f.tracker().steps >= m) {
+            if max_iterations.is_some_and(|m| f.tracker().steps >= m) {
                 return Ok(Status::Limit("max_iterations"));
             }
             for i in 0..n {
@@ -156,7 +154,7 @@ fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
-            if BUDGETED && max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
+            if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
                 return Ok(Status::Limit("max_nfev"));
             }
             let sse_t = f.residual(&xt, &mut rt)?;
