@@ -524,17 +524,6 @@ mod tests {
         }
     }
 
-    fn log_data() -> Data {
-        let x: Vec<f64> = (0..60).map(|i| 0.1 + (4.9 / 59.0) * i as f64).collect();
-        let y = x.iter().map(|t| 2.0 * (1.5 * t).ln() + 1.0).collect();
-        Data {
-            x: vec![x],
-            y,
-            p0: Some(vec![1.0, 0.2, 0.0]),
-            ..Default::default()
-        }
-    }
-
     #[test]
     fn eval_budget_counts_initial_rejected_and_nonfinite_trials() {
         let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
@@ -554,23 +543,61 @@ mod tests {
             "{one:?}"
         );
         assert!(one.loss.is_finite(), "{one:?}");
-        // The log fit's uncapped trajectory spends most evaluations on rejected,
-        // non-finite trials: far more evaluations than accepted steps, some non-finite.
-        let log = compile("a*log(b*x) + c", &["x".into()], None).unwrap();
-        let reference = log
-            .fit(log_data(), &work_options(None, Some(10000)))
+        // A finite rejected trial spends an evaluation and no step: from
+        // a=0.1 the Gauss-Newton step lands near a=-45 (loss ~4e6 vs the
+        // initial 81.1801), so evaluation 2 is a rejected finite trial by
+        // construction, with a margin of ~1e4 in loss on any rounding path.
+        let sq = compile("a^2", &["x".into()], None).unwrap();
+        let rejected = sq
+            .fit(
+                Data {
+                    x: vec![vec![0.0]],
+                    y: vec![-9.0],
+                    p0: Some(vec![0.1]),
+                    ..Default::default()
+                },
+                &work_options(None, Some(2)),
+            )
             .unwrap();
-        assert_eq!(reference.status, "converged", "{reference:?}");
-        assert!(reference.nfev > reference.steps + 1, "{reference:?}");
-        assert!(reference.n_nonfinite > 0, "{reference:?}");
-        let capped = log.fit(log_data(), &work_options(None, Some(7))).unwrap();
-        assert_eq!((capped.status, capped.nfev), ("max_nfev", 7), "{capped:?}");
-        assert!(capped.steps < reference.steps, "{capped:?}");
-        assert!(
-            capped.n_nonfinite > 0 && capped.n_nonfinite <= capped.nfev,
+        assert_eq!(
+            (
+                rejected.status,
+                rejected.nfev,
+                rejected.steps,
+                rejected.n_nonfinite
+            ),
+            ("max_nfev", 2, 0, 0),
+            "{rejected:?}"
+        );
+        assert_eq!(rejected.params, vec![0.1], "{rejected:?}");
+        assert!((rejected.loss - 81.1801).abs() < 1e-9, "{rejected:?}");
+        // A non-finite trial likewise spends an evaluation: from a=1 the
+        // step lands near a=-21, where sqrt is NaN, so evaluation 2 is
+        // non-finite and rejected by construction (margin ~21 against the
+        // domain edge at 0; platform rounding is ~1e-12 relative).
+        let root = compile("sqrt(a)", &["x".into()], None).unwrap();
+        let root_data = || Data {
+            x: vec![vec![0.0]],
+            y: vec![-10.0],
+            p0: Some(vec![1.0]),
+            ..Default::default()
+        };
+        let first = root.fit(root_data(), &work_options(None, Some(1))).unwrap();
+        assert_eq!(
+            (first.status, first.nfev, first.steps, first.n_nonfinite),
+            ("max_nfev", 1, 0, 0),
+            "{first:?}"
+        );
+        let capped = root.fit(root_data(), &work_options(None, Some(2))).unwrap();
+        assert_eq!(
+            (capped.status, capped.nfev, capped.steps),
+            ("max_nfev", 2, 0),
             "{capped:?}"
         );
-        assert!(capped.loss.is_finite(), "{capped:?}");
+        assert_eq!(capped.n_nonfinite, 1, "{capped:?}");
+        assert!(capped.n_nonfinite <= capped.nfev, "{capped:?}");
+        assert_eq!(capped.params, vec![1.0], "{capped:?}");
+        assert!((capped.loss - 121.0).abs() < 1e-9, "{capped:?}");
     }
 
     #[test]
@@ -587,15 +614,33 @@ mod tests {
         let two = c.fit(d.clone(), &work_options(Some(2), None)).unwrap();
         assert_eq!((two.status, two.steps), ("max_iterations", 2), "{two:?}");
         assert!(two.loss < zero.loss, "{two:?}");
-        let log = compile("a*log(b*x) + c", &["x".into()], None).unwrap();
-        let rejected = log.fit(log_data(), &work_options(Some(2), None)).unwrap();
+        // The sqrt fit's first trial is non-finite by construction (the
+        // step lands near a=-21; see the eval-budget test), so reaching one
+        // accepted step necessarily spent at least one non-finite trial
+        // beyond the initial evaluation and the accepted step:
+        // nfev > steps + 1 with n_nonfinite > 0 on any rounding path.
+        let root = compile("sqrt(a)", &["x".into()], None).unwrap();
+        let rejected = root
+            .fit(
+                Data {
+                    x: vec![vec![0.0]],
+                    y: vec![-10.0],
+                    p0: Some(vec![1.0]),
+                    ..Default::default()
+                },
+                &work_options(Some(1), None),
+            )
+            .unwrap();
         assert_eq!(
             (rejected.status, rejected.steps),
-            ("max_iterations", 2),
+            ("max_iterations", 1),
             "{rejected:?}"
         );
         assert!(rejected.nfev > rejected.steps + 1, "{rejected:?}");
-        assert!(rejected.n_nonfinite > 0, "{rejected:?}");
+        assert!(
+            rejected.n_nonfinite > 0 && rejected.n_nonfinite <= rejected.nfev,
+            "{rejected:?}"
+        );
         // A cap beyond convergence changes nothing, and dropping the deadline
         // keeps the trajectory of a generous deadline fit exactly.
         let capped = c.fit(d.clone(), &work_options(Some(10000), None)).unwrap();

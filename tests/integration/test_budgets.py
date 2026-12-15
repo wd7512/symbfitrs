@@ -70,22 +70,31 @@ def test_pool_is_reproducible_across_worker_counts_without_a_deadline():
         ("a*log(b*x) + c", LOG_X, LOG_Y, [1, 0.2, 0]),
         ("exp(-a*x)*sin(b*x) + c", X, np.exp(-0.8 * X) * np.sin(2.3 * X) + 0.4, [0.5, 1.5, 0]),
         ("a*x + c", X, 3.0 * X + 1.0, None),
+        ("sqrt(a)", X, np.full_like(X, -10.0), [1.0]),
     ]
     one = sf.Pool(1).fit_many(jobs, budget_ms=None, max_nfev=7, progress=False)
     four = sf.Pool(4).fit_many(jobs, budget_ms=None, max_nfev=7, progress=False)
     for a, b in zip(one, four, strict=True):
         _same(a, b)
-    # The rejection-heavy log job really stopped on the evaluation limit,
-    # after spending budget on rejected, non-finite trials.
+    # The log job really stopped on the evaluation limit.
     assert (one[1].status, one[1].nfev) == ("max_nfev", 7)
-    assert one[1].n_nonfinite > 0
     assert (one[3].status, one[3].nfev, one[3].steps) == ("converged", 1, 0)
+    # The sqrt job's first trial is non-finite by construction: from a=1
+    # the Gauss-Newton step lands near a=-21, where sqrt is NaN (margin
+    # ~21 against the domain edge at 0), so the capped run necessarily
+    # spent evaluations on non-finite trials on any rounding path.
+    assert (one[4].status, one[4].nfev) == ("max_nfev", 7)
+    assert 0 < one[4].n_nonfinite <= one[4].nfev
+    assert np.isfinite(one[4].loss)
     one_i = sf.Pool(1).fit_many(jobs, budget_ms=None, max_iterations=2, progress=False)
     four_i = sf.Pool(4).fit_many(jobs, budget_ms=None, max_iterations=2, progress=False)
     for a, b in zip(one_i, four_i, strict=True):
         _same(a, b)
     assert (one_i[1].status, one_i[1].steps) == ("max_iterations", 2)
-    assert one_i[1].nfev > one_i[1].steps + 1 and one_i[1].n_nonfinite > 0
+    # Two accepted steps on the sqrt job necessarily spent non-finite
+    # trials before the first acceptance (see above).
+    assert (one_i[4].status, one_i[4].steps) == ("max_iterations", 2)
+    assert one_i[4].nfev > one_i[4].steps + 1 and one_i[4].n_nonfinite > 0
 
 
 def test_work_limits_skip_the_staged_estimator():
