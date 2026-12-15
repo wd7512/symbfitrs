@@ -28,9 +28,7 @@ __version__ = version("symbfitrs")
 class FitResult:
     """Best parameters found and how the fit ended.
 
-    `status` is "converged", "stalled" (no further progress), "deadline", "max_iterations" or
-    "max_nfev" (that limit spent; `params` is the best so far), "failure" or "error" (see `message`).
-    """
+    `status` is "converged", "stalled" (no further progress), "deadline", "max_iterations" or "max_nfev" (that limit spent; `params` is the best so far), "failure" or "error" (see `message`)."""
 
     names: tuple[str, ...]
     params: np.ndarray
@@ -104,12 +102,11 @@ def _args(variables, x, y, weights, p0):
 
 
 def _budget(budget_ms, max_iterations, max_nfev):
-    limits = (max_iterations, max_nfev)
-    if budget_ms is None and limits == (None, None):
+    if budget_ms is None and max_iterations is None and max_nfev is None:
         raise ValueError("budget_ms=None requires max_iterations or max_nfev")
-    if any(v is not None and (not isinstance(v, int) or v < 0) for v in limits):
+    if any(v is not None and (not isinstance(v, int) or v < 0) for v in (max_iterations, max_nfev)):
         raise ValueError("max_iterations and max_nfev must be non-negative ints or None")
-    return (None if budget_ms is None else float(budget_ms), *limits)
+    return (None if budget_ms is None else float(budget_ms), max_iterations, max_nfev)
 
 
 def _result(raw) -> FitResult:
@@ -248,42 +245,44 @@ class Pool:
         record_history: bool = False,
         bounds=None,
     ) -> list[FitResult]:
-        """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
-        that cannot run gets status "error" instead of stopping the batch. Each job's budget
-        starts when a thread picks it up; `budget_ms=None` drops the deadline and then requires
-        `max_iterations` or `max_nfev` (counted as in `Model.fit`), per job. Repeated expressions
-        are compiled once. `bounds={name: (lo, hi)}` applies to jobs with that name; an unmatched name raises."""
+        """Jobs are (expr_or_model, x, y[, p0[, weights[, bounds]]]); results come back in job
+        order, and a job that cannot run gets status "error" instead of stopping the batch. Each
+        job's budget starts when a thread picks it up; `budget_ms=None` drops the deadline and
+        then requires `max_iterations` or `max_nfev` (counted as in `Model.fit`), per job. Repeated
+        expressions are compiled once. `bounds={name: (lo, hi)}` applies to jobs with that name (unmatched name raises); a job's own `bounds` overrides the shared one per parameter it names, and an unknown name in it makes that job an error."""
         options = (*_budget(budget_ms, max_iterations, max_nfev), record_history)
         variables = list(variables)
-        bounds = None if bounds is None else dict(bounds)
+        bounds = dict(bounds or {})
         seen, raw, errors, params_cache = set(), [], {}, {}
-        for i, (expr, x, y, *rest) in enumerate(jobs):
+        for i, job in enumerate(jobs):
             try:
+                expr, x, y, *rest = job
+                start = rest[0] if rest else None
+                weights = rest[1] if len(rest) > 1 else None
+                own = rest[2] if len(rest) > 2 else None
+                if len(rest) > 3:
+                    raise ValueError(f"job has {len(rest) + 3} fields; expected at most 6")
                 if isinstance(expr, Model):
                     model, names, params = expr._core, expr.variables, expr.params
                     expr = ""
                 else:
                     model, names = None, variables
-                    if bounds is None:
+                    if not bounds and not own:
                         params = []
                     else:
                         key = (expr, tuple(names))
                         if key not in params_cache:
                             params_cache[key] = _core.compile(expr, names, None).params
                         params = params_cache[key]
-                job_bounds = None
-                if bounds is not None:
-                    seen.update(params)
-                    relevant = {k: v for k, v in bounds.items() if k in params}
-                    if relevant:
-                        job_bounds = _bounds(params, relevant)
-                start = rest[0] if rest else None
-                weights = rest[1] if len(rest) > 1 else None
+                seen.update(params)
+                merged = {k: v for k, v in bounds.items() if k in params}
+                merged.update(own or {})
+                job_bounds = _bounds(params, merged) if merged else None
                 raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
             except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
                 errors[i] = str(e)
                 raw.append((None, "", [], ([], b"", None, None), None))
-        if bounds is not None:
+        if bounds:
             missing = sorted(set(bounds) - seen)
             if missing:
                 raise ValueError(f"no job has parameter {missing[0]!r}")
