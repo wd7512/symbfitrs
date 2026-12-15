@@ -48,10 +48,7 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
         (true, false) => run::<F, true, false>(f, x0, o),
         (true, true) => run::<F, true, true>(f, x0, o),
     };
-    match solved {
-        Ok(s) => s,
-        Err(Stop::Deadline) => Status::Deadline,
-    }
+    solved.unwrap_or(Status::Deadline)
 }
 
 /// The LM loop. `BOUNDED` and `CAPPED` are const parameters chosen once per fit, so the
@@ -64,8 +61,6 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
 ) -> Result<Status, Stop> {
     let (n, m) = f.dims();
     let bounds = Bounds::new(n, &o.lower, &o.upper);
-    // Read once per fit; the `CAPPED` dispatch above guarantees `Some` when it is used.
-    let cap = o.step_limit.unwrap_or(0.0);
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let mut r = DVector::zeros(m);
     let mut sse = f.residual(&x, &mut r)?;
@@ -73,7 +68,6 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
-    let floor = o.loss_floor / f.tracker().inv_scale;
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
@@ -85,7 +79,7 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
     let mut damping = Damping::default();
     let mut progressed = false;
     loop {
-        if sse <= floor {
+        if sse <= o.loss_floor / f.tracker().inv_scale {
             return Ok(Status::Converged);
         }
         if !f.jacobian(&x, &mut js)? {
@@ -115,12 +109,18 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
         };
         let xs_norm = x.component_mul(&d).norm();
         damping.initialize(o.tau, scale);
-        let (pred, sse_t) = loop {
+        let mut clipped_retry = false;
+        let (pred, sse_t, clipped) = loop {
             // `step_free` with no (or every) free variable is the plain step, so the
             // uncapped instantiation needs no second arm here.
             let mut pred = fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step);
-            if step.norm() <= o.xtol * (o.xtol + xs_norm) {
+            // If clipped trials were rejected this iteration, lambda was inflated by those
+            // retries, so a tiny step is damping at work, not stationarity: stall.
+            if step.norm() <= o.xtol * (o.xtol + xs_norm) && (!CAPPED || !clipped_retry) {
                 return Ok(Status::Converged);
+            }
+            if step.norm() <= o.xtol * (o.xtol + xs_norm) && CAPPED && clipped_retry {
+                return Ok(Status::Stalled);
             }
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
@@ -135,7 +135,8 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
                         value = value.clamp(b.lo[j], b.hi[j]);
                     }
                     if CAPPED {
-                        let limit = cap * (1.0 + x[j].abs());
+                        // The `CAPPED` dispatch guarantees `Some` here.
+                        let limit = o.step_limit.unwrap_or(0.0) * (1.0 + x[j].abs());
                         value = value.clamp(x[j] - limit, x[j] + limit);
                     }
                     clipped |= value != raw;
@@ -157,14 +158,15 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
                     (sse - sse_t) / pred
                 };
                 damping.accept(rho);
-                break (pred, sse_t);
+                break (pred, sse_t, clipped);
             }
             if damping.exhausted(scale) {
                 return Ok(Status::Stalled);
             }
+            clipped_retry |= clipped;
         };
-        // accepted
-        let small_f = sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
+        // accepted; a clipped step's tiny reduction is the clip, not convergence
+        let small_f = !clipped && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;

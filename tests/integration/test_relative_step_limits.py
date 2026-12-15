@@ -103,6 +103,28 @@ def test_history_is_the_strictly_improving_accepted_trace():
     assert r.history_loss[-1] == pytest.approx(r.loss)
 
 
+def test_a_tiny_cap_does_not_converge_on_one_clipped_step():
+    # Regression: the clipped 1e-12 step's reduction is below ftol, but the fit is
+    # nowhere near a minimum (gradient cosine 1); it must crawl, not converge.
+    x = np.linspace(0, 1, 40)
+    r = sf.compile("a*x").fit(x, 10 * x, p0=[0.0], budget_ms=50, step_limit=1e-12)
+    assert r.status != "converged"
+    assert r.steps > 1
+    assert r.params[0] < 1e-4
+
+
+def test_damping_retries_do_not_converge_on_a_tiny_xtol_step():
+    # Regression: near the stopping point every cap-clipped trial is rejected and
+    # damping inflates until the raw step is below xtol; that is not convergence
+    # (max gradient cosine there is 0.53), so the status must not be "converged".
+    x = np.linspace(0, 5, 80)
+    y = 2.0 / (1.0 + 0.5 * x) + 0.3
+    m = sf.compile("a/(1+b*x)+c")
+    p0 = [-1.47096658468455, 0.4995707431173337, 2.0629061697389446]
+    r = m.fit(x, y, p0=p0, budget_ms=500, step_limit=1e-4)
+    assert r.status != "converged"
+
+
 def test_pool_and_profile_forward_the_step_limit():
     x = np.linspace(0, 1, 40)
     m = sf.compile("a*x + b")
