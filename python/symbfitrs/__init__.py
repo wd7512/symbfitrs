@@ -215,7 +215,8 @@ def compile(  # noqa: A001 (the natural name for the API)
     contribute (a NaN in the unselected branch is discarded), so a parameter used only to move
     the switch has zero derivative. `clip(x, lo, hi)` is `min(max(x, lo), hi)`. For example,
     `a*exp(-0.5*(wrap(x-c)/where(wrap(x-c) >= 0, right, left))**2)` is a peak whose width is
-    `right` at and above `c` and `left` below it. Raises ValueError on a malformed expression."""
+    `right` where `wrap(x-c) >= 0`, i.e. within half a turn above `c`, and `left` below it.
+    Raises ValueError on a malformed expression."""
     core = _core.compile(expr, list(variables), None if params is None else list(params))
     return Model(core, expr)
 
