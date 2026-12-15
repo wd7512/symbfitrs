@@ -120,8 +120,17 @@ def _result(raw) -> FitResult:
     names, params, loss, status, message, reason, (nfev, ms, steps, nonfinite, history) = raw
     result = object.__new__(FitResult)
     result.__dict__.update(
-        names=tuple(names), params=np.asarray(params), loss=loss, status=status, message=message,
-        nfev=nfev, time_ms=ms, steps=steps, n_nonfinite=nonfinite, _history=history, reason=reason,
+        names=tuple(names),
+        params=np.asarray(params),
+        loss=loss,
+        status=status,
+        message=message,
+        nfev=nfev,
+        time_ms=ms,
+        steps=steps,
+        n_nonfinite=nonfinite,
+        _history=history,
+        reason=reason,
     )
     return result
 
