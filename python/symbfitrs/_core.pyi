@@ -2,7 +2,9 @@ from collections.abc import Callable
 
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
 RawBounds = tuple[list[float], list[float]]
-RawOptions = tuple[float | None, int | None, int | None, bool, float | None, float | None, float | None]
+RawOptions = tuple[
+    float | None, int | None, int | None, bool, float | None, float | None, float | None
+]
 Stats = tuple[int, float, int, int, tuple[list[float], list[float]] | None]
 RawResult = tuple[list[str], list[float], float, str, str, str, Stats]
 

@@ -364,7 +364,8 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            options = (*_budget(budget_ms, max_iterations, max_nfev), record_history, ftol, xtol, gtol)
+            budget = _budget(budget_ms, max_iterations, max_nfev)
+            options = (*budget, record_history, ftol, xtol, gtol)
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

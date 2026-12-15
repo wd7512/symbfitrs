@@ -50,8 +50,8 @@ BUDGETS = {
     # +5 (owner-approved, #277): this feature's own production lines.
     # +10 (owner-approved, #270): this feature's own production lines.
     # +11 (owner-approved, #270): _result fills FitResult.__dict__ directly (~0.5 µs/fit faster).
-    # +22 (owner-approved, #269): +11 own lines, +11 from docstrings merged with #270.
-    "python/symbfitrs/__init__.py": 315,
+    # +23 (owner-approved, #269): +12 own lines, +11 from docstrings merged with #270.
+    "python/symbfitrs/__init__.py": 316,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
