@@ -27,7 +27,7 @@ TOP_LEVEL = {
 BUDGETS = {
     "src/lib.rs": 40,
     "src/constants.rs": 30,
-    "src/special.rs": 70,
+    "src/special.rs": 78,  # +8 modulo (#275)
     "src/fit.rs": 112,
     "src/tracker.rs": 150,
     "src/python.rs": 220,
@@ -42,7 +42,7 @@ BUDGETS = {
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
-    "src/expr.rs": 750,
+    "src/expr.rs": 768,  # +18 mod(x, period) (#275)
     "python/symbfitrs/__init__.py": 250,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,

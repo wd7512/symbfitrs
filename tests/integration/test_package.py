@@ -191,6 +191,23 @@ def test_extended_functions_support_fitting_and_declared_pi():
     assert pi["pi"] == pytest.approx(3.0)
 
 
+def test_mod_is_euclidean_and_rejects_invalid_or_fitted_periods():
+    m = sf.compile("a + b*mod(x, 360)")
+    x = np.array([-370.0, -360.0, -10.0, 0.0, 360.0, 720.0])
+    np.testing.assert_allclose(
+        m.predict(x, [5.0, 2.0]), [705.0, 5.0, 705.0, 5.0, 5.0, 5.0], atol=1e-9
+    )
+    xs = np.array([-10.0, 10.0, 369.5])  # away from the discontinuities at multiples of 360
+    np.testing.assert_allclose(m.jacobian(xs, [5.0, 2.0]), np.c_[np.ones(3), [350, 10, 9.5]])
+    eps = 1e-9
+    np.testing.assert_allclose(
+        m.predict(np.array([360 - eps, 360 + eps]), [0.0, 1.0]), [360 - eps, eps], atol=1e-7
+    )
+    for bad in ("mod(x, 0)", "mod(x, -360)", "mod(x, p)", "mod(x, 360, 1)", "mod(x)"):
+        with pytest.raises(ValueError):
+            sf.compile(bad)
+
+
 def _exp_problem():
     x = np.linspace(0, 5, 60)
     return x, 2.0 * np.exp(-0.7 * x) + 0.3

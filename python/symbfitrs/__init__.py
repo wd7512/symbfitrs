@@ -207,7 +207,10 @@ def compile(  # noqa: A001 (the natural name for the API)
     """Parse `expr`. Names in `variables` are data; every other name is a parameter, in order
     of first appearance unless `params` gives the order. Supports + - * / ^ (or **), exp, log,
     sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, abs, sign, erf, erfc, max, min, pow
-    and pi. Raises ValueError on a malformed expression."""
+    and pi. `mod(x, period)` is the Euclidean remainder in [0, period); the period must be a
+    positive finite constant (fitted periods are not supported), and the derivative with
+    respect to x is 1 away from multiples of the period and undefined at them. Raises
+    ValueError on a malformed expression."""
     core = _core.compile(expr, list(variables), None if params is None else list(params))
     return Model(core, expr)
 

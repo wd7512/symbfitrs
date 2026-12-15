@@ -81,6 +81,16 @@ pub(crate) fn wrap(x: f64) -> f64 {
     }
 }
 
+/// Euclidean modulo in `[0, period)` for a positive finite period.
+pub(crate) fn modulo(x: f64, period: f64) -> f64 {
+    let r = x - period * (x / period).floor();
+    if r >= period {
+        r - period
+    } else {
+        r
+    }
+}
+
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
 use crate::constants::{ERFCX_CF_FROM, ERFCX_CF_SHORT_FROM, ERFCX_CF_SHORT_TERMS, ERFCX_CF_TERMS};

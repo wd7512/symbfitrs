@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use crate::expr::compare;
-use crate::special::{expwerfc, sign, step, wrap};
+use crate::special::{expwerfc, modulo, sign, step, wrap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Un {
@@ -55,6 +55,8 @@ pub enum Bin {
     ExpWErfc,
     Lt,
     Le,
+    /// Euclidean modulo `a - b * floor(a / b)`; the period `b` is a positive constant.
+    Mod,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -88,7 +90,7 @@ pub struct Bound {
 /// One parameter-dependent op, pre-decoded at bind time.
 ///
 /// `tag` selects the operation: 0 Const, 1 Param, 2 PowI, 3..=21 Un and
-/// 22..=33 Bin, 34 Select, both in enum declaration order. `out` is the destination
+/// 22..=34 Bin, 35 Select, both in enum declaration order. `out` is the destination
 /// buffer offset; `a`/`b` are operand locations ([`encode_loc`]), except
 /// that Param stores its theta index in `a` and PowI stores its exponent
 /// bits in `b`; `c` holds a Const value or the bits of the third Select location.
@@ -221,7 +223,7 @@ fn decode(op: &Op, i: usize, off: &[usize], width: &[usize]) -> Instr {
         Op::PowI(x, n) => (2, loc(x), n as u32, 0.0),
         Op::Un(u, x) => (3 + u as u8, loc(x), 0, 0.0),
         Op::Bin(op, x, y) => (22 + op as u8, loc(x), loc(y), 0.0),
-        Op::Select(c, x, y) => (34, loc(c), loc(x), f64::from_bits(loc(y) as u64)),
+        Op::Select(c, x, y) => (35, loc(c), loc(x), f64::from_bits(loc(y) as u64)),
     };
     let out = off[i] as u32;
     Instr { tag, out, a, b, c }
@@ -310,7 +312,8 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
         31 => binary(buf, out, args, w, expwerfc),
         32 => binary(buf, out, args, w, |x, y| compare(x, y, x < y)),
         33 => binary(buf, out, args, w, |x, y| compare(x, y, x <= y)),
-        34 => select(
+        34 => binary(buf, out, args, w, modulo),
+        35 => select(
             buf,
             out,
             [args[0], args[1], decode_loc(ins.c.to_bits() as u32, m)],
@@ -571,6 +574,7 @@ mod tests {
             Bin::ExpWErfc => expwerfc(x, y),
             Bin::Lt => compare(x, y, x < y),
             Bin::Le => compare(x, y, x <= y),
+            Bin::Mod => modulo(x, y),
         }
     }
 
@@ -687,7 +691,7 @@ mod tests {
             Un::Step,
             Un::Wrap,
         ];
-        const BINS: [Bin; 12] = [
+        const BINS: [Bin; 13] = [
             Bin::Add,
             Bin::Sub,
             Bin::Mul,
@@ -700,6 +704,7 @@ mod tests {
             Bin::ExpWErfc,
             Bin::Lt,
             Bin::Le,
+            Bin::Mod,
         ];
         let mut ops: Vec<Op> = Vec::new();
         let var = push_op(&mut ops, Op::Var(0));
