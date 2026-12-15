@@ -39,7 +39,8 @@ BUDGETS = {
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
-    "src/solvers/core.rs": 220,
+    # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
+    "src/solvers/core.rs": 227,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,

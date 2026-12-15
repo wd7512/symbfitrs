@@ -43,7 +43,10 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     } else {
         run::<F, true>(f, x0, o)
     };
-    solved.unwrap_or(Status::Deadline)
+    match solved {
+        Ok(s) => s,
+        Err(Stop::Deadline) => Status::Deadline,
+    }
 }
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
@@ -78,10 +81,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut step = DVector::zeros(n);
     let mut xt = DVector::zeros(n);
     let mut rt = DVector::zeros(m);
-    let mut damping = Damping {
-        lambda: -1.0,
-        growth: 2.0,
-    };
+    let mut damping = Damping::default();
     let mut progressed = false;
     loop {
         if sse <= floor {
@@ -115,9 +115,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
-        if damping.lambda < 0.0 {
-            damping.lambda = o.tau * scale * scale;
-        }
+        damping.initialize(o.tau, scale);
         let (pred, sse_t) = loop {
             let mut pred = if BOUNDED {
                 fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
@@ -227,7 +225,22 @@ struct Damping {
     growth: f64,
 }
 
+impl Default for Damping {
+    fn default() -> Self {
+        Self {
+            lambda: -1.0,
+            growth: 2.0,
+        }
+    }
+}
+
 impl Damping {
+    fn initialize(&mut self, tau: f64, smax: f64) {
+        if self.lambda < 0.0 {
+            self.lambda = tau * smax * smax;
+        }
+    }
+
     fn accept(&mut self, rho: f64) {
         self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
         self.growth = 2.0;
