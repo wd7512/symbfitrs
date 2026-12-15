@@ -205,18 +205,26 @@ fn try_tanh_start(
     }
 }
 
-fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
+/// The message of a caught panic payload (`String` or `&str`, else empty).
+fn panic_message(e: &(dyn std::any::Any + Send)) -> String {
+    e.downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| e.downcast_ref::<&str>().copied())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn fit_one(c: &CompiledModel, data: Data, o: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
     let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
     if theta0.len() != p {
         return Err(format!("p0 has {} values, model has {p}", theta0.len()));
     }
-    let xf = options.transforms.as_deref();
+    let xf = o.transforms.as_deref();
     let has_xf = xf.is_some_and(|s| s.iter().any(|t| t.is_some()));
-    let opts = (options.lower.is_some() || options.upper.is_some() || has_xf)
-        .then(|| solver_opts(p, options))
-        .transpose()?;
+    let needs_opts = o.lower.is_some() || o.upper.is_some() || has_xf;
+    let opts = needs_opts.then(|| solver_opts(p, o)).transpose()?;
     clamp_start(&mut theta0, &opts);
     if has_xf && to_opt_vec(xf.expect("transforms checked above"), &theta0).is_none() {
         return Err("start outside a transformed parameter's domain".into());
@@ -237,7 +245,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // physical space and may propose a start outside a transform's domain,
     // so a transformed fit uses the caller's (validated) start as its start.
     if !has_xf {
-        let deadline = fit_deadline(t0, options.budget_ms);
+        let deadline = fit_deadline(t0, o.budget_ms);
         if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
             let start = crate::spectral::Start {
                 opts: &opts,
@@ -250,21 +258,14 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
         staged_start(c, &mut prob, &mut theta0, &opts, deadline);
     }
-    let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
+    let left = o.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
     let mut tr = Tracker::new(left, prob.inv_scale);
-    tr.record_history = options.record_history;
+    tr.record_history = o.record_history;
     let status = catch_unwind(AssertUnwindSafe(|| match &opts {
         Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
         None => fit(&mut prob, &theta0, &mut tr),
     }))
-    .unwrap_or_else(|e| {
-        let msg = e
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| e.downcast_ref::<&str>().copied())
-            .unwrap_or_default();
-        Status::Failure(format!("panicked: {msg}"))
-    });
+    .unwrap_or_else(|e| Status::Failure(format!("panicked: {}", panic_message(&e))));
     let message = match &status {
         Status::Failure(m) => m.clone(),
         _ => String::new(),
