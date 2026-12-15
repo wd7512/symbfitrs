@@ -115,11 +115,15 @@ def _args(variables, x, y, weights, p0):
 
 
 def _result(raw) -> FitResult:
+    # Fill __dict__ directly: the frozen __init__'s per-field object.__setattr__ cost ~0.5 µs
+    # per fit, a visible share of small fits (FitResult has no __post_init__ to skip).
     names, params, loss, status, message, reason, (nfev, ms, steps, nonfinite, history) = raw
-    names, params = tuple(names), np.asarray(params)
-    return FitResult(
-        names, params, loss, status, message, nfev, ms, steps, nonfinite, history, reason
+    result = object.__new__(FitResult)
+    result.__dict__.update(
+        names=tuple(names), params=np.asarray(params), loss=loss, status=status, message=message,
+        nfev=nfev, time_ms=ms, steps=steps, n_nonfinite=nonfinite, _history=history, reason=reason,
     )
+    return result
 
 
 class Model:
