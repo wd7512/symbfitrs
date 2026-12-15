@@ -31,7 +31,8 @@ BUDGETS = {
     "src/fit.rs": 112,
     "src/tracker.rs": 150,
     # +9 (owner-approved, #270): this feature's own production lines.
-    "src/python.rs": 229,
+    # +13 (owner-approved, #269): this feature's own production lines.
+    "src/python.rs": 242,
     "src/problem.rs": 250,
     "src/driver.rs": 292,
     "src/linalg.rs": 320,
@@ -48,7 +49,8 @@ BUDGETS = {
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
     # +10 (owner-approved, #270): this feature's own production lines.
-    "python/symbfitrs/__init__.py": 282,
+    # +22 (owner-approved, #269): +11 own lines, +11 from docstrings merged with #270.
+    "python/symbfitrs/__init__.py": 304,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
