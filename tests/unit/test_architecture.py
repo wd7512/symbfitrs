@@ -43,7 +43,9 @@ BUDGETS = {
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     "src/expr.rs": 750,
-    "python/symbfitrs/__init__.py": 250,
+    # +8: output-bounds check moved from Rust/pyo3 into Python at the simplicity
+    # reviewer's direction; cannot fit 250 without dropping the empty-grid guard.
+    "python/symbfitrs/__init__.py": 258,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
