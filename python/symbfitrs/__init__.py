@@ -3,8 +3,7 @@
 model = symbfitrs.compile("a*exp(-b*x) + c")
 result = model.fit(x, y, budget_ms=5)
 
-results = symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...], budget_ms=5)
-"""
+results = symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...], budget_ms=5)"""
 
 from __future__ import annotations
 
@@ -159,8 +158,7 @@ class Model:
         starts and results stay in physical units, a start outside the domain is a
         ValueError, bounds are mapped into the optimised space (a log bound at or below
         zero is unreachable, logit bounds are the interval itself), and transforming a
-        linear parameter disables variable projection for that fit (full LM instead).
-        """
+        linear parameter disables variable projection for that fit (full LM instead)."""
         return self._fit(x, y, p0, weights, budget_ms, bounds, transforms, False)
 
     def fit_with_history(  # noqa: PLR0913
@@ -253,8 +251,7 @@ class Pool:
 
         `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
         that matches no job raises ValueError. A job's own `bounds` overrides the shared `bounds`
-        for each parameter it names; a name its model does not have makes that job an error.
-        """
+        for each parameter it names; a name its model does not have makes that job an error."""
         variables = list(variables)
         bounds = dict(bounds or {})
         seen, raw, errors, params_cache = set(), [], {}, {}
