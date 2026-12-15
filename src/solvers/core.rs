@@ -95,13 +95,8 @@ fn run<F: Lsq, const BOUNDED: bool>(
         } else {
             (None, base)
         };
-        if o.gtol > 0.0 && cosine <= o.gtol {
+        if cosine <= o.gtol {
             return Ok(f.tracker().converged("gtol"));
-        }
-        // No free variable (only reachable with gtol disabled, else the check above
-        // fired on the empty cosine): the step over the free set is empty, norm 0.
-        if free.as_ref().is_some_and(|f| f.is_empty()) {
-            return Ok(f.tracker().no_free_step(o.xtol));
         }
         let selected = if BOUNDED {
             let free = free.as_ref().expect("bounded run has a free set");
@@ -121,7 +116,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             } else {
                 fac.step(jsr, damping.lambda, &mut step)
             };
-            if o.xtol > 0.0 && step.norm() <= o.xtol * (o.xtol + xs_norm) {
+            if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(f.tracker().converged("xtol"));
             }
             for i in 0..n {
@@ -163,7 +158,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             }
         };
         // accepted
-        let small_f = o.ftol > 0.0 && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
+        let small_f = sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;

@@ -12,7 +12,7 @@ use crate::fit::{clamp_start, fit, fit_with};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tracker::{apply_tolerances, Tracker};
+use crate::tracker::Tracker;
 
 /// Data for one fit: one column per variable, targets, optional weights and start.
 #[derive(Clone, Debug, Default)]
@@ -31,8 +31,7 @@ pub struct FitOptions {
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
     /// Optional stopping tolerances; `None` keeps the defaults in `crate::constants`
-    /// (`FTOL`/`XTOL`/`GTOL`). Each must be finite and non-negative when set, and 0
-    /// disables that test:
+    /// (`FTOL`/`XTOL`/`GTOL`). Each must be finite and non-negative when set:
     ///
     /// * `ftol` stops after an accepted step whose actual and predicted SSE reductions
     ///   are both at most `ftol * sse` — purely relative, so near an exact fit the
@@ -90,14 +89,22 @@ fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     {
         return Err(format!("bounds for parameter {i} are NaN"));
     }
-    apply_tolerances(
-        Opts {
-            lower: o.lower.clone(),
-            upper: o.upper.clone(),
-            ..Opts::default()
-        },
-        [o.ftol, o.xtol, o.gtol],
-    )
+    let mut opts = Opts {
+        lower: o.lower.clone(),
+        upper: o.upper.clone(),
+        ..Opts::default()
+    };
+    let slots = [&mut opts.ftol, &mut opts.xtol, &mut opts.gtol];
+    let tols = [o.ftol, o.xtol, o.gtol];
+    for ((name, slot), val) in ["ftol", "xtol", "gtol"].into_iter().zip(slots).zip(tols) {
+        if let Some(v) = val {
+            if !v.is_finite() || v < 0.0 {
+                return Err(format!("{name} must be finite and non-negative, got {v}"));
+            }
+            *slot = v;
+        }
+    }
+    Ok(opts)
 }
 
 #[derive(Clone, Debug)]
@@ -177,46 +184,11 @@ fn try_tanh_start(
     }
 }
 
-/// Bind the problem and improve the start (spectral, tanh and staged starts, each
-/// guarded on the actual model loss), all inside the fit's deadline.
-fn prepare_problem(
-    c: &CompiledModel,
-    data: Data,
-    opts: &Option<Opts>,
-    theta0: &mut Vec<f64>,
-    deadline: Option<Instant>,
-) -> Result<Problem, String> {
-    let p = c.params.len();
-    // Spectral start data (detected mixtures only, small models):
-    // cloned before the problem consumes them; estimator time comes
-    // out of the same budget via the tracker deadline below.
-    let spec_data = ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some())
-        .then(|| (data.x[0].clone(), data.y.clone()));
-    // Tanh start gate: enough parameters, not purely linear, and the output
-    // structurally `±tanh(affine)` before any clone or probe happens.
-    let tanh_gate = (p >= crate::tanh_init::MIN_P && c.linear.len() < p)
-        .then(|| crate::tanh_init::root_sign(&c.f))
-        .flatten()
-        .map(|sign| (sign, data.y.clone(), data.w.clone()));
-    let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
-        let start = crate::spectral::Start {
-            opts,
-            det,
-            xy: (sx, sy),
-            deadline,
-        };
-        crate::spectral::apply(&mut prob, theta0, start);
-    }
-    try_tanh_start(&mut prob, theta0, opts, &tanh_gate, deadline);
-    crate::shape_start::staged_start(c, &mut prob, theta0, opts, deadline);
-    Ok(prob)
-}
-
+#[allow(clippy::too_many_lines)] // linear orchestration: bind, improve start, solve, report
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let mut theta0 = data.p0.clone().unwrap_or_else(|| vec![1.0; p]);
+    let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
     if theta0.len() != p {
         return Err(format!(
             "p0 has {} values, the model has {p} parameters",
@@ -232,7 +204,29 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     clamp_start(&mut theta0, &opts);
     // The estimators share this budget via the fit deadline.
     let deadline = fit_deadline(t0, options.budget_ms);
-    let mut prob = prepare_problem(c, data, &opts, &mut theta0, deadline)?;
+    // Spectral start data (detected mixtures only, small models):
+    // cloned before the problem consumes them; estimator time comes
+    // out of the same budget via the tracker deadline below.
+    let spec_data = ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some())
+        .then(|| (data.x[0].clone(), data.y.clone()));
+    // Tanh start gate: enough parameters, not purely linear, and the output
+    // structurally `±tanh(affine)` before any clone or probe happens.
+    let tanh_gate = (p >= crate::tanh_init::MIN_P && c.linear.len() < p)
+        .then(|| crate::tanh_init::root_sign(&c.f))
+        .flatten()
+        .map(|sign| (sign, data.y.clone(), data.w.clone()));
+    let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
+        let start = crate::spectral::Start {
+            opts: &opts,
+            det,
+            xy: (sx, sy),
+            deadline,
+        };
+        crate::spectral::apply(&mut prob, &mut theta0, start);
+    }
+    try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
+    crate::shape_start::staged_start(c, &mut prob, &mut theta0, &opts, deadline);
     let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
     let mut tr = Tracker::new(left, prob.inv_scale);
     tr.record_history = options.record_history;

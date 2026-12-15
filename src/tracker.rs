@@ -4,7 +4,6 @@
 
 use std::time::Instant;
 
-use crate::solvers::core::Opts;
 use crate::solvers::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,30 +145,6 @@ impl Tracker {
         self.reason = reason;
         Status::Converged
     }
-
-    /// Verdict when no variable is free to move: the empty step has norm 0, so
-    /// it satisfies a positive `xtol`; with `xtol` disabled there is nowhere to go.
-    pub fn no_free_step(&mut self, xtol: f64) -> Status {
-        if xtol > 0.0 {
-            self.converged("xtol")
-        } else {
-            Status::Stalled
-        }
-    }
-}
-
-/// Apply optional `ftol`/`xtol`/`gtol` over a solver's defaults, once per fit (never per
-/// step). Each tolerance must be finite and non-negative; 0 disables that stopping test.
-pub(crate) fn apply_tolerances(mut opts: Opts, tol: [Option<f64>; 3]) -> Result<Opts, String> {
-    let slots = [&mut opts.ftol, &mut opts.xtol, &mut opts.gtol];
-    for ((name, slot), val) in ["ftol", "xtol", "gtol"].into_iter().zip(slots).zip(tol) {
-        match val {
-            None => {}
-            Some(v) if v.is_finite() && v >= 0.0 => *slot = v,
-            Some(v) => return Err(format!("{name} must be finite and non-negative, got {v}")),
-        }
-    }
-    Ok(opts)
 }
 
 /// Sampling interval for a problem of `m` residuals and `p` parameters. The work
