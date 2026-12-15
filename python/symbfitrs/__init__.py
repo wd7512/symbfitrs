@@ -20,7 +20,7 @@ from .diagnose import Diagnostics, diagnose
 from .diagnose import parse_bounds as _bounds
 from .profile import ProfileResult, profile
 
-__all__ = ["Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
+__all__ = ["BoundsReport", "Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
 __version__ = version("symbfitrs")
 
 
@@ -70,6 +70,15 @@ class FitResult:
 
     def as_dict(self) -> dict[str, float]:
         return dict(zip(self.names, self.params.tolist(), strict=True))
+
+
+@dataclass(frozen=True)
+class BoundsReport:
+    feasible: bool
+    worst_index: int | None
+    worst_value: float | None
+    worst_violation: float
+    n_nonfinite: int
 
 
 def _bytes(a, n: int | None, what: str) -> bytes:
@@ -163,29 +172,44 @@ class Model:
         """Return one observation per row and one parameter per column."""
         return self._evaluate(x, params, True).T
 
+    def validate_output_bounds(self, x, params, *, lower=None, upper=None, mode="report"):
+        """Check predictions at `params` on `x` against `lower`/`upper`; sampled points only. "reject" raises with report."""
+        if mode not in ("report", "reject"):
+            raise ValueError(f"mode must be 'report' or 'reject', got {mode!r}")
+        cols = _columns(x, self.variables)
+        if cols and np.asarray(cols[0]).size == 0:
+            raise ValueError("grid x must have at least one point")
+        values = self.predict(x, getattr(params, "params", params))
+        lo = np.full(values.size, -np.inf) if lower is None else np.asarray(lower, float).ravel()
+        hi = np.full(values.size, np.inf) if upper is None else np.asarray(upper, float).ravel()
+        if lo.size not in (1, values.size) or hi.size not in (1, values.size):
+            raise ValueError(f"lower/upper must have 1 or {values.size} values")
+        if np.isnan(lo).any() or np.isnan(hi).any():
+            raise ValueError("output bounds are NaN")
+        if (lo > hi).any():
+            raise ValueError("lower output limit exceeds upper output limit")
+        viol = np.where(np.isfinite(values), np.maximum(lo - values, values - hi).clip(0), np.inf)
+        i = int(np.argmax(viol))
+        worst = float(viol[i])
+        worst_value = float(values[i]) if worst else None
+        n_nonfinite = int((~np.isfinite(values)).sum())
+        report = BoundsReport(worst == 0, i if worst else None, worst_value, worst, n_nonfinite)
+        if mode == "reject" and not report.feasible:
+            error = ValueError(f"output bounds violated at grid index {report.worst_index}")
+            error.report = report  # ty: ignore[missing-attribute]
+            raise error
+        return report
+
+    # fmt: off
     def diagnose(  # noqa: PLR0913
-        self,
-        x,
-        y,
-        result,
-        *,
-        weights=None,
-        bounds=None,
-        cond_warn: float = 1e8,
+        self, x, y, result, *, weights=None, bounds=None, cond_warn: float = 1e8,
         corr_warn: float = 0.999,
     ) -> Diagnostics:
         """How well the data determine the parameters of a fit: rank, conditioning,
         non-identifiable combinations, covariance and standard errors (see `Diagnostics`)."""
-        return diagnose(
-            self,
-            x,
-            y,
-            result,
-            weights=weights,
-            bounds=bounds,
-            cond_warn=cond_warn,
-            corr_warn=corr_warn,
-        )
+        return diagnose(self, x, y, result, weights=weights, bounds=bounds,
+                        cond_warn=cond_warn, corr_warn=corr_warn)
+    # fmt: on
 
     # fmt: off
     def profile(  # noqa: PLR0913
