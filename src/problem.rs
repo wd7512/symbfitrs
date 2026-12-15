@@ -70,7 +70,9 @@ impl Transform {
         let t = self.phys(z);
         match self {
             Transform::Log => t,
-            Transform::Logit(lo, hi) => (t - lo) * (hi - t) / (hi - lo),
+            // Ratio first: (t-lo)*(hi-t) overflows for spans above ~1e154
+            // although the derivative itself is finite (see tests below).
+            Transform::Logit(lo, hi) => ((t - lo) / (hi - lo)) * (hi - t),
         }
     }
 
@@ -92,8 +94,10 @@ impl Transform {
             Transform::Log => (0.0, f64::INFINITY),
             Transform::Logit(dlo, dhi) => (*dlo, *dhi),
         };
-        let bad_logit =
-            matches!(self, Transform::Logit(..)) && !(a.is_finite() && b.is_finite() && a < b);
+        // The span must also be finite: hi-lo = ∞ would make phys/deriv
+        // overflow (midpoint derivative span/4 is then unrepresentable).
+        let bad_logit = matches!(self, Transform::Logit(..))
+            && !(a.is_finite() && b.is_finite() && a < b && (b - a).is_finite());
         if bad_logit || hi <= a || lo >= b {
             return Err("bounds do not meet the transform's domain");
         }
@@ -378,6 +382,17 @@ mod tests {
         );
         assert!(Transform::Logit(0.0, 1.0).z_bounds(2.0, 3.0).is_err());
         assert!(Transform::Logit(0.0, 1.0).z_bounds(0.5, 0.5).is_ok());
+        // A span that overflows f64 is rejected (phys/deriv would overflow);
+        // a merely huge finite span is accepted with a finite derivative.
+        assert!(Transform::Logit(-1e308, 1e308)
+            .z_bounds(f64::NEG_INFINITY, f64::INFINITY)
+            .is_err());
+        let wide = Transform::Logit(0.0, 1e200);
+        assert!(wide.z_bounds(f64::NEG_INFINITY, f64::INFINITY).is_ok());
+        assert_eq!(Transform::Logit(-1e200, 1e200).deriv(0.0), 5e199);
+        let z = wide.opt_of(1e199).unwrap();
+        let d = wide.deriv(z);
+        assert!(d.is_finite() && (d - 9e198).abs() < 1e-12 * 9e198, "{d}");
         // Vector helpers: an invalid transformed start fails the whole vector.
         let spec = [None, Some(Transform::Log)];
         assert_eq!(

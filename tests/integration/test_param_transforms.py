@@ -97,6 +97,7 @@ def test_invalid_starts_and_specs_are_errors():
         {"transforms": {"b": ("logit", 1.0, 1.0)}},
         {"transforms": {"b": ("logit", 2.0, 0.0)}},
         {"transforms": {"b": ("logit", 0.0, np.inf)}},
+        {"transforms": {"b": ("logit", -1e308, 1e308)}},  # span overflows f64
         {"transforms": {"b": "sqrt"}},
         {
             "p0": [1.0, 1.0, 0.0],
@@ -133,6 +134,17 @@ def test_transform_on_a_nonlinear_parameter_keeps_variable_projection():
     )
     assert r.success and r.loss < 1e-20
     np.testing.assert_allclose(r.params, [2.0, 0.7, 0.3], rtol=1e-9)
+
+
+def test_logit_wide_finite_interval_fit_converges():
+    # Span 1e200: (t-lo)*(hi-t) overflows f64, but the derivative and the
+    # Jacobian column (x ~ 1e-200) are finite, so the fit must converge.
+    x = np.linspace(0, 1, 20) * 1e-200
+    r = sf.compile("b*x").fit(
+        x, 5e199 * x, p0=[1e199], transforms={"b": ("logit", 0.0, 1e200)}, budget_ms=200
+    )
+    assert r.success and r.loss < 1e-25
+    np.testing.assert_allclose(r.params, [5e199], rtol=1e-12)
 
 
 def test_no_transforms_is_unchanged_and_history_variant_agrees():
