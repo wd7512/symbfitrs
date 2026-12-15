@@ -103,6 +103,18 @@ def _args(variables, x, y, weights, p0):
     return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
+def _transforms(params, transforms):
+    # Names are checked here; the kind and the logit interval are validated by
+    # the Rust side (an unknown kind or lo >= hi is a ValueError from the fit).
+    out = [None] * len(params)
+    for name, spec in transforms.items():
+        if name not in params:
+            raise ValueError(f"unknown parameter {name!r} in transforms; expected one of {params}")
+        kind, lo, hi = ("log", 0.0, 0.0) if spec == "log" else spec
+        out[params.index(name)] = (kind, float(lo), float(hi))
+    return out
+
+
 def _result(raw) -> FitResult:
     names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
     names, params = tuple(names), np.asarray(params)
@@ -130,25 +142,32 @@ class Model:
         """Parameters solved exactly at every step (the model is jointly linear in them)."""
         return [self.params[i] for i in self._core.linear]
 
+    def _fit(self, x, y, p0, weights, budget_ms, bounds, transforms, history):  # noqa: PLR0913
+        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
+        xf = None if transforms is None else _transforms(self.params, transforms)
+        data = _args(self.variables, x, y, weights, p0)
+        return _result(self._core.fit(data, float(budget_ms), history, lower, upper, xf))
+
     def fit(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, transforms=None
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
-        unbounded, and lo == hi fixes a parameter.
+        unbounded, and lo == hi fixes a parameter. `transforms={name: "log"}` optimises
+        z = log θ (so θ > 0) and `("logit", lo, hi)` optimises z = logit θ on (lo, hi):
+        starts and results stay in physical units, a start outside the domain is a
+        ValueError, bounds are mapped into the optimised space (a log bound at or below
+        zero is unreachable, logit bounds are the interval itself), and transforming a
+        linear parameter disables variable projection for that fit (full LM instead).
         """
-        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
-        data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
+        return self._fit(x, y, p0, weights, budget_ms, bounds, transforms, False)
 
     def fit_with_history(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, transforms=None
     ) -> FitResult:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
-        lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
-        data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), True, lower, upper))
+        return self._fit(x, y, p0, weights, budget_ms, bounds, transforms, True)
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]

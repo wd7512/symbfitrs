@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
 use crate::fit::{fit, fit_with};
-use crate::problem::Problem;
+use crate::problem::{Problem, Transform};
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tracker::Tracker;
+use crate::tracker::{to_opt_vec, Tracker};
 
 /// Data for one fit: one column per variable, targets, optional weights and start.
 #[derive(Clone, Debug, Default)]
@@ -30,6 +30,9 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Per-parameter reparameterisation in physical units (start and bounds
+    /// are physical; the solver maps them into optimised space once per fit).
+    pub transforms: Option<Vec<Option<Transform>>>,
 }
 
 impl Default for FitOptions {
@@ -45,35 +48,36 @@ impl FitOptions {
             record_history,
             lower: None,
             upper: None,
+            transforms: None,
         }
     }
 }
 
-/// Validate the bounds once per fit and hand them to the solver.
+/// Validate the bounds and transforms once per fit and hand them to the solver.
 fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
-            return Err(format!(
-                "{side} bounds must have {p} values, one per parameter"
-            ));
+            return Err(format!("{side} bounds must have {p} values"));
         }
     }
-    let (lo, hi) = (o.lower.as_deref(), o.upper.as_deref());
-    if let (Some(lo), Some(hi)) = (lo, hi) {
-        if let Some((i, (lo, hi))) = lo.iter().zip(hi).enumerate().find(|(_, (lo, hi))| {
-            lo.is_nan() || hi.is_nan() || lo > hi || (lo == hi && !lo.is_finite())
-        }) {
-            return Err(format!("invalid bounds for parameter {i}: {lo}..{hi}"));
+    if o.transforms.as_ref().is_some_and(|t| t.len() != p) {
+        return Err(format!("transforms must have {p} values"));
+    }
+    for i in 0..p {
+        let l = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+        let h = o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]);
+        if l.is_nan() || h.is_nan() || l > h || (l == h && !l.is_finite()) {
+            return Err(format!("invalid bounds for parameter {i}: {l}..{h}"));
         }
-    } else if let Some((i, _)) = lo
-        .or(hi)
-        .and_then(|b| b.iter().enumerate().find(|(_, v)| v.is_nan()))
-    {
-        return Err(format!("bounds for parameter {i} are NaN"));
+        if let Some(Some(t)) = o.transforms.as_deref().map(|s| s[i]) {
+            t.z_bounds(l, h)
+                .map_err(|e| format!("parameter {i}: {e}"))?;
+        }
     }
     Ok(Opts {
         lower: o.lower.clone(),
         upper: o.upper.clone(),
+        transforms: o.transforms.clone(),
         ..Opts::default()
     })
 }
@@ -121,19 +125,17 @@ fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
     if budget_ms.is_nan() || budget_ms < 0.0 {
         return Some(t0);
     }
-    Duration::try_from_secs_f64(budget_ms / 1e3)
-        .ok()
-        .and_then(|d| t0.checked_add(d))
+    let d = Duration::try_from_secs_f64(budget_ms / 1e3).ok()?;
+    t0.checked_add(d)
 }
 
 /// A bounded fit starts inside the box: the solvers begin here and
 /// an unrecorded fit returns it. Unbounded fits skip the pass.
 fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
-    if let Some(o) = opts {
-        for (i, v) in theta0.iter_mut().enumerate() {
-            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-        }
+    let Some(o) = opts else { return };
+    for (i, v) in theta0.iter_mut().enumerate() {
+        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+        *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
     }
 }
 
@@ -142,44 +144,43 @@ fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
 // is clamped FIRST and accepted only if the actual problem loss of the
 // clamped candidate still beats the (already clamped) start, so the loss
 // guarantee `staged` checked pre-clamp is never voided by the box.
-fn staged_start(
+pub(crate) fn staged_start(
     c: &CompiledModel,
     prob: &mut Problem,
     theta0: &mut Vec<f64>,
     opts: &Option<Opts>,
     dl: Option<Instant>,
 ) {
-    if let Some(shape) = &c.shape {
-        if prob.m.saturating_mul(theta0.len()) >= crate::shape_start::MIN_WORK {
-            if let Some(mut cand) = crate::shape_start::staged(shape, prob, theta0, dl) {
-                // The pre-clamp guard inside `staged` stands unless the box
-                // changes the candidate: only then is the actual-model pair
-                // (clamped candidate, clamped start) evaluated, so an
-                // unbounded fit pays no extra residual pass.
-                let mut clamped = cand.clone();
-                clamp_start(&mut clamped, opts);
-                if clamped != cand {
-                    cand = clamped;
-                    let mut buf = vec![0.0; prob.m];
-                    let (sc, s0) = (
-                        prob.residual(&cand, &mut buf),
-                        prob.residual(theta0, &mut buf),
-                    );
-                    if !(prob.loss(sc).is_finite() && prob.loss(sc) < prob.loss(s0)) {
-                        return;
-                    }
-                }
-                *theta0 = cand;
-            }
+    let Some(shape) = &c.shape else { return };
+    if prob.m.saturating_mul(theta0.len()) < crate::shape_start::MIN_WORK {
+        return;
+    }
+    let Some(mut cand) = crate::shape_start::staged(shape, prob, theta0, dl) else {
+        return;
+    };
+    // The pre-clamp guard inside `staged` stands unless the box changes the
+    // candidate: only then is the actual-model pair (clamped candidate,
+    // clamped start) evaluated, so an unbounded fit pays no extra pass.
+    let mut clamped = cand.clone();
+    clamp_start(&mut clamped, opts);
+    if clamped != cand {
+        cand = clamped;
+        let mut buf = vec![0.0; prob.m];
+        let sc = prob.residual(&cand, &mut buf);
+        let s0 = prob.residual(theta0, &mut buf);
+        let (lc, l0) = (prob.loss(sc), prob.loss(s0));
+        if !(lc.is_finite() && lc < l0) {
+            return;
         }
     }
+    *theta0 = cand;
 }
 
 type TanhGate = Option<(f64, Vec<f64>, Option<Vec<f64>>)>;
 
 // Tanh start for structurally `s * tanh(affine)` models, guarded by the
 // actual-model loss before it can replace the caller's start.
-fn try_tanh_start(
+pub(crate) fn try_tanh_start(
     prob: &mut Problem,
     theta0: &mut Vec<f64>,
     opts: &Option<Opts>,
@@ -204,15 +205,13 @@ fn try_tanh_start(
     }
 }
 
-fn p0_error(got: usize, p: usize) -> String {
-    format!("p0 has {got} values, the model has {p} parameters")
-}
-
-fn new_tracker(options: &FitOptions, t0: Instant, inv_scale: f64) -> Tracker {
-    let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
-    let mut tr = Tracker::new(left, inv_scale);
-    tr.record_history = options.record_history;
-    tr
+/// The message of a caught panic payload (`String` or `&str`, else empty).
+fn panic_message(e: &(dyn std::any::Any + Send)) -> String {
+    e.downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| e.downcast_ref::<&str>().copied())
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
@@ -220,12 +219,17 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     let p = c.params.len();
     let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
     if theta0.len() != p {
-        return Err(p0_error(theta0.len(), p));
+        return Err(format!("p0 has {} values, model has {p}", theta0.len()));
     }
-    let opts = (options.lower.is_some() || options.upper.is_some())
+    let xf = options.transforms.as_deref();
+    let has_xf = xf.is_some_and(|s| s.iter().any(|t| t.is_some()));
+    let opts = (options.lower.is_some() || options.upper.is_some() || has_xf)
         .then(|| solver_opts(p, options))
         .transpose()?;
     clamp_start(&mut theta0, &opts);
+    if has_xf && to_opt_vec(xf.expect("transforms checked above"), &theta0).is_none() {
+        return Err("start outside a transformed parameter's domain".into());
+    }
     // Spectral start data (detected mixtures only, small models):
     // cloned before the problem consumes them; estimator time comes
     // out of the same budget via the tracker deadline below.
@@ -238,41 +242,29 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .flatten()
         .map(|sign| (sign, data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    // The estimators share this budget via the fit deadline.
-    let deadline = fit_deadline(t0, options.budget_ms);
-    if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
-        let start = crate::spectral::Start {
-            opts: &opts,
-            det,
-            xy: (sx, sy),
-            deadline,
-        };
-        crate::spectral::apply(&mut prob, &mut theta0, start);
+    // The estimators share this budget via the fit deadline. They work in
+    // physical space and may propose a start outside a transform's domain,
+    // so a transformed fit uses the caller's (validated) start as its start.
+    if !has_xf {
+        let gates = (spec_data, tanh_gate, fit_deadline(t0, options.budget_ms));
+        crate::shape_start::apply_estimators(c, &mut prob, &mut theta0, &opts, gates);
     }
-    try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
-    staged_start(c, &mut prob, &mut theta0, &opts, deadline);
-    let mut tr = new_tracker(options, t0, prob.inv_scale);
+    let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
+    let mut tr = Tracker::new(left, prob.inv_scale);
+    tr.record_history = options.record_history;
     let status = catch_unwind(AssertUnwindSafe(|| match &opts {
         Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
         None => fit(&mut prob, &theta0, &mut tr),
     }))
-    .unwrap_or_else(|e| {
-        let msg = e
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| e.downcast_ref::<&str>().copied())
-            .unwrap_or_default();
-        Status::Failure(format!("panicked: {msg}"))
-    });
+    .unwrap_or_else(|e| Status::Failure(format!("panicked: {}", panic_message(&e))));
     let message = match &status {
         Status::Failure(m) => m.clone(),
         _ => String::new(),
     };
-    let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
     Ok(FitResult {
         names: c.params.clone(),
+        loss: tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss),
         params: tr.best_theta.unwrap_or(theta0),
-        loss,
         status: status.kind(),
         message,
         nfev: tr.nfev,
@@ -412,6 +404,7 @@ mod tests {
             record_history: false,
             lower,
             upper,
+            ..FitOptions::default()
         }
     }
 

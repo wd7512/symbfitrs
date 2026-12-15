@@ -8,6 +8,7 @@ use nalgebra::{DMatrix, DVector};
 
 use super::{Bounds, Lsq, Status};
 use crate::linalg::LmFactor;
+use crate::problem::Transform;
 use crate::tracker::Stop;
 
 #[derive(Debug, Clone)]
@@ -21,6 +22,9 @@ pub struct Opts {
     /// unbounded and takes the original path.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Per-variable reparameterisation in optimised space; bounds above are
+    /// already mapped into that space by the caller.
+    pub transforms: Option<Vec<Option<Transform>>>,
 }
 
 impl Default for Opts {
@@ -33,6 +37,7 @@ impl Default for Opts {
             loss_floor: LOSS_FLOOR,
             lower: None,
             upper: None,
+            transforms: None,
         }
     }
 }

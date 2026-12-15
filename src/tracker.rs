@@ -1,9 +1,12 @@
 //! Per-fit bookkeeping shared by every solver: the cooperative deadline, best-so-far
 //! parameters (timestamped, no late credit at checkpoints), evaluation counters and the
-//! compressed loss history (first value + every strict improvement).
+//! compressed loss history (first value + every strict improvement). The physical →
+//! optimised start mapping for transformed parameters also lives here: it is per-fit
+//! setup shared by every solver entry point.
 
 use std::time::Instant;
 
+use crate::problem::Transform;
 use crate::solvers::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +138,16 @@ impl Tracker {
             Status::Failure("non-finite Jacobian".into())
         }
     }
+}
+
+/// Physical starts → optimised starts, per parameter; `None` if any transformed
+/// start lies outside its domain. Identity entries pass through unchanged.
+pub fn to_opt_vec(spec: &[Option<Transform>], theta: &[f64]) -> Option<Vec<f64>> {
+    let mut out = Vec::with_capacity(theta.len());
+    for (&t, s) in theta.iter().zip(spec) {
+        out.push(s.map_or(Some(t), |x| x.opt_of(t))?);
+    }
+    Some(out)
 }
 
 /// Sampling interval for a problem of `m` residuals and `p` parameters. The work

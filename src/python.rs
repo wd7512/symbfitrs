@@ -8,6 +8,7 @@ use std::time::Duration;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use crate::problem::Transform;
 use crate::{driver, tape, Data, FitJob, FitOptions, FitResult, Model as RustModel};
 
 fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
@@ -93,7 +94,7 @@ impl Model {
         })
     }
 
-    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None))]
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
@@ -103,8 +104,25 @@ impl Model {
         history: bool,
         lower: Option<Vec<f64>>,
         upper: Option<Vec<f64>>,
+        transforms: Option<Vec<Option<(String, f64, f64)>>>,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
+        let transforms = transforms
+            .map(|s| {
+                s.into_iter()
+                    .map(|t| match t {
+                        None => Ok(None),
+                        Some((kind, ..)) if kind == "log" => Ok(Some(Transform::Log)),
+                        Some((kind, lo, hi)) if kind == "logit" => {
+                            Ok(Some(Transform::Logit(lo, hi)))
+                        }
+                        Some((kind, ..)) => {
+                            Err(PyValueError::new_err(format!("unknown transform {kind:?}")))
+                        }
+                    })
+                    .collect::<PyResult<Vec<_>>>()
+            })
+            .transpose()?;
         py.detach(|| {
             self.0.fit(
                 d,
@@ -113,6 +131,7 @@ impl Model {
                     record_history: history,
                     lower,
                     upper,
+                    transforms,
                 },
             )
         })
