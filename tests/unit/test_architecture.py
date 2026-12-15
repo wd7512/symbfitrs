@@ -30,7 +30,8 @@ BUDGETS = {
     "src/special.rs": 70,
     "src/fit.rs": 112,
     "src/tracker.rs": 150,
-    "src/python.rs": 220,
+    # +9 (owner-approved, #270): this feature's own production lines.
+    "src/python.rs": 229,
     "src/problem.rs": 250,
     "src/driver.rs": 292,
     "src/linalg.rs": 320,
@@ -43,7 +44,11 @@ BUDGETS = {
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     "src/expr.rs": 750,
-    "python/symbfitrs/__init__.py": 250,
+    # +19 (owner-approved, #273): output-bounds check and its public docstring live in
+    # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
+    # +5 (owner-approved, #277): this feature's own production lines.
+    # +10 (owner-approved, #270): this feature's own production lines.
+    "python/symbfitrs/__init__.py": 282,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }

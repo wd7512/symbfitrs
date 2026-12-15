@@ -43,7 +43,7 @@ impl<C> Op<C> {
     }
 }
 
-fn un_f(op: Un, x: f64) -> f64 {
+pub(crate) fn un_f(op: Un, x: f64) -> f64 {
     match op {
         Un::Neg => -x,
         Un::Sqrt => x.sqrt(),
@@ -75,7 +75,7 @@ pub(crate) fn compare(x: f64, y: f64, result: bool) -> f64 {
     }
 }
 
-fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
+pub(crate) fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
     match op {
         Bin::Lt => compare(a, b, a < b),
         Bin::Le => compare(a, b, a <= b),

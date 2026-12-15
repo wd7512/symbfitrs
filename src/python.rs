@@ -104,6 +104,17 @@ impl Model {
         })
     }
 
+    fn rescore(
+        &self,
+        py: Python<'_>,
+        raw: RawData,
+        candidates: Vec<Vec<f64>>,
+    ) -> PyResult<Vec<(f64, f64)>> {
+        let d = data(raw)?;
+        py.detach(|| self.0.rescore(d, &candidates))
+            .map_err(PyValueError::new_err)
+    }
+
     #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, ftol=None, xtol=None, gtol=None))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
