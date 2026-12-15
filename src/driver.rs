@@ -525,7 +525,7 @@ mod tests {
     }
 
     #[test]
-    fn eval_budget_counts_initial_rejected_and_nonfinite_trials() {
+    fn eval_budget_counts_initial_and_finite_rejected_trials() {
         let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
         let mut d = exp_data(2.0, 0.7, 0.3);
         d.p0 = Some(vec![1.0, 1.0, 0.0]);
@@ -571,6 +571,10 @@ mod tests {
         );
         assert_eq!(rejected.params, vec![0.1], "{rejected:?}");
         assert!((rejected.loss - 81.1801).abs() < 1e-9, "{rejected:?}");
+    }
+
+    #[test]
+    fn eval_budget_counts_nonfinite_trial() {
         // A non-finite trial likewise spends an evaluation: from a=1 the
         // step lands near a=-21, where sqrt is NaN, so evaluation 2 is
         // non-finite and rejected by construction (margin ~21 against the
