@@ -26,11 +26,14 @@ class ProfileResult:
         return dict(zip(self.names, self.params[i].tolist(), strict=True))
 
 
+# fmt: off
 def profile(  # noqa: PLR0913
-    model, x, y, fix, *, p0=None, weights=None, bounds=None, budget_ms=5.0, threads=None
+    model, x, y, fix, *, p0=None, weights=None, bounds=None, budget_ms=5.0, threads=None,
+    step_limit=None
 ) -> ProfileResult:
+# fmt: on
     """Fit each `fix` parameter over its grid (outer product, in order) from one `p0` vector;
-    `bounds` applies to the free parameters only."""
+    `bounds` applies to the free parameters only, and `step_limit` caps their LM steps."""
     from . import Pool, _columns, compile
 
     p, fixed = model.params, list(fix)
@@ -57,7 +60,8 @@ def profile(  # noqa: PLR0913
     free_bounds = None if bounds is None else {k: v for k, v in bounds.items() if k not in fixed}
     # fmt: off
     res = Pool(threads).fit_many(jobs, variables=[*model.variables, *fixed],
-                                 budget_ms=budget_ms, progress=False, bounds=free_bounds)
+                                 budget_ms=budget_ms, progress=False, bounds=free_bounds,
+                                 step_limit=step_limit)
     # fmt: on
     loss = np.full(shape, np.nan)
     params = np.full((*shape, len(p)), np.nan)

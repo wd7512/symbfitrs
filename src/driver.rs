@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
-use crate::fit::{fit, fit_with};
+use crate::fit::{clamp_start, fit, fit_with};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
@@ -30,6 +30,8 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Relative LM step cap r: |Δθᵢ| ≤ r · (1 + |θᵢ|) (`None` = uncapped, the default).
+    pub step_limit: Option<f64>,
 }
 
 impl Default for FitOptions {
@@ -45,6 +47,7 @@ impl FitOptions {
             record_history,
             lower: None,
             upper: None,
+            step_limit: None,
         }
     }
 }
@@ -57,6 +60,9 @@ fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
                 "{side} bounds must have {p} values, one per parameter"
             ));
         }
+    }
+    if o.step_limit.is_some_and(|r| !r.is_finite() || r <= 0.0) {
+        return Err("step_limit must be finite and positive".into());
     }
     let (lo, hi) = (o.lower.as_deref(), o.upper.as_deref());
     if let (Some(lo), Some(hi)) = (lo, hi) {
@@ -74,6 +80,7 @@ fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     Ok(Opts {
         lower: o.lower.clone(),
         upper: o.upper.clone(),
+        step_limit: o.step_limit,
         ..Opts::default()
     })
 }
@@ -124,17 +131,6 @@ fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
     Duration::try_from_secs_f64(budget_ms / 1e3)
         .ok()
         .and_then(|d| t0.checked_add(d))
-}
-
-/// A bounded fit starts inside the box: the solvers begin here and
-/// an unrecorded fit returns it. Unbounded fits skip the pass.
-fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
-    if let Some(o) = opts {
-        for (i, v) in theta0.iter_mut().enumerate() {
-            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-        }
-    }
 }
 
 // Structural start for recognised shapes, gated inside `staged`; the work
@@ -222,7 +218,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     if theta0.len() != p {
         return Err(p0_error(theta0.len(), p));
     }
-    let opts = (options.lower.is_some() || options.upper.is_some())
+    let opts = (options.lower.is_some() || options.upper.is_some() || options.step_limit.is_some())
         .then(|| solver_opts(p, options))
         .transpose()?;
     clamp_start(&mut theta0, &opts);
@@ -412,6 +408,7 @@ mod tests {
             record_history: false,
             lower,
             upper,
+            step_limit: None,
         }
     }
 
@@ -474,6 +471,27 @@ mod tests {
             assert!(c
                 .fit(exp_data(2.0, 0.7, 0.3), &options(lower, upper))
                 .is_err());
+        }
+    }
+
+    #[test]
+    fn bad_step_limits_are_rejected_and_a_cap_still_converges() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        for r in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let opts = FitOptions {
+                step_limit: Some(r),
+                ..options(None, None)
+            };
+            assert!(c.fit(exp_data(2.0, 0.7, 0.3), &opts).is_err(), "{r}");
+        }
+        let opts = FitOptions {
+            step_limit: Some(0.1),
+            ..options(None, None)
+        };
+        let o = c.fit(exp_data(2.0, 0.7, 0.3), &opts).unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        for (got, want) in o.params.iter().zip([2.0, 0.7, 0.3]) {
+            assert!((got - want).abs() < 1e-8, "{o:?}");
         }
     }
 

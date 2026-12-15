@@ -93,7 +93,7 @@ impl Model {
         })
     }
 
-    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None))]
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, step_limit=None))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
@@ -103,6 +103,7 @@ impl Model {
         history: bool,
         lower: Option<Vec<f64>>,
         upper: Option<Vec<f64>>,
+        step_limit: Option<f64>,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         py.detach(|| {
@@ -113,6 +114,7 @@ impl Model {
                     record_history: history,
                     lower,
                     upper,
+                    step_limit,
                 },
             )
         })
@@ -129,7 +131,10 @@ fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> P
         .map_err(PyValueError::new_err)
 }
 
-fn raw_jobs(jobs: Vec<RawJob>, (budget_ms, record_history): (f64, bool)) -> PyResult<Vec<FitJob>> {
+fn raw_jobs(
+    jobs: Vec<RawJob>,
+    (budget_ms, record_history, step_limit): (f64, bool, Option<f64>),
+) -> PyResult<Vec<FitJob>> {
     jobs.into_iter()
         .map(|(model, expr, variables, raw, bounds)| {
             let model = match model {
@@ -141,6 +146,7 @@ fn raw_jobs(jobs: Vec<RawJob>, (budget_ms, record_history): (f64, bool)) -> PyRe
                 bounds.map_or((None, None), |(lower, upper)| (Some(lower), Some(upper)));
             let mut options = FitOptions::new(budget_ms, record_history);
             (options.lower, options.upper) = (lower, upper);
+            options.step_limit = step_limit;
             Ok(FitJob {
                 model,
                 data,
@@ -158,7 +164,7 @@ fn raw_jobs(jobs: Vec<RawJob>, (budget_ms, record_history): (f64, bool)) -> PyRe
 fn fit_many(
     py: Python<'_>,
     jobs: Vec<RawJob>,
-    options: (f64, bool),
+    options: (f64, bool, Option<f64>),
     threads: usize,
     progress: Option<Py<PyAny>>,
 ) -> PyResult<Vec<(Option<PyOutcome>, String)>> {

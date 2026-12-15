@@ -7,7 +7,7 @@
 //! different algorithm; add future bins at [`route`], never as one-off branches in a solver.
 //!
 //! Extension points:
-//! * a bound on a linear parameter, and a future prior, classify as `Full`;
+//! * a bound on a linear parameter, a step limit, and a future prior, classify as `Full`;
 //! * `profile` fixes parameters before classification;
 //! * `diagnose` reuses the selected route's factorisation instead of adding a route.
 
@@ -42,13 +42,25 @@ fn route(prob: &Problem, linear_bounded: bool) -> Route {
     }
 }
 
+/// A bounded fit starts inside the box: the solvers begin here and
+/// an unrecorded fit returns it. Unbounded fits skip the pass.
+pub(crate) fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
+    let Some(o) = opts else { return };
+    for (i, v) in theta0.iter_mut().enumerate() {
+        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+        *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+    }
+}
+
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
     fit_with(prob, theta0, tr, &Opts::default())
 }
 
 /// `fit` with solver options. A bound on a linear parameter turns variable projection off;
-/// otherwise the nonlinear parameters' bounds pass through to the projected problem.
+/// otherwise the nonlinear parameters' bounds pass through to the projected problem. A step
+/// limit also turns projection (and the one-solve linear route) off, so it caps every
+/// parameter, linear ones included, as an ordinary LM variable.
 pub(crate) fn fit_with(
     prob: &mut Problem,
     theta0: &[f64],
@@ -56,13 +68,13 @@ pub(crate) fn fit_with(
     opts: &Opts,
 ) -> Status {
     tr.size_check_every(prob.m, prob.p);
-    let linear_bounded = prob.lin.iter().any(|&i| {
+    let no_projection = prob.lin.iter().any(|&i| {
         opts.lower
             .as_ref()
             .is_some_and(|b| b[i] != f64::NEG_INFINITY)
             || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
-    });
-    match route(prob, linear_bounded) {
+    }) || opts.step_limit.is_some();
+    match route(prob, no_projection) {
         Route::Linear => solve_linear(prob, tr),
         Route::Separable => solve_separable(prob, theta0, tr, opts),
         Route::Full => solve(

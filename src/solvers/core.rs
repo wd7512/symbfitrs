@@ -21,6 +21,8 @@ pub struct Opts {
     /// unbounded and takes the original path.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Relative step cap r: |Δxᵢ| ≤ r · (1 + |xᵢ|) per step. `None` is uncapped.
+    pub step_limit: Option<f64>,
 }
 
 impl Default for Opts {
@@ -33,15 +35,18 @@ impl Default for Opts {
             loss_floor: LOSS_FLOOR,
             lower: None,
             upper: None,
+            step_limit: None,
         }
     }
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    let solved = if o.lower.is_none() && o.upper.is_none() {
-        run::<F, false>(f, x0, o)
-    } else {
-        run::<F, true>(f, x0, o)
+    let bounded = o.lower.is_some() || o.upper.is_some();
+    let solved = match (bounded, o.step_limit.is_some()) {
+        (false, false) => run::<F, false, false>(f, x0, o),
+        (false, true) => run::<F, false, true>(f, x0, o),
+        (true, false) => run::<F, true, false>(f, x0, o),
+        (true, true) => run::<F, true, true>(f, x0, o),
     };
     match solved {
         Ok(s) => s,
@@ -49,16 +54,18 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     }
 }
 
-/// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
-/// original closed-form loop; only the bounded instantiation carries the active-set work.
+/// The LM loop. `BOUNDED` and `CAPPED` are const parameters chosen once per fit, so the
+/// default path compiles to the original loop and only those instantiations carry their work.
 #[allow(clippy::too_many_lines)]
-fn run<F: Lsq, const BOUNDED: bool>(
+fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
     o: &Opts,
 ) -> Result<Status, Stop> {
     let (n, m) = f.dims();
     let bounds = Bounds::new(n, &o.lower, &o.upper);
+    // Read once per fit; the `CAPPED` dispatch above guarantees `Some` when it is used.
+    let cap = o.step_limit.unwrap_or(0.0);
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let mut r = DVector::zeros(m);
     let mut sse = f.residual(&x, &mut r)?;
@@ -98,12 +105,10 @@ fn run<F: Lsq, const BOUNDED: bool>(
         if cosine <= o.gtol {
             return Ok(Status::Converged);
         }
-        let selected = if BOUNDED {
-            let free = free.as_ref().expect("bounded run has a free set");
-            (free.len() < n).then(|| js.select_columns(free.iter()))
-        } else {
-            None
-        };
+        let selected = free
+            .as_ref()
+            .filter(|f| f.len() < n)
+            .map(|f| js.select_columns(f.iter()));
         let jsr = selected.as_ref().unwrap_or(&js);
         let Some((scale, fac)) = LmFactor::new(jsr, &r, selected.is_none().then_some(&grad)) else {
             return Ok(Status::Failure("factorisation failed".into()));
@@ -111,33 +116,34 @@ fn run<F: Lsq, const BOUNDED: bool>(
         let xs_norm = x.component_mul(&d).norm();
         damping.initialize(o.tau, scale);
         let (pred, sse_t) = loop {
-            let mut pred = if BOUNDED {
-                fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
-            } else {
-                fac.step(jsr, damping.lambda, &mut step)
-            };
+            // `step_free` with no (or every) free variable is the plain step, so the
+            // uncapped instantiation needs no second arm here.
+            let mut pred = fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step);
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
             }
-            let clipped = if BOUNDED {
-                let (b, free) = (
-                    bounds.as_ref().expect("bounded run has bounds"),
-                    free.as_ref().expect("bounded run has a free set"),
-                );
-                free.iter().fold(false, |moved, &j| {
-                    let value = xt[j].clamp(b.lo[j], b.hi[j]);
-                    let changed = value != xt[j];
+            let mut clipped = false;
+            if BOUNDED || CAPPED {
+                for j in 0..n {
+                    let raw = xt[j];
+                    let mut value = raw;
+                    if BOUNDED {
+                        let b = bounds.as_ref().expect("bounded run has bounds");
+                        value = value.clamp(b.lo[j], b.hi[j]);
+                    }
+                    if CAPPED {
+                        let limit = cap * (1.0 + x[j].abs());
+                        value = value.clamp(x[j] - limit, x[j] + limit);
+                    }
+                    clipped |= value != raw;
                     xt[j] = value;
-                    moved | changed
-                })
-            } else {
-                false
-            };
+                }
+            }
             if clipped {
-                // the step was clipped into the box: predict from the step actually taken
+                // clipped by the box and/or the cap: predict from the step actually taken
                 delta.copy_from(&(&xt - &x));
                 step.copy_from(&delta.component_mul(&d));
                 let jd = &js * &step;
@@ -382,5 +388,114 @@ mod tests {
         assert_eq!(stub.tr.steps, 0);
         assert_eq!(stub.tr.n_nonfinite, 1);
         assert_eq!(stub.tr.best_theta, None);
+    }
+
+    // Residual r(x) = x - target with J = I. `accept` records the trace of accepted
+    // iterates (the solver calls it after the initial residual and each accepted trial).
+    struct TraceStub {
+        tr: Tracker,
+        target: Vec<f64>,
+        last: DVector<f64>,
+        accepted: Vec<DVector<f64>>,
+    }
+
+    impl Lsq for TraceStub {
+        fn dims(&self) -> (usize, usize) {
+            (self.target.len(), self.target.len())
+        }
+
+        fn tracker(&mut self) -> &mut Tracker {
+            &mut self.tr
+        }
+
+        fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
+            self.last = x.clone();
+            for (entry, (&xi, &t)) in r.iter_mut().zip(x.iter().zip(&self.target)) {
+                *entry = xi - t;
+            }
+            let target = self.target.clone();
+            let sse = self
+                .tr
+                .timed(|| x.iter().zip(&target).map(|(a, t)| (a - t).powi(2)).sum())?;
+            self.tr.record(x.as_slice(), sse);
+            Ok(sse)
+        }
+
+        fn accept(&mut self) {
+            self.accepted.push(self.last.clone());
+        }
+
+        fn jacobian(&mut self, _x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
+            self.tr.check()?;
+            for i in 0..j.nrows() {
+                for k in 0..j.ncols() {
+                    j[(i, k)] = if i == k { 1.0 } else { 0.0 };
+                }
+            }
+            Ok(true)
+        }
+    }
+
+    fn run_trace(x0: &[f64], target: &[f64], o: &Opts) -> (Status, Vec<DVector<f64>>) {
+        let mut stub = TraceStub {
+            tr: Tracker::new(1000.0, 1.0),
+            target: target.to_vec(),
+            last: DVector::zeros(x0.len()),
+            accepted: Vec::new(),
+        };
+        let status = solve(&mut stub, &DVector::from_column_slice(x0), o);
+        (status, stub.accepted)
+    }
+
+    fn assert_trace_within_cap(accepted: &[DVector<f64>], r: f64) {
+        for w in accepted.windows(2) {
+            for i in 0..w[0].len() {
+                let step = (w[1][i] - w[0][i]).abs();
+                let limit = r * (1.0 + w[0][i].abs());
+                assert!(
+                    step <= limit * (1.0 + 1e-12) + 1e-15,
+                    "accepted step {step} exceeds cap {limit} at {w:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn accepted_steps_respect_the_cap_near_zero_and_at_large_values() {
+        let capped = Opts {
+            step_limit: Some(0.5),
+            ..Opts::default()
+        };
+        // Near zero the cap is r * 1: from 0 toward 10 the first accepted step is 0.5.
+        let (status, accepted) = run_trace(&[0.0], &[10.0], &capped);
+        assert_eq!(status, Status::Converged, "{accepted:?}");
+        assert!((accepted[1][0] - 0.5).abs() < 1e-12, "{accepted:?}");
+        assert!((accepted.last().expect("trace")[0] - 10.0).abs() < 1e-9);
+        assert_trace_within_cap(&accepted, 0.5);
+        // At a large value the cap scales with |x|: from 100 toward 0 it is 0.5 * 101.
+        let (status, accepted) = run_trace(&[100.0], &[0.0], &capped);
+        assert_eq!(status, Status::Converged, "{accepted:?}");
+        assert!((accepted[1][0] - 49.5).abs() < 1e-12, "{accepted:?}");
+        assert!(accepted.last().expect("trace")[0].abs() < 1e-9);
+        assert_trace_within_cap(&accepted, 0.5);
+    }
+
+    #[test]
+    fn accepted_steps_keep_fixed_params_active_edges_and_the_cap() {
+        // x1 is fixed at 3 by its box, x2 is held at its upper edge 4; x0 reaches 10.
+        let opts = Opts {
+            lower: Some(vec![f64::NEG_INFINITY, 3.0, f64::NEG_INFINITY]),
+            upper: Some(vec![f64::INFINITY, 3.0, 4.0]),
+            step_limit: Some(0.5),
+            ..Opts::default()
+        };
+        let (status, accepted) = run_trace(&[0.0, 3.0, 0.0], &[10.0, 10.0, 10.0], &opts);
+        assert_eq!(status, Status::Converged, "{accepted:?}");
+        assert!(accepted.iter().all(|x| x[1] == 3.0), "{accepted:?}");
+        assert!(accepted.iter().all(|x| x[2] <= 4.0 + 1e-12), "{accepted:?}");
+        let last = accepted.last().expect("trace");
+        assert!((last[0] - 10.0).abs() < 1e-9, "{accepted:?}");
+        assert!((last[2] - 4.0).abs() < 1e-12, "{accepted:?}");
+        assert_trace_within_cap(&accepted, 0.5);
     }
 }

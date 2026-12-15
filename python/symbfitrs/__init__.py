@@ -131,24 +131,27 @@ class Model:
         return [self.params[i] for i in self._core.linear]
 
     def fit(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, step_limit=None
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
-        unbounded, and lo == hi fixes a parameter.
+        unbounded, and lo == hi fixes a parameter. `step_limit=r` (finite, > 0) caps every
+        LM step at |Δθᵢ| ≤ r(1 + |θᵢ|), with the predicted reduction computed for the
+        clipped step; while set, variable projection is off so linear parameters are capped
+        too. `None` (the default) is uncapped.
         """
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
+        return _result(self._core.fit(data, float(budget_ms), False, lower, upper, step_limit))
 
     def fit_with_history(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, step_limit=None
     ) -> FitResult:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), True, lower, upper))
+        return _result(self._core.fit(data, float(budget_ms), True, lower, upper, step_limit))
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
@@ -190,11 +193,11 @@ class Model:
     # fmt: off
     def profile(  # noqa: PLR0913
         self, x, y, fix, *, p0=None, weights=None, bounds=None, budget_ms: float = 5.0,
-        threads: int | None = None,
+        threads: int | None = None, step_limit=None
     ) -> ProfileResult:
         """The best fit at every point of a grid of fixed parameters (see `ProfileResult`)."""
         return profile(self, x, y, fix, p0=p0, weights=weights, bounds=bounds,
-                       budget_ms=budget_ms, threads=threads)
+                       budget_ms=budget_ms, threads=threads, step_limit=step_limit)
     # fmt: on
 
     def __repr__(self) -> str:
@@ -227,13 +230,15 @@ class Pool:
         progress: bool = True,
         record_history: bool = False,
         bounds=None,
+        step_limit=None,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
         starts when a thread picks it up. Repeated expressions are compiled once.
 
         `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
-        that matches no job raises ValueError.
+        that matches no job raises ValueError. `step_limit` applies the relative per-step cap
+        of `Model.fit` to every job.
         """
         variables = list(variables)
         bounds = None if bounds is None else dict(bounds)
@@ -274,7 +279,7 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            options = float(budget_ms), record_history
+            options = float(budget_ms), record_history, step_limit
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:
