@@ -117,32 +117,6 @@ impl Transform {
     }
 }
 
-/// Physical bounds → optimised bounds, one pair per parameter (identity
-/// entries unchanged, missing sides ±∞); `None` if a transformed parameter's
-/// bounds are infeasible. Missing sides come back as ±∞; the caller decides
-/// whether an all-unbounded result means no bounds at all.
-pub(crate) fn to_opt_bounds(
-    spec: &[Option<Transform>],
-    lower: &Option<Vec<f64>>,
-    upper: &Option<Vec<f64>>,
-) -> Option<(Vec<f64>, Vec<f64>)> {
-    let mut lo_vec = Vec::with_capacity(spec.len());
-    let mut hi_vec = Vec::with_capacity(spec.len());
-    for (i, s) in spec.iter().enumerate() {
-        let l = lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-        let h = upper.as_ref().map_or(f64::INFINITY, |b| b[i]);
-        let (l, h) = s.map_or(Some((l, h)), |t| t.z_bounds(l, h).ok())?;
-        lo_vec.push(l);
-        hi_vec.push(h);
-    }
-    Some((lo_vec, hi_vec))
-}
-
-/// Whether any entry of a per-parameter transform spec is `Some`.
-pub(crate) fn any_transform(spec: &[Option<Transform>]) -> bool {
-    spec.iter().any(|t| t.is_some())
-}
-
 pub struct Problem {
     pub p: usize,
     pub m: usize,
@@ -241,14 +215,11 @@ impl Problem {
             let col = &mut s[j * m..(j + 1) * m];
             fj.output_into(1 + j, col);
         }
-        self.weight(s, self.p);
-    }
-
-    /// Multiply the first `cols` column-major blocks of `s` by the weights.
-    fn weight(&self, s: &mut [f64], cols: usize) {
         if let Some(w) = &self.w {
-            for (v, wi) in s[..cols * self.m].iter_mut().zip(w.iter().cycle()) {
-                *v *= wi;
+            for j in 0..self.p {
+                for (v, wi) in s[j * m..(j + 1) * m].iter_mut().zip(w) {
+                    *v *= wi;
+                }
             }
         }
     }
@@ -267,7 +238,13 @@ impl Problem {
             let register = if nonlinear_only { c } else { j + 1 };
             tape.output_into(register, &mut s[c * m..(c + 1) * m]);
         }
-        self.weight(s, self.nonlin.len());
+        if let Some(w) = &self.w {
+            for c in 0..self.nonlin.len() {
+                for (v, wi) in s[c * m..(c + 1) * m].iter_mut().zip(w) {
+                    *v *= wi;
+                }
+            }
+        }
     }
 
     /// Weighted target `w (y − c)` and basis `w Φ` at θ (α ignored).
@@ -292,12 +269,16 @@ impl Problem {
             for ((v, yi), wi) in target.iter_mut().zip(y).zip(w) {
                 *v = weighted_difference(*yi, *v, *wi);
             }
+            for k in 0..self.lin.len() {
+                for (v, wi) in s[k * m..(k + 1) * m].iter_mut().zip(w) {
+                    *v *= wi;
+                }
+            }
         } else {
             for (v, y) in target.iter_mut().zip(&self.y_eff) {
                 *v = y - *v;
             }
         }
-        self.weight(s, self.lin.len());
     }
 
     pub fn loss(&self, sse: f64) -> f64 {

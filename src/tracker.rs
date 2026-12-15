@@ -1,12 +1,13 @@
 //! Per-fit bookkeeping shared by every solver: the cooperative deadline, best-so-far
 //! parameters (timestamped, no late credit at checkpoints), evaluation counters and the
 //! compressed loss history (first value + every strict improvement). The physical →
-//! optimised start mapping for transformed parameters also lives here: it is per-fit
-//! setup shared by every solver entry point.
+//! optimised mapping for transformed parameters (starts and bounds) also lives here:
+//! it is per-fit setup shared by every solver entry point.
 
 use std::time::Instant;
 
 use crate::problem::Transform;
+use crate::solvers::core::Opts;
 use crate::solvers::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +139,40 @@ impl Tracker {
             Status::Failure("non-finite Jacobian".into())
         }
     }
+}
+
+/// Physical bounds → optimised bounds, one pair per parameter (identity
+/// entries unchanged, missing sides ±∞); `None` if a transformed parameter's
+/// bounds are infeasible. Missing sides come back as ±∞; the caller decides
+/// whether an all-unbounded result means no bounds at all.
+pub(crate) fn to_opt_bounds(
+    spec: &[Option<Transform>],
+    lower: &Option<Vec<f64>>,
+    upper: &Option<Vec<f64>>,
+) -> Option<(Vec<f64>, Vec<f64>)> {
+    let mut lo_vec = Vec::with_capacity(spec.len());
+    let mut hi_vec = Vec::with_capacity(spec.len());
+    for (i, s) in spec.iter().enumerate() {
+        let l = lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+        let h = upper.as_ref().map_or(f64::INFINITY, |b| b[i]);
+        let (l, h) = s.map_or(Some((l, h)), |t| t.z_bounds(l, h).ok())?;
+        lo_vec.push(l);
+        hi_vec.push(h);
+    }
+    Some((lo_vec, hi_vec))
+}
+
+/// Whether any entry of a per-parameter transform spec is `Some`.
+pub(crate) fn any_transform(spec: &[Option<Transform>]) -> bool {
+    spec.iter().any(|t| t.is_some())
+}
+
+/// The transform of each solver column under `o`, or `None` when `o` carries
+/// no transforms (the plain path then allocates nothing). `idx` maps solver
+/// columns to parameter indices (`None` = identity, for the full problem).
+pub(crate) fn cols_of(o: &Opts, idx: Option<&[usize]>) -> Option<Vec<Option<Transform>>> {
+    let spec = o.transforms.as_deref().filter(|s| any_transform(s))?;
+    Some(idx.map_or_else(|| spec.to_vec(), |v| v.iter().map(|&i| spec[i]).collect()))
 }
 
 /// Physical starts → optimised starts, per parameter; `None` if any transformed

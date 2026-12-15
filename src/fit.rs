@@ -19,7 +19,7 @@ use crate::solvers::core::Opts;
 use crate::solvers::full::{solve_maybe, z_space, FullLsq};
 use crate::solvers::varpro::VarPro;
 use crate::solvers::Status;
-use crate::tracker::{Stop, Tracker};
+use crate::tracker::{cols_of, Stop, Tracker};
 
 /// The algorithm a problem needs, decided once before any solver runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +79,7 @@ pub(crate) fn fit_with(
             &mut FullLsq { prob, tr },
             &DVector::from_column_slice(&theta0),
             &opts_z,
-            None,
+            cols_of(&opts_z, None),
         ),
     }
 }
@@ -126,10 +126,10 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
     let mut vp_opts = opts.clone();
     vp_opts.lower = pick(&opts.lower);
     vp_opts.upper = pick(&opts.upper);
-    let nonlin = prob.nonlin.clone();
+    let cols = cols_of(opts, Some(&prob.nonlin));
     let mut vp = VarPro::new(prob, tr);
     let beta0 = vp.beta_of(theta0);
-    let status = solve_maybe(&mut vp, &beta0, &vp_opts, Some(&nonlin));
+    let status = solve_maybe(&mut vp, &beta0, &vp_opts, cols);
     if !matches!(status, Status::Converged | Status::Stalled) || !vp.zero_rank() {
         return status;
     }
@@ -138,7 +138,7 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
         &mut FullLsq { prob, tr },
         &DVector::from_column_slice(theta0),
         opts,
-        None,
+        cols_of(opts, None),
     )
 }
 

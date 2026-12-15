@@ -1,11 +1,12 @@
 //! The model's own residual and Jacobian over all p parameters.
 
 use nalgebra::{DMatrix, DVector};
+use std::borrow::Cow;
 
 use super::core::{solve, Opts};
 use super::{Lsq, Status};
-use crate::problem::{any_transform, to_opt_bounds, Problem, Transform};
-use crate::tracker::{to_opt_vec, Res, Tracker};
+use crate::problem::{Problem, Transform};
+use crate::tracker::{any_transform, to_opt_bounds, to_opt_vec, Res, Tracker};
 
 pub struct FullLsq<'a> {
     pub prob: &'a mut Problem,
@@ -78,35 +79,33 @@ impl<F: Lsq> Lsq for Transformed<'_, F> {
     }
 }
 
+/// Borrowed-or-owned z-space inputs for one fit (see [`z_space`]).
+type ZSpace<'a> = Option<(Cow<'a, [f64]>, Cow<'a, Opts>)>;
+
 /// Physical start and bounds → optimised ones, once per fit. No (or all-None)
-/// transforms return clones untouched, so the plain path is unchanged.
-pub(crate) fn z_space(opts: &Opts, theta0: &[f64]) -> Option<(Vec<f64>, Opts)> {
+/// transforms return the inputs borrowed, so the plain path allocates nothing.
+pub(crate) fn z_space<'a>(opts: &'a Opts, theta0: &'a [f64]) -> ZSpace<'a> {
     let Some(spec) = opts.transforms.as_deref().filter(|s| any_transform(s)) else {
-        return Some((theta0.to_vec(), opts.clone()));
+        return Some((Cow::Borrowed(theta0), Cow::Borrowed(opts)));
     };
     let (lower, upper) = to_opt_bounds(spec, &opts.lower, &opts.upper)?;
     let mut opts = opts.clone();
     opts.lower = opts.lower.is_some().then_some(lower);
     opts.upper = opts.upper.is_some().then_some(upper);
-    Some((to_opt_vec(spec, theta0)?, opts))
+    Some((Cow::Owned(to_opt_vec(spec, theta0)?), Cow::Owned(opts)))
 }
 
-/// `solve` through [`Transformed`] when `opts` carries a transform, else the
-/// plain call — chosen once per fit, never inside the LM loop. `idx` maps
-/// solver columns to parameter indices (`None` = identity, for the full
-/// problem; VarPro passes its nonlinear indices).
+/// `solve` through [`Transformed`] when `cols` is `Some` (see `cols_of` in
+/// the tracker), else the plain call — chosen once per fit, never in the loop.
 pub(crate) fn solve_maybe<F: Lsq>(
     f: &mut F,
     x: &DVector<f64>,
     o: &Opts,
-    idx: Option<&[usize]>,
+    cols: Option<Vec<Option<Transform>>>,
 ) -> Status {
-    let Some(spec) = o.transforms.as_deref().filter(|s| any_transform(s)) else {
+    let Some(cols) = cols else {
         return solve(f, x, o);
     };
-    let cols = (0..f.dims().0)
-        .map(|c| spec[idx.map_or(c, |v| v[c])])
-        .collect();
     solve(&mut Transformed { inner: f, cols }, x, o)
 }
 
