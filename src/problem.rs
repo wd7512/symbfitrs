@@ -58,7 +58,7 @@ impl Transform {
     /// Physical θ at optimised z (may overflow to ∞ for `Log`; the solver then
     /// rejects the trial as non-finite). The logit form needs no branch: for
     /// very negative z, exp(−z) overflows to ∞ and the quotient is exactly 0.
-    pub fn phys(&self, z: f64) -> f64 {
+    pub(crate) fn phys(&self, z: f64) -> f64 {
         match self {
             Transform::Log => z.exp(),
             Transform::Logit(lo, hi) => lo + (hi - lo) / (1.0 + (-z).exp()),
@@ -66,7 +66,7 @@ impl Transform {
     }
 
     /// dθ/dz at z, for the chain rule on Jacobian columns.
-    pub fn deriv(&self, z: f64) -> f64 {
+    pub(crate) fn deriv(&self, z: f64) -> f64 {
         let t = self.phys(z);
         match self {
             Transform::Log => t,
@@ -77,7 +77,7 @@ impl Transform {
     }
 
     /// Optimised z for a physical θ, or `None` if θ is outside the open domain.
-    pub fn opt_of(&self, theta: f64) -> Option<f64> {
+    pub(crate) fn opt_of(&self, theta: f64) -> Option<f64> {
         match self {
             Transform::Log => (theta > 0.0 && theta.is_finite()).then(|| theta.ln()),
             Transform::Logit(lo, hi) => {
@@ -89,7 +89,7 @@ impl Transform {
     /// Map physical bounds to optimised bounds: a side at or beyond the domain
     /// edge becomes ∓∞ (log's ≤ 0 lower bound is unreachable anyway); bounds
     /// disjoint from the domain are an error.
-    pub fn z_bounds(&self, lo: f64, hi: f64) -> Result<(f64, f64), &'static str> {
+    pub(crate) fn z_bounds(&self, lo: f64, hi: f64) -> Result<(f64, f64), &'static str> {
         let (a, b) = match self {
             Transform::Log => (0.0, f64::INFINITY),
             Transform::Logit(dlo, dhi) => (*dlo, *dhi),
@@ -121,7 +121,7 @@ impl Transform {
 /// entries unchanged, missing sides ±∞); `None` if a transformed parameter's
 /// bounds are infeasible. Missing sides come back as ±∞; the caller decides
 /// whether an all-unbounded result means no bounds at all.
-pub fn to_opt_bounds(
+pub(crate) fn to_opt_bounds(
     spec: &[Option<Transform>],
     lower: &Option<Vec<f64>>,
     upper: &Option<Vec<f64>>,
@@ -136,6 +136,11 @@ pub fn to_opt_bounds(
         hi_vec.push(h);
     }
     Some((lo_vec, hi_vec))
+}
+
+/// Whether any entry of a per-parameter transform spec is `Some`.
+pub(crate) fn any_transform(spec: &[Option<Transform>]) -> bool {
+    spec.iter().any(|t| t.is_some())
 }
 
 pub struct Problem {

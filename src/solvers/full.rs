@@ -4,7 +4,7 @@ use nalgebra::{DMatrix, DVector};
 
 use super::core::{solve, Opts};
 use super::{Lsq, Status};
-use crate::problem::{to_opt_bounds, Problem, Transform};
+use crate::problem::{any_transform, to_opt_bounds, Problem, Transform};
 use crate::tracker::{to_opt_vec, Res, Tracker};
 
 pub struct FullLsq<'a> {
@@ -40,7 +40,7 @@ impl Lsq for FullLsq<'_> {
 /// values (and records those), while Jacobian columns are scaled by dθ/dz —
 /// the chain rule. A transformed linear parameter must not reach an inner
 /// VarPro: the caller routes those fits to full LM instead.
-pub struct Transformed<'a, F: Lsq> {
+pub(crate) struct Transformed<'a, F: Lsq> {
     inner: &'a mut F,
     cols: Vec<Option<Transform>>,
 }
@@ -66,31 +66,28 @@ impl<F: Lsq> Lsq for Transformed<'_, F> {
         self.inner.accept();
     }
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
-        if !self.inner.jacobian(&phys(&self.cols, x), j)? {
-            return Ok(false);
-        }
-        for c in 0..x.len() {
-            if let Some(t) = self.cols[c] {
-                j.column_mut(c).scale_mut(t.deriv(x[c]));
+        let ok = self.inner.jacobian(&phys(&self.cols, x), j)?;
+        if ok {
+            for c in 0..x.len() {
+                if let Some(t) = self.cols[c] {
+                    j.column_mut(c).scale_mut(t.deriv(x[c]));
+                }
             }
         }
-        Ok(true)
+        Ok(ok)
     }
 }
 
 /// Physical start and bounds → optimised ones, once per fit. No (or all-None)
 /// transforms return clones untouched, so the plain path is unchanged.
-pub fn z_space(opts: &Opts, theta0: &[f64]) -> Option<(Vec<f64>, Opts)> {
-    let spec = opts.transforms.as_deref();
-    if !spec.is_some_and(|s| s.iter().any(|t| t.is_some())) {
+pub(crate) fn z_space(opts: &Opts, theta0: &[f64]) -> Option<(Vec<f64>, Opts)> {
+    let Some(spec) = opts.transforms.as_deref().filter(|s| any_transform(s)) else {
         return Some((theta0.to_vec(), opts.clone()));
-    }
-    let spec = spec.expect("transforms checked above");
+    };
     let (lower, upper) = to_opt_bounds(spec, &opts.lower, &opts.upper)?;
-    let bounded = opts.lower.is_some() || opts.upper.is_some();
     let mut opts = opts.clone();
-    opts.lower = bounded.then_some(lower);
-    opts.upper = bounded.then_some(upper);
+    opts.lower = opts.lower.is_some().then_some(lower);
+    opts.upper = opts.upper.is_some().then_some(upper);
     Some((to_opt_vec(spec, theta0)?, opts))
 }
 
@@ -98,12 +95,15 @@ pub fn z_space(opts: &Opts, theta0: &[f64]) -> Option<(Vec<f64>, Opts)> {
 /// plain call — chosen once per fit, never inside the LM loop. `idx` maps
 /// solver columns to parameter indices (`None` = identity, for the full
 /// problem; VarPro passes its nonlinear indices).
-pub fn solve_maybe<F: Lsq>(f: &mut F, x: &DVector<f64>, o: &Opts, idx: Option<&[usize]>) -> Status {
-    let spec = o.transforms.as_deref();
-    if !spec.is_some_and(|s| s.iter().any(|t| t.is_some())) {
+pub(crate) fn solve_maybe<F: Lsq>(
+    f: &mut F,
+    x: &DVector<f64>,
+    o: &Opts,
+    idx: Option<&[usize]>,
+) -> Status {
+    let Some(spec) = o.transforms.as_deref().filter(|s| any_transform(s)) else {
         return solve(f, x, o);
-    }
-    let spec = spec.expect("transforms checked above");
+    };
     let cols = (0..f.dims().0)
         .map(|c| spec[idx.map_or(c, |v| v[c])])
         .collect();

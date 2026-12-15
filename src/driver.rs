@@ -144,7 +144,7 @@ fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
 // is clamped FIRST and accepted only if the actual problem loss of the
 // clamped candidate still beats the (already clamped) start, so the loss
 // guarantee `staged` checked pre-clamp is never voided by the box.
-pub(crate) fn staged_start(
+fn staged_start(
     c: &CompiledModel,
     prob: &mut Problem,
     theta0: &mut Vec<f64>,
@@ -180,7 +180,7 @@ type TanhGate = Option<(f64, Vec<f64>, Option<Vec<f64>>)>;
 
 // Tanh start for structurally `s * tanh(affine)` models, guarded by the
 // actual-model loss before it can replace the caller's start.
-pub(crate) fn try_tanh_start(
+fn try_tanh_start(
     prob: &mut Problem,
     theta0: &mut Vec<f64>,
     opts: &Option<Opts>,
@@ -203,15 +203,6 @@ pub(crate) fn try_tanh_start(
     {
         *theta0 = cand;
     }
-}
-
-/// The message of a caught panic payload (`String` or `&str`, else empty).
-fn panic_message(e: &(dyn std::any::Any + Send)) -> String {
-    e.downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| e.downcast_ref::<&str>().copied())
-        .unwrap_or_default()
-        .to_string()
 }
 
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
@@ -246,8 +237,18 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // physical space and may propose a start outside a transform's domain,
     // so a transformed fit uses the caller's (validated) start as its start.
     if !has_xf {
-        let gates = (spec_data, tanh_gate, fit_deadline(t0, options.budget_ms));
-        crate::shape_start::apply_estimators(c, &mut prob, &mut theta0, &opts, gates);
+        let deadline = fit_deadline(t0, options.budget_ms);
+        if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
+            let start = crate::spectral::Start {
+                opts: &opts,
+                det,
+                xy: (sx, sy),
+                deadline,
+            };
+            crate::spectral::apply(&mut prob, &mut theta0, start);
+        }
+        try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
+        staged_start(c, &mut prob, &mut theta0, &opts, deadline);
     }
     let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
     let mut tr = Tracker::new(left, prob.inv_scale);
@@ -256,7 +257,14 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
         None => fit(&mut prob, &theta0, &mut tr),
     }))
-    .unwrap_or_else(|e| Status::Failure(format!("panicked: {}", panic_message(&e))));
+    .unwrap_or_else(|e| {
+        let msg = e
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| e.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        Status::Failure(format!("panicked: {msg}"))
+    });
     let message = match &status {
         Status::Failure(m) => m.clone(),
         _ => String::new(),

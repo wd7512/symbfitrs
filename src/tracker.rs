@@ -142,7 +142,7 @@ impl Tracker {
 
 /// Physical starts → optimised starts, per parameter; `None` if any transformed
 /// start lies outside its domain. Identity entries pass through unchanged.
-pub fn to_opt_vec(spec: &[Option<Transform>], theta: &[f64]) -> Option<Vec<f64>> {
+pub(crate) fn to_opt_vec(spec: &[Option<Transform>], theta: &[f64]) -> Option<Vec<f64>> {
     let mut out = Vec::with_capacity(theta.len());
     for (&t, s) in theta.iter().zip(spec) {
         out.push(s.map_or(Some(t), |x| x.opt_of(t))?);

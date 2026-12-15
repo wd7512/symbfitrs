@@ -14,9 +14,7 @@
 //! case at 0.639 reverts to base); a fitted peak width over a quarter of the
 //! x-range is rejected; staging only when the candidate's loss beats `p0`.
 
-use crate::expr::Compiled;
 use crate::problem::Problem;
-use crate::solvers::core::Opts;
 use crate::tape::{Bin, Op, Program, Un};
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::time::Instant;
@@ -626,39 +624,6 @@ pub(crate) fn staged(s: &Shape, pr: &Problem, p0: &[f64], dl: Option<Instant>) -
     let cand_loss = loss_over(s, &cand, pr, y, 1);
     (cand.iter().all(|v| v.is_finite()) && cand_loss.is_finite() && cand_loss < loss0)
         .then_some(cand)
-}
-
-/// The estimator gates prepared by the driver: spectral start data and the
-/// tanh gate (sign, targets, weights).
-type Gates = (
-    Option<(Vec<f64>, Vec<f64>)>,
-    Option<(f64, Vec<f64>, Option<Vec<f64>>)>,
-    Option<Instant>,
-);
-
-/// Run the structural start estimators (spectral pencil, tanh, staged
-/// shapes) against `theta0`; each guards its own candidate before replacing
-/// the start. The driver skips this entirely for transformed fits, whose
-/// estimators work in physical space and could propose an out-of-domain start.
-pub(crate) fn apply_estimators(
-    c: &Compiled,
-    prob: &mut Problem,
-    theta0: &mut Vec<f64>,
-    opts: &Option<Opts>,
-    gates: Gates,
-) {
-    let (spec_data, tanh_gate, dl) = &gates;
-    if let (Some((sx, sy)), Some(det)) = (spec_data, &c.spectral) {
-        let start = crate::spectral::Start {
-            opts,
-            det,
-            xy: (sx, sy),
-            deadline: *dl,
-        };
-        crate::spectral::apply(prob, theta0, start);
-    }
-    crate::driver::try_tanh_start(prob, theta0, opts, tanh_gate, *dl);
-    crate::driver::staged_start(c, prob, theta0, opts, *dl);
 }
 
 #[cfg(test)]

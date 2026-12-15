@@ -166,7 +166,7 @@ class Model:
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, transforms=None
     ) -> FitResult:
-        """Fit, record elapsed times and strictly improving losses, and allow `bounds`."""
+        """Fit, record elapsed times and improving losses; allow `bounds`/`transforms`."""
         return self._fit(x, y, p0, weights, budget_ms, bounds, transforms, True)
 
     def _evaluate(self, x, params, jacobian):

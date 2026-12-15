@@ -32,8 +32,8 @@ enum Route {
     Full,
 }
 
-fn route(prob: &Problem, linear_bounded: bool) -> Route {
-    if prob.lin.is_empty() || prob.sep.is_none() || linear_bounded {
+fn route(prob: &Problem, linear_constrained: bool) -> Route {
+    if prob.lin.is_empty() || prob.sep.is_none() || linear_constrained {
         Route::Full
     } else if prob.nonlin.is_empty() {
         Route::Linear
@@ -61,7 +61,7 @@ pub(crate) fn fit_with(
     let xf = opts.transforms.as_deref();
     // A bound on a linear parameter, or a transform on one (which makes it
     // nonlinear in the optimised variable), turns variable projection off.
-    let linear_bounded = prob.lin.iter().any(|&i| {
+    let linear_constrained = prob.lin.iter().any(|&i| {
         xf.is_some_and(|t| t[i].is_some())
             || opts
                 .lower
@@ -72,7 +72,7 @@ pub(crate) fn fit_with(
     let Some((theta0, opts_z)) = z_space(opts, theta0) else {
         return Status::Failure("start outside a transformed parameter's domain".into());
     };
-    match route(prob, linear_bounded) {
+    match route(prob, linear_constrained) {
         Route::Linear => solve_linear(prob, tr),
         Route::Separable => solve_separable(prob, &theta0, tr, &opts_z),
         Route::Full => solve_maybe(
