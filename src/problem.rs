@@ -28,9 +28,11 @@ impl Tape {
     // Lazy binding cannot return a layout error to the caller. Bind eagerly only
     // when the worst case (every op holds a full column) could exceed the limit.
     fn new(prog: &Arc<Program>, x: &[Vec<f64>], m: usize, p: usize) -> Result<Self, String> {
-        let bound = (prog.ops.len().saturating_mul(m) > crate::tape::MAX_SLOTS)
-            .then(|| Bound::new(prog.clone(), x, m, p))
-            .transpose()?;
+        let bound = if prog.ops.len().saturating_mul(m) > crate::tape::MAX_SLOTS {
+            Some(Bound::new(prog.clone(), x, m, p)?)
+        } else {
+            None
+        };
         Ok(Self(prog.clone(), bound))
     }
 
@@ -130,21 +132,10 @@ impl Problem {
         sse
     }
 
-    /// Loss if the expression ran in float32 on this data (see [`eval_f32`]):
-    /// data, parameters and constants are cast to float32 and every register
-    /// is float32, so cancelling terms round as a float32 deployment would;
-    /// the float32 predictions are then promoted and scored exactly like
-    /// [`residual`](Self::residual) (subtract before scaling, squared-error
-    /// sum accumulated in float64 in data order). Casting to float32 applies
-    /// to values beyond float32 range as infinity, and float32 overflow in
-    /// the expression propagates as infinity/NaN into a non-finite loss.
-    pub fn loss_f32(&mut self, theta: &[f64]) -> f64 {
+    /// Loss if the expression ran in float32 on this data; see [`eval_f32`].
+    fn loss_f32(&mut self, theta: &[f64]) -> f64 {
         let mut pred = eval_f32(&self.f.0, &self.x, theta, self.m);
-        if pred.len() == self.m {
-            self.loss(self.weighted_sse(&mut pred))
-        } else {
-            f64::NAN
-        }
+        self.loss(self.weighted_sse(&mut pred))
     }
 
     fn weight_columns(&self, s: &mut [f64]) {
@@ -279,16 +270,15 @@ fn eval_f32(prog: &Program, vars: &[Vec<f64>], theta: &[f64], m: usize) -> Vec<f
         };
         rs.push(values);
     }
-    match prog.outputs[0].as_slice() {
-        [r] if rs[*r as usize].len() == 1 => vec![f64::from(rs[*r as usize][0]); m],
-        [r] => rs[*r as usize].iter().map(|&v| f64::from(v)).collect(),
-        out => out.iter().map(|&r| f64::from(rs[r as usize][0])).collect(),
+    match rs[prog.outputs[0][0] as usize].as_slice() {
+        [x] => vec![f64::from(*x); m],
+        v => v.iter().map(|&x| f64::from(x)).collect(),
     }
 }
 
 impl Compiled {
     /// Both losses of every candidate on one dataset, in candidate order:
-    /// `(float64 loss, float32 loss)` as in [`Problem::loss_f32`]. Rank by
+    /// `(float64 loss, float32 loss)` as in `Problem::loss_f32`. Rank by
     /// the float32 loss (non-finite last) to select for float32 deployment
     /// while retaining the float64 loss for comparison. `data.p0` is unused.
     pub fn rescore(&self, data: Data, candidates: &[Vec<f64>]) -> Result<Vec<(f64, f64)>, String> {

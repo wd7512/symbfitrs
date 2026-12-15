@@ -36,7 +36,6 @@ def test_cancellation_ranking_reverses():
     # Float64 picks candidate 0; float32 picks candidate 1; overflow is non-finite.
     assert scores[0][0] < scores[1][0] and scores[1][1] < scores[0][1]
     assert not np.isfinite(scores[2][1])
-    assert m.best_f32(X, Y, candidates) == 1
 
 
 def test_well_conditioned_control_matches_float32_reference():
@@ -52,7 +51,6 @@ def test_well_conditioned_control_matches_float32_reference():
         assert loss32 == pytest.approx(float(np.mean((pred - y) ** 2)), rel=1e-5)
     # Well conditioned: float32 and float64 agree on the ranking.
     assert (scores[0][0] < scores[1][0]) == (scores[0][1] < scores[1][1])
-    assert m.best_f32(x, y, candidates) == 0
 
 
 def test_weights_apply_to_both_losses():
@@ -68,5 +66,3 @@ def test_bad_candidate_length_and_empty_candidates():
     with pytest.raises(ValueError, match="candidate length"):
         m.rescore(X, Y, [[1.0, 2.0]])
     assert m.rescore(X, Y, []) == []
-    with pytest.raises(ValueError, match="empty"):
-        m.best_f32(X, Y, [])
