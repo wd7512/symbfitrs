@@ -103,6 +103,10 @@ def _args(variables, x, y, weights, p0):
     return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
+def _rank(v: float) -> float:
+    return v if np.isfinite(v) else np.inf
+
+
 def _result(raw) -> FitResult:
     names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
     names, params = tuple(names), np.asarray(params)
@@ -162,6 +166,19 @@ class Model:
     def jacobian(self, x, params) -> np.ndarray:
         """Return one observation per row and one parameter per column."""
         return self._evaluate(x, params, True).T
+
+    def rescore(self, x, y, candidates, *, weights=None) -> list[tuple[float, float]]:
+        """(float64, float32) loss per candidate, in candidate order.
+        The expression itself runs in float32 (cast inputs, every intermediate rounded), so
+        cancelling terms score as a float32 deployment would; targets, weights and the sum stay
+        float64 in data order, and float32 overflow gives a non-finite float32 loss."""
+        xs, yb, w, _ = _args(self.variables, x, y, weights, None)
+        return self._core.rescore((xs, yb, w, None), [list(map(float, c)) for c in candidates])
+
+    def best_f32(self, x, y, candidates, *, weights=None) -> int:
+        """Index of the lowest float32 loss; non-finite last, then float64 loss, then order."""
+        scores = self.rescore(x, y, candidates, weights=weights)
+        return min((_rank(b), _rank(a), i) for i, (a, b) in enumerate(scores))[2]
 
     def diagnose(  # noqa: PLR0913
         self,
