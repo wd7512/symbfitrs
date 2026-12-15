@@ -20,7 +20,7 @@ from .diagnose import Diagnostics, diagnose
 from .diagnose import parse_bounds as _bounds
 from .profile import ProfileResult, profile
 
-__all__ = ["Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
+__all__ = ["BoundsReport", "Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
 __version__ = version("symbfitrs")
 
 
@@ -28,7 +28,11 @@ __version__ = version("symbfitrs")
 class FitResult:
     """Best parameters found and how the fit ended.
 
-    `status` is "converged", "stalled" (no further progress), "deadline", "max_iterations" or "max_nfev" (that limit spent; `params` is the best so far), "failure" or "error" (see `message`)."""
+    `status` is "converged", "stalled" (no further progress), "deadline", "max_iterations" or
+    "max_nfev" (that limit spent; `params` is the best so far), "failure" or "error" (see
+    `message`). When converged, `reason` names the stopping criterion ("ftol", "xtol", "gtol",
+    "exact" or "linear"); empty otherwise.
+    """
 
     names: tuple[str, ...]
     params: np.ndarray
@@ -40,6 +44,7 @@ class FitResult:
     steps: int = 0
     n_nonfinite: int = 0
     _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
+    reason: str = ""
 
     @property
     def history_ms(self) -> np.ndarray:
@@ -68,6 +73,15 @@ class FitResult:
 
     def as_dict(self) -> dict[str, float]:
         return dict(zip(self.names, self.params.tolist(), strict=True))
+
+
+@dataclass(frozen=True)
+class BoundsReport:
+    feasible: bool
+    worst_index: int | None
+    worst_value: float | None
+    worst_violation: float
+    n_nonfinite: int
 
 
 def _bytes(a, n: int | None, what: str) -> bytes:
@@ -110,8 +124,11 @@ def _budget(budget_ms, max_iterations, max_nfev):
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, stats = raw
-    return FitResult(tuple(names), np.asarray(params), loss, status, message, *stats)
+    names, params, loss, status, message, reason, (nfev, ms, steps, nonfinite, history) = raw
+    names, params = tuple(names), np.asarray(params)
+    return FitResult(
+        names, params, loss, status, message, nfev, ms, steps, nonfinite, history, reason
+    )
 
 
 class Model:
@@ -138,33 +155,36 @@ class Model:
     # fmt: off
     def fit(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
-        max_iterations: int | None = None, max_nfev: int | None = None, bounds=None
+        max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
+        ftol=None, xtol=None, gtol=None
     ) -> FitResult:
-    # fmt: on
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`, or with
         no deadline when `budget_ms=None` (which then requires `max_iterations` or `max_nfev`).
         `nfev` counts the initial evaluation and every rejected or non-finite trial; `steps`
-        counts only accepted updates (linear route: none). `bounds={name: (lo, hi)}` keeps params in their box (None side free, lo==hi fixes)."""
+        counts only accepted updates (linear route: none). `bounds={name: (lo, hi)}` keeps params
+        in their box (None side free, lo==hi fixes). `ftol`/`xtol`/`gtol` override the stopping
+        tolerances (finite and non-negative; see `FitResult.reason`)."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
         if budget_ms is not None and max_iterations is None and max_nfev is None:
-            return _result(self._core.fit(data, float(budget_ms), None, None, False, lower, upper))
+            return _result(self._core.fit(data, float(budget_ms), None, None, False, lower, upper, ftol, xtol, gtol))
         budget = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, *budget, False, lower, upper))
+        return _result(self._core.fit(data, *budget, False, lower, upper, ftol, xtol, gtol))
 
-    # fmt: off
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
-        max_iterations: int | None = None, max_nfev: int | None = None, bounds=None
+        max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
+        ftol=None, xtol=None, gtol=None
     ) -> FitResult:
-    # fmt: on
-        """Fit, record elapsed times and strictly improving losses, and allow `bounds` and work limits as in `fit`."""
+        """Fit, record elapsed times and strictly improving losses, and allow `bounds`,
+        work limits and tolerances as in `fit`."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
         if budget_ms is not None and max_iterations is None and max_nfev is None:
-            return _result(self._core.fit(data, float(budget_ms), None, None, True, lower, upper))
+            return _result(self._core.fit(data, float(budget_ms), None, None, True, lower, upper, ftol, xtol, gtol))
         budget = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, *budget, True, lower, upper))
+        return _result(self._core.fit(data, *budget, True, lower, upper, ftol, xtol, gtol))
+    # fmt: on
 
     def _evaluate(self, x, params, jacobian):
         cols = [_bytes(c, None, "x") for c in _columns(x, self.variables)]
@@ -179,29 +199,50 @@ class Model:
         """Return one observation per row and one parameter per column."""
         return self._evaluate(x, params, True).T
 
+    def rescore(self, x, y, candidates, *, weights=None) -> list[tuple[float, float]]:
+        """(float64, float32) loss per candidate, in candidate order. The expression runs in
+        float32; scoring (targets, weights, sum) stays float64, and overflow is non-finite."""
+        xs, yb, w, _ = _args(self.variables, x, y, weights, None)
+        return self._core.rescore((xs, yb, w, None), [list(map(float, c)) for c in candidates])
+
+    def validate_output_bounds(self, x, params, *, lower=None, upper=None, mode="report"):
+        """Check predictions at `params` on `x` against `lower`/`upper`; sampled points only. "reject" raises with report."""
+        if mode not in ("report", "reject"):
+            raise ValueError(f"mode must be 'report' or 'reject', got {mode!r}")
+        cols = _columns(x, self.variables)
+        if cols and np.asarray(cols[0]).size == 0:
+            raise ValueError("grid x must have at least one point")
+        values = self.predict(x, getattr(params, "params", params))
+        lo = np.full(values.size, -np.inf) if lower is None else np.asarray(lower, float).ravel()
+        hi = np.full(values.size, np.inf) if upper is None else np.asarray(upper, float).ravel()
+        if lo.size not in (1, values.size) or hi.size not in (1, values.size):
+            raise ValueError(f"lower/upper must have 1 or {values.size} values")
+        if np.isnan(lo).any() or np.isnan(hi).any():
+            raise ValueError("output bounds are NaN")
+        if (lo > hi).any():
+            raise ValueError("lower output limit exceeds upper output limit")
+        viol = np.where(np.isfinite(values), np.maximum(lo - values, values - hi).clip(0), np.inf)
+        i = int(np.argmax(viol))
+        worst = float(viol[i])
+        worst_value = float(values[i]) if worst else None
+        n_nonfinite = int((~np.isfinite(values)).sum())
+        report = BoundsReport(worst == 0, i if worst else None, worst_value, worst, n_nonfinite)
+        if mode == "reject" and not report.feasible:
+            error = ValueError(f"output bounds violated at grid index {report.worst_index}")
+            error.report = report  # ty: ignore[missing-attribute]
+            raise error
+        return report
+
+    # fmt: off
     def diagnose(  # noqa: PLR0913
-        self,
-        x,
-        y,
-        result,
-        *,
-        weights=None,
-        bounds=None,
-        cond_warn: float = 1e8,
+        self, x, y, result, *, weights=None, bounds=None, cond_warn: float = 1e8,
         corr_warn: float = 0.999,
     ) -> Diagnostics:
         """How well the data determine the parameters of a fit: rank, conditioning,
         non-identifiable combinations, covariance and standard errors (see `Diagnostics`)."""
-        return diagnose(
-            self,
-            x,
-            y,
-            result,
-            weights=weights,
-            bounds=bounds,
-            cond_warn=cond_warn,
-            corr_warn=corr_warn,
-        )
+        return diagnose(self, x, y, result, weights=weights, bounds=bounds,
+                        cond_warn=cond_warn, corr_warn=corr_warn)
+    # fmt: on
 
     # fmt: off
     def profile(  # noqa: PLR0913
@@ -222,8 +263,17 @@ def compile(  # noqa: A001 (the natural name for the API)
 ) -> Model:
     """Parse `expr`. Names in `variables` are data; every other name is a parameter, in order
     of first appearance unless `params` gives the order. Supports + - * / ^ (or **), exp, log,
-    sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, abs, sign, erf, erfc, max, min, pow
-    and pi. Raises ValueError on a malformed expression."""
+    sqrt, sin, cos, tan, sinh, cosh, tanh, asin, acos, atan, atan2(y, x), abs, sign, erf, erfc,
+    max, min, pow, wrap(z), where(c, a, b), clip(x, lo, hi) and pi. Comparisons `< <= > >=`
+    bind below arithmetic, yield 1.0 or 0.0 (NaN if either side is NaN), have zero derivative
+    and cannot be chained. `wrap(z)` maps `z` into [-pi, pi); its derivative is 1 even at the
+    jump. `where(c, a, b)` selects `a` when `c` is nonzero and `b` when `c` is zero, and is NaN
+    when `c` is NaN. Both branches are evaluated, but only the selected value and derivative
+    contribute (a NaN in the unselected branch is discarded), so a parameter used only to move
+    the switch has zero derivative. `clip(x, lo, hi)` is `min(max(x, lo), hi)`. For example,
+    `a*exp(-0.5*(wrap(x-c)/where(wrap(x-c) >= 0, right, left))**2)` is a peak whose width is
+    `right` where `wrap(x-c) >= 0`, i.e. within half a turn above `c`, and `left` below it.
+    Raises ValueError on a malformed expression."""
     core = _core.compile(expr, list(variables), None if params is None else list(params))
     return Model(core, expr)
 
@@ -245,13 +295,21 @@ class Pool:
         progress: bool = True,
         record_history: bool = False,
         bounds=None,
+        ftol=None,
+        xtol=None,
+        gtol=None,
     ) -> list[FitResult]:
-        """Jobs are (expr_or_model, x, y[, p0[, weights[, bounds]]]); results come back in job
-        order, and a job that cannot run gets status "error" instead of stopping the batch. Each
-        job's budget starts when a thread picks it up; `budget_ms=None` drops the deadline and
-        then requires `max_iterations` or `max_nfev` (counted as in `Model.fit`), per job. Repeated
-        expressions are compiled once. `bounds={name: (lo, hi)}` applies to jobs with that name (unmatched name raises); a job's own `bounds` overrides the shared one per parameter it names, and an unknown name in it makes that job an error."""
-        options = (*_budget(budget_ms, max_iterations, max_nfev), record_history)
+        """Jobs are (expr_or_model, x, y[, p0[, weights[, bounds]]]). Results come back in
+        job order; a job that cannot run gets status "error" instead of stopping the batch.
+        Each job's budget starts when a thread picks it up; `budget_ms=None` drops the deadline
+        and then requires `max_iterations` or `max_nfev` (counted as in `Model.fit`), per job.
+        Repeated expressions are compiled once.
+
+        `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
+        that matches no job raises ValueError. A job's own `bounds` overrides the shared `bounds`
+        for each parameter it names; a name its model does not have makes that job an error.
+        `ftol`, `xtol` and `gtol` set the stopping tolerances for every job (see `FitResult`);
+        an invalid tolerance makes each job "error"."""
         variables = list(variables)
         bounds = dict(bounds or {})
         seen, raw, errors, params_cache = set(), [], {}, {}
@@ -293,6 +351,7 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
+            options = (*_budget(budget_ms, max_iterations, max_nfev), record_history, ftol, xtol, gtol)
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

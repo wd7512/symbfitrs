@@ -35,6 +35,9 @@ pub struct Tracker {
     pub steps: usize,
     pub record_history: bool,
     pub n_nonfinite: usize,
+    /// Which stopping criterion converged the fit: `ftol`, `xtol`, `gtol`, `exact` or
+    /// `linear`; `""` until a fit converges.
+    pub reason: &'static str,
 }
 
 impl Tracker {
@@ -55,6 +58,7 @@ impl Tracker {
             steps: 0,
             record_history: true,
             n_nonfinite: 0,
+            reason: "",
         }
     }
 
@@ -141,6 +145,12 @@ impl Tracker {
         } else {
             Status::Failure("non-finite Jacobian".into())
         }
+    }
+
+    /// Record why the fit converged and return the convergent status.
+    pub fn converged(&mut self, reason: &'static str) -> Status {
+        self.reason = reason;
+        Status::Converged
     }
 }
 

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
-use crate::fit::{fit, fit_with};
+use crate::fit::{clamp_start, fit, fit_with};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
@@ -34,6 +34,21 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Optional stopping tolerances; `None` keeps the defaults in `crate::constants`
+    /// (`FTOL`/`XTOL`/`GTOL`). Each must be finite and non-negative when set:
+    ///
+    /// * `ftol` stops after an accepted step whose actual and predicted SSE reductions
+    ///   are both at most `ftol * sse` — purely relative, so near an exact fit the
+    ///   threshold shrinks with `sse` (and the loss floor reports `exact` first);
+    /// * `xtol` stops when the scaled step norm is at most `xtol * (xtol + ‖x∘d‖)`,
+    ///   tending to an `xtol²` floor as `x` approaches zero rather than to `xtol`;
+    /// * `gtol` stops when the largest gradient cosine `|J_jᵀr| / (‖J_j‖·‖r‖)` over the
+    ///   free variables is at most `gtol`; variables held at an active bound with the
+    ///   gradient pointing out of the box are excluded, so a bound-held optimum can
+    ///   still converge on `gtol`.
+    pub ftol: Option<f64>,
+    pub xtol: Option<f64>,
+    pub gtol: Option<f64>,
 }
 
 impl Default for FitOptions {
@@ -46,16 +61,19 @@ impl FitOptions {
     pub(crate) fn new(budget_ms: f64, record_history: bool) -> Self {
         Self {
             budget_ms,
-            record_history,
             max_iterations: None,
             max_nfev: None,
+            record_history,
             lower: None,
             upper: None,
+            ftol: None,
+            xtol: None,
+            gtol: None,
         }
     }
 }
 
-/// Validate the bounds once per fit and hand them to the solver.
+/// Validate the bounds and tolerances once per fit and hand them to the solver.
 fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
@@ -77,11 +95,22 @@ fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     {
         return Err(format!("bounds for parameter {i} are NaN"));
     }
-    Ok(Opts {
+    let mut opts = Opts {
         lower: o.lower.clone(),
         upper: o.upper.clone(),
         ..Opts::default()
-    })
+    };
+    let slots = [&mut opts.ftol, &mut opts.xtol, &mut opts.gtol];
+    let tols = [o.ftol, o.xtol, o.gtol];
+    for ((name, slot), val) in ["ftol", "xtol", "gtol"].into_iter().zip(slots).zip(tols) {
+        if let Some(v) = val {
+            if !v.is_finite() || v < 0.0 {
+                return Err(format!("{name} must be finite and non-negative, got {v}"));
+            }
+            *slot = v;
+        }
+    }
+    Ok(opts)
 }
 
 #[derive(Clone, Debug)]
@@ -94,6 +123,9 @@ pub struct FitResult {
     pub loss: f64,
     /// converged | stalled | deadline | max_iterations | max_nfev | failure
     pub status: &'static str,
+    /// Stopping criterion when `status` is converged: `ftol`, `xtol`, `gtol`, `exact`
+    /// (loss at the floor) or `linear` (one exact solve); empty otherwise.
+    pub reason: &'static str,
     pub message: String,
     pub nfev: usize,
     pub time_ms: f64,
@@ -124,60 +156,9 @@ impl CompiledModel {
 /// saturation to `u64::MAX`. Fractional milliseconds are kept, via
 /// `Duration::try_from_secs_f64`, not truncated to whole milliseconds.
 fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
-    if budget_ms.is_nan() || budget_ms < 0.0 {
-        return Some(t0);
-    }
-    Duration::try_from_secs_f64(budget_ms / 1e3)
+    Duration::try_from_secs_f64(budget_ms.max(0.0) / 1e3)
         .ok()
         .and_then(|d| t0.checked_add(d))
-}
-
-/// A bounded fit starts inside the box: the solvers begin here and
-/// an unrecorded fit returns it. Unbounded fits skip the pass.
-fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
-    let Some(o) = opts else { return };
-    for (i, v) in theta0.iter_mut().enumerate() {
-        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-        *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-    }
-}
-
-// Structural start for recognised shapes, gated inside `staged`; the work
-// floor keeps it off small fits where its overhead cannot pay. The candidate
-// is clamped FIRST and accepted only if the actual problem loss of the
-// clamped candidate still beats the (already clamped) start, so the loss
-// guarantee `staged` checked pre-clamp is never voided by the box.
-fn staged_start(
-    c: &CompiledModel,
-    prob: &mut Problem,
-    theta0: &mut Vec<f64>,
-    opts: &Option<Opts>,
-    dl: Option<Instant>,
-) {
-    if let Some(shape) = &c.shape {
-        if prob.m.saturating_mul(theta0.len()) >= crate::shape_start::MIN_WORK {
-            if let Some(mut cand) = crate::shape_start::staged(shape, prob, theta0, dl) {
-                // The pre-clamp guard inside `staged` stands unless the box
-                // changes the candidate: only then is the actual-model pair
-                // (clamped candidate, clamped start) evaluated, so an
-                // unbounded fit pays no extra residual pass.
-                let mut clamped = cand.clone();
-                clamp_start(&mut clamped, opts);
-                if clamped != cand {
-                    cand = clamped;
-                    let mut buf = vec![0.0; prob.m];
-                    let (sc, s0) = (
-                        prob.residual(&cand, &mut buf),
-                        prob.residual(theta0, &mut buf),
-                    );
-                    if !(prob.loss(sc).is_finite() && prob.loss(sc) < prob.loss(s0)) {
-                        return;
-                    }
-                }
-                *theta0 = cand;
-            }
-        }
-    }
 }
 
 type TanhGate = Option<(f64, Vec<f64>, Option<Vec<f64>>)>;
@@ -209,30 +190,32 @@ fn try_tanh_start(
     }
 }
 
-fn panic_failure(e: Box<dyn std::any::Any + Send>) -> Status {
-    let msg = e.downcast_ref::<String>().map_or_else(
-        || e.downcast_ref::<&str>().copied().unwrap_or_default(),
-        String::as_str,
-    );
-    Status::Failure(format!("panicked: {msg}"))
-}
-
+#[allow(clippy::too_many_lines)] // linear orchestration: bind, improve start, solve, report
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
     let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
     if theta0.len() != p {
-        let got = theta0.len();
-        return Err(format!("p0 has {got} values, the model has {p} parameters"));
+        return Err(format!(
+            "p0 has {} values, the model has {p} parameters",
+            theta0.len()
+        ));
     }
-    let opts = (options.lower.is_some() || options.upper.is_some())
-        .then(|| solver_opts(p, options))
-        .transpose()?;
+    let needs_opts = options.lower.is_some()
+        || options.upper.is_some()
+        || options.ftol.is_some()
+        || options.xtol.is_some()
+        || options.gtol.is_some();
+    let opts = needs_opts.then(|| solver_opts(p, options)).transpose()?;
     clamp_start(&mut theta0, &opts);
     // Work-limited fits count every evaluation, so the uncounted estimator
     // starts below must not run for them: their spectral/tanh gates stay off
     // and the staged deadline is already expired. Deadline-only fits keep them.
     let budgeted = options.max_iterations.is_some() || options.max_nfev.is_some();
+    // The estimators share this budget via the fit deadline; a work-limited
+    // fit passes a zero budget, which fit_deadline treats as already expired,
+    // so staging gives up immediately.
+    let deadline = fit_deadline(t0, if budgeted { 0.0 } else { options.budget_ms });
     // Spectral start data (detected mixtures only, small models):
     // cloned before the problem consumes them; estimator time comes
     // out of the same budget via the tracker deadline below.
@@ -246,10 +229,6 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .flatten()
         .map(|sign| (sign, data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    // The estimators share this budget via the fit deadline; a work-limited
-    // fit passes a zero budget, which fit_deadline treats as already expired,
-    // so staging gives up immediately.
-    let deadline = fit_deadline(t0, if budgeted { 0.0 } else { options.budget_ms });
     if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
         let start = crate::spectral::Start {
             opts: &opts,
@@ -260,7 +239,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         crate::spectral::apply(&mut prob, &mut theta0, start);
     }
     try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
-    staged_start(c, &mut prob, &mut theta0, &opts, deadline);
+    crate::shape_start::staged_start(c, &mut prob, &mut theta0, &opts, deadline);
     let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
     let mut tr = Tracker::new(left, prob.inv_scale);
     tr.record_history = options.record_history;
@@ -269,16 +248,26 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
         None => fit(&mut prob, &theta0, &mut tr),
     }))
-    .unwrap_or_else(panic_failure);
-    let message = match &status {
-        Status::Failure(m) => m.clone(),
-        _ => String::new(),
+    .unwrap_or_else(|e| {
+        let msg = e
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| e.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        Status::Failure(format!("panicked: {msg}"))
+    });
+    let (message, reason) = match &status {
+        Status::Failure(m) => (m.clone(), ""),
+        Status::Converged => (String::new(), tr.reason),
+        _ => (String::new(), ""),
     };
+    let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
     Ok(FitResult {
         names: c.params.clone(),
-        loss: tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss),
         params: tr.best_theta.unwrap_or(theta0),
+        loss,
         status: status.kind(),
+        reason,
         message,
         nfev: tr.nfev,
         time_ms: t0.elapsed().as_secs_f64() * 1e3,
@@ -514,7 +503,6 @@ mod tests {
         assert!(r[1].is_err() && r[3].is_err());
         assert!((r[2].as_ref().unwrap().params[2] - 5.0).abs() < 1e-8);
     }
-
     fn work_options(max_iterations: Option<usize>, max_nfev: Option<usize>) -> FitOptions {
         FitOptions {
             budget_ms: f64::INFINITY,
