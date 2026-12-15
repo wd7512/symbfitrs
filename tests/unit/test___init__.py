@@ -91,3 +91,24 @@ def test_fit_with_history_accepts_tolerances():
     r = MODEL.fit_with_history(X, Y, p0=P0, budget_ms=100, ftol=2.0, xtol=0, gtol=0)
     assert r.status == "converged" and r.reason == "ftol" and r.steps == 1
     assert len(r.history_loss) == 2
+
+
+def test_zero_tolerances_do_not_fire_on_an_exactly_zero_gradient():
+    # a^2 * x has a zero Jacobian column at a = 0, so the gradient cosine and
+    # the LM step are both exactly 0. With every tolerance disabled the fit
+    # must not report convergence from a test it switched off.
+    r = sf.compile("a^2*x").fit(X, Y, p0=[0.0], budget_ms=100, ftol=0, xtol=0, gtol=0)
+    assert r.status == "stalled" and r.reason == "" and r.steps == 0
+    # Disabling only gtol leaves the default xtol to fire on the zero step.
+    r = sf.compile("a^2*x").fit(X, Y, p0=[0.0], budget_ms=100, gtol=0)
+    assert r.status == "converged" and r.reason == "xtol" and r.steps == 0
+
+
+def test_a_bound_held_fit_with_gtol_disabled_reports_xtol_not_gtol():
+    # Same bound-held start as the gtol test above: the free set is empty, so
+    # with gtol off the empty (zero-norm) step is what an enabled xtol fires
+    # on; with xtol also off, nothing may claim convergence.
+    r = MODEL.fit(X, Y, p0=P0, budget_ms=100, bounds={"b": (None, 0.5)}, gtol=0)
+    assert r.status == "converged" and r.reason == "xtol" and r.steps == 0
+    r = MODEL.fit(X, Y, p0=P0, budget_ms=100, bounds={"b": (None, 0.5)}, gtol=0, xtol=0, ftol=0)
+    assert r.status == "stalled" and r.reason == "" and r.steps == 0

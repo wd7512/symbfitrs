@@ -146,6 +146,16 @@ impl Tracker {
         self.reason = reason;
         Status::Converged
     }
+
+    /// Verdict when no variable is free to move: the empty step has norm 0, so
+    /// it satisfies a positive `xtol`; with `xtol` disabled there is nowhere to go.
+    pub fn no_free_step(&mut self, xtol: f64) -> Status {
+        if xtol > 0.0 {
+            self.converged("xtol")
+        } else {
+            Status::Stalled
+        }
+    }
 }
 
 /// Apply optional `ftol`/`xtol`/`gtol` over a solver's defaults, once per fit (never per
