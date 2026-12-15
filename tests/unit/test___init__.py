@@ -1,5 +1,7 @@
 """Each stopping criterion can be driven and reported on its own."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -91,3 +93,13 @@ def test_fit_with_history_accepts_tolerances():
     r = MODEL.fit_with_history(X, Y, p0=P0, budget_ms=100, ftol=2.0, xtol=1e-300, gtol=1e-300)
     assert r.status == "converged" and r.reason == "ftol" and r.steps == 1
     assert len(r.history_loss) == 2
+
+
+def test_result_sets_every_dataclass_field():
+    raw = (["a"], [1.5], 0.25, "converged", "", "ftol", (3, 0.1, 2, 0, None))
+    built = sf._result(raw)
+    expected = sf.FitResult(
+        ("a",), np.asarray([1.5]), 0.25, "converged", "", 3, 0.1, 2, 0, None, "ftol"
+    )
+    assert set(vars(built)) == {f.name for f in dataclasses.fields(sf.FitResult)}
+    assert repr(built) == repr(expected) and built.reason == "ftol" and built["a"] == 1.5
