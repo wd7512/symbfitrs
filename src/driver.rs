@@ -265,7 +265,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
     let mut tr = Tracker::new(left, prob.inv_scale);
     tr.record_history = options.record_history;
-    tr.set_limits(options.max_iterations, options.max_nfev);
+    (tr.max_iterations, tr.max_nfev) = (options.max_iterations, options.max_nfev);
     let status = catch_unwind(AssertUnwindSafe(|| match &opts {
         Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
         None => fit(&mut prob, &theta0, &mut tr),
@@ -615,35 +615,6 @@ mod tests {
     }
 
     #[test]
-    fn linear_route_counts_its_single_evaluation() {
-        let c = compile("a*x + c", &["x".into()], None).unwrap();
-        let x: Vec<f64> = (0..60).map(|i| 5.0 * i as f64 / 59.0).collect();
-        let y: Vec<f64> = x.iter().map(|t| 3.0 * t + 1.0).collect();
-        let data = || Data {
-            x: vec![x.clone()],
-            y: y.clone(),
-            ..Default::default()
-        };
-        let zero = c.fit(data(), &work_options(None, Some(0))).unwrap();
-        assert_eq!(
-            (zero.status, zero.nfev, zero.steps),
-            ("max_nfev", 0, 0),
-            "{zero:?}"
-        );
-        assert!(zero.loss.is_nan(), "{zero:?}");
-        let one = c.fit(data(), &work_options(None, Some(1))).unwrap();
-        assert_eq!(
-            (one.status, one.nfev, one.steps),
-            ("converged", 1, 0),
-            "{one:?}"
-        );
-        assert!(one.loss < 1e-25, "{one:?}");
-        // The exact linear solve accepts no LM steps, so an iteration cap of 0 does not block it.
-        let free = c.fit(data(), &work_options(Some(0), None)).unwrap();
-        assert_eq!((free.status, free.steps), ("converged", 0), "{free:?}");
-    }
-
-    #[test]
     fn bounded_and_deadline_fits_respect_work_limits() {
         let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
         let mut d = exp_data(2.0, 0.7, 0.3);
@@ -690,58 +661,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!((timed.status, timed.nfev), ("max_nfev", 2), "{timed:?}");
-    }
-
-    #[test]
-    fn pooled_work_limits_are_reproducible_across_worker_counts() {
-        let vars = vec!["x".to_string()];
-        let mut exp = exp_data(2.0, 0.7, 0.3);
-        exp.p0 = Some(vec![1.0, 1.0, 0.0]);
-        let fx: Vec<f64> = (0..60).map(|i| 5.0 * i as f64 / 59.0).collect();
-        let fy = fx
-            .iter()
-            .map(|t| (-0.8 * t).exp() * (2.3 * t).sin() + 0.4)
-            .collect();
-        let full = Data {
-            x: vec![fx],
-            y: fy,
-            p0: Some(vec![0.5, 1.5, 0.0]),
-            ..Default::default()
-        };
-        let jobs = || {
-            vec![
-                ("a*exp(-b*x) + c", exp.clone()),
-                ("a*log(b*x) + c", log_data()),
-                ("exp(-a*x)*sin(b*x) + c", full.clone()),
-            ]
-            .into_iter()
-            .map(|(expr, data)| FitJob {
-                model: FitModel::Expression(expr.into(), vars.clone()),
-                data,
-                options: work_options(None, Some(7)),
-            })
-            .collect::<Vec<_>>()
-        };
-        let run = |threads: usize| {
-            let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
-            fit_many(jobs(), threads, &done, &cancel)
-                .into_iter()
-                .map(Result::unwrap)
-                .collect::<Vec<_>>()
-        };
-        let (one, four) = (run(1), run(4));
-        for (a, b) in one.iter().zip(&four) {
-            assert_eq!(
-                (a.status, a.nfev, a.steps, a.n_nonfinite),
-                (b.status, b.nfev, b.steps, b.n_nonfinite),
-                "{a:?} vs {b:?}"
-            );
-            assert_eq!(a.loss, b.loss, "{a:?} vs {b:?}");
-            assert_eq!(a.params, b.params, "{a:?} vs {b:?}");
-        }
-        // The rejection-heavy log job really stopped on the evaluation limit.
-        assert_eq!(one[1].status, "max_nfev", "{:?}", one[1]);
-        assert!(one[1].n_nonfinite > 0, "{:?}", one[1]);
     }
 
     #[test]

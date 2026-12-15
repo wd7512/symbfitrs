@@ -38,17 +38,14 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    let budgeted = f.tracker().budgeted();
+    let budgeted = f.tracker().max_iterations.is_some() || f.tracker().max_nfev.is_some();
     let solved = match (o.lower.is_none() && o.upper.is_none(), budgeted) {
         (true, true) => run::<F, false, true>(f, x0, o),
         (true, false) => run::<F, false, false>(f, x0, o),
         (false, true) => run::<F, true, true>(f, x0, o),
         (false, false) => run::<F, true, false>(f, x0, o),
     };
-    match solved {
-        Ok(s) => s,
-        Err(Stop::Deadline) => Status::Deadline,
-    }
+    solved.unwrap_or(Status::Deadline)
 }
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
@@ -66,7 +63,7 @@ fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
-    if BUDGETED && f.tracker().nfev >= max_nfev {
+    if BUDGETED && max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
         return Ok(Status::Limit("max_nfev"));
     }
     let mut sse = f.residual(&x, &mut r)?;
@@ -87,16 +84,17 @@ fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
         lambda: -1.0,
         growth: 2.0,
     };
+    let mut progressed = false;
     loop {
         if sse <= floor {
             return Ok(Status::Converged);
         }
         if !f.jacobian(&x, &mut js)? {
-            return Ok(f.tracker().nonfinite_abort());
+            return Ok(f.tracker().nonfinite_abort(progressed));
         }
         let Some(base) = scale_and_max_cosine(&mut js, &mut d, &r, sse, (&mut cnorm, &mut grad))
         else {
-            return Ok(f.tracker().nonfinite_abort());
+            return Ok(f.tracker().nonfinite_abort(progressed));
         };
         let (free, cosine) = if BOUNDED {
             let b = bounds.as_ref().expect("bounded run has bounds");
@@ -131,7 +129,7 @@ fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(Status::Converged);
             }
-            if BUDGETED && f.tracker().steps >= max_iterations {
+            if BUDGETED && max_iterations.is_some_and(|m| f.tracker().steps >= m) {
                 return Ok(Status::Limit("max_iterations"));
             }
             for i in 0..n {
@@ -158,7 +156,7 @@ fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
-            if BUDGETED && f.tracker().nfev >= max_nfev {
+            if BUDGETED && max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
                 return Ok(Status::Limit("max_nfev"));
             }
             let sse_t = f.residual(&xt, &mut rt)?;
@@ -182,6 +180,7 @@ fn run<F: Lsq, const BOUNDED: bool, const BUDGETED: bool>(
         sse = sse_t;
         f.accept();
         f.tracker().steps += 1;
+        progressed = true;
         if small_f {
             return Ok(Status::Converged);
         }

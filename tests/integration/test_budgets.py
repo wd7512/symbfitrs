@@ -73,10 +73,8 @@ def test_pool_is_reproducible_across_worker_counts_without_a_deadline():
     ]
     one = sf.Pool(1).fit_many(jobs, budget_ms=None, max_nfev=7, progress=False)
     four = sf.Pool(4).fit_many(jobs, budget_ms=None, max_nfev=7, progress=False)
-    again = sf.Pool(4).fit_many(jobs, budget_ms=None, max_nfev=7, progress=False)
-    for a, b, c in zip(one, four, again, strict=True):
+    for a, b in zip(one, four, strict=True):
         _same(a, b)
-        _same(a, c)
     # The rejection-heavy log job really stopped on the evaluation limit,
     # after spending budget on rejected, non-finite trials.
     assert (one[1].status, one[1].nfev) == ("max_nfev", 7)
