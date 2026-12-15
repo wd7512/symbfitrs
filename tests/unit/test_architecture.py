@@ -30,8 +30,10 @@ BUDGETS = {
     "src/special.rs": 70,
     "src/fit.rs": 112,
     "src/tracker.rs": 150,
-    "src/python.rs": 220,
-    "src/problem.rs": 250,
+    # +7 (owner-approved, #276): this feature's own lines (+19, 12 fitted under the old ceiling).
+    "src/python.rs": 227,
+    # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
+    "src/problem.rs": 299,
     "src/driver.rs": 292,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
@@ -46,7 +48,8 @@ BUDGETS = {
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
-    "python/symbfitrs/__init__.py": 272,
+    # +11 (owner-approved, #276): this feature's own production lines.
+    "python/symbfitrs/__init__.py": 283,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
