@@ -29,7 +29,9 @@ class FitResult:
     """Best parameters found and how the fit ended.
 
     `status` is "converged", "stalled" (no further progress), "deadline" (budget spent; `params`
-    is the best so far), "failure" or "error" (the job could not run; see `message`).
+    is the best so far), "max_steps" (stopped after `max_steps` accepted steps), "failure" or
+    "error" (the job could not run; see `message`). With `trace=True`, `trace` holds the start
+    and every accepted iterate, one row per step in `names` order.
     """
 
     names: tuple[str, ...]
@@ -41,15 +43,35 @@ class FitResult:
     time_ms: float = 0.0
     steps: int = 0
     n_nonfinite: int = 0
-    _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
+    # (history, trace, starts) as Rust returned them, or None when all three are: one field
+    # keeps the frozen dataclass as cheap to build as before. starts None means one start.
+    _extra: tuple | None = field(default=None, repr=False)
+
+    @property
+    def trace(self) -> np.ndarray | None:
+        rows = self._extra and self._extra[1]
+        return None if rows is None else np.asarray(rows, dtype=float).reshape(-1, len(self.names))
+
+    @property
+    def start_losses(self) -> np.ndarray:
+        starts = self._extra and self._extra[2]
+        return np.asarray([self.loss] if starts is None else starts[0], dtype=float)
+
+    @property
+    def start_params(self) -> np.ndarray:
+        starts = self._extra and self._extra[2]
+        rows = [self.params] if starts is None else starts[1]
+        return np.asarray(rows, dtype=float).reshape(-1, len(self.names))
 
     @property
     def history_ms(self) -> np.ndarray:
-        return np.asarray(self._history[0] if self._history else [])
+        history = self._extra and self._extra[0]
+        return np.asarray(history[0] if history else [])
 
     @property
     def history_loss(self) -> np.ndarray:
-        return np.asarray(self._history[1] if self._history else [])
+        history = self._extra and self._extra[0]
+        return np.asarray(history[1] if history else [])
 
     @property
     def converged(self) -> bool:
@@ -100,13 +122,34 @@ def _args(variables, x, y, weights, p0):
     m = len(yb) // 8
     xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
-    return xs, yb, w, None if p0 is None else [float(v) for v in p0]
+    # One start is the common case: convert it as before multi-start. A list skips the ndim
+    # lookup; a nested list fails float() and goes to _starts.
+    if p0 is not None and (type(p0) is list or getattr(p0, "ndim", 1) == 1):
+        try:
+            return xs, yb, w, [float(v) for v in p0]
+        except TypeError:
+            pass
+    return xs, yb, w, None if p0 is None else _starts(p0)
+
+
+def _starts(p0) -> list[float] | list[list[float]]:
+    """Several starts (or an array start) as nested or flat lists; `_args` handles None."""
+    a = np.asarray(p0, dtype=np.float64)
+    if a.ndim not in (1, 2):
+        raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row)")
+    return a.tolist()
+
+
+def _max_steps(k):
+    if k is not None and (int(k) != k or k < 0):
+        raise ValueError("max_steps must be a non-negative integer")
+    return None if k is None else int(k)
 
 
 def _result(raw) -> FitResult:
-    names, params, loss, status, message, (nfev, ms, steps, nonfinite, history) = raw
+    names, params, loss, status, message, (nfev, ms, steps, nonfinite, extra) = raw
     names, params = tuple(names), np.asarray(params)
-    return FitResult(names, params, loss, status, message, nfev, ms, steps, nonfinite, history)
+    return FitResult(names, params, loss, status, message, nfev, ms, steps, nonfinite, extra)
 
 
 class Model:
@@ -131,15 +174,33 @@ class Model:
         return [self.params[i] for i in self._core.linear]
 
     def fit(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None
+        self,
+        x,
+        y,
+        *,
+        p0=None,
+        weights=None,
+        budget_ms: float = 5.0,
+        bounds=None,
+        trace: bool = False,
+        max_steps: int | None = None,
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
 
         `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
         unbounded, and lo == hi fixes a parameter.
+        A 2-D `p0` fits each row in turn with an equal share of the budget left; the lowest loss
+        wins and `start_losses` / `start_params` report every start.
+        `trace=True` returns the start and every accepted iterate in
+        `FitResult.trace`; `max_steps=k` stops after k accepted steps with status "max_steps".
         """
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
+        if trace or max_steps is not None:  # decided per fit: the plain call passes neither
+            steps = _max_steps(max_steps)
+            return _result(
+                self._core.fit(data, float(budget_ms), False, lower, upper, trace, steps)
+            )
         return _result(self._core.fit(data, float(budget_ms), False, lower, upper))
 
     def fit_with_history(  # noqa: PLR0913
@@ -227,16 +288,20 @@ class Pool:
         progress: bool = True,
         record_history: bool = False,
         bounds=None,
+        trace: bool = False,
+        max_steps: int | None = None,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights]]). Results come back in job order; a job
         that cannot run gets status "error" instead of stopping the batch. Each job's budget
         starts when a thread picks it up. Repeated expressions are compiled once.
 
         `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
-        that matches no job raises ValueError.
+        that matches no job raises ValueError. A 2-D `p0` fits each row in turn, and `trace` /
+        `max_steps` are passed to every job (see `Model.fit`).
         """
         variables = list(variables)
         bounds = None if bounds is None else dict(bounds)
+        max_steps = _max_steps(max_steps)
         seen, raw, errors, params_cache = set(), [], {}, {}
         for i, (expr, x, y, *rest) in enumerate(jobs):
             try:
@@ -261,7 +326,7 @@ class Pool:
                 start = rest[0] if rest else None
                 weights = rest[1] if len(rest) > 1 else None
                 raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
-            except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
+            except (ValueError, TypeError) as e:  # e.g. a malformed p0: only this job fails
                 errors[i] = str(e)
                 raw.append((None, "", [], ([], b"", None, None), None))
         if bounds is not None:
@@ -274,7 +339,7 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            options = float(budget_ms), record_history
+            options = float(budget_ms), record_history, trace, max_steps
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

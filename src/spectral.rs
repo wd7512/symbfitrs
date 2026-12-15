@@ -519,6 +519,7 @@ mod tests {
             y,
             w: None,
             p0: Some(vec![1.0, 0.18, 0.01, 1.4, 4.87, 11.3, 9.32, 11.74]),
+            ..Default::default()
         };
         let opts = crate::driver::FitOptions {
             budget_ms: 100.0,
@@ -628,6 +629,7 @@ mod tests {
             y,
             w: None,
             p0: Some(vec![1.0, 0.9, 1.0, 1.4, 0.0]),
+            ..Default::default()
         };
         let opts = crate::driver::FitOptions {
             budget_ms: 100.0,

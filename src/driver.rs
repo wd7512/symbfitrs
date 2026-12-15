@@ -12,7 +12,7 @@ use crate::fit::{fit, fit_with};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tracker::Tracker;
+use crate::tracker::{Observer, Tracker};
 
 /// Data for one fit: one column per variable, targets, optional weights and start.
 #[derive(Clone, Debug, Default)]
@@ -21,6 +21,9 @@ pub struct Data {
     pub y: Vec<f64>,
     pub w: Option<Vec<f64>>,
     pub p0: Option<Vec<f64>>,
+    /// Further starts, fitted after `p0`; with neither, one all-ones start. Each start gets an
+    /// equal share of the budget left when it begins, and the lowest loss is kept.
+    pub starts: Vec<Vec<f64>>,
 }
 
 #[derive(Clone, Debug)]
@@ -30,6 +33,9 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Record the start and every accepted iterate; stop after this many accepted steps.
+    pub trace: bool,
+    pub max_steps: Option<usize>,
 }
 
 impl Default for FitOptions {
@@ -45,6 +51,8 @@ impl FitOptions {
             record_history,
             lower: None,
             upper: None,
+            trace: false,
+            max_steps: None,
         }
     }
 }
@@ -95,6 +103,11 @@ pub struct FitResult {
     pub n_nonfinite: usize,
     pub history_ms: Vec<f64>,
     pub history_loss: Vec<f64>,
+    /// Accepted iterates in `names` order, start first (`None` unless traced).
+    pub trace: Option<Vec<Vec<f64>>>,
+    /// Final loss and parameters of every start, in order; empty for one start (the result).
+    pub start_losses: Vec<f64>,
+    pub start_params: Vec<Vec<f64>>,
 }
 
 impl FitResult {
@@ -208,24 +221,100 @@ fn p0_error(got: usize, p: usize) -> String {
     format!("p0 has {got} values, the model has {p} parameters")
 }
 
-fn new_tracker(options: &FitOptions, t0: Instant, inv_scale: f64) -> Tracker {
-    let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
+fn new_tracker(options: &FitOptions, deadline: Option<Instant>, inv_scale: f64) -> Tracker {
+    let left = deadline.map_or(f64::INFINITY, |d| {
+        d.saturating_duration_since(Instant::now()).as_secs_f64() * 1e3
+    });
     let mut tr = Tracker::new(left, inv_scale);
     tr.record_history = options.record_history;
+    tr.observer = Observer::new(options.trace, options.max_steps);
     tr
+}
+
+/// One fit's shared state; `run` fits one start through the structural estimators and solver.
+struct StartCtx<'a> {
+    c: &'a CompiledModel,
+    options: &'a FitOptions,
+    opts: &'a Option<Opts>,
+    spec: &'a Option<(Vec<f64>, Vec<f64>)>,
+    tanh: &'a TanhGate,
+}
+
+impl StartCtx<'_> {
+    fn run(
+        &self,
+        prob: &mut Problem,
+        mut theta0: Vec<f64>,
+        deadline: Option<Instant>,
+    ) -> FitResult {
+        clamp_start(&mut theta0, self.opts);
+        if let (Some((sx, sy)), Some(det)) = (self.spec.as_ref(), &self.c.spectral) {
+            let start = crate::spectral::Start {
+                opts: self.opts,
+                det,
+                xy: (sx.as_slice(), sy.as_slice()),
+                deadline,
+            };
+            crate::spectral::apply(prob, &mut theta0, start);
+        }
+        try_tanh_start(prob, &mut theta0, self.opts, self.tanh, deadline);
+        staged_start(self.c, prob, &mut theta0, self.opts, deadline);
+        let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
+        let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
+            Some(opts) => fit_with(prob, &theta0, &mut tr, opts),
+            None => fit(prob, &theta0, &mut tr),
+        }))
+        .unwrap_or_else(|e| {
+            let msg = e
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| e.downcast_ref::<&str>().copied())
+                .unwrap_or_default();
+            Status::Failure(format!("panicked: {msg}"))
+        });
+        let message = match &status {
+            Status::Failure(m) => m.clone(),
+            _ => String::new(),
+        };
+        let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
+        FitResult {
+            names: Vec::new(),
+            params: tr.best_theta.unwrap_or(theta0),
+            loss,
+            status: status.kind(),
+            message,
+            nfev: tr.nfev,
+            time_ms: 0.0,
+            steps: tr.steps,
+            n_nonfinite: tr.n_nonfinite,
+            history_ms: tr.hist_t_ms,
+            history_loss: tr.hist_loss,
+            trace: tr.observer.and_then(|o| o.trace),
+            start_losses: Vec::new(),
+            start_params: Vec::new(),
+        }
+    }
 }
 
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    let mut theta0 = data.p0.unwrap_or_else(|| vec![1.0; p]);
-    if theta0.len() != p {
-        return Err(p0_error(theta0.len(), p));
+    // The first start is p0, else the first of `starts`, else all ones; one start allocates
+    // nothing beyond it.
+    let mut rest = data.starts.into_iter();
+    let first = data
+        .p0
+        .or_else(|| rest.next())
+        .unwrap_or_else(|| vec![1.0; p]);
+    if let Some(s) = std::iter::once(&first)
+        .chain(rest.as_slice())
+        .find(|s| s.len() != p)
+    {
+        return Err(p0_error(s.len(), p));
     }
     let opts = (options.lower.is_some() || options.upper.is_some())
         .then(|| solver_opts(p, options))
         .transpose()?;
-    clamp_start(&mut theta0, &opts);
     // Spectral start data (detected mixtures only, small models):
     // cloned before the problem consumes them; estimator time comes
     // out of the same budget via the tracker deadline below.
@@ -238,50 +327,63 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .flatten()
         .map(|sign| (sign, data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    // The estimators share this budget via the fit deadline.
-    let deadline = fit_deadline(t0, options.budget_ms);
-    if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
-        let start = crate::spectral::Start {
-            opts: &opts,
-            det,
-            xy: (sx, sy),
-            deadline,
-        };
-        crate::spectral::apply(&mut prob, &mut theta0, start);
-    }
-    try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
-    staged_start(c, &mut prob, &mut theta0, &opts, deadline);
-    let mut tr = new_tracker(options, t0, prob.inv_scale);
-    let status = catch_unwind(AssertUnwindSafe(|| match &opts {
-        Some(opts) => fit_with(&mut prob, &theta0, &mut tr, opts),
-        None => fit(&mut prob, &theta0, &mut tr),
-    }))
-    .unwrap_or_else(|e| {
-        let msg = e
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| e.downcast_ref::<&str>().copied())
-            .unwrap_or_default();
-        Status::Failure(format!("panicked: {msg}"))
-    });
-    let message = match &status {
-        Status::Failure(m) => m.clone(),
-        _ => String::new(),
+    let ctx = StartCtx {
+        c,
+        options,
+        opts: &opts,
+        spec: &spec_data,
+        tanh: &tanh_gate,
     };
-    let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
+    let r = if rest.as_slice().is_empty() {
+        let deadline = fit_deadline(t0, options.budget_ms);
+        ctx.run(&mut prob, first, deadline)
+    } else {
+        let starts = std::iter::once(first).chain(rest).collect();
+        best_of(&ctx, &mut prob, starts, t0)
+    };
     Ok(FitResult {
         names: c.params.clone(),
-        params: tr.best_theta.unwrap_or(theta0),
-        loss,
-        status: status.kind(),
-        message,
-        nfev: tr.nfev,
         time_ms: t0.elapsed().as_secs_f64() * 1e3,
-        steps: tr.steps,
-        n_nonfinite: tr.n_nonfinite,
-        history_ms: tr.hist_t_ms,
-        history_loss: tr.hist_loss,
+        ..r
     })
+}
+
+/// Fit every start, each with an equal share of the budget left when it begins. Keep the lowest
+/// loss (a NaN loss never wins) and every start's final loss and parameters.
+fn best_of(
+    ctx: &StartCtx<'_>,
+    prob: &mut Problem,
+    starts: Vec<Vec<f64>>,
+    t0: Instant,
+) -> FitResult {
+    let k = starts.len();
+    let (mut best, mut start_losses, mut start_params) = (
+        None::<FitResult>,
+        Vec::with_capacity(k),
+        Vec::with_capacity(k),
+    );
+    let (mut nfev, mut n_nonfinite) = (0, 0);
+    for (i, theta0) in starts.into_iter().enumerate() {
+        let now = Instant::now();
+        let left = ctx.options.budget_ms - now.duration_since(t0).as_secs_f64() * 1e3;
+        let deadline = fit_deadline(now, left / (k - i) as f64);
+        let r = ctx.run(prob, theta0, deadline);
+        (nfev, n_nonfinite) = (nfev + r.nfev, n_nonfinite + r.n_nonfinite);
+        start_losses.push(r.loss);
+        start_params.push(r.params.clone());
+        if best
+            .as_ref()
+            .is_none_or(|b| r.loss < b.loss || b.loss.is_nan())
+        {
+            best = Some(r);
+        }
+    }
+    let mut r = best.expect("at least one start");
+    r.nfev = nfev;
+    r.n_nonfinite = n_nonfinite;
+    r.start_losses = start_losses;
+    r.start_params = start_params;
+    r
 }
 
 #[derive(Clone, Debug)]
@@ -409,9 +511,9 @@ mod tests {
     fn options(lower: Option<Vec<f64>>, upper: Option<Vec<f64>>) -> FitOptions {
         FitOptions {
             budget_ms: 200.0,
-            record_history: false,
             lower,
             upper,
+            ..FitOptions::new(200.0, false)
         }
     }
 

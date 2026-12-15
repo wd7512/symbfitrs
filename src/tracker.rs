@@ -29,7 +29,29 @@ pub struct Tracker {
     pub nfev: usize,
     pub steps: usize,
     pub record_history: bool,
+    /// Tracing and the step limit, decided once per fit: `None` (the default) keeps both out
+    /// of every evaluation and step, and costs one pointer in the tracker.
+    pub observer: Option<Box<Observer>>,
     pub n_nonfinite: usize,
+}
+
+/// Optional per-fit observation: accepted iterates (start first) and a step limit.
+#[derive(Default)]
+pub struct Observer {
+    pub trace: Option<Vec<Vec<f64>>>,
+    pub max_steps: Option<usize>,
+}
+
+impl Observer {
+    /// `None` when neither is asked for: the solvers then run without observation.
+    pub fn new(trace: bool, max_steps: Option<usize>) -> Option<Box<Observer>> {
+        (trace || max_steps.is_some()).then(|| {
+            Box::new(Observer {
+                trace: trace.then(Vec::new),
+                max_steps,
+            })
+        })
+    }
 }
 
 impl Tracker {
@@ -47,6 +69,7 @@ impl Tracker {
             nfev: 0,
             steps: 0,
             record_history: true,
+            observer: None,
             n_nonfinite: 0,
         }
     }
@@ -104,6 +127,41 @@ impl Tracker {
         self.sampled_check()?;
         self.nfev += 1;
         Ok(f())
+    }
+
+    /// Whether this fit records its accepted iterates.
+    pub fn tracing(&self) -> bool {
+        self.observer.as_ref().is_some_and(|o| o.trace.is_some())
+    }
+
+    /// Trace the start (once: a VarPro rank fallback re-enters the solver).
+    pub fn trace_start(&mut self, theta: Vec<f64>) {
+        if let Some(Observer {
+            trace: Some(trace), ..
+        }) = self.observer.as_deref_mut()
+        {
+            if trace.is_empty() {
+                trace.push(theta);
+            }
+        }
+    }
+
+    /// Trace an accepted iterate (full parameters).
+    pub fn trace(&mut self, theta: Vec<f64>) {
+        if let Some(Observer {
+            trace: Some(trace), ..
+        }) = self.observer.as_deref_mut()
+        {
+            trace.push(theta);
+        }
+    }
+
+    /// The accepted-step limit has been reached (observed fits only).
+    pub fn at_step_limit(&self) -> bool {
+        self.observer
+            .as_ref()
+            .and_then(|o| o.max_steps)
+            .is_some_and(|k| self.steps >= k)
     }
 
     /// Record a trial with full parameters `theta` and residual sum of squares `sse`.

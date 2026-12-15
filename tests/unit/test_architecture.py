@@ -29,21 +29,21 @@ BUDGETS = {
     "src/constants.rs": 30,
     "src/special.rs": 70,
     "src/fit.rs": 112,
-    "src/tracker.rs": 150,
-    "src/python.rs": 220,
+    "src/tracker.rs": 160,  # +10 observer: trace and max_steps (#183)
+    "src/python.rs": 230,  # +10 multi-start and trace bindings (#183)
     "src/problem.rs": 250,
-    "src/driver.rs": 292,
+    "src/driver.rs": 385,  # +90 multi-start and per-start budgets (#183)
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
-    "src/solvers/mod.rs": 70,
+    "src/solvers/mod.rs": 73,  # +3 tracing the accepted iterate (#183)
     "src/solvers/full.rs": 90,
-    "src/solvers/core.rs": 220,
+    "src/solvers/core.rs": 230,  # +10 trace and max_steps (#183)
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     "src/expr.rs": 750,
-    "python/symbfitrs/__init__.py": 250,
+    "python/symbfitrs/__init__.py": 290,  # +40 multi-start, trace and max_steps (#183)
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
