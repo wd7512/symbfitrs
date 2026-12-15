@@ -20,7 +20,7 @@ from .diagnose import Diagnostics, diagnose
 from .diagnose import parse_bounds as _bounds
 from .profile import ProfileResult, profile
 
-__all__ = ["Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
+__all__ = ["BoundsReport", "Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
 __version__ = version("symbfitrs")
 
 
@@ -70,6 +70,17 @@ class FitResult:
 
     def as_dict(self) -> dict[str, float]:
         return dict(zip(self.names, self.params.tolist(), strict=True))
+
+
+@dataclass(frozen=True)
+class BoundsReport:
+    """Sampled output-bound check: feasibility, worst grid index/value/violation, non-finite count."""
+
+    feasible: bool
+    worst_index: int | None
+    worst_value: float | None
+    worst_violation: float
+    n_nonfinite: int
 
 
 def _bytes(a, n: int | None, what: str) -> bytes:
@@ -163,29 +174,37 @@ class Model:
         """Return one observation per row and one parameter per column."""
         return self._evaluate(x, params, True).T
 
+    def validate_output_bounds(self, x, params, *, lower=None, upper=None, mode="report"):
+        """Check grid predictions at `params` (a vector or `FitResult`) against scalar or pointwise
+        `lower`/`upper` (None = unbounded). "report" returns the `BoundsReport`, leaving any fit
+        untouched; "reject" raises `ValueError` carrying it on any escape or non-finite value.
+        Only sampled grid points are checked, so violations between them can be missed."""
+        if mode not in ("report", "reject"):
+            raise ValueError(f"mode must be 'report' or 'reject', got {mode!r}")
+        cols = _columns(x, self.variables)
+        if cols and np.asarray(cols[0]).size == 0:
+            raise ValueError("grid x must have at least one point")
+        values = self.predict(x, getattr(params, "params", params))
+        lower = None if lower is None else _bytes(np.atleast_1d(lower), None, "lower")
+        upper = None if upper is None else _bytes(np.atleast_1d(upper), None, "upper")
+        checked = self._core.check_bounds(_bytes(values, None, "values"), lower, upper)
+        report = BoundsReport(*checked)
+        if mode == "reject" and not report.feasible:
+            error = ValueError(f"output bounds violated at grid index {report.worst_index}")
+            error.report = report
+            raise error
+        return report
+
+    # fmt: off
     def diagnose(  # noqa: PLR0913
-        self,
-        x,
-        y,
-        result,
-        *,
-        weights=None,
-        bounds=None,
-        cond_warn: float = 1e8,
+        self, x, y, result, *, weights=None, bounds=None, cond_warn: float = 1e8,
         corr_warn: float = 0.999,
     ) -> Diagnostics:
         """How well the data determine the parameters of a fit: rank, conditioning,
         non-identifiable combinations, covariance and standard errors (see `Diagnostics`)."""
-        return diagnose(
-            self,
-            x,
-            y,
-            result,
-            weights=weights,
-            bounds=bounds,
-            cond_warn=cond_warn,
-            corr_warn=corr_warn,
-        )
+        return diagnose(self, x, y, result, weights=weights, bounds=bounds,
+                        cond_warn=cond_warn, corr_warn=corr_warn)
+    # fmt: on
 
     # fmt: off
     def profile(  # noqa: PLR0913

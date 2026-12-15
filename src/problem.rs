@@ -216,6 +216,72 @@ impl Problem {
     }
 }
 
+/// The worst violation of a set of predictions against output limits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct OutputCheck {
+    /// False when any prediction is outside the limits or non-finite.
+    pub feasible: bool,
+    /// Index of the worst prediction; `None` when all are inside (or there are none).
+    pub worst_index: Option<usize>,
+    pub worst_value: Option<f64>,
+    /// Largest escape from the limits; `inf` when a prediction is non-finite.
+    pub worst_violation: f64,
+    pub n_nonfinite: usize,
+}
+
+/// Check `values` against `lower`/`upper`: `None` is unbounded on that side, a
+/// one-element slice is a scalar limit for every value, and a slice of
+/// `values.len()` is pointwise. NaN limits and a lower limit above its upper
+/// limit are errors.
+pub(crate) fn check_output_bounds(
+    values: &[f64],
+    lower: Option<&[f64]>,
+    upper: Option<&[f64]>,
+) -> Result<OutputCheck, String> {
+    for (name, limit) in [("lower", lower), ("upper", upper)] {
+        if let Some(b) = limit {
+            if b.len() != 1 && b.len() != values.len() {
+                return Err(format!("{name} must have 1 or {} values", values.len()));
+            }
+            if b.iter().any(|v| v.is_nan()) {
+                return Err(format!("{name} bounds are NaN"));
+            }
+        }
+    }
+    let at = |b: Option<&[f64]>, i: usize, unbounded: f64| {
+        b.map_or(unbounded, |b| if b.len() == 1 { b[0] } else { b[i] })
+    };
+    if (0..values.len()).any(|i| at(lower, i, f64::NEG_INFINITY) > at(upper, i, f64::INFINITY)) {
+        return Err("lower output limit exceeds upper output limit".into());
+    }
+    let mut check = OutputCheck {
+        feasible: true,
+        worst_index: None,
+        worst_value: None,
+        worst_violation: 0.0,
+        n_nonfinite: 0,
+    };
+    for (i, &v) in values.iter().enumerate() {
+        if !v.is_finite() {
+            check.n_nonfinite += 1;
+        }
+        let violation = if v.is_finite() {
+            (at(lower, i, f64::NEG_INFINITY) - v)
+                .max(v - at(upper, i, f64::INFINITY))
+                .max(0.0)
+        } else {
+            f64::INFINITY
+        };
+        if violation > check.worst_violation {
+            check.worst_violation = violation;
+            check.worst_index = Some(i);
+            check.worst_value = Some(v);
+        }
+    }
+    check.feasible = check.worst_violation == 0.0;
+    Ok(check)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +301,33 @@ mod tests {
         prob.residual(&[0.0], &mut residual);
         assert!((residual[0] - 0.2).abs() < 1e-15);
         assert!((residual[1] - 2.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn output_bounds_report_the_worst_violation() {
+        let c =
+            check_output_bounds(&[0.0, 2.0, 0.5], Some(&[0.0]), Some(&[1.0, 1.0, 1.0])).unwrap();
+        assert!(!c.feasible);
+        assert_eq!(c.worst_index, Some(1));
+        assert_eq!(c.worst_value, Some(2.0));
+        assert_eq!(c.worst_violation, 1.0);
+        assert_eq!(c.n_nonfinite, 0);
+    }
+
+    #[test]
+    fn output_bounds_count_nonfinite_and_reject_bad_limits() {
+        let c = check_output_bounds(&[1.0, f64::INFINITY, f64::NAN], None, Some(&[10.0])).unwrap();
+        assert!(!c.feasible);
+        assert_eq!(c.n_nonfinite, 2);
+        assert_eq!(c.worst_violation, f64::INFINITY);
+        assert_eq!(c.worst_index, Some(1));
+        assert!(check_output_bounds(&[1.0], Some(&[2.0]), Some(&[1.0])).is_err());
+        assert!(check_output_bounds(&[1.0, 2.0], Some(&[0.0; 3]), None).is_err());
+        assert!(check_output_bounds(&[1.0], Some(&[f64::NAN]), None).is_err());
+        assert!(check_output_bounds(&[], None, None).unwrap().feasible);
+        let inside = check_output_bounds(&[0.0, 1.0], Some(&[0.0]), Some(&[1.0])).unwrap();
+        assert!(inside.feasible);
+        assert_eq!(inside.worst_index, None);
     }
 
     #[test]
