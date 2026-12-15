@@ -8,7 +8,7 @@ use nalgebra::{DMatrix, DVector};
 
 use super::{Bounds, Lsq, Status};
 use crate::linalg::LmFactor;
-use crate::tracker::Stop;
+use crate::tracker::{Damping, Stop};
 
 #[derive(Debug, Clone)]
 pub struct Opts {
@@ -53,7 +53,10 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
 
 /// The LM loop. `BOUNDED` and `CAPPED` are const parameters chosen once per fit, so the
 /// default path compiles to the original loop and only those instantiations carry their work.
+/// `inline(never)` keeps the four instantiations out of `solve`: inlined there they double
+/// its body, and the uncapped instantiation gains a `step_free` call the base loop never made.
 #[allow(clippy::too_many_lines)]
+#[inline(never)]
 fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
@@ -112,9 +115,11 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
         damping.initialize(o.tau, scale);
         let mut retried = false;
         let (pred, sse_t, clipped) = loop {
-            // `step_free` with no (or every) free variable is the plain step, so the
-            // uncapped instantiation needs no second arm here.
-            let mut pred = fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step);
+            let mut pred = if BOUNDED {
+                fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
+            } else {
+                fac.step(jsr, damping.lambda, &mut step)
+            };
             // If clipped trials were rejected this iteration, lambda was inflated by those
             // retries, so a tiny step is damping at work, not stationarity: stall.
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
@@ -217,42 +222,9 @@ fn scale_and_max_cosine(
     Some(max_cosine)
 }
 
-struct Damping {
-    lambda: f64,
-    growth: f64,
-}
-
-impl Default for Damping {
-    fn default() -> Self {
-        Self {
-            lambda: -1.0,
-            growth: 2.0,
-        }
-    }
-}
-
-impl Damping {
-    fn initialize(&mut self, tau: f64, smax: f64) {
-        if self.lambda < 0.0 {
-            self.lambda = tau * smax * smax;
-        }
-    }
-
-    fn accept(&mut self, rho: f64) {
-        self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
-        self.growth = 2.0;
-    }
-
-    fn exhausted(&mut self, smax: f64) -> bool {
-        self.lambda *= self.growth;
-        self.growth *= 2.0;
-        !self.lambda.is_finite() || self.lambda > LAMBDA_CEIL * smax * smax
-    }
-}
-
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
-use crate::constants::{FTOL, GTOL, LAMBDA_CEIL, LOSS_FLOOR, TAU, XTOL};
+use crate::constants::{FTOL, GTOL, LOSS_FLOOR, TAU, XTOL};
 
 #[cfg(test)]
 mod tests {

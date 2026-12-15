@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use crate::constants::LAMBDA_CEIL;
 use crate::solvers::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +135,41 @@ impl Tracker {
         } else {
             Status::Failure("non-finite Jacobian".into())
         }
+    }
+}
+
+/// LM damping state for one fit: the current λ (negative = not yet initialised) and
+/// the growth factor applied to it after each rejected trial, doubling each time.
+pub(crate) struct Damping {
+    pub(crate) lambda: f64,
+    pub(crate) growth: f64,
+}
+
+impl Default for Damping {
+    fn default() -> Self {
+        Self {
+            lambda: -1.0,
+            growth: 2.0,
+        }
+    }
+}
+
+impl Damping {
+    pub(crate) fn initialize(&mut self, tau: f64, smax: f64) {
+        if self.lambda < 0.0 {
+            self.lambda = tau * smax * smax;
+        }
+    }
+
+    pub(crate) fn accept(&mut self, rho: f64) {
+        self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
+        self.growth = 2.0;
+    }
+
+    pub(crate) fn exhausted(&mut self, smax: f64) -> bool {
+        self.lambda *= self.growth;
+        self.growth *= 2.0;
+        !self.lambda.is_finite() || self.lambda > LAMBDA_CEIL * smax * smax
     }
 }
 
