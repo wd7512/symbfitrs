@@ -21,6 +21,7 @@ class Model:
         history: bool,
         lower: list[float] | None = None,
         upper: list[float] | None = None,
+        transforms: list[tuple[str, float, float] | None] | None = None,
     ) -> RawResult: ...
     def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
 
