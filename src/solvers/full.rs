@@ -41,8 +41,8 @@ impl Lsq for FullLsq<'_> {
 /// values (and records those), while Jacobian columns are scaled by dθ/dz —
 /// the chain rule. A transformed linear parameter must not reach an inner
 /// VarPro: the caller routes those fits to full LM instead.
-pub(crate) struct Transformed<'a, F: Lsq> {
-    inner: &'a mut F,
+pub(crate) struct Transformed<'a> {
+    inner: &'a mut dyn Lsq,
     cols: Vec<Option<Transform>>,
 }
 
@@ -53,7 +53,7 @@ fn phys(cols: &[Option<Transform>], x: &DVector<f64>) -> DVector<f64> {
     )
 }
 
-impl<F: Lsq> Lsq for Transformed<'_, F> {
+impl Lsq for Transformed<'_> {
     fn dims(&self) -> (usize, usize) {
         self.inner.dims()
     }
