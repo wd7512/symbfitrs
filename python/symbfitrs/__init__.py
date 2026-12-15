@@ -172,6 +172,12 @@ class Model:
         """Return one observation per row and one parameter per column."""
         return self._evaluate(x, params, True).T
 
+    def rescore(self, x, y, candidates, *, weights=None) -> list[tuple[float, float]]:
+        """(float64, float32) loss per candidate, in candidate order. The expression runs in
+        float32; scoring (targets, weights, sum) stays float64, and overflow is non-finite."""
+        xs, yb, w, _ = _args(self.variables, x, y, weights, None)
+        return self._core.rescore((xs, yb, w, None), [list(map(float, c)) for c in candidates])
+
     def validate_output_bounds(self, x, params, *, lower=None, upper=None, mode="report"):
         """Check predictions at `params` on `x` against `lower`/`upper`; sampled points only. "reject" raises with report."""
         if mode not in ("report", "reject"):

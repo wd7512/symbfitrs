@@ -45,7 +45,8 @@ BUDGETS = {
     "src/expr.rs": 750,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
-    "python/symbfitrs/__init__.py": 267,
+    # +5 (owner-approved, #277): this feature's own production lines.
+    "python/symbfitrs/__init__.py": 272,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
