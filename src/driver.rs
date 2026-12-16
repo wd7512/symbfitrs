@@ -54,7 +54,8 @@ pub struct FitOptions {
     pub gtol: Option<f64>,
     /// Relative LM step cap r: |Δθᵢ| ≤ r · (1 + |θᵢ|) (`None` = uncapped, the default);
     /// with transforms the cap applies to the optimised variable z
-    /// (|Δzᵢ| ≤ r(1 + |zᵢ|)), not θ.
+    /// (|Δzᵢ| ≤ r(1 + |zᵢ|)), not θ. The cap limits LM steps only;
+    /// starting-point estimation/structural initialisation before LM is not capped.
     pub step_limit: Option<f64>,
 }
 

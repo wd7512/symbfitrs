@@ -46,12 +46,12 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    let bounded = o.lower.is_some() || o.upper.is_some();
-    let solved = match (bounded, o.step_limit.is_some()) {
-        (false, false) => run::<F, false, false>(f, x0, o),
-        (false, true) => run::<F, false, true>(f, x0, o),
-        (true, false) => run::<F, true, false>(f, x0, o),
-        (true, true) => run::<F, true, true>(f, x0, o),
+    let solved = if o.step_limit.is_some() {
+        run_capped(f, x0, o)
+    } else if o.lower.is_none() && o.upper.is_none() {
+        run::<F, false, false>(f, x0, o)
+    } else {
+        run::<F, true, false>(f, x0, o)
     };
     match solved {
         Ok(s) => s,
@@ -59,9 +59,19 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     }
 }
 
-/// The LM loop. `BOUNDED` and `CAPPED` are const parameters so the default uncapped,
-/// unbounded loop compiles to the original code (the CI timing gate measured every
-/// runtime-check version ~0.7% slower); work limits stay runtime checks.
+/// The capped loops, kept out of line so `solve` holds only the default loops.
+#[inline(never)]
+fn run_capped<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
+    if o.lower.is_none() && o.upper.is_none() {
+        run::<F, false, true>(f, x0, o)
+    } else {
+        run::<F, true, true>(f, x0, o)
+    }
+}
+
+/// The LM loop. `BOUNDED` and `CAPPED` are const parameters so the default uncapped loops
+/// stay exactly as on dev (the CI timing gate measured every runtime-check version ~0.7%
+/// slower); the capped copies live out of line in `run_capped`. Work limits stay runtime checks.
 #[allow(clippy::too_many_lines)]
 fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
     f: &mut F,
@@ -493,6 +503,51 @@ mod tests {
         assert!((accepted[1][0] - 49.5).abs() < 1e-12, "{accepted:?}");
         assert!(accepted.last().expect("trace")[0].abs() < 1e-9);
         assert_trace_within_cap(&accepted, 0.5);
+    }
+
+    #[test]
+    fn clipped_prediction_matches_independent_linear_calculation() {
+        // Linear stub r(x) = x - target with J = I (so the scaled J is also I and d = 1):
+        // starting at (0, 0) toward (10, 0.6), tau = 0.5 gives lambda0 = 0.5 and a raw
+        // first step of (10, 0.6) / 1.5 = (6.67, 0.4). The 0.5 cap clips x to 0.5 while
+        // y's 0.4 stays unclipped, so the recorded trial point is the clipped step.
+        let opts = Opts {
+            tau: 0.5,
+            step_limit: Some(0.5),
+            ..Opts::default()
+        };
+        let (status, accepted) = run_trace(&[0.0, 0.0], &[10.0, 0.6], &opts);
+        assert_eq!(status, Status::Converged, "{accepted:?}");
+        let r0 = DVector::from_column_slice(&[-10.0, -0.6]);
+        let delta = &accepted[1] - &accepted[0];
+        assert!((delta[0] - 0.5).abs() < 1e-9, "{accepted:?}");
+        assert!((delta[1] - 0.4).abs() < 1e-9, "{accepted:?}");
+        // Independent prediction for the clipped step, from the stub's known J (= I,
+        // so J delta = delta) and r at the accepted start: -2 rᵀ(J δ) - |J δ|².
+        let jd = delta.clone();
+        let pred_independent = -2.0 * r0.dot(&jd) - jd.norm_squared();
+        let sse = |x: &DVector<f64>| (x[0] - 10.0).powi(2) + (x[1] - 0.6).powi(2);
+        let reduction = sse(&accepted[0]) - sse(&accepted[1]);
+        // A linear stub makes the actual reduction identical to the clipped prediction.
+        assert!(
+            (reduction - pred_independent).abs() < 1e-9,
+            "reduction {reduction} != independent pred {pred_independent}"
+        );
+        // The prediction actually used surfaces only in the next damping, via
+        // rho = reduction / pred: the independent pred gives rho = 1, hence the
+        // factor max(1/3, 1 - (2rho - 1)^3) = 1/3 and lambda1 = 0.5 / 3. The second
+        // y step is unclipped, so accepted[2][1] must equal y1 + (0.6 - y1)/(1 + lambda1).
+        // Keeping the unclipped prediction (~89.2) instead would give rho ~0.11,
+        // lambda1 ~0.73 and y2 ~0.516 rather than ~0.571, so this pins pred_used.
+        let rho_independent = reduction / pred_independent;
+        let factor = f64::max(1.0 / 3.0, 1.0 - (2.0 * rho_independent - 1.0).powi(3));
+        let lambda1 = 0.5 * factor;
+        let expected_y2 = accepted[1][1] + (0.6 - accepted[1][1]) / (1.0 + lambda1);
+        assert!(
+            (accepted[2][1] - expected_y2).abs() < 1e-9,
+            "y2 {} != {expected_y2} from independent pred {pred_independent}; {accepted:?}",
+            accepted[2][1]
+        );
     }
 
     #[test]

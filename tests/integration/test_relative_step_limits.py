@@ -4,6 +4,8 @@ Exact accepted-step traces are checked in the Rust solver tests; here the public
 checks convergence, route treatment, bounds interaction and validation.
 """
 
+import time
+
 import numpy as np
 import pytest
 
@@ -97,6 +99,56 @@ def test_damping_retries_do_not_converge_on_a_tiny_xtol_step():
     p0 = [-1.47096658468455, 0.4995707431173337, 2.0629061697389446]
     r = m.fit(x, y, p0=p0, budget_ms=500, step_limit=1e-4)
     assert r.status != "converged"
+
+
+def test_timed_convergence_separable_and_nonlinear_with_and_without_cap():
+    # Timed convergence comparison for the capped option (owner review, #271): each fit is
+    # timed with a wall clock and the wall time / nfev are printed for the record; no
+    # assertion is made on time (it varies by machine and load), only that capped and
+    # uncapped fits converge to the same parameters. The separable model ("a*exp(-b*x) + c",
+    # linear in a and c) runs its linear parameters as ordinary capped variables because a
+    # step limit disables variable projection; the nonlinear model has no linear parameters.
+    def timed(label, fit):
+        start = time.perf_counter()
+        result = fit()
+        wall_ms = (time.perf_counter() - start) * 1e3
+        print(
+            f"{label}: wall={wall_ms:.3f} ms time_ms={result.time_ms:.3f} ms "
+            f"nfev={result.nfev} steps={result.steps} status={result.status}"
+        )
+        return result
+
+    x = np.linspace(0, 5, 600)
+    separable = sf.compile("a*exp(-b*x) + c")
+    nonlinear = sf.compile("exp(-a*x)*sin(b*x)")
+    cases = [
+        (
+            "separable",
+            separable,
+            2.0 * np.exp(-0.7 * x) + 0.3,
+            [1, 1, 0],
+            [2.0, 0.7, 0.3],
+        ),
+        (
+            "nonlinear",
+            nonlinear,
+            np.exp(-0.8 * x) * np.sin(2.3 * x),
+            [0.5, 1.5],
+            [0.8, 2.3],
+        ),
+    ]
+    for label, model, y, p0, truth in cases:
+        free = timed(
+            f"{label} step_limit=None",
+            lambda model=model, y=y, p0=p0: model.fit(x, y, p0=p0, budget_ms=500, step_limit=None),
+        )
+        capped = timed(
+            f"{label} step_limit=0.05",
+            lambda model=model, y=y, p0=p0: model.fit(x, y, p0=p0, budget_ms=500, step_limit=0.05),
+        )
+        assert free.success and capped.success, (label, free, capped)
+        np.testing.assert_allclose(capped.params, free.params, rtol=1e-9, atol=1e-12)
+        np.testing.assert_allclose(capped.params, truth, rtol=1e-9, atol=1e-12)
 
 
 def test_pool_and_profile_forward_the_step_limit():

@@ -196,7 +196,9 @@ class Model:
         `step_limit=r` (finite, > 0) caps every LM step at |Δθᵢ| ≤ r(1 + |θᵢ|) — for a
         transformed parameter, at |Δzᵢ| ≤ r(1 + |zᵢ|) in the optimised variable z, not θ —
         with the predicted reduction computed for the clipped step; while set, variable
-        projection is off so linear parameters are capped too. `None` (the default) is uncapped."""
+        projection is off so linear parameters are capped too. `None` (the default) is uncapped.
+        The cap limits LM steps only; starting-point estimation/structural initialisation
+        before LM is not capped."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)

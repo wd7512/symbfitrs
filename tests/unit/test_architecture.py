@@ -48,10 +48,11 @@ BUDGETS = {
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
-    # +21 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards;
-    # the const CAPPED dispatch keeps the default loop identical to dev (the CI timing
-    # gate measured every runtime-check version ~0.7% slower).
-    "src/solvers/core.rs": 251,
+    # +29 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
+    # with the capped loops out of line in run_capped; the const CAPPED dispatch keeps the
+    # default loops identical to dev (the CI timing gate measured every runtime-check
+    # version ~0.7% slower).
+    "src/solvers/core.rs": 259,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
@@ -65,8 +66,9 @@ BUDGETS = {
     # +11 (owner-approved, #270): _result fills FitResult.__dict__ directly (~0.5 µs/fit faster).
     # +23 (owner-approved, #269): +12 own lines, +11 from docstrings merged with #270.
     # +2 (owner-approved, perf): fit_many skips bounds work for unbounded jobs (~340 ns/job).
-    # +6 (owner-approved, #271): this feature's own production lines.
-    "python/symbfitrs/__init__.py": 338,
+    # +8 (owner-approved, #271): this feature's own production lines, including the
+    # step_limit docstring clarification (+2) that the cap limits LM steps only.
+    "python/symbfitrs/__init__.py": 340,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
