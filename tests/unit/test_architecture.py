@@ -35,8 +35,7 @@ BUDGETS = {
     # +19 (owner-approved, #276): this feature's own production lines (transforms argument).
     # +9 (owner-approved, #270): this feature's own production lines.
     # +13 (owner-approved, #269): this feature's own production lines.
-    # +29 (owner-approved, perf): cached status/reason Python strings (~37 ns/fit).
-    "src/python.rs": 290,
+    "src/python.rs": 261,
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     "src/problem.rs": 299,
     "src/driver.rs": 292,

@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyString;
 
 use crate::problem::Transform;
 use crate::{driver, tape, Data, FitJob, FitOptions, FitResult, Model as RustModel};
@@ -49,55 +48,21 @@ fn data((x, y, w, p0): RawData) -> PyResult<Data> {
 }
 
 type Stats = (usize, f64, usize, usize, Option<(Vec<f64>, Vec<f64>)>);
-type PyOutcome<'py> = (
+type PyOutcome = (
     Vec<String>,
     Vec<f64>,
     f64,
-    Bound<'py, PyString>,
+    &'static str,
     String,
-    Bound<'py, PyString>,
+    &'static str,
     Stats,
 );
 
-/// Cached Python strings for the known `status` values, so a fit does not
-/// allocate a fresh string for it on every call; unknown values fall back
-/// to a fresh string with the same value.
-fn status_str<'py>(py: Python<'py>, status: &str) -> Bound<'py, PyString> {
-    match status {
-        "converged" => pyo3::intern!(py, "converged").clone(),
-        "stalled" => pyo3::intern!(py, "stalled").clone(),
-        "deadline" => pyo3::intern!(py, "deadline").clone(),
-        "max_iterations" => pyo3::intern!(py, "max_iterations").clone(),
-        "max_nfev" => pyo3::intern!(py, "max_nfev").clone(),
-        "failure" => pyo3::intern!(py, "failure").clone(),
-        other => PyString::new(py, other),
-    }
-}
-
-/// Cached Python strings for the known `reason` values (see `status_str`).
-fn reason_str<'py>(py: Python<'py>, reason: &str) -> Bound<'py, PyString> {
-    match reason {
-        "" => pyo3::intern!(py, "").clone(),
-        "ftol" => pyo3::intern!(py, "ftol").clone(),
-        "xtol" => pyo3::intern!(py, "xtol").clone(),
-        "gtol" => pyo3::intern!(py, "gtol").clone(),
-        "exact" => pyo3::intern!(py, "exact").clone(),
-        "linear" => pyo3::intern!(py, "linear").clone(),
-        other => PyString::new(py, other),
-    }
-}
-
-fn out<'py>(py: Python<'py>, r: FitResult) -> PyOutcome<'py> {
+fn out(r: FitResult) -> PyOutcome {
     let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
     let stats = (r.nfev, r.time_ms, r.steps, r.n_nonfinite, history);
     (
-        r.names,
-        r.params,
-        r.loss,
-        status_str(py, r.status),
-        r.message,
-        reason_str(py, r.reason),
-        stats,
+        r.names, r.params, r.loss, r.status, r.message, r.reason, stats,
     )
 }
 
@@ -161,9 +126,9 @@ impl Model {
 
     #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
-    fn fit<'py>(
+    fn fit(
         &self,
-        py: Python<'py>,
+        py: Python<'_>,
         raw: RawData,
         budget_ms: Option<f64>,
         history: bool,
@@ -175,7 +140,7 @@ impl Model {
         gtol: Option<f64>,
         max_iterations: Option<usize>,
         max_nfev: Option<usize>,
-    ) -> PyResult<PyOutcome<'py>> {
+    ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         let transforms = transforms
             .map(|s| {
@@ -210,7 +175,7 @@ impl Model {
                 },
             )
         })
-        .map(|r| out(py, r))
+        .map(out)
         .map_err(PyValueError::new_err)
     }
 }
@@ -260,7 +225,7 @@ fn fit_many(
     options: RawOptions,
     threads: usize,
     progress: Option<Py<PyAny>>,
-) -> PyResult<Vec<(Option<PyOutcome<'_>>, String)>> {
+) -> PyResult<Vec<(Option<PyOutcome>, String)>> {
     let n = jobs.len();
     let jobs = raw_jobs(jobs, options)?;
     let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
@@ -305,7 +270,7 @@ fn fit_many(
     Ok(results
         .into_iter()
         .map(|r| match r {
-            Ok(o) => (Some(out(py, o)), String::new()),
+            Ok(o) => (Some(out(o)), String::new()),
             Err(e) => (None, e),
         })
         .collect())
