@@ -304,7 +304,6 @@ def _exp_problem():
     return x, 2.0 * np.exp(-0.7 * x) + 0.3
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_trace_is_opt_in_and_starts_at_the_start():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -318,7 +317,6 @@ def test_trace_is_opt_in_and_starts_at_the_start():
     np.testing.assert_allclose(r.trace[-1], r.params)  # accepted updates only improve the loss
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -326,7 +324,7 @@ def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     assert full.steps > 3
     for k in (0, 1, 3):
         r = m.fit(x, y, p0=[1, 1, 0], trace=True, max_steps=k)
-        assert (r.status, r.steps, len(r.trace)) == ("max_steps", k, k + 1)
+        assert (r.status, r.steps, len(r.trace)) == ("max_iterations", k, k + 1)
         np.testing.assert_array_equal(r.trace, full.trace[: k + 1])
         np.testing.assert_array_equal(r.params, r.trace[-1])
     # a cap beyond convergence changes nothing
@@ -334,7 +332,6 @@ def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     assert r.status == full.status and r.steps == full.steps
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_trace_follows_names_order_on_the_fallback_and_linear_paths():
     x, y = _exp_problem()
     lin = sf.compile("a*x + c").fit(x, 3 * x + 1, trace=True)  # fully linear: one solve
@@ -343,7 +340,6 @@ def test_trace_follows_names_order_on_the_fallback_and_linear_paths():
     assert full.trace.shape[1] == 2 and full.steps <= 2
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_deadline_keeps_the_trace_so_far():
     x, y = _exp_problem()
     r = sf.compile("a*exp(-b*x) + c").fit(x, y, p0=[1, 1, 0], budget_ms=0.0, trace=True)
@@ -351,7 +347,6 @@ def test_deadline_keeps_the_trace_so_far():
     assert len(r.trace) in (0, r.steps + 1)  # nothing evaluated, or the steps taken so far
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_fit_many_trace_matches_fit():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -359,7 +354,7 @@ def test_fit_many_trace_matches_fit():
     pooled = sf.Pool(threads=2).fit_many(jobs, progress=False, trace=True, max_steps=4)
     for (_, xx, yy, p0), got in zip(jobs, pooled, strict=True):
         want = m.fit(xx, yy, p0=p0, trace=True, max_steps=4)
-        assert got.status == want.status == "max_steps" and got.steps == 4
+        assert got.status == want.status == "max_iterations" and got.steps == 4
         np.testing.assert_array_equal(got.trace, want.trace)
     assert sf.Pool(threads=1).fit_many(jobs, progress=False)[0].trace is None
 
@@ -410,7 +405,6 @@ def test_fit_many_takes_bounds_by_name():
         sf.Pool(threads=1).fit_many(jobs, bounds={"aa": (0, None)}, progress=False)
 
 
-@pytest.mark.skip(reason="Re-entry in #11 (several starts)")
 def test_bounds_apply_to_every_start_and_reject_empty_boxes():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -421,7 +415,6 @@ def test_bounds_apply_to_every_start_and_reject_empty_boxes():
         m.fit(x, y, bounds={"b": (np.inf, np.inf)})
 
 
-@pytest.mark.skip(reason="Re-entry in #11")
 def test_several_starts_keep_the_best():
     m = sf.compile("a*sin(c*x)")
     x = np.arange(200) * 0.05
@@ -436,7 +429,6 @@ def test_several_starts_keep_the_best():
         m.fit(x, y, p0=np.ones((1, 2, 2)))
 
 
-@pytest.mark.skip(reason="Re-entry in #11")
 def test_fit_many_takes_several_starts():
     m = sf.compile("a*sin(c*x)")
     x = np.arange(200) * 0.05
@@ -579,10 +571,10 @@ def test_declared_parameter_may_share_a_function_name():
 
 def test_a_malformed_start_fails_only_its_own_job():
     m = sf.compile("a*x + b")
-    with pytest.raises(TypeError):
-        m.fit(X, Y, p0=[[1, 2], [3, 4]])
+    with pytest.raises(ValueError):
+        m.fit(X, Y, p0=np.ones((1, 2, 2)))
     bad, good = sf.Pool(threads=2).fit_many(
-        [(m, X, X, [[1, 2], [3, 4]]), (m, X, X, [1.0, 1.0])], progress=False
+        [(m, X, X, np.ones((1, 2, 2))), (m, X, X, [1.0, 1.0])], progress=False
     )
     assert bad.status == "error" and good.status == "converged"
 

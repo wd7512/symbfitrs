@@ -1,7 +1,12 @@
 from collections.abc import Callable
 
-RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
+RawData = tuple[list[bytes], bytes, bytes | None, list[float] | list[list[float]] | None]
 RawBounds = tuple[list[float], list[float]]
+Extra = tuple[
+    tuple[list[float], list[float]] | None,
+    list[list[float]] | None,
+    tuple[list[float], list[list[float]]] | None,
+]
 RawOptions = tuple[
     float | None,
     int | None,
@@ -11,8 +16,9 @@ RawOptions = tuple[
     float | None,
     float | None,
     float | None,
+    bool,
 ]
-Stats = tuple[int, float, int, int, tuple[list[float], list[float]] | None]
+Stats = tuple[int, float, int, int, Extra | None]
 RawResult = tuple[list[str], list[float], float, str, str, str, Stats]
 
 RANK_RTOL: float  # rank cut-off: singular values below RANK_RTOL·σ_max·max(m, n) are zero
@@ -38,6 +44,7 @@ class Model:
         max_iterations: int | None = None,
         max_nfev: int | None = None,
         step_limit: float | None = None,
+        trace: bool = False,
     ) -> RawResult: ...
     def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
     def rescore(self, raw: RawData, candidates: list[list[float]]) -> list[tuple[float, float]]: ...

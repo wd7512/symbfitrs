@@ -43,12 +43,14 @@ def test_single_fit_counts_without_a_deadline():
 
 def test_budget_ms_none_requires_a_work_limit():
     m = sf.compile("a*exp(-b*x) + c")
-    with pytest.raises(ValueError, match="requires max_iterations or max_nfev"):
+    with pytest.raises(ValueError, match="requires max_iterations, max_nfev or max_steps"):
         m.fit(X, Y, p0=[1, 1, 0], budget_ms=None)
     with pytest.raises(ValueError):
         m.fit(X, Y, p0=[1, 1, 0], budget_ms=None, max_nfev=-1)
     with pytest.raises(ValueError):
         sf.Pool(2).fit_many([(m, X, Y)], budget_ms=None, progress=False)
+    # `max_steps` is the same accepted-step cap, so it counts as the work limit
+    assert m.fit(X, Y, p0=[1, 1, 0], budget_ms=None, max_steps=2).steps <= 2
 
 
 def test_linear_route_counts_its_single_evaluation():

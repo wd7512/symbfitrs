@@ -30,7 +30,12 @@ class FitResult:
     `status` is "converged", "stalled" (no further progress), "deadline", "max_iterations" or
     "max_nfev" (that limit spent; `params` is the best so far), "failure" or "error" (see
     `message`). When converged, `reason` names the stopping criterion ("ftol", "xtol", "gtol",
-    "exact" or "linear"); empty otherwise.
+    "exact" or "linear"); empty otherwise. With `trace=True`, `trace` holds the winning start's
+    initial point and every accepted iterate, one row per step in `names` order.
+
+    With a 2-D `p0`, `nfev`, `n_nonfinite` and `time_ms` cover every start, while `steps`,
+    `status`, `message`, `reason`, `history_*` and `trace` describe the start that won (its
+    `history_*` times are local to that start); `start_losses` / `start_params` report each.
     """
 
     names: tuple[str, ...]
@@ -42,16 +47,36 @@ class FitResult:
     time_ms: float = 0.0
     steps: int = 0
     n_nonfinite: int = 0
-    _history: tuple[list[float], list[float]] | None = field(default=None, repr=False)
+    # (history, trace, starts) as Rust returned them, or None when all three are: one field
+    # keeps the frozen dataclass as cheap to build as before. starts None means one start.
+    _extra: tuple | None = field(default=None, repr=False)
     reason: str = ""
 
     @property
+    def trace(self) -> np.ndarray | None:
+        rows = self._extra and self._extra[1]
+        return None if rows is None else np.asarray(rows, dtype=float).reshape(-1, len(self.names))
+
+    @property
+    def start_losses(self) -> np.ndarray:
+        starts = self._extra and self._extra[2]
+        return np.asarray([self.loss] if starts is None else starts[0], dtype=float)
+
+    @property
+    def start_params(self) -> np.ndarray:
+        starts = self._extra and self._extra[2]
+        rows = [self.params] if starts is None else starts[1]
+        return np.array(rows, dtype=float, ndmin=2)  # an error result has one empty row
+
+    @property
     def history_ms(self) -> np.ndarray:
-        return np.asarray(self._history[0] if self._history else [])
+        history = self._extra and self._extra[0]
+        return np.asarray(history[0] if history else [])
 
     @property
     def history_loss(self) -> np.ndarray:
-        return np.asarray(self._history[1] if self._history else [])
+        history = self._extra and self._extra[0]
+        return np.asarray(history[1] if history else [])
 
     @property
     def converged(self) -> bool:
@@ -111,7 +136,29 @@ def _args(variables, x, y, weights, p0):
     m = len(yb) // 8
     xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
     w = None if weights is None else _bytes(weights, m, "weights")
-    return xs, yb, w, None if p0 is None else [float(v) for v in p0]
+    # One start is the common case: convert it as before multi-start. A list skips the ndim
+    # lookup; a nested list fails float() and goes to _starts.
+    if p0 is not None and (type(p0) is list or getattr(p0, "ndim", 1) == 1):
+        try:
+            return xs, yb, w, [float(v) for v in p0]
+        except TypeError:
+            pass
+    return xs, yb, w, None if p0 is None else _starts(p0)
+
+
+def _starts(p0) -> list[float] | list[list[float]]:
+    """Several starts (or an array start) as nested or flat lists; `_args` handles None."""
+    a = np.asarray(p0, dtype=np.float64)
+    if a.ndim not in (1, 2) or not len(a):
+        raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row, at least one)")
+    return a.tolist()
+
+
+def _max_steps(k, max_iterations):
+    # `max_steps` is the accepted-step cap `max_iterations` under its #183 name; it wins.
+    if k is not None and (int(k) != k or k < 0):
+        raise ValueError("max_steps must be a non-negative integer")
+    return max_iterations if k is None else int(k)
 
 
 def _transforms(params, transforms):
@@ -128,7 +175,7 @@ def _transforms(params, transforms):
 
 def _budget(budget_ms, max_iterations, max_nfev):
     if budget_ms is None and max_iterations is None and max_nfev is None:
-        raise ValueError("budget_ms=None requires max_iterations or max_nfev")
+        raise ValueError("budget_ms=None requires max_iterations, max_nfev or max_steps")
     if any(v is not None and (not isinstance(v, int) or v < 0) for v in (max_iterations, max_nfev)):
         raise ValueError("max_iterations and max_nfev must be non-negative ints or None")
     return (None if budget_ms is None else float(budget_ms), max_iterations, max_nfev)
@@ -137,7 +184,7 @@ def _budget(budget_ms, max_iterations, max_nfev):
 def _result(raw) -> FitResult:
     # Fill __dict__ directly: the frozen __init__'s per-field object.__setattr__ cost ~0.5 µs
     # per fit, a visible share of small fits (FitResult has no __post_init__ to skip).
-    names, params, loss, status, message, reason, (nfev, ms, steps, nonfinite, history) = raw
+    names, params, loss, status, message, reason, (nfev, ms, steps, nonfinite, extra) = raw
     result = object.__new__(FitResult)
     result.__dict__.update(
         names=tuple(names),
@@ -149,7 +196,7 @@ def _result(raw) -> FitResult:
         time_ms=ms,
         steps=steps,
         n_nonfinite=nonfinite,
-        _history=history,
+        _extra=extra,
         reason=reason,
     )
     return result
@@ -180,14 +227,15 @@ class Model:
     def fit(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
         max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
-        transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None
+        transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None,
+        trace: bool = False, max_steps: int | None = None
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`, or with
-        no deadline when `budget_ms=None` (which then requires `max_iterations` or `max_nfev`).
-        `nfev` counts the initial evaluation and every rejected or non-finite trial; `steps`
-        counts only accepted updates (linear route: none). `bounds={name: (lo, hi)}` keeps params
-        in their box (None side free, lo==hi fixes). `ftol`/`xtol`/`gtol` override the stopping
-        tolerances (finite and non-negative; see `FitResult.reason`).
+        no deadline when `budget_ms=None` (which then requires `max_iterations`, `max_nfev` or
+        `max_steps`). `nfev` counts the initial evaluation and every rejected or non-finite
+        trial; `steps` counts only accepted updates (linear route: none). `bounds={name: (lo, hi)}`
+        keeps params in their box (None side free, lo==hi fixes). `ftol`/`xtol`/`gtol` override the
+        stopping tolerances (finite and non-negative; see `FitResult.reason`).
         `transforms={name: "log"}` optimises z = log θ (so θ > 0) and `("logit", lo, hi)` optimises
         z = logit θ on (lo, hi): starts and results stay in physical units, a start outside the
         domain is a ValueError, bounds are mapped into the optimised space (a log bound at or
@@ -198,14 +246,26 @@ class Model:
         with the predicted reduction computed for the clipped step; while set, variable
         projection is off so linear parameters are capped too. `None` (the default) is uncapped.
         The cap limits LM steps only; starting-point estimation/structural initialisation
-        before LM is not capped."""
+        before LM is not capped.
+
+        A 2-D `p0` fits each row in turn with an equal share of the budget left; the lowest loss
+        wins and `start_losses` / `start_params` report every start. `nfev`, `n_nonfinite` and
+        `time_ms` cover all of them, while `steps`, `status`, `message`, `reason`, `history_*` and
+        `trace` describe the winning start (see `FitResult`).
+        `trace=True` returns that start's initial point and every accepted iterate in
+        `FitResult.trace`. `max_steps=k` stops a start after k accepted steps with status
+        "max_iterations": the same accepted-step cap as `max_iterations`, applied per start, and
+        when both are given `max_steps` is the one that applies."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
-        if budget_ms is not None and max_iterations is None and max_nfev is None and step_limit is None:
+        if (budget_ms is not None and max_iterations is None and max_nfev is None
+                and step_limit is None and not trace and max_steps is None):
+            # the plain call: identical to a fit without trace/max_steps
             return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf, ftol, xtol, gtol))
+        max_iterations = _max_steps(max_steps, max_iterations)
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit))
+        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
@@ -339,11 +399,14 @@ class Pool:
         xtol=None,
         gtol=None,
         step_limit=None,
+        trace: bool = False,
+        max_steps: int | None = None,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights[, bounds]]]). Results come back in
         job order; a job that cannot run gets status "error" instead of stopping the batch.
         Each job's budget starts when a thread picks it up; `budget_ms=None` drops the deadline
-        and then requires `max_iterations` or `max_nfev` (counted as in `Model.fit`), per job.
+        and then requires `max_iterations`, `max_nfev` or `max_steps` (counted as in
+        `Model.fit`), per job.
         Repeated expressions are compiled once.
 
         `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
@@ -351,9 +414,12 @@ class Pool:
         for each parameter it names; a name its model does not have makes that job an error.
         `ftol`, `xtol` and `gtol` set the stopping tolerances for every job (see `FitResult`);
         an invalid tolerance makes each job "error". `step_limit` applies the relative per-step
-        cap of `Model.fit` to every job."""
+        cap of `Model.fit` to every job. A 2-D `p0` fits each row in turn, and `trace` /
+        `max_steps` are passed to every job (see `Model.fit`).
+        """
         variables = list(variables)
         bounds = dict(bounds or {})
+        max_iterations = _max_steps(max_steps, max_iterations)
         seen, raw, errors, params_cache = set(), [], {}, {}
         for i, job in enumerate(jobs):
             try:
@@ -382,7 +448,7 @@ class Pool:
                     merged.update(own or {})
                     job_bounds = _bounds(params, merged) if merged else None
                 raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
-            except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
+            except (ValueError, TypeError) as e:  # e.g. a malformed p0: only this job fails
                 errors[i] = str(e)
                 raw.append((None, "", [], ([], b"", None, None), None))
         if bounds:
@@ -396,7 +462,7 @@ class Pool:
             bar = tqdm(total=len(raw), unit="fit")
         try:
             budget = _budget(budget_ms, max_iterations, max_nfev)
-            options = (*budget, record_history, ftol, xtol, gtol, step_limit)
+            options = (*budget, record_history, ftol, xtol, gtol, step_limit, trace)
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

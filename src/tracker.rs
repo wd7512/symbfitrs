@@ -38,6 +38,9 @@ pub struct Tracker {
     pub nfev: usize,
     pub steps: usize,
     pub record_history: bool,
+    /// Accepted iterates when tracing is on: the start first, then every accepted step,
+    /// in parameter order. `None` (the default) keeps tracing out of every evaluation.
+    pub trace: Option<Vec<Vec<f64>>>,
     pub n_nonfinite: usize,
     /// Which stopping criterion converged the fit: `ftol`, `xtol`, `gtol`, `exact` or
     /// `linear`; `""` until a fit converges.
@@ -61,6 +64,7 @@ impl Tracker {
             nfev: 0,
             steps: 0,
             record_history: true,
+            trace: None,
             n_nonfinite: 0,
             reason: "",
         }
@@ -122,6 +126,10 @@ impl Tracker {
     }
 
     /// Record a trial with full parameters `theta` and residual sum of squares `sse`.
+    /// Only an improving trial reaches the branch below, which inside the LM loop is
+    /// exactly an accepted step (a rejected trial scores at or above the best so far),
+    /// so tracing the improvement traces the accepted iterates: the start first, then
+    /// one row per accepted step, with no per-step work in the solver loop.
     pub fn record(&mut self, theta: &[f64], sse: f64) -> f64 {
         let loss = sse * self.inv_scale;
         if !loss.is_finite() {
@@ -132,6 +140,9 @@ impl Tracker {
             if self.record_history {
                 self.hist_t_ms.push(self.elapsed_ns() as f64 / 1e6);
                 self.hist_loss.push(loss);
+            }
+            if let Some(trace) = self.trace.as_mut() {
+                trace.push(theta.to_vec());
             }
             self.best_loss = loss;
             match &mut self.best_theta {

@@ -33,16 +33,19 @@ BUDGETS = {
     # +1 (owner-approved, #271): passes the step limit into the solver options.
     "src/fit.rs": 121,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
-    "src/tracker.rs": 157,
+    # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
+    "src/tracker.rs": 162,
     # +19 (owner-approved, #276): this feature's own production lines (transforms argument).
     # +9 (owner-approved, #270): this feature's own production lines.
     # +13 (owner-approved, #269): this feature's own production lines.
     # +4 (owner-approved, #271): the step_limit argument.
-    "src/python.rs": 265,
+    # +33 (owner-approved, #183): multi-start RawData/RawOptions and the trace binding.
+    "src/python.rs": 298,
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     "src/problem.rs": 299,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
-    "src/driver.rs": 296,
+    # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
+    "src/driver.rs": 398,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
@@ -70,7 +73,8 @@ BUDGETS = {
     # +8 (owner-approved, #271): this feature's own production lines, including the
     # step_limit docstring clarification (+2) that the cap limits LM steps only.
     # +3 (owner-approved, #275): mod(x, period) in the compile docstring.
-    "python/symbfitrs/__init__.py": 343,
+    # +51 (owner-approved, #183): multi-start p0, the trace/start accessors and their docs.
+    "python/symbfitrs/__init__.py": 394,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
