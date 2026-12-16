@@ -20,7 +20,15 @@ fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
 /// x columns, y, weights (float64 bytes) and p0.
 type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Option<Vec<f64>>);
 type RawBounds = (Vec<f64>, Vec<f64>);
-type RawOptions = (f64, bool, Option<f64>, Option<f64>, Option<f64>);
+type RawOptions = (
+    Option<f64>,
+    Option<usize>,
+    Option<usize>,
+    bool,
+    Option<f64>,
+    Option<f64>,
+    Option<f64>,
+);
 type RawJob = (
     Option<Py<Model>>,
     String,
@@ -115,26 +123,30 @@ impl Model {
             .map_err(PyValueError::new_err)
     }
 
-    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, ftol=None, xtol=None, gtol=None))]
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
         py: Python<'_>,
         raw: RawData,
-        budget_ms: f64,
+        budget_ms: Option<f64>,
         history: bool,
         lower: Option<Vec<f64>>,
         upper: Option<Vec<f64>>,
         ftol: Option<f64>,
         xtol: Option<f64>,
         gtol: Option<f64>,
+        max_iterations: Option<usize>,
+        max_nfev: Option<usize>,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         py.detach(|| {
             self.0.fit(
                 d,
                 &FitOptions {
-                    budget_ms,
+                    budget_ms: budget_ms.unwrap_or(f64::INFINITY),
+                    max_iterations,
+                    max_nfev,
                     record_history: history,
                     lower,
                     upper,
@@ -159,7 +171,7 @@ fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> P
 
 fn raw_jobs(
     jobs: Vec<RawJob>,
-    (budget_ms, record_history, ftol, xtol, gtol): RawOptions,
+    (budget_ms, max_iterations, max_nfev, record_history, ftol, xtol, gtol): RawOptions,
 ) -> PyResult<Vec<FitJob>> {
     jobs.into_iter()
         .map(|(model, expr, variables, raw, bounds)| {
@@ -170,7 +182,8 @@ fn raw_jobs(
             let data = data(raw)?;
             let (lower, upper) =
                 bounds.map_or((None, None), |(lower, upper)| (Some(lower), Some(upper)));
-            let mut options = FitOptions::new(budget_ms, record_history);
+            let mut options = FitOptions::new(budget_ms.unwrap_or(f64::INFINITY), record_history);
+            (options.max_iterations, options.max_nfev) = (max_iterations, max_nfev);
             (options.lower, options.upper) = (lower, upper);
             (options.ftol, options.xtol, options.gtol) = (ftol, xtol, gtol);
             Ok(FitJob {

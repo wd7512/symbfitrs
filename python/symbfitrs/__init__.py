@@ -28,9 +28,10 @@ __version__ = version("symbfitrs")
 class FitResult:
     """Best parameters found and how the fit ended.
 
-    `status` is "converged", "stalled" (no further progress), "deadline" (budget spent; `params`
-    is the best so far), "failure" or "error" (the job could not run; see `message`). When the fit
-    converged, `reason` names the stopping criterion ("ftol", "xtol", "gtol", "exact" or "linear").
+    `status` is "converged", "stalled" (no further progress), "deadline", "max_iterations" or
+    "max_nfev" (that limit spent; `params` is the best so far), "failure" or "error" (see
+    `message`). When converged, `reason` names the stopping criterion ("ftol", "xtol", "gtol",
+    "exact" or "linear"); empty otherwise.
     """
 
     names: tuple[str, ...]
@@ -114,6 +115,14 @@ def _args(variables, x, y, weights, p0):
     return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
+def _budget(budget_ms, max_iterations, max_nfev):
+    if budget_ms is None and max_iterations is None and max_nfev is None:
+        raise ValueError("budget_ms=None requires max_iterations or max_nfev")
+    if any(v is not None and (not isinstance(v, int) or v < 0) for v in (max_iterations, max_nfev)):
+        raise ValueError("max_iterations and max_nfev must be non-negative ints or None")
+    return (None if budget_ms is None else float(budget_ms), max_iterations, max_nfev)
+
+
 def _result(raw) -> FitResult:
     # Fill __dict__ directly: the frozen __init__'s per-field object.__setattr__ cost ~0.5 µs
     # per fit, a visible share of small fits (FitResult has no __post_init__ to skip).
@@ -158,26 +167,36 @@ class Model:
 
     # fmt: off
     def fit(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, ftol=None,
-        xtol=None, gtol=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
+        max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
+        ftol=None, xtol=None, gtol=None
     ) -> FitResult:
-        """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`.
-
-        `bounds={name: (lo, hi)}` keeps every parameter inside its box; None leaves a side
-        unbounded, and lo == hi fixes a parameter. `ftol`/`xtol`/`gtol` override the stopping
+        """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`, or with
+        no deadline when `budget_ms=None` (which then requires `max_iterations` or `max_nfev`).
+        `nfev` counts the initial evaluation and every rejected or non-finite trial; `steps`
+        counts only accepted updates (linear route: none). `bounds={name: (lo, hi)}` keeps params
+        in their box (None side free, lo==hi fixes). `ftol`/`xtol`/`gtol` override the stopping
         tolerances (finite and non-negative; see `FitResult.reason`)."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), False, lower, upper, ftol, xtol, gtol))
+        if budget_ms is not None and max_iterations is None and max_nfev is None:
+            return _result(self._core.fit(data, float(budget_ms), False, lower, upper, ftol, xtol, gtol))
+        budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
+        return _result(self._core.fit(data, budget_ms, False, lower, upper, ftol, xtol, gtol, max_iterations, max_nfev))
 
     def fit_with_history(  # noqa: PLR0913
-        self, x, y, *, p0=None, weights=None, budget_ms: float = 5.0, bounds=None, ftol=None,
-        xtol=None, gtol=None
+        self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
+        max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
+        ftol=None, xtol=None, gtol=None
     ) -> FitResult:
-        """Fit, record elapsed times and strictly improving losses, and allow `bounds` and tolerances."""
+        """Fit, record elapsed times and strictly improving losses, and allow `bounds`,
+        work limits and tolerances as in `fit`."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         data = _args(self.variables, x, y, weights, p0)
-        return _result(self._core.fit(data, float(budget_ms), True, lower, upper, ftol, xtol, gtol))
+        if budget_ms is not None and max_iterations is None and max_nfev is None:
+            return _result(self._core.fit(data, float(budget_ms), True, lower, upper, ftol, xtol, gtol))
+        budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
+        return _result(self._core.fit(data, budget_ms, True, lower, upper, ftol, xtol, gtol, max_iterations, max_nfev))
     # fmt: on
 
     def _evaluate(self, x, params, jacobian):
@@ -283,7 +302,9 @@ class Pool:
         jobs: Iterable[tuple],
         *,
         variables: Sequence[str] = ("x",),
-        budget_ms: float = 5.0,
+        budget_ms: float | None = 5.0,
+        max_iterations: int | None = None,
+        max_nfev: int | None = None,
         progress: bool = True,
         record_history: bool = False,
         bounds=None,
@@ -293,7 +314,9 @@ class Pool:
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights[, bounds]]]). Results come back in
         job order; a job that cannot run gets status "error" instead of stopping the batch.
-        Each job's budget starts when a thread picks it up. Repeated expressions are compiled once.
+        Each job's budget starts when a thread picks it up; `budget_ms=None` drops the deadline
+        and then requires `max_iterations` or `max_nfev` (counted as in `Model.fit`), per job.
+        Repeated expressions are compiled once.
 
         `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
         that matches no job raises ValueError. A job's own `bounds` overrides the shared `bounds`
@@ -341,7 +364,8 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            options = float(budget_ms), record_history, ftol, xtol, gtol
+            budget = _budget(budget_ms, max_iterations, max_nfev)
+            options = (*budget, record_history, ftol, xtol, gtol)
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

@@ -51,6 +51,8 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
 /// original closed-form loop; only the bounded instantiation carries the active-set work.
+/// Work limits are plain runtime checks rather than a `BUDGETED` const parameter, which
+/// doubled the compiled LM loop.
 #[allow(clippy::too_many_lines)]
 fn run<F: Lsq, const BOUNDED: bool>(
     f: &mut F,
@@ -60,7 +62,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let (n, m) = f.dims();
     let bounds = Bounds::new(n, &o.lower, &o.upper);
     let mut x = x0.clone(); // the driver clamps the start into any bounds
+    let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
+    if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
+        return Ok(Status::Limit("max_nfev"));
+    }
     let mut sse = f.residual(&x, &mut r)?;
     if !sse.is_finite() {
         return Ok(Status::Failure("non-finite initial residual".into()));
@@ -119,6 +125,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 return Ok(f.tracker().converged("xtol"));
             }
+            if max_iterations.is_some_and(|m| f.tracker().steps >= m) {
+                return Ok(Status::Limit("max_iterations"));
+            }
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
             }
@@ -142,6 +151,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 step.copy_from(&delta.component_mul(&d));
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
+            }
+            if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
+                return Ok(Status::Limit("max_nfev"));
             }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {

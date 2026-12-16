@@ -86,6 +86,9 @@ pub(crate) fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
 
 /// One projected solve with α = Φ⁺(y − c); the left basis is not needed.
 fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
+    if tr.max_nfev.is_some_and(|m| tr.nfev >= m) {
+        return Status::Limit("max_nfev");
+    }
     let solved = tr.timed(|| {
         let (m, k) = (prob.m, prob.lin.len());
         let theta0 = vec![0.0; prob.p];

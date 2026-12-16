@@ -22,6 +22,11 @@ pub struct Tracker {
     /// `sampled_check` calls still to skip before the clock is sampled again.
     checks_to_skip: u32,
     pub(crate) inv_scale: f64,
+    /// Caps on accepted steps and residual evaluations; `None` leaves a counter uncapped.
+    /// Counting is the counters' own: the initial evaluation, every rejected trial and every
+    /// non-finite trial each spend one evaluation, while only accepted steps spend an iteration.
+    pub max_iterations: Option<usize>,
+    pub max_nfev: Option<usize>,
     pub best_loss: f64,
     pub best_theta: Option<Vec<f64>>,
     pub hist_t_ms: Vec<f64>,
@@ -43,6 +48,8 @@ impl Tracker {
             check_every: None,
             checks_to_skip: 0,
             inv_scale,
+            max_iterations: None,
+            max_nfev: None,
             best_loss: f64::INFINITY,
             best_theta: None,
             hist_t_ms: Vec::new(),
