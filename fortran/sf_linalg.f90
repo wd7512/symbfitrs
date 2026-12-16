@@ -36,11 +36,6 @@ module sf_linalg
     real(real64), allocatable :: L(:,:)
     type(sf_factor) :: fac
     integer, allocatable :: keep(:)
-    ! Upcoming projected_fit calls on this object to skip the normal-fit
-    ! attempt straight to the SVD path (see projected_fit). Survives
-    ! proj_free, like sf_factor's workspace cache; a fresh projection
-    ! (one per lm_solve) starts at 0, so this never leaks across fits.
-    integer :: norm_skip = 0
   end type sf_projection
 
   type, public :: sf_lmfac
@@ -772,38 +767,23 @@ contains
     real(real64), allocatable :: L(:,:)
     call proj_free(proj)
     n = size(a, 2)
-    ! Normal-attempt skip-retry: for ill-conditioned bases (e.g. the
-    ! exp_mixture Phi, where only ~12 of 50 singular values are above the
-    ! rank tol and dpotrf on the Gram matrix fails at every trial) the
-    ! dsyrk+dpotrf attempt is pure waste before the QR+SVD path. After a
-    ! failure, skip the attempt for the next 7 calls on this projection
-    ! and retry on the 8th, so a basis that becomes well-conditioned
-    ! again (or was only transiently singular) returns to the cheap path
-    ! within a few trials instead of paying QR+SVD throughout; the SVD
-    ! path taken meanwhile is the same fallback the old code took after
-    ! the failed attempt, and when the normal path would succeed its
-    ! pivot check (lo > 1e-5*hi) implies no singular value is near the
-    ! truncation tol, so the two alphas agree to rounding. A success
-    ! clears the skip. Measured: normal-fit failures on exp_mixture
-    ! p99/p64 dropped from every trial to every 8th (~85% of the wasted
-    ! gram+chol attempts), with no change in panel nfev.
+    ! Match Rust: always try the normal-equations projection first and fall
+    ! back to the SVD only when it fails. A skip-retry heuristic here (after a
+    ! failure, skip the attempt for the next calls) saved the wasted
+    ! gram+chol work on ill-conditioned bases but made the normal-vs-SVD
+    ! choice diverge from Rust's projected_fit, and the two paths solve a
+    ! different alpha whenever a singular value sits near the rank tol.
     ok = .false.
-    if (proj%norm_skip > 0) then
-      proj%norm_skip = proj%norm_skip - 1
-    else
-      allocate(L(n, n))
-      call normal_fit(a, b, alpha, L, ok)
-      if (ok) then
-        proj%norm_skip = 0
-        allocate(proj%L(n, n))
-        proj%L = L
-        proj%kind = 1
-        deallocate(L)
-        return
-      end if
-      proj%norm_skip = 7
+    allocate(L(n, n))
+    call normal_fit(a, b, alpha, L, ok)
+    if (ok) then
+      allocate(proj%L(n, n))
+      proj%L = L
+      proj%kind = 1
       deallocate(L)
+      return
     end if
+    deallocate(L)
     call projected_svd(a, b, proj%fac)
     if (.not. proj%fac%ok) then; ok = .false.; return; end if
     call factor_solve_with_g(proj%fac, alpha)
@@ -852,9 +832,9 @@ contains
     logical, intent(in) :: has_grad
     real(real64), intent(out) :: scale
     type(sf_lmfac), intent(inout) :: fac
-    integer :: m, n, i, j, info_d
+    integer :: m, n, i, j
     logical :: ok, accept1
-    real(real64) :: lo, hi, smax2, rowsum, thresh, rcond
+    real(real64) :: lo, hi, smax2, rowsum
     call lmfac_free(fac)
     scale = 0.0_real64
     m = size(a, 1); n = size(a, 2)
@@ -870,27 +850,12 @@ contains
         do i = 2, n
           lo = min(lo, fac%wl(i, i)); hi = max(hi, fac%wl(i, i))
         end do
-        thresh = max(1.0e-7_real64, 1.0e5_real64 * real(max(m, n), real64) * RANK_RTOL_CONST)
-        accept1 = is_finite(hi) .and. lo > thresh * hi
-        if (accept1 .and. lo <= FAST_PIVOT * hi) then
-          ! dtrcon's 1-norm estimator uses WORK(3*N) (DLACON scratch). Stack
-          ! arrays for the usual sizes (two heap allocations per lmfac_new
-          ! here were pure churn); beyond that, reuse the factor's cached
-          ! workspace buffers instead of allocating. Neither changes dtrcon's
-          ! arithmetic.
-          if (n <= 512) then
-            block
-              real(real64) :: dwork_s(3 * n)
-              integer :: diwork_s(n)
-              call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, dwork_s, diwork_s, info_d)
-            end block
-          else
-            call fac_ws_grow(fac%fac, 3 * n, n)
-            call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, fac%fac%ws, fac%fac%iws, info_d)
-          end if
-
-          accept1 = info_d == 0 .and. rcond > 1.0e-8_real64
-        end if
+        ! Match Rust's LmFactor::new: the normal-equations fast path needs
+        ! only a successful Cholesky with pivot spread above FAST_PIVOT.
+        ! The extra dtrcon tier that used to live here (accept down to
+        ! 1e-7 * hi when rcond > 1e-8) accepted steps on nearly singular
+        ! normal matrices that Rust solves with the SVD instead.
+        accept1 = is_finite(hi) .and. lo > FAST_PIVOT * hi
         if (accept1) then
           call ensure_r1(fac%g, n)
           call ensure_r2(fac%damped, n, n)
