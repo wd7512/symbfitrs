@@ -28,6 +28,7 @@ module sf_linalg
     integer, allocatable :: iws(:)
     integer :: ws_m = 0, ws_n = 0
     integer :: lw_qrf = 0, lw_svd = 0, lw_org = 0
+    integer :: lw_psvd = 0  ! projected_svd's DGESDD workspace size
   end type sf_factor
 
   type, public :: sf_projection
@@ -516,9 +517,11 @@ contains
   end subroutine normal_fit
 
   ! Tall SVD for the projection path only: Householder QR of A (as in
-  ! factor_svd_tall), then DGESVD of the small triangular factor R with
-  ! JOBZ='O' so Ur overwrites R (same algorithm as 'S', much cheaper at
-  ! these sizes). R's singular values are A's, so the RANK_RTOL truncation
+  ! factor_svd_tall), then DGESDD of the small triangular factor R with
+  ! JOBZ='O' so Ur overwrites R (as on the tall path, DGESDD is much
+  ! cheaper than DGESVD('O') at these sizes; DGESVD 'S' is the fallback
+  ! if DGESDD fails to converge). R's singular values are A's, so the
+  ! RANK_RTOL truncation
   ! in factor_solve_with_g / the keep list is unchanged. Q^T b is applied
   ! reflector-by-reflector instead of dormqr. U is deferred exactly as on
   ! the tall path (qr_a/qr_tau/qr_ur kept, U = Q*Ur formed on demand).
@@ -577,23 +580,35 @@ contains
         rwork(i, j) = awork(i, j)
       end do
     end do
-    ! SVD of R with Ur overwriting R ('O'), falling back to 'S' on failure
+    ! SVD of R with Ur overwriting R ('O'), falling back to DGESVD 'S' on
+    ! failure. DGESDD is measured ~1.5x faster than DGESVD('O') at n=50 on
+    ! this machine (307 -> 198 us in isolation, QR of Phi held fixed) and is
+    ! already the R-SVD used by factor_svd_tall; singular values agree to
+    ! rounding, but the divide-and-conquer vectors round differently, so
+    ! trajectories can shift where singular values sit at the rank tol.
     use_o = .true.
-    if (allocated(work)) deallocate(work)
-    allocate(work(1)); lwork = -1
-    block
-      real(real64), allocatable :: qbuf(:,:)
-      allocate(qbuf(n, n)); qbuf = rwork
-      call dgesvd('O', 'S', n, n, qbuf, n, fac%s, ur, n, vt, n, work, lwork, info)
-      deallocate(qbuf)
-    end block
-    if (info /= 0 .or. .not. (work(1) > 0.0_real64)) then
-      lwork = max(1, 4 * n * n + 64 * n)
-    else
-      lwork = int(work(1)) + 1
+    if (fac%ws_m /= m .or. fac%ws_n /= n) then
+      fac%ws_m = m; fac%ws_n = n; fac%lw_psvd = 0
     end if
-    deallocate(work); allocate(work(lwork))
-    call dgesvd('O', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
+    if (fac%lw_psvd == 0) then
+      if (allocated(work)) deallocate(work)
+      allocate(work(1)); lwork = -1
+      block
+        real(real64), allocatable :: qbuf(:,:)
+        integer, allocatable :: qiwork(:)
+        allocate(qbuf(n, n), qiwork(8 * n)); qbuf = rwork
+        call dgesdd('O', n, n, qbuf, n, fac%s, ur, n, vt, n, work, lwork, qiwork, info)
+        deallocate(qbuf, qiwork)
+      end block
+      if (info /= 0 .or. .not. (work(1) > 0.0_real64)) then
+        fac%lw_psvd = max(1, 4 * n * n + 64 * n)
+      else
+        fac%lw_psvd = int(work(1)) + 1
+      end if
+      deallocate(work)
+    end if
+    call fac_ws_grow(fac, fac%lw_psvd, 8 * n)
+    call dgesdd('O', n, n, rwork, n, fac%s, ur, n, vt, n, fac%ws, fac%lw_psvd, fac%iws, info)
     if (info /= 0) then
       use_o = .false.
       rwork = 0.0_real64
@@ -602,12 +617,13 @@ contains
           rwork(i, j) = awork(i, j)
         end do
       end do
-      deallocate(work); allocate(work(1)); lwork = -1
+      if (allocated(work)) deallocate(work)
+      allocate(work(1)); lwork = -1
       call dgesvd('S', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
       lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
       call dgesvd('S', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
+      deallocate(work)
     end if
-    deallocate(work)
     if (use_o) then
       ! rwork now holds Ur; ur was only a dummy
       call move_alloc(rwork, ur)

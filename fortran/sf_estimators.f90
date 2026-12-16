@@ -290,9 +290,8 @@ contains
     real(real64), allocatable :: buf(:), seq(:), wr(:), wi(:), est(:)
     real(real64) :: sse0, loss0, mean, scale, step, loss
     integer :: i, j, rank, nmodes, best_order
-    logical :: ok, has_best
+    logical :: ok
     real(real64), allocatable :: cand(:), best_cand(:)
-    integer, allocatable :: order(:)
     if (est_expired(deadline)) return
     if (.not. det%has) return
     allocate(buf(prob%m))
@@ -313,69 +312,10 @@ contains
     ok = spectral_readings(wr, wi, nmodes, det, step, est)
     deallocate(wr, wi)
     if (.not. ok .or. est_expired(deadline)) then; deallocate(buf, est); return; end if
-    allocate(cand(prob%p), best_cand(prob%p), order(size(det%slots)))
-    has_best = .false.
-    best_order = 1
-    do
-      cand = theta
-      do i = 1, size(det%slots)
-        if (best_order == 1) then
-          cand(det%slots(i) + 1) = est(i)
-        else
-          cand(order(i) + 1) = est(i)
-        end if
-      end do
-      if (best_order == 1) then
-        if (opts%has_lo .or. opts%has_hi) then
-          do i = 1, size(det%slots)
-            j = det%slots(i) + 1
-            if (opts%has_lo) cand(j) = max(cand(j), opts%lo(j))
-            if (opts%has_hi) cand(j) = min(cand(j), opts%hi(j))
-          end do
-        end if
-      else
-        if (opts%has_lo .or. opts%has_hi) then
-          do i = 1, size(det%slots)
-            j = det%slots(i) + 1
-            if (opts%has_lo) cand(j) = max(cand(j), opts%lo(j))
-            if (opts%has_hi) cand(j) = min(cand(j), opts%hi(j))
-          end do
-        end if
-      end if
-      call prob_residual(prob, cand, buf, sse0)
-      loss = prob_loss(prob, sse0)
-      if (.not. has_best .or. loss < best_cand(1)) then
-        ! best_cand(1) reused as best loss holder on first pass via flag below
-        if (.not. has_best) then
-          has_best = .true.; best_cand = cand; best_order = 2
-          ! compute start-order for second pass
-          order = det%slots
-          ! insertion sort by theta value
-          do i = 2, size(order)
-            j = order(i)
-            block
-              integer :: kk
-              real(real64) :: tv
-              tv = theta(j + 1); kk = i - 1
-              do while (kk >= 1 .and. theta(order(kk) + 1) > tv)
-                order(kk + 1) = order(kk); kk = kk - 1
-              end do
-              order(kk + 1) = j
-            end block
-          end do
-          loss = loss  ! keep
-          ! stash best loss in buf(1) is unsafe; use a saved variable via best_cand trick:
-          ! we instead track with a module-level style: store in est(1) no longer needed? est still needed.
-          ! Use candidate loss comparison on second pass against recomputed threshold stored in variable:
-          cycle
-        end if
-      end if
-      ! second pass evaluation compares against first-pass loss recomputed:
-      ! (handled by caller fallback below if not improved)
-      if (best_order == 2) exit
-      exit
-    end do
-    ! Simpler robust path: evaluate both orders explicitly and take the best.
+    allocate(cand(prob%p), best_cand(prob%p))
+    ! Evaluate both slot orders explicitly and take the best. (An earlier
+    ! pass evaluated both orders first and then discarded them in favour
+    ! of this block: two wasted full residual evaluations per start.)
     block
       real(real64) :: bl, cl
       logical :: hb
@@ -420,14 +360,12 @@ contains
       deallocate(ord2)
       loss = bl
     end block
-    if (has_best .or. allocated(best_cand)) then
-      if (all([(is_finite(best_cand(i)), i = 1, prob%p)])) then
-        if (is_finite(loss) .and. ((.not. is_finite(loss0)) .or. loss < loss0)) then
-          theta = best_cand
-        end if
+    if (all([(is_finite(best_cand(i)), i = 1, prob%p)])) then
+      if (is_finite(loss) .and. ((.not. is_finite(loss0)) .or. loss < loss0)) then
+        theta = best_cand
       end if
     end if
-    deallocate(buf, est, cand, best_cand, order)
+    deallocate(buf, est, cand, best_cand)
   end subroutine spectral_apply
 
   ! ---------------- shape ----------------
