@@ -134,7 +134,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             // If clipped trials were rejected this iteration, lambda was inflated by those
             // retries, so a tiny step is damping at work, not stationarity: stall.
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
-                if o.step_limit.is_some() && retried {
+                if xtol_stalled(o.step_limit.is_some(), retried) {
                     return Ok(Status::Stalled);
                 }
                 return Ok(f.tracker().converged("xtol"));
@@ -145,7 +145,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
             }
-            let mut clipped = if BOUNDED {
+            let clipped = if BOUNDED {
                 let (b, free) = (
                     bounds.as_ref().expect("bounded run has bounds"),
                     free.as_ref().expect("bounded run has a free set"),
@@ -159,41 +159,34 @@ fn run<F: Lsq, const BOUNDED: bool>(
             } else {
                 false
             };
-            if let Some(limit) = o.step_limit {
-                for j in 0..n {
-                    let cap = limit * (1.0 + x[j].abs());
-                    let value = xt[j].clamp(x[j] - cap, x[j] + cap);
-                    clipped |= value != xt[j];
-                    xt[j] = value;
-                }
-            }
             if clipped {
-                // clipped by the box and/or the cap: predict from the step actually taken
+                // the step was clipped into the box: predict from the step actually taken
                 delta.copy_from(&(&xt - &x));
                 step.copy_from(&delta.component_mul(&d));
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
+            let capped = match o.step_limit {
+                Some(limit) => cap_step(limit, &x, &mut xt, &d, &js, &r, &mut pred),
+                None => false,
+            };
+            let clipped = clipped || capped;
             if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
                 return Ok(Status::Limit("max_nfev"));
             }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
-                let rho = if clipped && pred <= 0.0 {
-                    0.0
-                } else {
-                    (sse - sse_t) / pred
-                };
+                let rho = accepted_rho(clipped, pred, sse, sse_t);
                 damping.accept(rho);
                 break (pred, sse_t, clipped);
             }
             if damping.exhausted(scale) {
                 return Ok(Status::Stalled);
             }
-            retried |= clipped;
+            retried = note_retry(retried, clipped);
         };
         // accepted; a clipped step's tiny reduction is the clip, not convergence
-        let small_f = !clipped && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
+        let small_f = ftol_small(clipped, o.step_limit.is_some(), sse, sse_t, pred, o.ftol);
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
@@ -204,6 +197,77 @@ fn run<F: Lsq, const BOUNDED: bool>(
             return Ok(f.tracker().converged("ftol"));
         }
     }
+}
+
+/// Clamp each trial coordinate to |xt_j - x_j| <= limit (1 + |x_j|); whether any moved.
+/// When any moved, also recompute `pred` from the step actually taken (as the box-clipped
+/// prediction in the LM loop does), so that work stays out of the hot unbounded loop.
+#[cold]
+#[inline(never)]
+fn cap_step(
+    limit: f64,
+    x: &DVector<f64>,
+    xt: &mut DVector<f64>,
+    d: &DVector<f64>,
+    js: &DMatrix<f64>,
+    r: &DVector<f64>,
+    pred: &mut f64,
+) -> bool {
+    let mut moved = false;
+    for j in 0..x.len() {
+        let cap = limit * (1.0 + x[j].abs());
+        let value = xt[j].clamp(x[j] - cap, x[j] + cap);
+        moved |= value != xt[j];
+        xt[j] = value;
+    }
+    if moved {
+        let delta = &*xt - x;
+        let step = delta.component_mul(d);
+        let jd = js * &step;
+        *pred = -2.0 * r.dot(&jd) - jd.norm_squared();
+    }
+    moved
+}
+
+/// Whether a tiny step after clipped retries is damping at work (stall) rather than stationarity.
+#[cold]
+#[inline(never)]
+fn xtol_stalled(step_limit_is_some: bool, retried: bool) -> bool {
+    step_limit_is_some && retried
+}
+
+/// Damping update ratio for an accepted trial; a clipped trial with no predicted
+/// reduction counts as no agreement (rho = 0).
+#[cold]
+#[inline(never)]
+fn accepted_rho(clipped: bool, pred: f64, sse: f64, sse_t: f64) -> f64 {
+    if clipped && pred <= 0.0 {
+        0.0
+    } else {
+        (sse - sse_t) / pred
+    }
+}
+
+/// Whether an accepted step's reduction is small enough for ftol convergence; a
+/// clipped step under a step limit is the clip at work, not convergence.
+#[cold]
+#[inline(never)]
+fn ftol_small(
+    clipped: bool,
+    step_limit_is_some: bool,
+    sse: f64,
+    sse_t: f64,
+    pred: f64,
+    ftol: f64,
+) -> bool {
+    !(clipped && step_limit_is_some) && sse - sse_t <= ftol * sse && pred <= ftol * sse
+}
+
+/// Record that a clipped trial was rejected this iteration (see the xtol test in `run`).
+#[cold]
+#[inline(never)]
+fn note_retry(retried: bool, clipped: bool) -> bool {
+    retried | clipped
 }
 
 fn scale_and_max_cosine(

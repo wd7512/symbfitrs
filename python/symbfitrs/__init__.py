@@ -193,14 +193,15 @@ class Model:
         domain is a ValueError, bounds are mapped into the optimised space (a log bound at or
         below zero is unreachable, logit bounds are the interval itself), and transforming a
         linear parameter disables variable projection for that fit (full LM instead).
-        `step_limit=r` (finite, > 0) caps every LM step at |Δθᵢ| ≤ r(1 + |θᵢ|), with the
-        predicted reduction computed for the clipped step; while set, variable projection is
-        off so linear parameters are capped too. `None` (the default) is uncapped."""
+        `step_limit=r` (finite, > 0) caps every LM step at |Δθᵢ| ≤ r(1 + |θᵢ|) — for a
+        transformed parameter, at |Δzᵢ| ≤ r(1 + |zᵢ|) in the optimised variable z, not θ —
+        with the predicted reduction computed for the clipped step; while set, variable
+        projection is off so linear parameters are capped too. `None` (the default) is uncapped."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
-        if budget_ms is not None and max_iterations is None and max_nfev is None:
-            return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf, ftol, xtol, gtol, None, None, step_limit))
+        if budget_ms is not None and max_iterations is None and max_nfev is None and step_limit is None:
+            return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf, ftol, xtol, gtol))
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
         return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit))
 
@@ -214,8 +215,8 @@ class Model:
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
-        if budget_ms is not None and max_iterations is None and max_nfev is None:
-            return _result(self._core.fit(data, float(budget_ms), True, lower, upper, xf, ftol, xtol, gtol, None, None, step_limit))
+        if budget_ms is not None and max_iterations is None and max_nfev is None and step_limit is None:
+            return _result(self._core.fit(data, float(budget_ms), True, lower, upper, xf, ftol, xtol, gtol))
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
         return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit))
     # fmt: on

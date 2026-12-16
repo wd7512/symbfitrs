@@ -61,6 +61,15 @@ def test_step_limit_with_a_fixed_parameter_and_an_active_edge():
     assert edge.success and edge.params[1] == pytest.approx(0.5)
 
 
+def test_step_limit_with_a_transform_caps_the_optimised_variable():
+    # With transforms the cap bounds steps in z (here z = log b), not in θ;
+    # the fit still converges to the same physical optimum.
+    m = sf.compile("a*exp(-b*x) + c")
+    r = m.fit(X, Y, p0=[1, 1, 0], budget_ms=200, transforms={"b": "log"}, step_limit=0.1)
+    assert r.success and r.loss < 1e-20
+    np.testing.assert_allclose(r.params, [2.0, 0.7, 0.3], rtol=1e-9, atol=1e-12)
+
+
 def test_invalid_step_limits_raise():
     m = sf.compile("a*exp(-b*x) + c")
     for bad in (0.0, -1.0, np.nan, np.inf):
