@@ -360,9 +360,16 @@ contains
     integer :: m, n, r, lwork, info, i, j
     real(real64), allocatable :: work(:), awork(:,:), u(:,:), vt(:,:)
     logical :: finite
-    call factor_free(fac)
     m = size(a, 1); n = size(a, 2)
+    ! Soft reset: keep ws/iws/lw_* and the cached result arrays when the
+    ! shape is unchanged (lm_solve factors once per outer iteration; the
+    ! old factor_free+realloc here was pure churn on small square fits).
+    fac%ok = .false.; fac%has_u = .false.; fac%has_qr = .false.
     fac%m = m; fac%n = n
+    if (allocated(fac%u)) deallocate(fac%u)
+    if (allocated(fac%qr_a)) deallocate(fac%qr_a)
+    if (allocated(fac%qr_tau)) deallocate(fac%qr_tau)
+    if (allocated(fac%qr_ur)) deallocate(fac%qr_ur)
     if (n == 0) return
     ! Finiteness scan, branchless form of the same predicate (abs <= huge
     ! excludes Inf, a == a excludes NaN): measured ~1.7x faster than the
@@ -378,27 +385,41 @@ contains
     end do
     if (.not. finite) return
     if (m > n) then
+      ! tall path owns its own allocations; drop the cached square-path
+      ! arrays so factor_svd_tall can allocate fresh (it does not call
+      ! factor_free). The tall path is already the fast one (Cholesky is
+      ! tried first by lmfac_new) so this does not affect the mgh square
+      ! cases this change targets.
+      if (allocated(fac%s)) deallocate(fac%s)
+      if (allocated(fac%v)) deallocate(fac%v)
+      if (allocated(fac%g)) deallocate(fac%g)
       call factor_svd_tall(a, b, want_u, fac)
       return
     end if
     r = min(m, n)
-    allocate(awork(m, n), fac%s(r), u(m, r), vt(r, n), fac%v(n, r), fac%g(r))
+    call ensure_r1(fac%s, r)
+    call ensure_r2(fac%v, n, r)
+    call ensure_r1(fac%g, r)
+    allocate(awork(m, n), u(m, r), vt(r, n))
     awork = a
-    lwork = -1
-    allocate(work(1))
-    call dgesvd('S', 'S', m, n, awork, m, fac%s, u, m, vt, r, work, lwork, info)
-    lwork = int(work(1)) + 1
-    deallocate(work)
-    allocate(work(lwork))
-    awork = a
-    call dgesvd('S', 'S', m, n, awork, m, fac%s, u, m, vt, r, work, lwork, info)
-    deallocate(work, awork)
+    if (fac%ws_m /= m .or. fac%ws_n /= n .or. fac%lw_svd == 0) then
+      fac%ws_m = m; fac%ws_n = n; fac%lw_qrf = 0; fac%lw_svd = 0; fac%lw_org = 0
+      lwork = -1
+      allocate(work(1))
+      call dgesvd('S', 'S', m, n, awork, m, fac%s, u, m, vt, r, work, lwork, info)
+      fac%lw_svd = int(work(1)) + 1
+      deallocate(work)
+      awork = a
+    end if
+    call fac_ws_grow(fac, fac%lw_svd, 0)
+    call dgesvd('S', 'S', m, n, awork, m, fac%s, u, m, vt, r, fac%ws, fac%lw_svd, info)
+    deallocate(awork)
     if (info /= 0) then
-      deallocate(u, vt); call factor_free(fac); return
+      deallocate(u, vt); fac%ok = .false.; return
     end if
     do i = 1, r
       if (.not. is_finite(fac%s(i))) then
-        deallocate(u, vt); call factor_free(fac); return
+        deallocate(u, vt); fac%ok = .false.; return
       end if
     end do
     fac%r = r

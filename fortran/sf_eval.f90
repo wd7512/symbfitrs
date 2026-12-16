@@ -545,8 +545,9 @@ contains
     ! Workspaces bind lazily on first use (see sf_problem); nothing to do here.
     prob%ws_f_ready = .false.; prob%ws_fj_ready = .false.
     prob%ws_fjn_ready = .false.; prob%ws_sep_ready = .false.
-    if (allocated(prob%nl_list)) deallocate(prob%nl_list)
-    prob%nl_list = prob%model%nonlin
+    ! nl_list is copied on demand by prob_jacobian_nonlin (VarPro only);
+    ! copying it here would allocate on every fit for no benefit in the
+    ! common MODE_FULL / no-linear path.
   end subroutine problem_init
 
   subroutine problem_free(prob)
