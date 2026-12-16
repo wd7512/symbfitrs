@@ -10,13 +10,15 @@
 //! contributes. `clip(x,lo,hi)` expands to `min(max(x,lo),hi)`.
 //! Grammar: numbers, names, `+ - * / ^ **`, parentheses, unary minus, and the functions
 //! `exp log ln sqrt sin cos tan tanh sinh cosh atan arctan asin arcsin acos arccos abs sign
-//! erf erfc` and two-argument `max min pow`. `pi` is π. A name is a variable when listed as one
-//! and a parameter otherwise, in order of first appearance unless the order is given.
+//! erf erfc` and two-argument `max min pow mod`; `mod(x, period)` needs a positive finite
+//! constant period and returns the Euclidean remainder in `[0, period)`. `pi` is π. A name is a
+//! variable when listed as one and a parameter otherwise, in order of first appearance unless
+//! the order is given.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::special::{expwerfc, sign, step, wrap, FUNCS};
+use crate::special::{expwerfc, modulo, sign, step, wrap, FUNCS};
 use crate::tape::{Bin, Op, Program, Un};
 
 type Id = u32;
@@ -89,6 +91,7 @@ pub(crate) fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
         Bin::Min => a.min(b),
         Bin::Atan2 => a.atan2(b),
         Bin::ExpWErfc => expwerfc(a, b),
+        Bin::Mod => modulo(a, b),
     }
 }
 
@@ -336,6 +339,9 @@ impl Graph {
                 self.bin(Bin::MulZ, f, s)
             }
             Bin::Atan2 | Bin::ExpWErfc => self.special_deriv(op, [a, b], [da, db], f),
+            // The period is a positive constant, so only the numerator varies; away from the
+            // discontinuities at multiples of the period the derivative is 1 (as for `wrap`).
+            Bin::Mod => da,
             Bin::Max | Bin::Min => {
                 // step(a - b) picks a for max; step(b - a) for min
                 let d = if op == Bin::Max {
@@ -421,12 +427,14 @@ impl Graph {
         let n = grads.len();
         // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
         let deps = self.depends(n);
-        // A switch parameter can have zero derivative without being linear.
+        // A switch parameter can have zero derivative without being linear, and one inside a
+        // mod argument a constant derivative: mod's jumps make it nonlinear.
         let mut switches = vec![0u64; n.div_ceil(64)];
         for (i, node) in self.nodes[..=f as usize].iter().enumerate() {
             let cond = match *node {
                 Node::Select(c, _, _) => c as usize,
                 Node::Bin(Bin::Lt | Bin::Le, _, _) => i,
+                Node::Bin(Bin::Mod, a, _) => a as usize,
                 _ => continue,
             };
             for (word, bits) in switches.iter_mut().zip(&deps[cond]) {
@@ -675,8 +683,10 @@ impl Parser<'_> {
                 let j = match self.params.iter().position(|p| *p == name) {
                     Some(j) => j,
                     None if FUNCS.iter().any(|(f, _)| *f == name)
-                        || ["max", "min", "pow", "atan2", "expwerfc", "where", "clip"]
-                            .contains(&name.as_str()) =>
+                        || [
+                            "max", "min", "pow", "atan2", "expwerfc", "where", "clip", "mod",
+                        ]
+                        .contains(&name.as_str()) =>
                     {
                         return Err(format!("{name} is a function: write {name}(...)"));
                     }
@@ -708,6 +718,20 @@ impl Parser<'_> {
             }
             let lower = self.g.bin(Bin::Max, a, b);
             return Ok(self.g.bin(Bin::Min, lower, c));
+        }
+        if name == "mod" {
+            let [a, b] = args[..] else {
+                return Err(format!("mod takes 2 arguments, got {}", args.len()));
+            };
+            let Some(period) = self.g.konst(b) else {
+                return Err("mod period must be a positive constant".into());
+            };
+            if !(period > 0.0 && period.is_finite()) {
+                return Err(format!(
+                    "mod period must be a positive finite constant, got {period}"
+                ));
+            }
+            return Ok(self.g.bin(Bin::Mod, a, b));
         }
         let bin = match name {
             "max" => Some(Bin::Max),
@@ -874,6 +898,42 @@ mod tests {
         }
         let sep = eval(c.sep.as_ref().unwrap(), &x, &th);
         assert_eq!(sep[0], vec![0.0; 3]); // c(β) = 0
+    }
+
+    #[test]
+    fn mod_is_euclidean_with_a_positive_constant_period() {
+        let c = compile("a + mod(x - c, 360)", &vars(), None).unwrap();
+        assert_eq!(c.params, ["a", "c"]);
+        assert_eq!(c.linear, [0]); // c shifts the jumps, so it is not linear
+        let th = [5.0, 0.0];
+        let f = eval(&c.f, &[-370.0, -10.0, 0.0, 350.0, 369.5], &th);
+        for (got, want) in f[0].iter().zip([355.0, 355.0, 5.0, 355.0, 14.5]) {
+            assert!((got - want).abs() < 1e-12, "got {got}, want {want}");
+        }
+        // Away from the period boundaries the argument has derivative 1 and the period none.
+        let fj = eval(&c.fj, &[-10.0, 10.0, 369.5], &th);
+        for (&d, &dp) in fj[1].iter().zip(&fj[2]) {
+            assert_eq!((d, dp), (1.0, -1.0));
+        }
+        // Exact multiples and rounding just below one wrap to 0, never to the period.
+        for x in [-360.0, -1e-17, 0.0, 360.0, 720.0] {
+            let v = eval(&c.f, &[x], &[0.0, 0.0])[0][0];
+            assert!(v == 0.0 || v.abs() < 1e-12, "x={x} gave {v}");
+        }
+        // Constant folding and the runtime tape agree, even where x / period is inexact.
+        let folded = compile("a + mod(1e20, 3) + mod(-1e20, 3)", &vars(), None).unwrap();
+        let runtime = compile("a + mod(x, 3) + mod(-x, 3)", &vars(), None).unwrap();
+        assert_eq!(eval(&folded.f, &[0.0], &[0.5])[0][0], 3.5);
+        assert_eq!(eval(&runtime.f, &[1e20], &[0.5])[0][0], 3.5);
+        for bad in [
+            "mod(x, 0)",
+            "mod(x, -1)",
+            "mod(x, p)",
+            "mod(x, x)",
+            "mod(x)",
+        ] {
+            assert!(compile(bad, &vars(), None).is_err(), "{bad}");
+        }
     }
 
     #[test]
