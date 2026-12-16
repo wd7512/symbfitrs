@@ -3,13 +3,6 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## Unreleased
-
-- `mod(x, period)` (#275) returns the Euclidean remainder in `[0, period)` for a positive
-  finite constant period, e.g. `mod(-10, 360) == 350`. Exact multiples map to 0; the
-  derivative is 1 away from multiples of the period and undefined at them (the Jacobian
-  reports 1). Fitted periods are rejected with `ValueError`.
-
 ## 0.3.5 (2026-12-14)
 
 - Piecewise expressions (#264): ordered comparisons `<`, `<=`, `>`, `>=`

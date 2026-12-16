@@ -88,11 +88,8 @@ pub(crate) fn modulo(x: f64, period: f64) -> f64 {
         return f64::NAN;
     }
     let r = x % period;
-    if r == 0.0 {
-        return 0.0;
-    }
     let r = if r < 0.0 { r + period } else { r };
-    if r >= period {
+    if r == 0.0 || r >= period {
         0.0
     } else {
         r
