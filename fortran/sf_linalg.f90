@@ -23,6 +23,11 @@ module sf_linalg
     ! factorisation of this shape: the square path then warm-starts a
     ! one-sided Jacobi SVD from v instead of a cold LAPACK call.
     logical :: warm = .false.
+    ! Warm-start right vectors for the projected R-SVD Jacobi. Deliberately
+    ! survives factor_free (like ws/iws): projected_fit frees its factor at the
+    ! start of every call, but the basis changes little between calls, so the
+    ! previous right vectors are still an excellent start.
+    real(real64), allocatable :: v_warm(:,:)
     ! Cached LAPACK workspace + optimal lwork per routine for (ws_m, ws_n):
     ! factor_svd_tall/form_u otherwise pay a query call and two alloc cycles
     ! per routine per factorisation. Kept across factor_free (the fac objects
@@ -590,6 +595,128 @@ contains
     fac%ok = .true.
   end subroutine factor_svd_jacobi
 
+  ! One-sided Jacobi SVD of projected_svd's small triangular factor R (n x n,
+  ! n = n_linear <= 24). Unlike bidiagonalisation (dgesdd/dgesvd, nalgebra's
+  ! GolubReinsch) one-sided Jacobi computes small singular values and their
+  ! right vectors to high *relative* accuracy, so a near-null direction of an
+  ! ill-conditioned projected basis is decided by the rotations instead of by
+  ! eps*cond noise. W = R V is orthogonalised by plane rotations with V
+  ! accumulated; S = column norms, Ur = W/S and g = Ur^T (Q^T b). The previous
+  ! call's V warm-starts the sweeps (fac%v_warm survives factor_free). Returns
+  ! ok = .false. (caller keeps its LAPACK path) if it does not converge in
+  ! max_sweeps or a column norm is not strictly positive/finite.
+  subroutine factor_rsvd_jacobi(rmat, qtb, fac, ok)
+    real(real64), intent(in) :: rmat(:,:), qtb(:)
+    type(sf_factor), intent(inout) :: fac
+    logical, intent(out) :: ok
+    integer, parameter :: max_sweeps = 30
+    real(real64), parameter :: jtol = 1.0e-15_real64
+    integer :: n, i, p, q, sweep, rot
+    real(real64) :: w(size(rmat,1), size(rmat,2)), vv(size(rmat,2), size(rmat,2))
+    real(real64) :: sloc(size(rmat,2)), nrm(size(rmat,2))
+    real(real64) :: c, ap, aq, zeta, t, cs, sn, wp, wq, vp, vq, s
+    ok = .false.
+    n = size(rmat, 1)
+    if (n == 0 .or. size(rmat, 2) /= n) return
+    if (n > 24) return
+    if (allocated(fac%v_warm)) then
+      if (size(fac%v_warm, 1) == n .and. size(fac%v_warm, 2) == n) then
+        vv = fac%v_warm
+      else
+        vv = 0.0_real64
+        do i = 1, n; vv(i, i) = 1.0_real64; end do
+      end if
+    else
+      vv = 0.0_real64
+      do i = 1, n; vv(i, i) = 1.0_real64; end do
+    end if
+    w = matmul(rmat, vv)
+    do sweep = 1, max_sweeps
+      ! Refresh the column norms exactly each sweep: the rotation update below
+      ! is cheap but drifts, and the convergence test compares against them.
+      do q = 1, n
+        nrm(q) = dot8(n, w(:, q), w(:, q))
+      end do
+      rot = 0
+      do p = 1, n - 1
+        do q = p + 1, n
+          c = dot8(n, w(:, p), w(:, q))
+          ap = nrm(p); aq = nrm(q)
+          if (ap <= 0.0_real64 .or. aq <= 0.0_real64) cycle
+          if (abs(c) <= jtol * sqrt(ap) * sqrt(aq)) cycle
+          zeta = (aq - ap) / (2.0_real64 * c)
+          if (abs(zeta) > 1.0e150_real64) then
+            t = 0.5_real64 / zeta
+          else
+            t = sign(1.0_real64, zeta) / (abs(zeta) + sqrt(1.0_real64 + zeta * zeta))
+          end if
+          cs = 1.0_real64 / sqrt(1.0_real64 + t * t); sn = cs * t
+          do i = 1, n
+            wp = w(i, p); wq = w(i, q)
+            w(i, p) = cs * wp - sn * wq
+            w(i, q) = sn * wp + cs * wq
+          end do
+          do i = 1, n
+            vp = vv(i, p); vq = vv(i, q)
+            vv(i, p) = cs * vp - sn * vq
+            vv(i, q) = sn * vp + cs * vq
+          end do
+          nrm(p) = cs * cs * ap - 2.0_real64 * cs * sn * c + sn * sn * aq
+          nrm(q) = sn * sn * ap + 2.0_real64 * cs * sn * c + cs * cs * aq
+          rot = rot + 1
+        end do
+      end do
+      if (rot == 0) then; ok = .true.; exit; end if
+    end do
+    if (.not. ok) return
+    do q = 1, n
+      sloc(q) = sqrt(max(0.0_real64, nrm(q)))
+      if (.not. is_finite(sloc(q)) .or. sloc(q) <= 0.0_real64) then
+        ok = .false.; return
+      end if
+    end do
+    ! Descending order, matching LAPACK: the solver's keep list assumes the
+    ! kept singular indices are a leading prefix.
+    do p = 1, n - 1
+      q = p
+      do i = p + 1, n
+        if (sloc(i) > sloc(q)) q = i
+      end do
+      if (q /= p) then
+        s = sloc(p); sloc(p) = sloc(q); sloc(q) = s
+        do i = 1, n
+          s = w(i, p); w(i, p) = w(i, q); w(i, q) = s
+          s = vv(i, p); vv(i, p) = vv(i, q); vv(i, q) = s
+        end do
+      end if
+    end do
+    call ensure_r1(fac%s, n)
+    call ensure_r2(fac%v, n, n)
+    call ensure_r1(fac%g, n)
+    call ensure_r2(fac%qr_ur, n, n)
+    fac%r = n
+    do q = 1, n
+      s = sloc(q)
+      fac%s(q) = s
+      fac%v(:, q) = vv(:, q)
+      fac%g(q) = dot8(n, w(:, q), qtb) / s
+      fac%qr_ur(:, q) = w(:, q) / s
+    end do
+    if (allocated(fac%v_warm)) then
+      if (size(fac%v_warm, 1) /= n .or. size(fac%v_warm, 2) /= n) then
+        deallocate(fac%v_warm)
+      end if
+    end if
+    if (.not. allocated(fac%v_warm)) allocate(fac%v_warm(n, n))
+    fac%v_warm = vv
+    fac%smax = maxval(fac%s)
+    fac%tol = fac%smax * real(max(fac%m, fac%n), real64) * RANK_RTOL_CONST
+    fac%has_u = .false.
+    fac%has_qr = .true.
+    fac%ok = .true.
+    ok = .true.
+  end subroutine factor_rsvd_jacobi
+
   ! Tall path (m > n), mirroring Rust factor(): Householder QR of A, then an
   ! SVD of the small n x n triangular factor R instead of a full SVD of the
   ! tall A. A = Q R with R = Ur S Vt, so U = Q Ur and g = Ur^T (Q^T b)[1:n].
@@ -861,6 +988,20 @@ contains
         rwork(i, j) = awork(i, j)
       end do
     end do
+    ! High-relative-accuracy R-SVD: one-sided Jacobi decides near-null
+    ! directions from the rotations rather than from eps*cond noise, and the
+    ! warm start makes it cheap. Falls through to LAPACK below if it does not
+    ! converge (fac is untouched on failure).
+    block
+      logical :: okj
+      call factor_rsvd_jacobi(rwork, qtb(1:n), fac, okj)
+      if (okj) then
+        call move_alloc(awork, fac%qr_a)
+        call move_alloc(tau, fac%qr_tau)
+        deallocate(qtb, vt, ur, rwork)
+        return
+      end if
+    end block
     ! SVD of R with Ur overwriting R ('O'), falling back to DGESVD 'S' on
     ! failure. DGESDD is measured ~1.5x faster than DGESVD('O') at n=50 on
     ! this machine (307 -> 198 us in isolation, QR of Phi held fixed) and is
