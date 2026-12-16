@@ -60,6 +60,7 @@ module sf_linalg
   public :: factor_free, proj_free, lmfac_free, lmfac_dispose
   public :: gram_mat, chol_factor, cho_solve_vec, cho_solve_mat
   public :: factor_svd, factor_solve_with_g, factor_step, factor_form_u, dot8
+  public :: factor_form_u_blocked
   public :: normal_fit, projected_fit, linear_fit
   public :: lmfac_new, lmfac_step
 
@@ -123,6 +124,75 @@ contains
     fac%has_u = .true.
 
   end subroutine factor_form_u
+
+  ! Form only the first ncol columns of U = Q * [Ur(:,1:ncol); 0] by applying
+  ! the stored Householder reflectors in WY blocks (V T V^T via DGEMM, T from
+  ! the standard recurrence), blocks processed last-to-first. Columns beyond
+  ! ncol stay zero, exactly as in jac_cb's DORMQR prefix path. Measured vs
+  ! DORMQR (cached workspace, ncol kept columns): (256,32,12) 19us vs 37us,
+  ! (128,16,8) 4.7us vs 4.6us, (396,50,13) 43us vs 31us -- DORMQR takes its
+  ! blocked DGEMM path only above its internal block size, so the hand
+  ! blocked apply wins in the nn3 < 40 regime and loses at nn3 = 50; jac_cb
+  ! therefore gates this to 24 <= nn3 < 40. Result agrees with DORMQR to
+  ! rounding (~1e-15 max entry diff in the microbenchmark). Falls back to
+  ! factor_form_u (full U) on any allocation failure.
+  subroutine factor_form_u_blocked(fac, ncol)
+    type(sf_factor), intent(inout) :: fac
+    integer, intent(in) :: ncol
+    integer, parameter :: nb = 16
+    integer :: m, n, j1, j2, jb, mm, k, ii, jj1, stat
+    real(real64) :: f
+    real(real64), allocatable :: vv(:,:), tt(:,:), zz(:,:), z2(:,:), ww(:)
+    if (fac%has_u .or. .not. fac%has_qr) return
+    m = fac%m; n = fac%n
+    allocate(fac%u(m, n), stat=stat)
+    if (stat /= 0) then; call factor_form_u(fac); return; end if
+    fac%u = 0.0_real64
+    if (ncol > 0) fac%u(1:n, 1:ncol) = fac%qr_ur(:, 1:ncol)
+    if (ncol <= 0 .or. n <= 0) then; fac%has_u = .true.; return; end if
+    allocate(vv(m, nb), tt(nb, nb), zz(nb, ncol), z2(nb, ncol), ww(nb), stat=stat)
+    if (stat /= 0) then
+      deallocate(fac%u); call factor_form_u(fac); return
+    end if
+    j2 = n
+    do while (j2 >= 1)
+      j1 = max(1, j2 - nb + 1)
+      jb = j2 - j1 + 1
+      mm = m - j1 + 1
+      if (any(fac%qr_tau(j1:j2) /= 0.0_real64)) then
+        vv(1:mm, 1:jb) = 0.0_real64
+        do k = 1, jb
+          vv(k, k) = 1.0_real64
+          do ii = k + 1, mm
+            vv(ii, k) = fac%qr_a(j1 - 1 + ii, j1 - 1 + k)
+          end do
+        end do
+        tt(1:jb, 1:jb) = 0.0_real64
+        do k = 1, jb
+          tt(k, k) = fac%qr_tau(j1 - 1 + k)
+          if (k > 1) then
+            call dgemv('T', mm, k - 1, 1.0_real64, vv, m, vv(1, k), 1, 0.0_real64, ww, 1)
+            do jj1 = 1, k - 1
+              f = 0.0_real64
+              do ii = jj1, k - 1
+                f = f + tt(jj1, ii) * ww(ii)
+              end do
+              tt(jj1, k) = -fac%qr_tau(j1 - 1 + k) * f
+            end do
+          end if
+        end do
+        call dgemm('T', 'N', jb, ncol, mm, 1.0_real64, vv, m, fac%u(j1, 1), m, &
+          0.0_real64, zz, nb)
+        call dgemm('N', 'N', jb, ncol, jb, 1.0_real64, tt, nb, zz, nb, &
+          0.0_real64, z2, nb)
+        call dgemm('N', 'N', mm, ncol, jb, -1.0_real64, vv, m, z2, nb, &
+          1.0_real64, fac%u(j1, 1), m)
+      end if
+      j2 = j1 - 1
+    end do
+    deallocate(vv, tt, zz, z2, ww)
+    fac%has_u = .true.
+  end subroutine factor_form_u_blocked
 
   subroutine proj_free(p)
     type(sf_projection), intent(inout) :: p
@@ -295,14 +365,17 @@ contains
     m = size(a, 1); n = size(a, 2)
     fac%m = m; fac%n = n
     if (n == 0) return
+    ! Finiteness scan, branchless form of the same predicate (abs <= huge
+    ! excludes Inf, a == a excludes NaN): measured ~1.7x faster than the
+    ! branchy form at the p99 shape (396x50), identical accept/reject.
     finite = .true.
     do j = 1, n
       do i = 1, m
-        if (.not. (a(i, j) == a(i, j)) .or. abs(a(i, j)) > huge(1.0_real64)) finite = .false.
+        finite = finite .and. (abs(a(i, j)) <= huge(1.0_real64)) .and. (a(i, j) == a(i, j))
       end do
     end do
     do i = 1, size(b)
-      if (.not. (b(i) == b(i)) .or. abs(b(i)) > huge(1.0_real64)) finite = .false.
+      finite = finite .and. (abs(b(i)) <= huge(1.0_real64)) .and. (b(i) == b(i))
     end do
     if (.not. finite) return
     if (m > n) then
@@ -543,14 +616,17 @@ contains
     m = size(a, 1); n = size(a, 2)
     fac%m = m; fac%n = n
     if (n == 0) return
+    ! Finiteness scan, branchless form of the same predicate (abs <= huge
+    ! excludes Inf, a == a excludes NaN): measured ~1.7x faster than the
+    ! branchy form at the p99 shape (396x50), identical accept/reject.
     finite = .true.
     do j = 1, n
       do i = 1, m
-        if (.not. (a(i, j) == a(i, j)) .or. abs(a(i, j)) > huge(1.0_real64)) finite = .false.
+        finite = finite .and. (abs(a(i, j)) <= huge(1.0_real64)) .and. (a(i, j) == a(i, j))
       end do
     end do
     do i = 1, size(b)
-      if (.not. (b(i) == b(i)) .or. abs(b(i)) > huge(1.0_real64)) finite = .false.
+      finite = finite .and. (abs(b(i)) <= huge(1.0_real64)) .and. (b(i) == b(i))
     end do
     if (.not. finite) return
     if (m <= n) then
@@ -756,8 +832,6 @@ contains
     real(real64), intent(out) :: scale
     type(sf_lmfac), intent(inout) :: fac
     integer :: m, n, i, j, info_d
-    real(real64), allocatable :: dwork(:)
-    integer, allocatable :: diwork(:)
     logical :: ok, accept1
     real(real64) :: lo, hi, smax2, rowsum, thresh, rcond
     call lmfac_free(fac)
@@ -778,10 +852,12 @@ contains
         thresh = max(1.0e-7_real64, 1.0e5_real64 * real(max(m, n), real64) * RANK_RTOL_CONST)
         accept1 = is_finite(hi) .and. lo > thresh * hi
         if (accept1 .and. lo <= FAST_PIVOT * hi) then
-          ! dtrcon's 1-norm estimator uses WORK(3*N) (DLACON scratch).
-          allocate(dwork(3 * n), diwork(n))
-          call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, dwork, diwork, info_d)
-          deallocate(dwork, diwork)
+          ! dtrcon's 1-norm estimator uses WORK(3*N) (DLACON scratch). Reuse
+          ! the factor's cached workspace buffers across calls (workspace
+          ! identity/size does not affect dtrcon's arithmetic) instead of
+          ! allocating two scratch arrays per iteration in the mid tier.
+          call fac_ws_grow(fac%fac, 3 * n, n)
+          call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, fac%fac%ws, fac%fac%iws, info_d)
 
           accept1 = info_d == 0 .and. rcond > 1.0e-8_real64
         end if

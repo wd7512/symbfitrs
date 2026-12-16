@@ -576,7 +576,14 @@ contains
               nk3 = size(proj_cur%keep)
               if (nk3 > 0 .and. nk3 < nn3 .and. proj_cur%keep(nk3) == nk3 - 1) ncol3 = nk3
             end if
-            if (proj_cur%fac%has_qr .and. (nn3 >= 40 .or. ncol3 < nn3)) then
+            if (proj_cur%fac%has_qr .and. ncol3 < nn3 .and. nn3 >= 24 .and. nn3 < 40) then
+              ! Hand WY-blocked reflector apply (factor_form_u_blocked):
+              ! DORMQR takes its unblocked path below its block size and
+              ! measured ~2x slower than the blocked apply at (256,32)
+              ! (19us vs 37us); at nn3=50 DORMQR wins (31us vs 43us) and
+              ! at nn3=16 they tie, hence the 24 <= nn3 < 40 gate.
+              call factor_form_u_blocked(proj_cur%fac, ncol3)
+            else if (proj_cur%fac%has_qr .and. (nn3 >= 40 .or. ncol3 < nn3)) then
               allocate(proj_cur%fac%u(mm3, nn3))
               proj_cur%fac%u = 0.0_real64
               proj_cur%fac%u(1:nn3, 1:ncol3) = proj_cur%fac%qr_ur(:, 1:ncol3)
