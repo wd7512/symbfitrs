@@ -35,7 +35,8 @@ BUDGETS = {
     # +19 (owner-approved, #276): this feature's own production lines (transforms argument).
     # +9 (owner-approved, #270): this feature's own production lines.
     # +13 (owner-approved, #269): this feature's own production lines.
-    "src/python.rs": 261,
+    # +29 (owner-approved, perf): cached status/reason Python strings (~37 ns/fit).
+    "src/python.rs": 290,
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     "src/problem.rs": 299,
     "src/driver.rs": 292,
@@ -58,7 +59,8 @@ BUDGETS = {
     # +10 (owner-approved, #270): this feature's own production lines.
     # +11 (owner-approved, #270): _result fills FitResult.__dict__ directly (~0.5 µs/fit faster).
     # +23 (owner-approved, #269): +12 own lines, +11 from docstrings merged with #270.
-    "python/symbfitrs/__init__.py": 330,
+    # +4 (owner-approved, perf): fit_many skips bounds work for unbounded jobs (~340 ns/job).
+    "python/symbfitrs/__init__.py": 334,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
