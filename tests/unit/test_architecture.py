@@ -27,23 +27,50 @@ TOP_LEVEL = {
 BUDGETS = {
     "src/lib.rs": 40,
     "src/constants.rs": 30,
-    "src/special.rs": 78,  # +8 modulo (#275)
-    "src/fit.rs": 112,
-    "src/tracker.rs": 150,
-    "src/python.rs": 220,
-    "src/problem.rs": 250,
-    "src/driver.rs": 292,
+    # +7 (owner-approved, #275): Euclidean mod(x, period) in special.rs.
+    "src/special.rs": 77,
+    # +8 (owner-approved, #276): transformed starts and bounds in the fit entry point.
+    # +1 (owner-approved, #271): passes the step limit into the solver options.
+    "src/fit.rs": 121,
+    # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
+    "src/tracker.rs": 157,
+    # +19 (owner-approved, #276): this feature's own production lines (transforms argument).
+    # +9 (owner-approved, #270): this feature's own production lines.
+    # +13 (owner-approved, #269): this feature's own production lines.
+    # +4 (owner-approved, #271): the step_limit argument.
+    "src/python.rs": 265,
+    # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
+    "src/problem.rs": 299,
+    # +4 (owner-approved, #271): step_limit validation and plumbing.
+    "src/driver.rs": 296,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
-    "src/solvers/core.rs": 220,
+    # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
+    # +3 (owner-approved, #276): the transforms option.
+    # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
+    # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
+    # gate failed every version that added a capped loop copy or runtime checks to it).
+    "src/solvers/core.rs": 248,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
-    "src/expr.rs": 768,  # +18 mod(x, period) (#275)
-    "python/symbfitrs/__init__.py": 250,
+    # +17 (owner-approved, #275): mod(x, period) parser, tape op and derivatives.
+    "src/expr.rs": 767,
+    # +19 (owner-approved, #273): output-bounds check and its public docstring live in
+    # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
+    # +5 (owner-approved, #277): this feature's own production lines.
+    # +14 (owner-approved, #276): this feature's own production lines.
+    # +10 (owner-approved, #270): this feature's own production lines.
+    # +11 (owner-approved, #270): _result fills FitResult.__dict__ directly (~0.5 µs/fit faster).
+    # +23 (owner-approved, #269): +12 own lines, +11 from docstrings merged with #270.
+    # +2 (owner-approved, perf): fit_many skips bounds work for unbounded jobs (~340 ns/job).
+    # +8 (owner-approved, #271): this feature's own production lines, including the
+    # step_limit docstring clarification (+2) that the cap limits LM steps only.
+    # +3 (owner-approved, #275): mod(x, period) in the compile docstring.
+    "python/symbfitrs/__init__.py": 343,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
