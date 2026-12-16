@@ -127,9 +127,9 @@ contains
     call gram_mat(cols, gram)
     rhs = matmul(transpose(cols), y)
     call solve_square(gram, rhs, coef, ok)
+    if (ok) sse = max(dot_product(y, y) - dot_product(coef, rhs), 0.0_real64)
     deallocate(gram, rhs)
     if (.not. ok) return
-    sse = max(dot_product(y, y) - dot_product(coef, matmul(transpose(cols), y)), 0.0_real64)
     i = 0
   end subroutine linfit_solve
 
@@ -1092,7 +1092,7 @@ contains
     real(real64) :: energy, slope, diff, norm, pred, zp
     ok = .false.
     m = prob%m; p = prob%p
-    if (p < 16 .or. size(prob_nonlin_of(prob)) == 0 .or. size(y) /= m) return
+    if (p < 16 .or. size(prob%model%nonlin) == 0 .or. size(y) /= m) return
     if (est_expired(deadline)) return
     if (has_w) then
       if (size(w) /= m) return
@@ -1190,26 +1190,6 @@ contains
       end do
     end if
   end function tanh_candidate
-
-  function prob_nonlin_of(prob) result(list)
-    type(sf_problem), intent(in) :: prob
-    integer, allocatable :: list(:)
-    integer :: i, j, cnt
-    logical, allocatable :: islin(:)
-    allocate(islin(prob%p)); islin = .false.
-    do i = 1, size(prob%model%linear)
-      islin(prob%model%linear(i) + 1) = .true.
-    end do
-    cnt = 0
-    do i = 1, prob%p
-      if (.not. islin(i)) cnt = cnt + 1
-    end do
-    allocate(list(cnt)); j = 0
-    do i = 1, prob%p
-      if (.not. islin(i)) then; j = j + 1; list(j) = i - 1; end if
-    end do
-    deallocate(islin)
-  end function prob_nonlin_of
 
   subroutine tanh_try_start(prob, theta0, opts, has_gate, sign, y, w, has_w, deadline)
     type(sf_problem), intent(inout) :: prob

@@ -518,7 +518,7 @@ contains
     prog%nops = nops
     prog%nout = nout
     allocate(prog%kind(nops), prog%sub(nops), prog%a(nops), prog%b(nops), prog%c(nops), &
-      prog%konst(nops), prog%gid(nops), prog%out_reg(nout))
+      prog%konst(nops), prog%gid(nops), prog%out_reg(nout), prog%is_scal(nops))
     nsp = 0
     do i = 1, g%n
       if (.not. needed(i)) cycle
@@ -540,6 +540,21 @@ contains
     end do
     do i = 1, nout
       prog%out_reg(i) = reg(outs(i) + 1)
+    end do
+    ! scalar-register propagation, once at compile (was ws_init, per fit)
+    prog%is_scal = .false.
+    do i = 1, nops
+      select case (prog%kind(i))
+      case (OP_CONST, OP_PARAM)
+        prog%is_scal(i) = .true.
+      case (OP_UN, OP_POWI)
+        prog%is_scal(i) = prog%is_scal(prog%a(i))
+      case (OP_BIN)
+        prog%is_scal(i) = prog%is_scal(prog%a(i)) .and. prog%is_scal(prog%b(i))
+      case (OP_SELECT)
+        prog%is_scal(i) = prog%is_scal(prog%a(i)) .and. prog%is_scal(prog%b(i)) .and. &
+          prog%is_scal(prog%c(i))
+      end select
     end do
     deallocate(needed, reg, stack)
   end subroutine build_program

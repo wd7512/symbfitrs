@@ -44,6 +44,10 @@ module sf_model
     integer, allocatable :: gid(:)    ! graph node id (1-based) per register
     integer :: nout = 0
     integer, allocatable :: out_reg(:)
+    ! Per-register scalar flag, computed once at compile (build_program):
+    ! depends only on the program, not on m, so workspaces alias it instead
+    ! of re-propagating it on every fit / evaluate.
+    logical, allocatable :: is_scal(:)
   contains
     procedure :: free => program_free
   end type sf_program
@@ -68,6 +72,11 @@ module sf_model
     character(len=:), allocatable :: params(:)
     character(len=:), allocatable :: variables(:)
     integer, allocatable :: linear(:)  ! 0-based parameter indices
+    integer, allocatable :: nonlin(:)  ! 0-based complement of linear, ascending
+    ! tanh root gate for the p>=16 start estimator, detected once at compile
+    ! (was re-walked over prog_f on every fit)
+    logical :: tanh_has = .false.
+    real(real64) :: tanh_sign = 1.0_real64
     type(sf_program) :: prog_f, prog_fj
     type(sf_program) :: prog_fj_nonlin
     logical :: has_fj_nonlin = .false.
@@ -120,6 +129,7 @@ contains
     if (allocated(self%konst)) deallocate(self%konst)
     if (allocated(self%gid)) deallocate(self%gid)
     if (allocated(self%out_reg)) deallocate(self%out_reg)
+    if (allocated(self%is_scal)) deallocate(self%is_scal)
     self%nops = 0
     self%nout = 0
   end subroutine program_free

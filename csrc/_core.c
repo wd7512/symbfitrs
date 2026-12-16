@@ -33,6 +33,7 @@ extern int sf_copy_history(void *handle, double *t, double *loss, int cap);
 typedef struct {
     PyObject_HEAD
     void *handle;
+    PyObject *param_names; /* tuple of names, built once at compile */
 } ModelObject;
 
 static PyTypeObject ModelType;
@@ -89,6 +90,7 @@ typedef struct {
     int ncols;
     int *col_lens;
     double *cols_flat;
+    int cols_flat_alias; /* borrowed from cols[0]: do not free */
     DBuf ybuf, wbuf;
     int has_w;
     double *p0;
@@ -102,7 +104,7 @@ static void raw_free(RawParsed *r) {
         free(r->cols);
     }
     free(r->col_lens);
-    free(r->cols_flat);
+    if (!r->cols_flat_alias) free(r->cols_flat);
     dbuf_release(&r->ybuf);
     dbuf_release(&r->wbuf);
     free(r->p0);
@@ -153,7 +155,11 @@ static int parse_raw(PyObject *raw, RawParsed *out) {
         }
     }
     Py_DECREF(seq);
-    if (total > 0) {
+    if (total > 0 && n == 1) {
+        /* single column (the common case): borrow the buffer, no copy */
+        out->cols_flat = (double *)out->cols[0].ptr;
+        out->cols_flat_alias = 1;
+    } else if (total > 0) {
         out->cols_flat = (double *)malloc(sizeof(double) * total);
         if (!out->cols_flat) { PyErr_NoMemory(); raw_free(out); return -1; }
         size_t off = 0;
@@ -200,15 +206,21 @@ static PyObject *name_to_py(void *handle, int which, int idx) {
     return s;
 }
 
-static PyObject *build_raw_result(void *handle, const double *params, int p, double loss,
+static PyObject *build_raw_result(void *handle, PyObject *param_names, const double *params, int p, double loss,
                                   int status, const char *msg, int nfev,
                                   double time_ms, int steps, int nonfinite) {
-    PyObject *names = PyList_New(p);
-    if (!names) return NULL;
-    for (int i = 0; i < p; i++) {
-        PyObject *s = name_to_py(handle, 0, i);
-        if (!s) { Py_DECREF(names); return NULL; }
-        PyList_SET_ITEM(names, i, s);
+    PyObject *names = NULL;
+    if (param_names) {
+        names = PySequence_List(param_names);
+        if (!names) return NULL;
+    } else {
+        names = PyList_New(p);
+        if (!names) return NULL;
+        for (int i = 0; i < p; i++) {
+            PyObject *s = name_to_py(handle, 0, i);
+            if (!s) { Py_DECREF(names); return NULL; }
+            PyList_SET_ITEM(names, i, s);
+        }
     }
     PyObject *plist = PyList_New(p);
     if (!plist) { Py_DECREF(names); return NULL; }
@@ -259,7 +271,7 @@ static PyObject *build_raw_result(void *handle, const double *params, int p, dou
 }
 
 /* returns 0 ok (*out result), -2 on ValueError-style failure (errbuf filled), -1 python error */
-static int run_fit(void *handle, RawParsed *raw, FitOpts *o, PyObject **out,
+static int run_fit(void *handle, PyObject *param_names, RawParsed *raw, FitOpts *o, PyObject **out,
                    char *errbuf, int errcap) {
     int p = sf_param_count(handle);
     double *params = (double *)malloc(sizeof(double) * (size_t)(p > 0 ? p : 1));
@@ -282,7 +294,7 @@ static int run_fit(void *handle, RawParsed *raw, FitOpts *o, PyObject **out,
         return -2;
     }
     (void)reason; /* internal convergence reason; v0.3.5 exposes only status/message */
-    PyObject *res = build_raw_result(handle, params, p, loss, status, msg,
+    PyObject *res = build_raw_result(handle, param_names, params, p, loss, status, msg,
                                      nfev, time_ms, steps, nonfinite);
     free(params);
     if (!res) return -1;
@@ -292,6 +304,7 @@ static int run_fit(void *handle, RawParsed *raw, FitOpts *o, PyObject **out,
 
 static void model_dealloc(PyObject *self) {
     ModelObject *m = (ModelObject *)self;
+    Py_XDECREF(m->param_names);
     if (m->handle) sf_free(m->handle);
     Py_TYPE(self)->tp_free(self);
 }
@@ -364,7 +377,7 @@ static PyObject *model_fit(PyObject *self, PyObject *args, PyObject *kwargs) {
     if (bad) { fit_opts_free(&o); raw_free(&raw); return NULL; }
     char errbuf[1024];
     PyObject *res = NULL;
-    int rc = run_fit(((ModelObject *)self)->handle, &raw, &o, &res, errbuf, (int)sizeof(errbuf));
+    int rc = run_fit(((ModelObject *)self)->handle, ((ModelObject *)self)->param_names, &raw, &o, &res, errbuf, (int)sizeof(errbuf));
     fit_opts_free(&o);
     raw_free(&raw);
     if (rc == -2) { PyErr_SetString(PyExc_ValueError, errbuf); return NULL; }
@@ -533,6 +546,18 @@ static PyObject *make_model(const char *expr, Py_ssize_t expr_len, PyObject *var
     ModelObject *m = PyObject_New(ModelObject, &ModelType);
     if (!m) { sf_free(handle); return NULL; }
     m->handle = handle;
+    m->param_names = NULL;
+    {
+        int np = sf_param_count(handle);
+        PyObject *names = PyTuple_New(np);
+        if (!names) { Py_DECREF(m); return NULL; }
+        for (int i = 0; i < np; i++) {
+            PyObject *s = name_to_py(handle, 0, i);
+            if (!s) { Py_DECREF(names); Py_DECREF(m); return NULL; }
+            PyTuple_SET_ITEM(names, i, s);
+        }
+        m->param_names = names;
+    }
     return (PyObject *)m;
 }
 
@@ -712,7 +737,8 @@ static PyObject *core_fit_many(PyObject *self, PyObject *args) {
             o.has_hi = jobs[i].has_bounds; o.hi = jobs[i].hi; o.hi_len = jobs[i].hi_len;
             char errbuf[1024];
             PyObject *res = NULL;
-            int rc = run_fit(jobs[i].handle, &jobs[i].raw, &o, &res, errbuf, (int)sizeof(errbuf));
+            PyObject *pnames = jobs[i].modelobj ? ((ModelObject *)jobs[i].modelobj)->param_names : NULL;
+            int rc = run_fit(jobs[i].handle, pnames, &jobs[i].raw, &o, &res, errbuf, (int)sizeof(errbuf));
             if (rc == -2) {
                 PyObject *es = PyUnicode_FromString(errbuf);
                 if (!es) { Py_DECREF(results); for (Py_ssize_t k = i; k < njobs; k++) prepared_free(&jobs[k]); free(jobs); Py_DECREF(cache); Py_DECREF(jobseq); return NULL; }

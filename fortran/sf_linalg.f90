@@ -42,7 +42,7 @@ module sf_linalg
   real(real64), parameter, public :: FAST_PIVOT = 1.0e-2_real64
   real(real64), parameter, public :: NORMAL_PIVOT = 1.0e-5_real64
 
-  public :: factor_free, proj_free, lmfac_free
+  public :: factor_free, proj_free, lmfac_free, lmfac_dispose
   public :: gram_mat, chol_factor, cho_solve_vec, cho_solve_mat
   public :: factor_svd, factor_solve_with_g, factor_step, factor_form_u, dot8
   public :: normal_fit, projected_fit, linear_fit
@@ -93,7 +93,18 @@ contains
     p%kind = 0
   end subroutine proj_free
 
+  ! Reset only: the normal-branch workspaces (ata/g/damped/wl/rhs/rvec)
+  ! stay allocated for reuse by the next lmfac_new on this factor (lm_solve
+  ! factors once per outer iteration, so freeing them here meant five
+  ! mallocs per iteration). lmfac_dispose releases them for good.
   subroutine lmfac_free(f)
+    type(sf_lmfac), intent(inout) :: f
+    call factor_free(f%fac)
+    f%kind = 0
+    f%refine = .false.
+  end subroutine lmfac_free
+
+  subroutine lmfac_dispose(f)
     type(sf_lmfac), intent(inout) :: f
     if (allocated(f%ata)) deallocate(f%ata)
     if (allocated(f%g)) deallocate(f%g)
@@ -101,9 +112,24 @@ contains
     if (allocated(f%wl)) deallocate(f%wl)
     if (allocated(f%rhs)) deallocate(f%rhs)
     if (allocated(f%rvec)) deallocate(f%rvec)
-    call factor_free(f%fac)
-    f%kind = 0
-  end subroutine lmfac_free
+    call lmfac_free(f)
+  end subroutine lmfac_dispose
+
+  subroutine ensure_r2(a, n1, n2)
+    real(real64), allocatable, intent(inout) :: a(:,:)
+    integer, intent(in) :: n1, n2
+    if (allocated(a) .and. size(a, 1) == n1 .and. size(a, 2) == n2) return
+    if (allocated(a)) deallocate(a)
+    allocate(a(n1, n2))
+  end subroutine ensure_r2
+
+  subroutine ensure_r1(a, n1)
+    real(real64), allocatable, intent(inout) :: a(:)
+    integer, intent(in) :: n1
+    if (allocated(a) .and. size(a) == n1) return
+    if (allocated(a)) deallocate(a)
+    allocate(a(n1))
+  end subroutine ensure_r1
 
   ! Dot product of two length-m columns with eight independent accumulators.
   ! A plain sequential reduction is bound by fmadd latency (one dependent
@@ -151,14 +177,10 @@ contains
     real(real64), intent(in) :: ata(:,:)
     real(real64), intent(out) :: L(:,:)
     logical, intent(out) :: ok
-    integer :: n, info, lwork, i, j
-    real(real64), allocatable :: work(:)
+    integer :: n, info, i, j
     n = size(ata, 1)
     L = ata
-    lwork = max(1, 3 * n)
-    allocate(work(lwork))
     call dpotrf('L', n, L, n, info)
-    deallocate(work)
     ok = info == 0
     if (.not. ok) return
     ! dpotrf fills lower triangle; zero the strict upper for clarity of diag use.
@@ -487,7 +509,7 @@ contains
     real(real64), intent(out) :: scale
     type(sf_lmfac), intent(inout) :: fac
     integer :: m, n, i, j, info_d
-    real(real64), allocatable :: ata(:,:), L(:,:), dwork(:)
+    real(real64), allocatable :: dwork(:)
     integer, allocatable :: diwork(:)
     logical :: ok, accept1
     real(real64) :: lo, hi, smax2, rowsum, thresh, rcond
@@ -495,33 +517,31 @@ contains
     scale = 0.0_real64
     m = size(a, 1); n = size(a, 2)
     if (m > n .and. n > 0) then
-      allocate(ata(n, n), L(n, n))
-      call gram_mat(a, ata)
-      call chol_factor(ata, L, ok)
+      ! reuse fac's workspaces across iterations (sizes are fixed within
+      ! one lm_solve); fac%wl doubles as the pivot-check Cholesky scratch
+      call ensure_r2(fac%ata, n, n)
+      call gram_mat(a, fac%ata)
+      call ensure_r2(fac%wl, n, n)
+      call chol_factor(fac%ata, fac%wl, ok)
       if (ok) then
-        lo = L(1, 1); hi = L(1, 1)
+        lo = fac%wl(1, 1); hi = fac%wl(1, 1)
         do i = 2, n
-          lo = min(lo, L(i, i)); hi = max(hi, L(i, i))
+          lo = min(lo, fac%wl(i, i)); hi = max(hi, fac%wl(i, i))
         end do
-        ! Accept the normal-equations factor not only above FAST_PIVOT but
-        ! down to a conditioning tier still comfortably above the SVD
-        ! truncation ratio max(m,n)*RANK_RTOL: there, L's diag ratio (the R
-        ! diag ratio of the equivalent QR) and a dtrcon 1-norm condition
-        ! estimate both show no singular value would be truncated, so the
-        ! SVD step and this step coincide. Below the tier the SVD below
-        ! remains the fallback, preserving rank-deficient behaviour.
         thresh = max(1.0e-7_real64, 1.0e5_real64 * real(max(m, n), real64) * RANK_RTOL_CONST)
         accept1 = is_finite(hi) .and. lo > thresh * hi
         if (accept1 .and. lo <= FAST_PIVOT * hi) then
           ! dtrcon's 1-norm estimator uses WORK(3*N) (DLACON scratch).
           allocate(dwork(3 * n), diwork(n))
-          call dtrcon('1', 'L', 'N', n, L, n, rcond, dwork, diwork, info_d)
+          call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, dwork, diwork, info_d)
           deallocate(dwork, diwork)
           accept1 = info_d == 0 .and. rcond > 1.0e-8_real64
         end if
         if (accept1) then
-          call move_alloc(ata, fac%ata)
-          allocate(fac%g(n), fac%damped(n, n), fac%wl(n, n), fac%rhs(n), fac%rvec(m))
+          call ensure_r1(fac%g, n)
+          call ensure_r2(fac%damped, n, n)
+          call ensure_r1(fac%rhs, n)
+          call ensure_r1(fac%rvec, m)
           if (has_grad) then; fac%g = grad(1:n)
           else
             do i = 1, n
@@ -539,11 +559,9 @@ contains
             smax2 = max(smax2, rowsum)
           end do
           scale = sqrt(smax2)
-          deallocate(L)
           return
         end if
       end if
-      deallocate(ata, L)
     end if
     call factor_svd(a, b, .false., fac%fac)
     if (.not. fac%fac%ok) then; fac%kind = 0; return; end if

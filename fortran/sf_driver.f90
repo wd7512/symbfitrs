@@ -31,6 +31,7 @@ contains
     if (allocated(model%params)) deallocate(model%params)
     if (allocated(model%variables)) deallocate(model%variables)
     if (allocated(model%linear)) deallocate(model%linear)
+    if (allocated(model%nonlin)) deallocate(model%nonlin)
     if (allocated(model%spectral%slots)) deallocate(model%spectral%slots)
     if (allocated(model%hist_t)) deallocate(model%hist_t)
     if (allocated(model%hist_loss)) deallocate(model%hist_loss)
@@ -115,6 +116,27 @@ contains
     allocate(model%linear(nlin))
     if (nlin > 0) model%linear = linall(1:nlin)
     deallocate(linall)
+    ! complement (nonlinear) parameter list, computed once at compile:
+    ! prob_jacobian_nonlin / lm_solve / fit_with_opts used to rebuild this
+    ! (two allocations + an O(p) scan) on every Jacobian / solve.
+    block
+      logical, allocatable :: islin(:)
+      integer :: cnt2, kk2
+      allocate(islin(n)); islin = .false.
+      do i = 1, nlin
+        islin(model%linear(i) + 1) = .true.
+      end do
+      cnt2 = 0
+      do i = 1, n
+        if (.not. islin(i)) cnt2 = cnt2 + 1
+      end do
+      allocate(model%nonlin(cnt2))
+      kk2 = 0
+      do i = 1, n
+        if (.not. islin(i)) then; kk2 = kk2 + 1; model%nonlin(kk2) = i - 1; end if
+      end do
+      deallocate(islin)
+    end block
     if (nlin > 0) then
       allocate(zero(n), outs(nlin + 1))
       zero = .false.
@@ -163,6 +185,7 @@ contains
     deallocate(outs, grads)
     call detect_spectral_prog(model%prog_f, n, model%spectral)
     call detect_shape_prog(model%prog_f, nvars, n, model%shape)
+    model%tanh_has = tanh_root_sign(model%prog_f, model%tanh_sign)
     call graph_dealloc(g)
     ok = .true.
     err = ''
@@ -259,7 +282,7 @@ contains
     type(sf_opts) :: opts
     type(sf_problem) :: prob
     type(sf_tracker) :: tr
-    real(real64), allocatable :: theta0(:), xmat(:), yw(:), ww(:)
+    real(real64), allocatable :: theta0(:), yw(:), ww(:)
     real(real64) :: t0s, deadline_s, left_ms
     integer :: p, m, i, j, off
     logical :: needs_opts, has_gate
@@ -317,51 +340,41 @@ contains
       err = 'no data points'
       deallocate(theta0); call opts_free(opts); return
     end if
-    allocate(xmat(max(1, m * max(1, ncols))), yw(m))
-    xmat = 0.0_real64
-    off = 0
-    do j = 1, ncols
-      xmat((j - 1) * m + 1:j * m) = xflat(off + 1:off + m)
-      off = off + col_lens(j)
-    end do
+    allocate(yw(m))
     yw = y(1:m)
     if (has_w) then
       allocate(ww(m)); ww = w(1:m)
     end if
     block
       real(real64), allocatable :: xm2(:,:)
-      allocate(xm2(m, max(1, ncols)))
+      ! one copy flat -> 2D; problem_init takes ownership (move_alloc), so
+      ! x is copied once per fit instead of three times
+      allocate(xm2(m, ncols))
+      off = 0
       do j = 1, ncols
-        xm2(:, j) = xmat((j - 1) * m + 1:j * m)
+        xm2(:, j) = xflat(off + 1:off + m)
+        off = off + col_lens(j)
       end do
       if (has_w) then
         call problem_init(prob, model, xm2, yw, ww, .true.)
       else
         call problem_init(prob, model, xm2, yw, ww, .false.)
       end if
-      deallocate(xm2)
     end block
-    deallocate(xmat)
     ! spectral start
     if (p >= 2 .and. p <= 10 .and. model%nvars == 1 .and. model%spectral%has) then
       call spectral_apply(prob, theta0, model%spectral, opts, prob%xmat(:, 1), yw, deadline_s)
     end if
-    ! tanh gate data (yw already holds y)
+    ! tanh gate (detected at compile; yw still holds y, untouched above)
     has_gate = .false.; gate_sign = 1.0_real64
-    yw = y(1:m)
     if (p >= 16 .and. size(model%linear) < p) then
-      has_gate = tanh_root_sign(model%prog_f, gate_sign)
+      has_gate = model%tanh_has; gate_sign = model%tanh_sign
     end if
-    block
-      real(real64), allocatable :: wgate(:)
-      if (has_w) then
-        allocate(wgate(m)); wgate = ww
-        call tanh_try_start(prob, theta0, opts, has_gate, gate_sign, yw, wgate, .true., deadline_s)
-        deallocate(wgate)
-      else
-        call tanh_try_start(prob, theta0, opts, has_gate, gate_sign, yw, yw, .false., deadline_s)
-      end if
-    end block
+    if (has_w) then
+      call tanh_try_start(prob, theta0, opts, has_gate, gate_sign, yw, ww, .true., deadline_s)
+    else
+      call tanh_try_start(prob, theta0, opts, has_gate, gate_sign, yw, yw, .false., deadline_s)
+    end if
     deallocate(yw)
     call shape_staged_start(model, prob, theta0, opts, deadline_s)
     left_ms = budget_ms - (now_seconds() - t0s) * 1000.0_real64
