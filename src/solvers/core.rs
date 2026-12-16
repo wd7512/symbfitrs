@@ -9,7 +9,7 @@ use nalgebra::{DMatrix, DVector};
 use super::{Bounds, Lsq, Status};
 use crate::linalg::LmFactor;
 use crate::problem::Transform;
-use crate::tracker::{Damping, Stop};
+use crate::tracker::Stop;
 
 #[derive(Debug, Clone)]
 pub struct Opts {
@@ -112,10 +112,12 @@ fn run<F: Lsq, const BOUNDED: bool>(
         if cosine <= o.gtol {
             return Ok(f.tracker().converged("gtol"));
         }
-        let selected = free
-            .as_ref()
-            .filter(|f| f.len() < n)
-            .map(|f| js.select_columns(f.iter()));
+        let selected = if BOUNDED {
+            let free = free.as_ref().expect("bounded run has a free set");
+            (free.len() < n).then(|| js.select_columns(free.iter()))
+        } else {
+            None
+        };
         let jsr = selected.as_ref().unwrap_or(&js);
         let Some((scale, fac)) = LmFactor::new(jsr, &r, selected.is_none().then_some(&grad)) else {
             return Ok(Status::Failure("factorisation failed".into()));
@@ -143,18 +145,24 @@ fn run<F: Lsq, const BOUNDED: bool>(
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
             }
-            let mut clipped = false;
-            if BOUNDED || o.step_limit.is_some() {
+            let mut clipped = if BOUNDED {
+                let (b, free) = (
+                    bounds.as_ref().expect("bounded run has bounds"),
+                    free.as_ref().expect("bounded run has a free set"),
+                );
+                free.iter().fold(false, |moved, &j| {
+                    let value = xt[j].clamp(b.lo[j], b.hi[j]);
+                    let changed = value != xt[j];
+                    xt[j] = value;
+                    moved | changed
+                })
+            } else {
+                false
+            };
+            if let Some(limit) = o.step_limit {
                 for j in 0..n {
-                    let mut value = xt[j];
-                    if BOUNDED {
-                        let b = bounds.as_ref().expect("bounded run has bounds");
-                        value = value.clamp(b.lo[j], b.hi[j]);
-                    }
-                    if let Some(limit) = o.step_limit {
-                        let limit = limit * (1.0 + x[j].abs());
-                        value = value.clamp(x[j] - limit, x[j] + limit);
-                    }
+                    let cap = limit * (1.0 + x[j].abs());
+                    let value = xt[j].clamp(x[j] - cap, x[j] + cap);
                     clipped |= value != xt[j];
                     xt[j] = value;
                 }
@@ -235,9 +243,42 @@ fn scale_and_max_cosine(
     Some(max_cosine)
 }
 
+struct Damping {
+    lambda: f64,
+    growth: f64,
+}
+
+impl Default for Damping {
+    fn default() -> Self {
+        Self {
+            lambda: -1.0,
+            growth: 2.0,
+        }
+    }
+}
+
+impl Damping {
+    fn initialize(&mut self, tau: f64, smax: f64) {
+        if self.lambda < 0.0 {
+            self.lambda = tau * smax * smax;
+        }
+    }
+
+    fn accept(&mut self, rho: f64) {
+        self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
+        self.growth = 2.0;
+    }
+
+    fn exhausted(&mut self, smax: f64) -> bool {
+        self.lambda *= self.growth;
+        self.growth *= 2.0;
+        !self.lambda.is_finite() || self.lambda > LAMBDA_CEIL * smax * smax
+    }
+}
+
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
-use crate::constants::{FTOL, GTOL, LOSS_FLOOR, TAU, XTOL};
+use crate::constants::{FTOL, GTOL, LAMBDA_CEIL, LOSS_FLOOR, TAU, XTOL};
 
 #[cfg(test)]
 mod tests {
