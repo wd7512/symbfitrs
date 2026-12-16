@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -88,7 +89,15 @@ def local_package():
         "version": symbfitrs.__version__,
         "git_sha": git("rev-parse", "HEAD").strip(),
         "git_dirty": bool(
-            git("status", "--porcelain", "--", "src", "Cargo.toml", "python").strip()
+            git(
+                "status",
+                "--porcelain",
+                "--",
+                "fortran",
+                "csrc",
+                "CMakeLists.txt",
+                "python",
+            ).strip()
         ),
     }
     return symbfitrs, info
@@ -386,7 +395,16 @@ def run(
     bench_package(problems_json, ours, cfg.budgets_ms, jobs, cfg.seed, cfg.worker_deadline_s)
     extra = ("--seed", str(cfg.seed), "--max-wall-s", str(cfg.worker_deadline_s))
     natives = []
-    for solver in native_solvers(ensure_binary()):  # varpro_rs, and ceres_rs* when built
+    # Skip the native baselines when the binary is absent (e.g. this Fortran
+    # branch has no bench/native Rust tree to build it from); an explicit
+    # SYMBFITRS_BENCH_BIN override counts as present.
+    binary = (
+        Path(os.environ["SYMBFITRS_BENCH_BIN"]) if os.environ.get("SYMBFITRS_BENCH_BIN") else BINARY
+    )
+    solvers = native_solvers(binary) if binary.is_file() else []
+    if not solvers:
+        print(f"skipping native baselines: binary absent ({binary})")
+    for solver in solvers:  # varpro_rs, and ceres_rs* when built
         natives.append(out_dir / f"records_{solver}.jsonl")
         bench_varpro_rs(
             problems_json, natives[-1], cfg.budgets_ms, extra, jobs, cfg.watchdog_s + 60, solver
