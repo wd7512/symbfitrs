@@ -46,10 +46,12 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    let solved = if o.lower.is_none() && o.upper.is_none() {
-        run::<F, false>(f, x0, o)
-    } else {
-        run::<F, true>(f, x0, o)
+    let bounded = o.lower.is_some() || o.upper.is_some();
+    let solved = match (bounded, o.step_limit.is_some()) {
+        (false, false) => run::<F, false, false>(f, x0, o),
+        (false, true) => run::<F, false, true>(f, x0, o),
+        (true, false) => run::<F, true, false>(f, x0, o),
+        (true, true) => run::<F, true, true>(f, x0, o),
     };
     match solved {
         Ok(s) => s,
@@ -57,12 +59,11 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     }
 }
 
-/// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
-/// original closed-form loop; only the bounded instantiation carries the active-set work.
-/// Work limits and the step cap are plain runtime checks rather than const parameters, which
-/// doubled the compiled LM loop.
+/// The LM loop. `BOUNDED` and `CAPPED` are const parameters so the default uncapped,
+/// unbounded loop compiles to the original code (the CI timing gate measured every
+/// runtime-check version ~0.7% slower); work limits stay runtime checks.
 #[allow(clippy::too_many_lines)]
-fn run<F: Lsq, const BOUNDED: bool>(
+fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
     o: &Opts,
@@ -134,7 +135,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             // If clipped trials were rejected this iteration, lambda was inflated by those
             // retries, so a tiny step is damping at work, not stationarity: stall.
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
-                if xtol_stalled(o.step_limit.is_some(), retried) {
+                if CAPPED && retried {
                     return Ok(Status::Stalled);
                 }
                 return Ok(f.tracker().converged("xtol"));
@@ -159,34 +160,35 @@ fn run<F: Lsq, const BOUNDED: bool>(
             } else {
                 false
             };
+            let clipped =
+                clipped | (CAPPED && cap_step(o.step_limit.unwrap_or(f64::INFINITY), &x, &mut xt));
             if clipped {
-                // the step was clipped into the box: predict from the step actually taken
+                // clipped by the box and/or the cap: predict from the step actually taken
                 delta.copy_from(&(&xt - &x));
                 step.copy_from(&delta.component_mul(&d));
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
-            let capped = match o.step_limit {
-                Some(limit) => cap_step(limit, &x, &mut xt, &d, &js, &r, &mut pred),
-                None => false,
-            };
-            let clipped = clipped || capped;
             if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
                 return Ok(Status::Limit("max_nfev"));
             }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
-                let rho = accepted_rho(clipped, pred, sse, sse_t);
+                let rho = if clipped && pred <= 0.0 {
+                    0.0
+                } else {
+                    (sse - sse_t) / pred
+                };
                 damping.accept(rho);
                 break (pred, sse_t, clipped);
             }
             if damping.exhausted(scale) {
                 return Ok(Status::Stalled);
             }
-            retried = note_retry(retried, clipped);
+            retried |= clipped;
         };
         // accepted; a clipped step's tiny reduction is the clip, not convergence
-        let small_f = ftol_small(clipped, o.step_limit.is_some(), sse, sse_t, pred, o.ftol);
+        let small_f = !(CAPPED && clipped) && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
@@ -200,19 +202,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
 }
 
 /// Clamp each trial coordinate to |xt_j - x_j| <= limit (1 + |x_j|); whether any moved.
-/// When any moved, also recompute `pred` from the step actually taken (as the box-clipped
-/// prediction in the LM loop does), so that work stays out of the hot unbounded loop.
-#[cold]
-#[inline(never)]
-fn cap_step(
-    limit: f64,
-    x: &DVector<f64>,
-    xt: &mut DVector<f64>,
-    d: &DVector<f64>,
-    js: &DMatrix<f64>,
-    r: &DVector<f64>,
-    pred: &mut f64,
-) -> bool {
+fn cap_step(limit: f64, x: &DVector<f64>, xt: &mut DVector<f64>) -> bool {
     let mut moved = false;
     for j in 0..x.len() {
         let cap = limit * (1.0 + x[j].abs());
@@ -220,51 +210,7 @@ fn cap_step(
         moved |= value != xt[j];
         xt[j] = value;
     }
-    if moved {
-        let delta = &*xt - x;
-        let step = delta.component_mul(d);
-        let jd = js * &step;
-        *pred = -2.0 * r.dot(&jd) - jd.norm_squared();
-    }
     moved
-}
-
-/// Whether a tiny step after clipped retries is damping at work (stall) rather than stationarity.
-#[cold]
-#[inline(never)]
-fn xtol_stalled(step_limit_is_some: bool, retried: bool) -> bool {
-    step_limit_is_some && retried
-}
-
-/// Damping update ratio for an accepted trial; a clipped trial with no predicted
-/// reduction counts as no agreement (rho = 0).
-#[inline(never)]
-fn accepted_rho(clipped: bool, pred: f64, sse: f64, sse_t: f64) -> f64 {
-    if clipped && pred <= 0.0 {
-        0.0
-    } else {
-        (sse - sse_t) / pred
-    }
-}
-
-/// Whether an accepted step's reduction is small enough for ftol convergence; a
-/// clipped step under a step limit is the clip at work, not convergence.
-#[inline(never)]
-fn ftol_small(
-    clipped: bool,
-    step_limit_is_some: bool,
-    sse: f64,
-    sse_t: f64,
-    pred: f64,
-    ftol: f64,
-) -> bool {
-    !(clipped && step_limit_is_some) && sse - sse_t <= ftol * sse && pred <= ftol * sse
-}
-
-/// Record that a clipped trial was rejected this iteration (see the xtol test in `run`).
-#[inline(never)]
-fn note_retry(retried: bool, clipped: bool) -> bool {
-    retried | clipped
 }
 
 fn scale_and_max_cosine(

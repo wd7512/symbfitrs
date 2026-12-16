@@ -48,9 +48,10 @@ BUDGETS = {
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
-    # +62 (owner-approved, #271): the step cap and its stall/ftol/rho guards, kept in
-    # out-of-line helpers so the default LM loop compiles to dev's size (inline: ~1% slower).
-    "src/solvers/core.rs": 292,
+    # +21 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards;
+    # the const CAPPED dispatch keeps the default loop identical to dev (the CI timing
+    # gate measured every runtime-check version ~0.7% slower).
+    "src/solvers/core.rs": 251,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
