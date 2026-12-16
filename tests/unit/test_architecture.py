@@ -48,8 +48,9 @@ BUDGETS = {
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
-    # +15 (owner-approved, #271): the runtime step cap, its stall/ftol guards and the Opts field.
-    "src/solvers/core.rs": 245,
+    # +62 (owner-approved, #271): the step cap and its stall/ftol/rho guards, kept in
+    # out-of-line helpers so the default LM loop compiles to dev's size (inline: ~1% slower).
+    "src/solvers/core.rs": 292,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
@@ -62,8 +63,9 @@ BUDGETS = {
     # +10 (owner-approved, #270): this feature's own production lines.
     # +11 (owner-approved, #270): _result fills FitResult.__dict__ directly (~0.5 µs/fit faster).
     # +23 (owner-approved, #269): +12 own lines, +11 from docstrings merged with #270.
-    # +5 (owner-approved, #271): this feature's own production lines.
-    "python/symbfitrs/__init__.py": 335,
+    # +2 (owner-approved, perf): fit_many skips bounds work for unbounded jobs (~340 ns/job).
+    # +6 (owner-approved, #271): this feature's own production lines.
+    "python/symbfitrs/__init__.py": 338,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }

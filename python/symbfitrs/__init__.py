@@ -370,10 +370,12 @@ class Pool:
                         if key not in params_cache:
                             params_cache[key] = _core.compile(expr, names, None).params
                         params = params_cache[key]
-                seen.update(params)
-                merged = {k: v for k, v in bounds.items() if k in params}
-                merged.update(own or {})
-                job_bounds = _bounds(params, merged) if merged else None
+                job_bounds = None
+                if bounds or own:
+                    seen.update(params)
+                    merged = {k: v for k, v in bounds.items() if k in params}
+                    merged.update(own or {})
+                    job_bounds = _bounds(params, merged) if merged else None
                 raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
             except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
                 errors[i] = str(e)
