@@ -328,6 +328,16 @@ contains
             do r = 1, m; ws%regs(r, i) = acos(ws%regs(r, a)); end do
           case (UN_ABS)
             do r = 1, m; ws%regs(r, i) = abs(ws%regs(r, a)); end do
+          case (UN_SIGN)
+            do r = 1, m; ws%regs(r, i) = sign_sf(ws%regs(r, a)); end do
+          case (UN_ERF)
+            do r = 1, m; ws%regs(r, i) = erf(ws%regs(r, a)); end do
+          case (UN_ERFC)
+            do r = 1, m; ws%regs(r, i) = erfc(ws%regs(r, a)); end do
+          case (UN_STEP)
+            do r = 1, m; ws%regs(r, i) = step_sf(ws%regs(r, a)); end do
+          case (UN_WRAP)
+            do r = 1, m; ws%regs(r, i) = wrap_sf(ws%regs(r, a)); end do
           case default
             do r = 1, m; ws%regs(r, i) = un_scalar(prog%sub(i), ws%regs(r, a)); end do
           end select
