@@ -58,7 +58,8 @@ BUDGETS = {
     # +10 (owner-approved, #270): this feature's own production lines.
     # +11 (owner-approved, #270): _result fills FitResult.__dict__ directly (~0.5 µs/fit faster).
     # +23 (owner-approved, #269): +12 own lines, +11 from docstrings merged with #270.
-    "python/symbfitrs/__init__.py": 330,
+    # +2 (owner-approved, perf): fit_many skips bounds work for unbounded jobs (~340 ns/job).
+    "python/symbfitrs/__init__.py": 332,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }
