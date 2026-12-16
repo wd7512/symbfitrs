@@ -556,20 +556,35 @@ contains
         ! Form U only now (deferred from the trial that produced it).
         ! U = Q*[Ur;0]: applying the reflectors to the padded Ur with
         ! dormqr is far cheaper than forming thin Q (dorgqr) + DGEMM.
+        ! Only the kept columns are ever read below, and keep is a leading
+        ! prefix whenever its last entry is size-1 (singular values are
+        ! descending), so when that holds we form just those columns:
+        ! dormqr with N=nk instead of N=nn3 (e.g. nk~12 of 50 for the
+        ! exp_mixture Phi, whose spectrum decays ~10x per index; this
+        ! also enables the dormqr path at nn3<40, where the prefix
+        ! truncation makes it cheaper than dorgqr+DGEMM). Columns beyond
+        ! nk stay zero and are unread on the prefix branch below; the
+        ! columns that are formed differ from the full-N call at most by
+        ! GEMM blocking at rounding level.
         if (.not. proj_cur%fac%has_u) then
           block
-            integer :: nn3, mm3, lw, inf3
+            integer :: nn3, mm3, lw, inf3, ncol3, nk3
             real(real64), allocatable :: wk(:)
             mm3 = proj_cur%fac%m; nn3 = proj_cur%fac%n
-            if (proj_cur%fac%has_qr .and. nn3 >= 40) then
+            ncol3 = nn3
+            if (allocated(proj_cur%keep)) then
+              nk3 = size(proj_cur%keep)
+              if (nk3 > 0 .and. nk3 < nn3 .and. proj_cur%keep(nk3) == nk3 - 1) ncol3 = nk3
+            end if
+            if (proj_cur%fac%has_qr .and. (nn3 >= 40 .or. ncol3 < nn3)) then
               allocate(proj_cur%fac%u(mm3, nn3))
               proj_cur%fac%u = 0.0_real64
-              proj_cur%fac%u(1:nn3, :) = proj_cur%fac%qr_ur
+              proj_cur%fac%u(1:nn3, 1:ncol3) = proj_cur%fac%qr_ur(:, 1:ncol3)
               allocate(wk(1)); lw = -1
-              call dormqr('L', 'N', mm3, nn3, nn3, proj_cur%fac%qr_a, mm3, &
+              call dormqr('L', 'N', mm3, ncol3, nn3, proj_cur%fac%qr_a, mm3, &
                 proj_cur%fac%qr_tau, proj_cur%fac%u, mm3, wk, lw, inf3)
               lw = int(wk(1)) + 1; deallocate(wk); allocate(wk(lw))
-              call dormqr('L', 'N', mm3, nn3, nn3, proj_cur%fac%qr_a, mm3, &
+              call dormqr('L', 'N', mm3, ncol3, nn3, proj_cur%fac%qr_a, mm3, &
                 proj_cur%fac%qr_tau, proj_cur%fac%u, mm3, wk, lw, inf3)
               deallocate(wk)
               if (inf3 == 0) then
