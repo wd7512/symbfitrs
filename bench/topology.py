@@ -11,9 +11,8 @@ from pathlib import Path
 Topology = dict[str, int | None]
 
 
-def topology_from(root: Path, logical: int, cpu_ids: list[int] | None = None) -> Topology:
+def topology_from(root: Path, ids: list[int]) -> Topology:
     """Count visible Linux core IDs; missing data means unknown, not no SMT."""
-    ids = list(range(logical)) if cpu_ids is None else cpu_ids
     unknown = {"logical_cpus": len(ids), "physical_cores": None, "threads_per_core": None}
     cores: Counter[tuple[str, str]] = Counter()
     for i in ids:
@@ -54,4 +53,4 @@ def cpu_topology() -> Topology:
         ids = sorted(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         ids = list(range(logical))
-    return topology_from(Path("/sys/devices/system/cpu"), logical, ids)
+    return topology_from(Path("/sys/devices/system/cpu"), ids)

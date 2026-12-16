@@ -79,7 +79,7 @@ workers, and the third to fifth workers share cores through SMT.
 - **Line styles:** solid is native with exact derivatives; dashed is driven from Python with finite-difference Jacobians, except PyTorch, which uses autograd.
 - **PyTorch Adam:** the usual defaults (lr 1e-3), with autograd on the same SymPy expressions.
 - **Timing:** setup (compiling, building Ceres's problem, PyTorch's first step) is not timed for any solver.
-- **Queue throughput:** 1,123 fits at a 100 ms budget per fit; every fit that settles on its own gives the same loss at every worker count. The sweep records the process-visible CPU topology (2 cores, 2 threads per core), so workers beyond 2 share cores.
+- **Queue throughput:** 1,123 fits at a 100 ms budget per fit; every fit that settles on its own gives the same loss at every worker count.
 - **Version:** symbfitrs 0.3.4, the PyPI wheel; the native Ceres and GSL baselines are built against the 0.3.4 source, since they evaluate models with its expression tapes.
 - **Machine:** one sweep on a GitHub-hosted `ubuntu-24.04` runner (Intel Xeon 6975P-C, 4 vCPUs on 2 physical cores with 2 threads each; single-thread runs pinned to one logical CPU) by `.github/workflows/benchmark-charts.yml`, recorded in `docs/benchmark-manifest.json` with the libraries' versions. Hosted runners vary in CPU, so absolute times move between sweeps; the comparison between solvers in one sweep is what the charts show.
 

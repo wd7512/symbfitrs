@@ -77,7 +77,6 @@ jobs:
         run: |
           lscpu
           lscpu -e=CPU,CORE,SOCKET,ONLINE
-          uv run --no-sync python -c "from bench.topology import cpu_topology; print(cpu_topology())"
       - name: Suites, one core (native and through the package)
         run: |
           for s in $SUITES; do

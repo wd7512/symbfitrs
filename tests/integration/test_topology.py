@@ -11,7 +11,7 @@ def test_two_cores_with_two_threads_each(tmp_path):
         topo.mkdir(parents=True)
         (topo / "physical_package_id").write_text("0\n")
         (topo / "core_id").write_text(f"{core}\n")
-    assert topology_from(tmp_path, 4) == {
+    assert topology_from(tmp_path, list(range(4))) == {
         "logical_cpus": 4,
         "physical_cores": 2,
         "threads_per_core": 2,
@@ -19,7 +19,7 @@ def test_two_cores_with_two_threads_each(tmp_path):
 
 
 def test_no_sysfs_means_unknown_core_topology(tmp_path):
-    assert topology_from(tmp_path, 5) == {
+    assert topology_from(tmp_path, list(range(5))) == {
         "logical_cpus": 5,
         "physical_cores": None,
         "threads_per_core": None,
@@ -32,7 +32,7 @@ def test_sparse_affinity(tmp_path):
         topo.mkdir(parents=True)
         (topo / "physical_package_id").write_text("0\n")
         (topo / "core_id").write_text(f"{core}\n")
-    assert topology_from(tmp_path, 12, [2, 6, 8]) == {
+    assert topology_from(tmp_path, [2, 6, 8]) == {
         "logical_cpus": 3,
         "physical_cores": 2,
         "threads_per_core": None,

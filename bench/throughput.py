@@ -143,13 +143,8 @@ def draw(
     plt.close(fig)
 
 
-def main(
-    results: Path = Path("results"), out: Path = Path("docs"), topology: Topology | None = None
-) -> None:
-    wall, fits, recorded = load(results)
-    if topology is not None and recorded is not None and topology != recorded:
-        raise ValueError("Explicit topology conflicts with recorded benchmark topology")
-    topo = recorded if recorded is not None else topology
+def main(results: Path = Path("results"), out: Path = Path("docs")) -> None:
+    wall, fits, topo = load(results)
     n_fits = len(fits[1])
     for mode, theme in THEMES.items():
         draw(wall, out / f"benchmark-throughput-{mode}.png", theme, mode, n_fits, topo)
