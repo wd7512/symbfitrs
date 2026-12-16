@@ -486,10 +486,11 @@ contains
     logical, intent(in) :: has_grad
     real(real64), intent(out) :: scale
     type(sf_lmfac), intent(inout) :: fac
-    integer :: m, n, i, j
-    real(real64), allocatable :: ata(:,:), L(:,:)
-    logical :: ok
-    real(real64) :: lo, hi, smax2, rowsum
+    integer :: m, n, i, j, info_d
+    real(real64), allocatable :: ata(:,:), L(:,:), dwork(:)
+    integer, allocatable :: diwork(:)
+    logical :: ok, accept1
+    real(real64) :: lo, hi, smax2, rowsum, thresh, rcond
     call lmfac_free(fac)
     scale = 0.0_real64
     m = size(a, 1); n = size(a, 2)
@@ -502,7 +503,23 @@ contains
         do i = 2, n
           lo = min(lo, L(i, i)); hi = max(hi, L(i, i))
         end do
-        if (is_finite(hi) .and. lo > FAST_PIVOT * hi) then
+        ! Accept the normal-equations factor not only above FAST_PIVOT but
+        ! down to a conditioning tier still comfortably above the SVD
+        ! truncation ratio max(m,n)*RANK_RTOL: there, L's diag ratio (the R
+        ! diag ratio of the equivalent QR) and a dtrcon 1-norm condition
+        ! estimate both show no singular value would be truncated, so the
+        ! SVD step and this step coincide. Below the tier the SVD below
+        ! remains the fallback, preserving rank-deficient behaviour.
+        thresh = max(1.0e-7_real64, 1.0e5_real64 * real(max(m, n), real64) * RANK_RTOL_CONST)
+        accept1 = is_finite(hi) .and. lo > thresh * hi
+        if (accept1 .and. lo <= FAST_PIVOT * hi) then
+          ! dtrcon's 1-norm estimator uses WORK(3*N) (DLACON scratch).
+          allocate(dwork(3 * n), diwork(n))
+          call dtrcon('1', 'L', 'N', n, L, n, rcond, dwork, diwork, info_d)
+          deallocate(dwork, diwork)
+          accept1 = info_d == 0 .and. rcond > 1.0e-8_real64
+        end if
+        if (accept1) then
           call move_alloc(ata, fac%ata)
           allocate(fac%g(n), fac%damped(n, n), fac%wl(n, n), fac%rhs(n), fac%rvec(m))
           if (has_grad) then; fac%g = grad(1:n)
