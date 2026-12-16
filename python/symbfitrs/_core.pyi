@@ -31,6 +31,7 @@ class Model:
         history: bool,
         lower: list[float] | None = None,
         upper: list[float] | None = None,
+        transforms: list[tuple[str, float, float] | None] | None = None,
         ftol: float | None = None,
         xtol: float | None = None,
         gtol: float | None = None,

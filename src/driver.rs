@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
 use crate::fit::{clamp_start, fit, fit_with};
-use crate::problem::Problem;
+use crate::problem::{Problem, Transform};
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tracker::Tracker;
+use crate::tracker::{to_opt_vec, Tracker};
 
 /// Data for one fit: one column per variable, targets, optional weights and start.
 #[derive(Clone, Debug, Default)]
@@ -34,6 +34,9 @@ pub struct FitOptions {
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
+    /// Per-parameter reparameterisation in physical units (start and bounds
+    /// are physical; the solver maps them into optimised space once per fit).
+    pub transforms: Option<Vec<Option<Transform>>>,
     /// Optional stopping tolerances; `None` keeps the defaults in `crate::constants`
     /// (`FTOL`/`XTOL`/`GTOL`). Each must be finite and non-negative when set:
     ///
@@ -68,6 +71,7 @@ impl FitOptions {
             record_history,
             lower: None,
             upper: None,
+            transforms: None,
             ftol: None,
             xtol: None,
             gtol: None,
@@ -76,34 +80,34 @@ impl FitOptions {
     }
 }
 
-/// Validate the bounds and tolerances once per fit and hand them to the solver.
+/// Validate the bounds, transforms and tolerances once per fit and hand them to the solver.
 fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
-            return Err(format!(
-                "{side} bounds must have {p} values, one per parameter"
-            ));
+            return Err(format!("{side} bounds must have {p} values"));
         }
+    }
+    if o.transforms.as_ref().is_some_and(|t| t.len() != p) {
+        return Err(format!("transforms must have {p} values"));
     }
     if o.step_limit.is_some_and(|r| !r.is_finite() || r <= 0.0) {
         return Err("step_limit must be finite and positive".into());
     }
-    let (lo, hi) = (o.lower.as_deref(), o.upper.as_deref());
-    if let (Some(lo), Some(hi)) = (lo, hi) {
-        if let Some((i, (lo, hi))) = lo.iter().zip(hi).enumerate().find(|(_, (lo, hi))| {
-            lo.is_nan() || hi.is_nan() || lo > hi || (lo == hi && !lo.is_finite())
-        }) {
-            return Err(format!("invalid bounds for parameter {i}: {lo}..{hi}"));
+    for i in 0..p {
+        let l = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+        let h = o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]);
+        if l.is_nan() || h.is_nan() || l > h || (l == h && !l.is_finite()) {
+            return Err(format!("invalid bounds for parameter {i}: {l}..{h}"));
         }
-    } else if let Some((i, _)) = lo
-        .or(hi)
-        .and_then(|b| b.iter().enumerate().find(|(_, v)| v.is_nan()))
-    {
-        return Err(format!("bounds for parameter {i} are NaN"));
+        if let Some(Some(t)) = o.transforms.as_deref().map(|s| s[i]) {
+            t.z_bounds(l, h)
+                .map_err(|e| format!("parameter {i}: {e}"))?;
+        }
     }
     let mut opts = Opts {
         lower: o.lower.clone(),
         upper: o.upper.clone(),
+        transforms: o.transforms.clone(),
         step_limit: o.step_limit,
         ..Opts::default()
     };
@@ -208,14 +212,20 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
             theta0.len()
         ));
     }
+    let xf = options.transforms.as_deref();
+    let has_xf = xf.is_some_and(|s| s.iter().any(|t| t.is_some()));
     let needs_opts = options.lower.is_some()
         || options.upper.is_some()
         || options.ftol.is_some()
         || options.xtol.is_some()
         || options.gtol.is_some()
+        || has_xf
         || options.step_limit.is_some();
     let opts = needs_opts.then(|| solver_opts(p, options)).transpose()?;
     clamp_start(&mut theta0, &opts);
+    if has_xf && to_opt_vec(xf.expect("transforms checked above"), &theta0).is_none() {
+        return Err("start outside a transformed parameter's domain".into());
+    }
     // Work-limited fits count every evaluation, so the uncounted estimator
     // starts below must not run for them: their spectral/tanh gates stay off
     // and the staged deadline is already expired. Deadline-only fits keep them.
@@ -237,17 +247,22 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .flatten()
         .map(|sign| (sign, data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
-        let start = crate::spectral::Start {
-            opts: &opts,
-            det,
-            xy: (sx, sy),
-            deadline,
-        };
-        crate::spectral::apply(&mut prob, &mut theta0, start);
+    // The estimators work in physical space and may propose a start outside
+    // a transform's domain, so a transformed fit uses the caller's
+    // (validated) start as its start.
+    if !has_xf {
+        if let (Some((sx, sy)), Some(det)) = (&spec_data, &c.spectral) {
+            let start = crate::spectral::Start {
+                opts: &opts,
+                det,
+                xy: (sx, sy),
+                deadline,
+            };
+            crate::spectral::apply(&mut prob, &mut theta0, start);
+        }
+        try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
+        crate::shape_start::staged_start(c, &mut prob, &mut theta0, &opts, deadline);
     }
-    try_tanh_start(&mut prob, &mut theta0, &opts, &tanh_gate, deadline);
-    crate::shape_start::staged_start(c, &mut prob, &mut theta0, &opts, deadline);
     let left = options.budget_ms - t0.elapsed().as_secs_f64() * 1e3;
     let mut tr = Tracker::new(left, prob.inv_scale);
     tr.record_history = options.record_history;
@@ -269,11 +284,10 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         Status::Converged => (String::new(), tr.reason),
         _ => (String::new(), ""),
     };
-    let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
     Ok(FitResult {
         names: c.params.clone(),
+        loss: tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss),
         params: tr.best_theta.unwrap_or(theta0),
-        loss,
         status: status.kind(),
         reason,
         message,
