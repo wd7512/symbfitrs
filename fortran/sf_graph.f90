@@ -1151,7 +1151,9 @@ contains
         if (lparam < 0 .or. lparam >= nparams .or. seen(lparam + 1)) then; ok = .false.; exit; end if
         seen(lparam + 1) = .true.; det%offset = .true.
       else
-        if (have_kind .and. det%is_sin .neqv. lsin) then; ok = .false.; exit; end if
+        ! NB: .NEQV. binds looser than .AND. in Fortran, so parenthesise:
+        ! (have_kind .AND. det%is_sin) .NEQV. lsin would reject the first leaf.
+        if (have_kind .and. (det%is_sin .neqv. lsin)) then; ok = .false.; exit; end if
         if (kvar >= 0 .and. kvar /= lvar) then; ok = .false.; exit; end if
         have_kind = .true.; det%is_sin = lsin; kvar = lvar
         if (lamp >= 0) then

@@ -13,6 +13,12 @@ module sf_linalg
     logical :: has_u = .false.
     real(real64) :: smax = 0.0_real64
     real(real64) :: tol = 0.0_real64
+    ! Deferred U for the tall QR path: reflectors/tau/Ur are kept instead of
+    ! forming U = Q*Ur on every (possibly rejected) trial; U is formed only
+    ! when a Jacobian actually needs it (factor_form_u), as in Rust where
+    ! Basis::Tall keeps (QR, Ur) and forms U on demand in jacobian().
+    logical :: has_qr = .false.
+    real(real64), allocatable :: qr_a(:,:), qr_tau(:), qr_ur(:,:)
   end type sf_factor
 
   type, public :: sf_projection
@@ -27,6 +33,10 @@ module sf_linalg
     real(real64), allocatable :: ata(:,:), g(:)
     logical :: refine = .false.
     type(sf_factor) :: fac
+    ! Reused step workspaces (allocated in lmfac_new's normal branch):
+    ! lmfac_step is called once per trial, so allocating these per call was
+    ! pure malloc churn.
+    real(real64), allocatable :: damped(:,:), wl(:,:), rhs(:), rvec(:)
   end type sf_lmfac
 
   real(real64), parameter, public :: FAST_PIVOT = 1.0e-2_real64
@@ -34,7 +44,7 @@ module sf_linalg
 
   public :: factor_free, proj_free, lmfac_free
   public :: gram_mat, chol_factor, cho_solve_vec, cho_solve_mat
-  public :: factor_svd, factor_solve_with_g, factor_step
+  public :: factor_svd, factor_solve_with_g, factor_step, factor_form_u, dot8
   public :: normal_fit, projected_fit, linear_fit
   public :: lmfac_new, lmfac_step
 
@@ -46,8 +56,34 @@ contains
     if (allocated(f%v)) deallocate(f%v)
     if (allocated(f%g)) deallocate(f%g)
     if (allocated(f%u)) deallocate(f%u)
-    f%ok = .false.; f%has_u = .false.
+    if (allocated(f%qr_a)) deallocate(f%qr_a)
+    if (allocated(f%qr_tau)) deallocate(f%qr_tau)
+    if (allocated(f%qr_ur)) deallocate(f%qr_ur)
+    f%ok = .false.; f%has_u = .false.; f%has_qr = .false.
   end subroutine factor_free
+
+  ! Form U = Q * Ur from the stored QR reflectors (tall path only): thin Q
+  ! via DORGQR (into a copy, keeping qr_a intact), then DGEMM Q*Ur. Measured
+  ! faster than applying Q to [Ur; 0] via DORMQR at these sizes.
+  subroutine factor_form_u(fac)
+    type(sf_factor), intent(inout) :: fac
+    integer :: m, n, lwork, info
+    real(real64), allocatable :: work(:), qthin(:,:)
+    if (fac%has_u .or. .not. fac%has_qr) return
+    m = fac%m; n = fac%n
+    allocate(qthin(m, n))
+    qthin = fac%qr_a
+    allocate(work(1)); lwork = -1
+    call dorgqr(m, n, n, qthin, m, fac%qr_tau, work, lwork, info)
+    lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+    call dorgqr(m, n, n, qthin, m, fac%qr_tau, work, lwork, info)
+    deallocate(work)
+    if (info /= 0) then; deallocate(qthin); return; end if
+    allocate(fac%u(m, n))
+    call dgemm('N', 'N', m, n, n, 1.0_real64, qthin, m, fac%qr_ur, n, 0.0_real64, fac%u, m)
+    deallocate(qthin)
+    fac%has_u = .true.
+  end subroutine factor_form_u
 
   subroutine proj_free(p)
     type(sf_projection), intent(inout) :: p
@@ -61,9 +97,42 @@ contains
     type(sf_lmfac), intent(inout) :: f
     if (allocated(f%ata)) deallocate(f%ata)
     if (allocated(f%g)) deallocate(f%g)
+    if (allocated(f%damped)) deallocate(f%damped)
+    if (allocated(f%wl)) deallocate(f%wl)
+    if (allocated(f%rhs)) deallocate(f%rhs)
+    if (allocated(f%rvec)) deallocate(f%rvec)
     call factor_free(f%fac)
     f%kind = 0
   end subroutine lmfac_free
+
+  ! Dot product of two length-m columns with eight independent accumulators.
+  ! A plain sequential reduction is bound by fmadd latency (one dependent
+  ! chain); eight chains give the out-of-order core (and the compiler) eight
+  ! independent fmadds per step. Summation is blocked pairwise, as in BLAS
+  ! DDOT, rather than strictly sequential.
+  real(real64) function dot8(m, x, y) result(s)
+    integer, intent(in) :: m
+    real(real64), intent(in) :: x(:), y(:)
+    real(real64) :: s0, s1, s2, s3, s4, s5, s6, s7
+    integer :: k, kend
+    s0 = 0.0_real64; s1 = 0.0_real64; s2 = 0.0_real64; s3 = 0.0_real64
+    s4 = 0.0_real64; s5 = 0.0_real64; s6 = 0.0_real64; s7 = 0.0_real64
+    kend = m - mod(m, 8)
+    do k = 1, kend, 8
+      s0 = s0 + x(k) * y(k)
+      s1 = s1 + x(k + 1) * y(k + 1)
+      s2 = s2 + x(k + 2) * y(k + 2)
+      s3 = s3 + x(k + 3) * y(k + 3)
+      s4 = s4 + x(k + 4) * y(k + 4)
+      s5 = s5 + x(k + 5) * y(k + 5)
+      s6 = s6 + x(k + 6) * y(k + 6)
+      s7 = s7 + x(k + 7) * y(k + 7)
+    end do
+    s = ((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7))
+    do k = kend + 1, m
+      s = s + x(k) * y(k)
+    end do
+  end function dot8
 
   subroutine gram_mat(a, ata)
     real(real64), intent(in) :: a(:,:)
@@ -72,11 +141,10 @@ contains
     m = size(a, 1); n = size(a, 2)
     do j = 1, n
       do i = j, n
-        ata(i, j) = dot_product(a(:, i), a(:, j))
+        ata(i, j) = dot8(m, a(:, i), a(:, j))
         ata(j, i) = ata(i, j)
       end do
     end do
-    m = m  ! silence
   end subroutine gram_mat
 
   subroutine chol_factor(ata, L, ok)
@@ -147,13 +215,17 @@ contains
     finite = .true.
     do j = 1, n
       do i = 1, m
-        if (.not. is_finite(a(i, j))) finite = .false.
+        if (.not. (a(i, j) == a(i, j)) .or. abs(a(i, j)) > huge(1.0_real64)) finite = .false.
       end do
     end do
     do i = 1, size(b)
-      if (.not. is_finite(b(i))) finite = .false.
+      if (.not. (b(i) == b(i)) .or. abs(b(i)) > huge(1.0_real64)) finite = .false.
     end do
     if (.not. finite) return
+    if (m > n) then
+      call factor_svd_tall(a, b, want_u, fac)
+      return
+    end if
     r = min(m, n)
     allocate(awork(m, n), fac%s(r), u(m, r), vt(r, n), fac%v(n, r), fac%g(r))
     awork = a
@@ -177,7 +249,7 @@ contains
     fac%r = r
     do j = 1, r
       fac%v(:, j) = vt(j, :)
-      fac%g(j) = dot_product(u(:, j), b)
+      fac%g(j) = dot8(m, u(:, j), b)
     end do
     fac%smax = maxval(fac%s)
     fac%tol = fac%smax * real(max(m, n), real64) * RANK_RTOL_CONST
@@ -189,6 +261,88 @@ contains
     deallocate(u, vt)
     fac%ok = .true.
   end subroutine factor_svd
+
+  ! Tall path (m > n), mirroring Rust factor(): Householder QR of A, then an
+  ! SVD of the small n x n triangular factor R instead of a full SVD of the
+  ! tall A. A = Q R with R = Ur S Vt, so U = Q Ur and g = Ur^T (Q^T b)[1:n].
+  ! The wide path above keeps the direct SVD, as Rust does.
+  subroutine factor_svd_tall(a, b, want_u, fac)
+    real(real64), intent(in) :: a(:,:), b(:)
+    logical, intent(in) :: want_u
+    type(sf_factor), intent(inout) :: fac
+    integer :: m, n, lwork, info, i, j
+    real(real64), allocatable :: work(:), awork(:,:), rwork(:,:), ur(:,:), vt(:,:)
+    real(real64), allocatable :: tau(:), qtb(:)
+    m = size(a, 1); n = size(a, 2)
+    allocate(awork(m, n), tau(n), qtb(m), rwork(n, n), ur(n, n), vt(n, n), &
+      fac%s(n), fac%v(n, n), fac%g(n))
+    awork = a
+    qtb = b
+    ! QR: A = Q R (reflectors in awork, R in its upper triangle)
+    allocate(work(1)); lwork = -1
+    call dgeqrf(m, n, awork, m, tau, work, lwork, info)
+    lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+    call dgeqrf(m, n, awork, m, tau, work, lwork, info)
+    if (info /= 0) then
+      deallocate(work, awork, tau, qtb, rwork, ur, vt); call factor_free(fac); return
+    end if
+    ! Extract R (n x n upper triangle) before awork is overwritten by Q.
+    rwork = 0.0_real64
+    do j = 1, n
+      do i = 1, j
+        rwork(i, j) = awork(i, j)
+      end do
+    end do
+    ! qtb <- Q^T b
+    lwork = -1
+    call dormqr('L', 'T', m, 1, n, awork, m, tau, qtb, m, work, lwork, info)
+    lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+    call dormqr('L', 'T', m, 1, n, awork, m, tau, qtb, m, work, lwork, info)
+    deallocate(work)
+    if (info /= 0) then
+      deallocate(awork, tau, qtb, rwork, ur, vt); call factor_free(fac); return
+    end if
+    ! SVD of R: R = Ur S Vt
+    allocate(work(1)); lwork = -1
+    call dgesvd('S', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
+    lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+    do j = 1, n
+      do i = 1, n
+        rwork(i, j) = 0.0_real64
+        if (i <= j) rwork(i, j) = awork(i, j)
+      end do
+    end do
+    call dgesvd('S', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
+    deallocate(work, rwork)
+    if (info /= 0) then
+      deallocate(awork, tau, qtb, ur, vt); call factor_free(fac); return
+    end if
+    do i = 1, n
+      if (.not. (fac%s(i) == fac%s(i)) .or. abs(fac%s(i)) > huge(1.0_real64)) then
+        deallocate(awork, tau, qtb, ur, vt); call factor_free(fac); return
+      end if
+    end do
+    fac%r = n
+    do j = 1, n
+      fac%v(:, j) = vt(j, :)
+      fac%g(j) = dot8(n, ur(:, j), qtb(1:n))
+    end do
+    fac%smax = maxval(fac%s)
+    fac%tol = fac%smax * real(max(m, n), real64) * RANK_RTOL_CONST
+    if (want_u) then
+      ! Defer U = Q*Ur: keep the reflectors, tau and Ur in fac (Rust's
+      ! Basis::Tall does the same); factor_form_u builds U only if a
+      ! Jacobian needs it, which rejected trials never do.
+      call move_alloc(awork, fac%qr_a)
+      call move_alloc(tau, fac%qr_tau)
+      call move_alloc(ur, fac%qr_ur)
+      fac%has_qr = .true.
+      deallocate(qtb, vt)
+    else
+      deallocate(awork, tau, qtb, ur, vt)
+    end if
+    fac%ok = .true.
+  end subroutine factor_svd_tall
 
   subroutine factor_solve_with_g(fac, out)
     type(sf_factor), intent(in) :: fac
@@ -244,10 +398,17 @@ contains
     if (lo <= NORMAL_PIVOT * hi) then
       ok = .false.; deallocate(ata, g, dr, tmp); return
     end if
-    g = matmul(transpose(a), b)
+    do i = 1, n
+      g(i) = dot8(m, a(:, i), b)
+    end do
     call cho_solve_vec(L, g, x)
-    tmp = matmul(a, x)
-    dr = matmul(transpose(a), tmp)
+    tmp = 0.0_real64
+    do i = 1, n
+      tmp = tmp + x(i) * a(:, i)
+    end do
+    do i = 1, n
+      dr(i) = dot8(m, a(:, i), tmp)
+    end do
     dr = g - dr
     call cho_solve_vec(L, dr, tmp(1:n))
     x = x + tmp(1:n)
@@ -342,22 +503,26 @@ contains
           lo = min(lo, L(i, i)); hi = max(hi, L(i, i))
         end do
         if (is_finite(hi) .and. lo > FAST_PIVOT * hi) then
-          allocate(fac%ata(n, n), fac%g(n))
-          fac%ata = ata
+          call move_alloc(ata, fac%ata)
+          allocate(fac%g(n), fac%damped(n, n), fac%wl(n, n), fac%rhs(n), fac%rvec(m))
           if (has_grad) then; fac%g = grad(1:n)
-          else; fac%g = matmul(transpose(a), b); end if
+          else
+            do i = 1, n
+              fac%g(i) = dot8(m, a(:, i), b)
+            end do
+          end if
           fac%refine = n < 4
           fac%kind = 1
           smax2 = 0.0_real64
           do i = 1, n
             rowsum = 0.0_real64
             do j = 1, n
-              rowsum = rowsum + abs(ata(i, j))
+              rowsum = rowsum + abs(fac%ata(i, j))
             end do
             smax2 = max(smax2, rowsum)
           end do
           scale = sqrt(smax2)
-          deallocate(ata, L)
+          deallocate(L)
           return
         end if
       end if
@@ -370,11 +535,10 @@ contains
   end subroutine lmfac_new
 
   real(real64) function lmfac_step(fac, a, lam, out) result(pred)
-    type(sf_lmfac), intent(in) :: fac
+    type(sf_lmfac), intent(inout) :: fac
     real(real64), intent(in) :: a(:,:), lam
     real(real64), intent(inout) :: out(:)
     integer :: n, i, m
-    real(real64), allocatable :: damped(:,:), L(:,:), rhs(:), r(:)
     logical :: ok
     pred = 0.0_real64
     if (fac%kind == 2) then
@@ -385,26 +549,31 @@ contains
       out = 0.0_real64; return
     end if
     n = size(fac%g); m = size(a, 1)
-    allocate(damped(n, n), L(n, n), rhs(n), r(m))
-    damped = fac%ata
+    if (.not. allocated(fac%damped)) then
+      allocate(fac%damped(n, n), fac%wl(n, n), fac%rhs(n), fac%rvec(m))
+    end if
+    fac%damped = fac%ata
     do i = 1, n
-      damped(i, i) = damped(i, i) + lam
+      fac%damped(i, i) = fac%damped(i, i) + lam
     end do
-    call chol_factor(damped, L, ok)
-    deallocate(damped)
+    call chol_factor(fac%damped, fac%wl, ok)
     if (.not. ok) then
-      out = 0.0_real64; deallocate(L, rhs, r); return
+      out = 0.0_real64; return
     end if
-    rhs = -fac%g
-    call cho_solve_vec(L, rhs, out)
+    fac%rhs = -fac%g
+    call cho_solve_vec(fac%wl, fac%rhs, out)
     if (fac%refine) then
-      r = matmul(a, out)
-      rhs = matmul(transpose(a), r)
-      rhs = (-rhs - fac%g) - out * lam
-      call cho_solve_vec(L, rhs, r(1:n))
-      out = out + r(1:n)
+      fac%rvec = 0.0_real64
+      do i = 1, n
+        fac%rvec = fac%rvec + out(i) * a(:, i)
+      end do
+      do i = 1, n
+        fac%rhs(i) = dot8(m, a(:, i), fac%rvec)
+      end do
+      fac%rhs = (-fac%rhs - fac%g) - out * lam
+      call cho_solve_vec(fac%wl, fac%rhs, fac%rvec(1:n))
+      out = out + fac%rvec(1:n)
     end if
-    deallocate(L, rhs, r)
     pred = -dot_product(fac%g, out) + lam * dot_product(out, out)
     if (.not. is_finite(pred)) then
       out = 0.0_real64; pred = 0.0_real64

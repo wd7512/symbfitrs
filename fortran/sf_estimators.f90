@@ -1030,10 +1030,13 @@ contains
       s = ieor(s, ishft(s, 13))
       s = ieor(s, ishft(s, -7))
       s = ieor(s, ishft(s, 17))
-      pt(i) = 2.0_real64 * (real(ishft(s, -11), real64) / real(2**53, real64)) - 1.0_real64
-      ! ishft right on signed is arithmetic; mask to positive 53 bits:
-      pt(i) = 2.0_real64 * (real(iand(ishft(s, -11), int(z'001FFFFFFFFFFFFF', int64)), real64) / &
-        real(2**53, real64)) - 1.0_real64
+      ! (s >> 11) as a logical shift is the top 53 bits, in [0, 2^53); the
+      ! mask just makes that explicit. NB 2**53 as an integer literal would
+      ! overflow default-integer arithmetic (it folds to a wrapped value),
+      ! so the divisor must be written as a real: 2.0_real64**53 == 2^53.
+      pt(i) = 2.0_real64 * &
+        (real(iand(ishft(s, -11), int(z'001FFFFFFFFFFFFF', int64)), real64) / (2.0_real64**53)) - &
+        1.0_real64
     end do
   end subroutine probe_point
 

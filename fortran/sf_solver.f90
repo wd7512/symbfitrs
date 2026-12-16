@@ -466,8 +466,11 @@ contains
           rv = ssev
         else
           has_trial = .true.
-          rv = matmul(phi, alpha_trial) - target_copy
-          ssev = dot_product(rv, rv)
+          rv = -target_copy
+          do ii = 1, k
+            rv = rv + alpha_trial(ii) * phi(:, ii)
+          end do
+          ssev = dot8(m, rv, rv)
           do ii = 1, k
             theta_full(prob%model%linear(ii) + 1) = alpha_trial(ii)
           end do
@@ -519,35 +522,51 @@ contains
       nn2 = size(nl)
       if (proj_cur%kind == 1) then
         block
-          real(real64), allocatable :: xtd(:,:), phid(:,:)
-          allocate(xtd(k, nn2), phid(m, k))
-          phid = phi
-          call cho_solve_mat(proj_cur%L, matmul(transpose(phid), dnl), xtd)
-          jac = dnl - matmul(phid, xtd)
-          deallocate(xtd, phid)
+          real(real64), allocatable :: xtd(:,:), bmat(:,:)
+          integer :: ii2, jj2, kk2
+          allocate(xtd(k, nn2), bmat(k, nn2))
+          ! bmat = Phi^T D (phi still holds the accepted trial's Phi here)
+          do jj2 = 1, nn2
+            do ii2 = 1, k
+              bmat(ii2, jj2) = dot8(m, phi(:, ii2), dnl(:, jj2))
+            end do
+          end do
+          call cho_solve_mat(proj_cur%L, bmat, xtd)
+          deallocate(bmat)
+          jac = dnl
+          do jj2 = 1, nn2
+            do kk2 = 1, k
+              jac(:, jj2) = jac(:, jj2) - xtd(kk2, jj2) * phi(:, kk2)
+            end do
+          end do
+          deallocate(xtd)
         end block
       else if (proj_cur%kind == 2) then
+        ! Form U only now (deferred from the trial that produced it).
+        if (.not. proj_cur%fac%has_u) call factor_form_u(proj_cur%fac)
         if (.not. proj_cur%fac%has_u) then; okv = .false.; return; end if
         block
-          integer :: nk, kk2, rr
-          real(real64), allocatable :: uk(:,:), utd(:,:)
-          rr = size(proj_cur%keep)
-          if (rr == proj_cur%fac%r) then
-            nk = rr
-          else
-            nk = rr
-          end if
-          allocate(uk(m, max(1, nk)), utd(max(1, nk), nn2))
-          do kk2 = 1, nk
-            uk(:, kk2) = proj_cur%fac%u(:, proj_cur%keep(kk2) + 1)
-          end do
+          integer :: nk, kk2, ii2, jj2
+          real(real64), allocatable :: utd(:,:)
+          nk = size(proj_cur%keep)
           if (nk > 0) then
-            utd = matmul(transpose(uk), dnl)
-            jac = dnl - matmul(uk, utd)
+            allocate(utd(nk, nn2))
+            do jj2 = 1, nn2
+              do ii2 = 1, nk
+                utd(ii2, jj2) = dot8(m, proj_cur%fac%u(:, proj_cur%keep(ii2) + 1), dnl(:, jj2))
+              end do
+            end do
+            jac = dnl
+            do jj2 = 1, nn2
+              do kk2 = 1, nk
+                jac(:, jj2) = jac(:, jj2) - utd(kk2, jj2) * &
+                  proj_cur%fac%u(:, proj_cur%keep(kk2) + 1)
+              end do
+            end do
+            deallocate(utd)
           else
             jac = dnl
           end if
-          deallocate(uk, utd)
           jj = 0
         end block
       else
@@ -565,7 +584,7 @@ contains
       okv = .true.; cosv = 0.0_real64
       nn3 = size(jsv, 2); mm3 = size(jsv, 1)
       do jj = 1, nn3
-        norm = sqrt(sum(jsv(:, jj)**2))
+        norm = sqrt(dot8(mm3, jsv(:, jj), jsv(:, jj)))
         if (.not. is_finite(norm)) then
           big = maxval(abs(jsv(:, jj)))
           if (any(.not. [(is_finite(jsv(ii, jj)), ii = 1, mm3)])) then
@@ -583,7 +602,9 @@ contains
         if (norm > 0.0_real64) then; cnv(jj) = norm / dv(jj)
         else; cnv(jj) = 0.0_real64; end if
       end do
-      grv = matmul(transpose(jsv), rv)
+      do jj = 1, nn3
+        grv(jj) = dot8(mm3, jsv(:, jj), rv)
+      end do
       rn = sqrt(ssev)
       do jj = 1, nn3
         if (cnv(jj) > 0.0_real64) then
@@ -602,9 +623,12 @@ contains
       integer :: jj, nn4
       real(real64) :: rn, lo, hi, cn, v
       allocate(grv(size(xv)))
-      grv = matmul(transpose(jsv), rv)
+      nn4 = size(xv)
+      do jj = 1, nn4
+        grv(jj) = dot8(size(rv), jsv(:, jj), rv)
+      end do
       rn = sqrt(sum(rv**2))
-      nn4 = size(xv); nfreev = 0; cosv = 0.0_real64
+      nfreev = 0; cosv = 0.0_real64
       do jj = 1, nn4
         lo = -huge(1.0_real64); hi = huge(1.0_real64)
         if (ov%has_lo) lo = ov%lo(jj)
@@ -612,7 +636,7 @@ contains
         if ((xv(jj) <= lo .and. grv(jj) > 0.0_real64) .or. &
             (xv(jj) >= hi .and. grv(jj) < 0.0_real64)) cycle
         nfreev = nfreev + 1; freev(nfreev) = jj - 1
-        cn = sqrt(sum(jsv(:, jj)**2))
+        cn = sqrt(dot8(size(rv), jsv(:, jj), jsv(:, jj)))
         if (cn > 0.0_real64 .and. rn > 0.0_real64) then
           v = abs(grv(jj)) / (cn * rn)
           if (v > cosv) cosv = v

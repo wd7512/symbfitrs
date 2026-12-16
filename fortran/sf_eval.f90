@@ -23,6 +23,14 @@ module sf_eval
     real(real64) :: inv_scale = 0.0_real64
     integer, allocatable :: lin(:), nonlin(:)
     type(sf_workspace) :: ws_f, ws_fj, ws_fjn, ws_sep
+    ! Workspaces are bound lazily on first use (Rust Tape::get does the same):
+    ! a VarPro fit never needs ws_fj, a Full fit never needs ws_sep/ws_fjn,
+    ! and allocating all four register files up front cost megabytes of
+    ! malloc + page faults per fit. outmat buffers are likewise reused
+    ! across evaluations instead of allocated per call.
+    logical :: ws_f_ready = .false., ws_fj_ready = .false.
+    logical :: ws_fjn_ready = .false., ws_sep_ready = .false.
+    real(real64), allocatable :: outmat_f(:,:), outmat_fj(:,:), outmat_fjn(:,:), outmat_sep(:,:)
   end type sf_problem
 
   public :: ws_init, ws_free, eval_prog
@@ -87,33 +95,129 @@ contains
       case (OP_VAR)
         if (m > 0) ws%regs(:, i) = xmat(:, prog%sub(i) + 1)
       case (OP_UN)
+        ! Switch on the op once per register, not per element: the common
+        ! ops become bare loops the compiler can vectorise, with semantics
+        ! identical to un_scalar (same intrinsic per element).
         a = prog%a(i)
         if (ws%is_scal(i)) then
           ws%sval(i) = un_scalar(prog%sub(i), ws%sval(a))
         else
-          do r = 1, m
-            ws%regs(r, i) = un_scalar(prog%sub(i), ws%regs(r, a))
-          end do
+          select case (prog%sub(i))
+          case (UN_NEG)
+            do r = 1, m; ws%regs(r, i) = -ws%regs(r, a); end do
+          case (UN_SQRT)
+            do r = 1, m; ws%regs(r, i) = sqrt(ws%regs(r, a)); end do
+          case (UN_EXP)
+            do r = 1, m; ws%regs(r, i) = exp(ws%regs(r, a)); end do
+          case (UN_LOG)
+            do r = 1, m; ws%regs(r, i) = log(ws%regs(r, a)); end do
+          case (UN_SIN)
+            do r = 1, m; ws%regs(r, i) = sin(ws%regs(r, a)); end do
+          case (UN_COS)
+            do r = 1, m; ws%regs(r, i) = cos(ws%regs(r, a)); end do
+          case (UN_TAN)
+            do r = 1, m; ws%regs(r, i) = tan(ws%regs(r, a)); end do
+          case (UN_TANH)
+            do r = 1, m; ws%regs(r, i) = tanh(ws%regs(r, a)); end do
+          case (UN_SINH)
+            do r = 1, m; ws%regs(r, i) = sinh(ws%regs(r, a)); end do
+          case (UN_COSH)
+            do r = 1, m; ws%regs(r, i) = cosh(ws%regs(r, a)); end do
+          case (UN_ATAN)
+            do r = 1, m; ws%regs(r, i) = atan(ws%regs(r, a)); end do
+          case (UN_ASIN)
+            do r = 1, m; ws%regs(r, i) = asin(ws%regs(r, a)); end do
+          case (UN_ACOS)
+            do r = 1, m; ws%regs(r, i) = acos(ws%regs(r, a)); end do
+          case (UN_ABS)
+            do r = 1, m; ws%regs(r, i) = abs(ws%regs(r, a)); end do
+          case default
+            do r = 1, m; ws%regs(r, i) = un_scalar(prog%sub(i), ws%regs(r, a)); end do
+          end select
         end if
       case (OP_POWI)
         a = prog%a(i)
         if (ws%is_scal(i)) then
           ws%sval(i) = powi_scalar(ws%sval(a), prog%sub(i))
         else
-          do r = 1, m
-            ws%regs(r, i) = powi_scalar(ws%regs(r, a), prog%sub(i))
-          end do
+          select case (prog%sub(i))
+          case (2)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) * ws%regs(r, a); end do
+          case (3)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) * ws%regs(r, a) * ws%regs(r, a); end do
+          case (-1)
+            do r = 1, m; ws%regs(r, i) = 1.0_real64 / ws%regs(r, a); end do
+          case (-2)
+            do r = 1, m; ws%regs(r, i) = 1.0_real64 / (ws%regs(r, a) * ws%regs(r, a)); end do
+          case default
+            do r = 1, m; ws%regs(r, i) = powi_scalar(ws%regs(r, a), prog%sub(i)); end do
+          end select
         end if
       case (OP_BIN)
         a = prog%a(i); b = prog%b(i)
         if (ws%is_scal(i)) then
           ws%sval(i) = bin_scalar(prog%sub(i), ws%sval(a), ws%sval(b))
+        else if (ws%is_scal(a)) then
+          av = ws%sval(a)
+          if (ws%is_scal(b)) then
+            ! unreachable (both scalar => scal(i)), kept for safety
+            do r = 1, m; ws%regs(r, i) = bin_scalar(prog%sub(i), av, ws%sval(b)); end do
+          else
+            select case (prog%sub(i))
+            case (BIN_ADD)
+              do r = 1, m; ws%regs(r, i) = av + ws%regs(r, b); end do
+            case (BIN_SUB)
+              do r = 1, m; ws%regs(r, i) = av - ws%regs(r, b); end do
+            case (BIN_MUL)
+              do r = 1, m; ws%regs(r, i) = av * ws%regs(r, b); end do
+            case (BIN_MULZ)
+              do r = 1, m
+                if (av == 0.0_real64) then; ws%regs(r, i) = 0.0_real64
+                else; ws%regs(r, i) = av * ws%regs(r, b); end if
+              end do
+            case (BIN_DIV)
+              do r = 1, m; ws%regs(r, i) = av / ws%regs(r, b); end do
+            case default
+              do r = 1, m; ws%regs(r, i) = bin_scalar(prog%sub(i), av, ws%regs(r, b)); end do
+            end select
+          end if
+        else if (ws%is_scal(b)) then
+          bv = ws%sval(b)
+          select case (prog%sub(i))
+          case (BIN_ADD)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) + bv; end do
+          case (BIN_SUB)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) - bv; end do
+          case (BIN_MUL)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) * bv; end do
+          case (BIN_MULZ)
+            do r = 1, m
+              if (ws%regs(r, a) == 0.0_real64) then; ws%regs(r, i) = 0.0_real64
+              else; ws%regs(r, i) = ws%regs(r, a) * bv; end if
+            end do
+          case (BIN_DIV)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) / bv; end do
+          case default
+            do r = 1, m; ws%regs(r, i) = bin_scalar(prog%sub(i), ws%regs(r, a), bv); end do
+          end select
         else
-          do r = 1, m
-            if (ws%is_scal(a)) then; av = ws%sval(a); else; av = ws%regs(r, a); end if
-            if (ws%is_scal(b)) then; bv = ws%sval(b); else; bv = ws%regs(r, b); end if
-            ws%regs(r, i) = bin_scalar(prog%sub(i), av, bv)
-          end do
+          select case (prog%sub(i))
+          case (BIN_ADD)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) + ws%regs(r, b); end do
+          case (BIN_SUB)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) - ws%regs(r, b); end do
+          case (BIN_MUL)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) * ws%regs(r, b); end do
+          case (BIN_MULZ)
+            do r = 1, m
+              if (ws%regs(r, a) == 0.0_real64) then; ws%regs(r, i) = 0.0_real64
+              else; ws%regs(r, i) = ws%regs(r, a) * ws%regs(r, b); end if
+            end do
+          case (BIN_DIV)
+            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) / ws%regs(r, b); end do
+          case default
+            do r = 1, m; ws%regs(r, i) = bin_scalar(prog%sub(i), ws%regs(r, a), ws%regs(r, b)); end do
+          end select
         end if
       case (OP_SELECT)
         ! prog operands are (a=condition, b=true branch, c=false branch),
@@ -195,12 +299,9 @@ contains
     do i = 1, size(model%linear)
       prob%lin(i) = model%linear(i)
     end do
-    ! store counts in first slots via separate arrays sized exactly below in helpers;
-    ! here keep full arrays and use model%linear size / computed nonlin list.
-    call ws_init(prob%ws_f, model%prog_f, m)
-    call ws_init(prob%ws_fj, model%prog_fj, m)
-    if (model%has_fj_nonlin) call ws_init(prob%ws_fjn, model%prog_fj_nonlin, m)
-    if (model%has_sep) call ws_init(prob%ws_sep, model%prog_sep, m)
+    ! Workspaces bind lazily on first use (see sf_problem); nothing to do here.
+    prob%ws_f_ready = .false.; prob%ws_fj_ready = .false.
+    prob%ws_fjn_ready = .false.; prob%ws_sep_ready = .false.
   end subroutine problem_init
 
   subroutine problem_free(prob)
@@ -214,6 +315,12 @@ contains
     if (allocated(prob%nonlin)) deallocate(prob%nonlin)
     call ws_free(prob%ws_f); call ws_free(prob%ws_fj)
     call ws_free(prob%ws_fjn); call ws_free(prob%ws_sep)
+    if (allocated(prob%outmat_f)) deallocate(prob%outmat_f)
+    if (allocated(prob%outmat_fj)) deallocate(prob%outmat_fj)
+    if (allocated(prob%outmat_fjn)) deallocate(prob%outmat_fjn)
+    if (allocated(prob%outmat_sep)) deallocate(prob%outmat_sep)
+    prob%ws_f_ready = .false.; prob%ws_fj_ready = .false.
+    prob%ws_fjn_ready = .false.; prob%ws_sep_ready = .false.
     prob%model => null()
   end subroutine problem_free
 
@@ -273,16 +380,46 @@ contains
     end if
   end function prob_weighted_sse
 
+  subroutine ensure_ws_f(prob)
+    type(sf_problem), intent(inout) :: prob
+    if (prob%ws_f_ready) return
+    call ws_init(prob%ws_f, prob%model%prog_f, prob%m)
+    allocate(prob%outmat_f(prob%m, prob%model%prog_f%nout))
+    prob%ws_f_ready = .true.
+  end subroutine ensure_ws_f
+
+  subroutine ensure_ws_fj(prob)
+    type(sf_problem), intent(inout) :: prob
+    if (prob%ws_fj_ready) return
+    call ws_init(prob%ws_fj, prob%model%prog_fj, prob%m)
+    allocate(prob%outmat_fj(prob%m, prob%model%prog_fj%nout))
+    prob%ws_fj_ready = .true.
+  end subroutine ensure_ws_fj
+
+  subroutine ensure_ws_fjn(prob)
+    type(sf_problem), intent(inout) :: prob
+    if (prob%ws_fjn_ready) return
+    call ws_init(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%m)
+    allocate(prob%outmat_fjn(prob%m, prob%model%prog_fj_nonlin%nout))
+    prob%ws_fjn_ready = .true.
+  end subroutine ensure_ws_fjn
+
+  subroutine ensure_ws_sep(prob)
+    type(sf_problem), intent(inout) :: prob
+    if (prob%ws_sep_ready) return
+    call ws_init(prob%ws_sep, prob%model%prog_sep, prob%m)
+    allocate(prob%outmat_sep(prob%m, prob%model%prog_sep%nout))
+    prob%ws_sep_ready = .true.
+  end subroutine ensure_ws_sep
+
   subroutine prob_residual(prob, theta, out, sse)
     type(sf_problem), intent(inout) :: prob
     real(real64), intent(in) :: theta(:)
     real(real64), intent(inout) :: out(:)
     real(real64), intent(out) :: sse
-    real(real64), allocatable :: outmat(:,:)
-    allocate(outmat(prob%m, 1))
-    call eval_prog(prob%ws_f, prob%model%prog_f, prob%xmat, theta, outmat)
-    out(1:prob%m) = outmat(:, 1)
-    deallocate(outmat)
+    call ensure_ws_f(prob)
+    call eval_prog(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%outmat_f)
+    out(1:prob%m) = prob%outmat_f(:, 1)
     sse = prob_weighted_sse(prob, out)
   end subroutine prob_residual
 
@@ -290,14 +427,12 @@ contains
     type(sf_problem), intent(inout) :: prob
     real(real64), intent(in) :: theta(:)
     real(real64), intent(inout) :: jac(:,:)  ! (m,p)
-    real(real64), allocatable :: outmat(:,:)
     integer :: j
-    allocate(outmat(prob%m, prob%model%prog_fj%nout))
-    call eval_prog(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, outmat)
+    call ensure_ws_fj(prob)
+    call eval_prog(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%outmat_fj)
     do j = 1, prob%p
-      jac(:, j) = outmat(:, j + 1)
+      jac(:, j) = prob%outmat_fj(:, j + 1)
     end do
-    deallocate(outmat)
     if (prob%has_w) then
       do j = 1, prob%p
         jac(:, j) = jac(:, j) * prob%w
@@ -310,27 +445,23 @@ contains
     real(real64), intent(in) :: theta(:)
     real(real64), intent(inout) :: out(:,:)  ! (m, n_nonlin)
     integer, allocatable :: nl(:)
-    real(real64), allocatable :: outmat(:,:)
     integer :: k, nn
     nl = prob_nonlin_list(prob)
     nn = size(nl)
-    allocate(outmat(prob%m, 64))
     if (prob%model%has_fj_nonlin) then
-      deallocate(outmat)
-      allocate(outmat(prob%m, prob%model%prog_fj_nonlin%nout))
-      call eval_prog(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, outmat)
+      call ensure_ws_fjn(prob)
+      call eval_prog(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, prob%outmat_fjn)
       do k = 1, nn
-        out(:, k) = outmat(:, k)
+        out(:, k) = prob%outmat_fjn(:, k)
       end do
     else
-      deallocate(outmat)
-      allocate(outmat(prob%m, prob%model%prog_fj%nout))
-      call eval_prog(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, outmat)
+      call ensure_ws_fj(prob)
+      call eval_prog(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%outmat_fj)
       do k = 1, nn
-        out(:, k) = outmat(:, nl(k) + 2)
+        out(:, k) = prob%outmat_fj(:, nl(k) + 2)
       end do
     end if
-    deallocate(outmat, nl)
+    deallocate(nl)
     if (prob%has_w) then
       do k = 1, nn
         out(:, k) = out(:, k) * prob%w
@@ -343,25 +474,23 @@ contains
     real(real64), intent(in) :: theta(:)
     real(real64), intent(out) :: target(:)
     real(real64), intent(inout) :: phi(:,:)  ! (m, k)
-    real(real64), allocatable :: outmat(:,:)
     integer :: k, kk
     kk = size(prob%model%linear)
-    allocate(outmat(prob%m, prob%model%prog_sep%nout))
-    call eval_prog(prob%ws_sep, prob%model%prog_sep, prob%xmat, theta, outmat)
+    call ensure_ws_sep(prob)
+    call eval_prog(prob%ws_sep, prob%model%prog_sep, prob%xmat, theta, prob%outmat_sep)
     do k = 1, kk
-      phi(:, k) = outmat(:, k + 1)
+      phi(:, k) = prob%outmat_sep(:, k + 1)
     end do
     if (prob%has_w) then
       do k = 1, prob%m
-        target(k) = weighted_diff(prob%raw_y(k), outmat(k, 1), prob%w(k))
+        target(k) = weighted_diff(prob%raw_y(k), prob%outmat_sep(k, 1), prob%w(k))
       end do
       do k = 1, kk
         phi(:, k) = phi(:, k) * prob%w
       end do
     else
-      target(1:prob%m) = prob%y_eff - outmat(:, 1)
+      target(1:prob%m) = prob%y_eff - prob%outmat_sep(:, 1)
     end if
-    deallocate(outmat)
   end subroutine prob_sep_target
 
 

@@ -23,7 +23,7 @@ add_library(symbfitrs_core STATIC
   fortran/sf_capi.f90
 )
 target_compile_options(symbfitrs_core PRIVATE
-  $<$<COMPILE_LANGUAGE:Fortran>:-O3 -std=gnu>
+  $<$<COMPILE_LANGUAGE:Fortran>:-O3 -funroll-loops -std=gnu>
   $<$<COMPILE_LANGUAGE:C>:-O3>)
 
 # LAPACK (dgesvd / dgeev / dpotrf) via the Accelerate framework on macOS,
