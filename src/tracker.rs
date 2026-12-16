@@ -26,6 +26,11 @@ pub struct Tracker {
     /// `sampled_check` calls still to skip before the clock is sampled again.
     checks_to_skip: u32,
     pub(crate) inv_scale: f64,
+    /// Caps on accepted steps and residual evaluations; `None` leaves a counter uncapped.
+    /// Counting is the counters' own: the initial evaluation, every rejected trial and every
+    /// non-finite trial each spend one evaluation, while only accepted steps spend an iteration.
+    pub max_iterations: Option<usize>,
+    pub max_nfev: Option<usize>,
     pub best_loss: f64,
     pub best_theta: Option<Vec<f64>>,
     pub hist_t_ms: Vec<f64>,
@@ -34,6 +39,9 @@ pub struct Tracker {
     pub steps: usize,
     pub record_history: bool,
     pub n_nonfinite: usize,
+    /// Which stopping criterion converged the fit: `ftol`, `xtol`, `gtol`, `exact` or
+    /// `linear`; `""` until a fit converges.
+    pub reason: &'static str,
 }
 
 impl Tracker {
@@ -44,6 +52,8 @@ impl Tracker {
             check_every: None,
             checks_to_skip: 0,
             inv_scale,
+            max_iterations: None,
+            max_nfev: None,
             best_loss: f64::INFINITY,
             best_theta: None,
             hist_t_ms: Vec::new(),
@@ -52,6 +62,7 @@ impl Tracker {
             steps: 0,
             record_history: true,
             n_nonfinite: 0,
+            reason: "",
         }
     }
 
@@ -138,6 +149,12 @@ impl Tracker {
         } else {
             Status::Failure("non-finite Jacobian".into())
         }
+    }
+
+    /// Record why the fit converged and return the convergent status.
+    pub fn converged(&mut self, reason: &'static str) -> Status {
+        self.reason = reason;
+        Status::Converged
     }
 }
 

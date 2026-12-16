@@ -56,6 +56,8 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
 /// original closed-form loop; only the bounded instantiation carries the active-set work.
+/// Work limits are plain runtime checks rather than a `BUDGETED` const parameter, which
+/// doubled the compiled LM loop.
 #[allow(clippy::too_many_lines)]
 fn run<F: Lsq, const BOUNDED: bool>(
     f: &mut F,
@@ -65,7 +67,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let (n, m) = f.dims();
     let bounds = Bounds::new(n, &o.lower, &o.upper);
     let mut x = x0.clone(); // the driver clamps the start into any bounds
+    let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
+    if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
+        return Ok(Status::Limit("max_nfev"));
+    }
     let mut sse = f.residual(&x, &mut r)?;
     if !sse.is_finite() {
         return Ok(Status::Failure("non-finite initial residual".into()));
@@ -84,7 +90,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut progressed = false;
     loop {
         if sse <= floor {
-            return Ok(Status::Converged);
+            return Ok(f.tracker().converged("exact"));
         }
         if !f.jacobian(&x, &mut js)? {
             return Ok(f.tracker().nonfinite_abort(progressed));
@@ -101,7 +107,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             (None, base)
         };
         if cosine <= o.gtol {
-            return Ok(Status::Converged);
+            return Ok(f.tracker().converged("gtol"));
         }
         let selected = if BOUNDED {
             let free = free.as_ref().expect("bounded run has a free set");
@@ -122,7 +128,10 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 fac.step(jsr, damping.lambda, &mut step)
             };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
-                return Ok(Status::Converged);
+                return Ok(f.tracker().converged("xtol"));
+            }
+            if max_iterations.is_some_and(|m| f.tracker().steps >= m) {
+                return Ok(Status::Limit("max_iterations"));
             }
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
@@ -148,6 +157,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
+            if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
+                return Ok(Status::Limit("max_nfev"));
+            }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
                 let rho = if clipped && pred <= 0.0 {
@@ -171,7 +183,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
         f.tracker().steps += 1;
         progressed = true;
         if small_f {
-            return Ok(Status::Converged);
+            return Ok(f.tracker().converged("ftol"));
         }
     }
 }

@@ -16,6 +16,8 @@ Every fit ends with exactly one `status`:
 | `converged` | A stopping tolerance (`ftol`, `xtol` or `gtol`) was met. | The best parameters found; the solver judged them to be at a minimum. |
 | `stalled` | The solver stopped on its own without meeting a tolerance: no smaller step improved the fit, or a later step produced non-finite numbers after the fit had already improved. | The best parameters found so far. Nothing is claimed about how good they are. |
 | `deadline` | The time budget ran out. | The best parameters found so far. |
+| `max_iterations` | The accepted-step limit (`max_iterations`) ran out. | The best parameters found so far. |
+| `max_nfev` | The evaluation limit (`max_nfev`) ran out. | The best parameters found so far. |
 | `failure` | The fit could not continue before making any progress, or hit an error: non-finite numbers at the start, a failed factorisation, a non-finite linear solve. | Possibly just the starting values; the loss may be NaN. |
 
 Derived flags:
