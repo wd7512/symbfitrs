@@ -28,22 +28,50 @@ BUDGETS = {
     "src/lib.rs": 40,
     "src/constants.rs": 30,
     "src/special.rs": 70,
-    "src/fit.rs": 112,
-    "src/tracker.rs": 160,  # +10 observer: trace and max_steps (#183)
-    "src/python.rs": 230,  # +10 multi-start and trace bindings (#183)
-    "src/problem.rs": 250,
-    "src/driver.rs": 385,  # +90 multi-start and per-start budgets (#183)
+    # +8 (owner-approved, #276): transformed starts and bounds in the fit entry point.
+    # +1 (owner-approved, #271): passes the step limit into the solver options.
+    "src/fit.rs": 121,
+    # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
+    # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
+    "src/tracker.rs": 162,
+    # +19 (owner-approved, #276): this feature's own production lines (transforms argument).
+    # +9 (owner-approved, #270): this feature's own production lines.
+    # +13 (owner-approved, #269): this feature's own production lines.
+    # +4 (owner-approved, #271): the step_limit argument.
+    # +37 (owner-approved, #183): multi-start RawData/RawOptions, trace and max_steps bindings.
+    "src/python.rs": 302,
+    # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
+    "src/problem.rs": 299,
+    # +4 (owner-approved, #271): step_limit validation and plumbing.
+    # +106 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
+    "src/driver.rs": 402,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
-    "src/solvers/mod.rs": 73,  # +3 tracing the accepted iterate (#183)
+    "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
-    "src/solvers/core.rs": 230,  # +10 trace and max_steps (#183)
+    # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
+    # +3 (owner-approved, #276): the transforms option.
+    # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
+    # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
+    # gate failed every version that added a capped loop copy or runtime checks to it).
+    "src/solvers/core.rs": 248,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     "src/expr.rs": 750,
-    "python/symbfitrs/__init__.py": 290,  # +40 multi-start, trace and max_steps (#183)
+    # +19 (owner-approved, #273): output-bounds check and its public docstring live in
+    # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
+    # +5 (owner-approved, #277): this feature's own production lines.
+    # +14 (owner-approved, #276): this feature's own production lines.
+    # +10 (owner-approved, #270): this feature's own production lines.
+    # +11 (owner-approved, #270): _result fills FitResult.__dict__ directly (~0.5 µs/fit faster).
+    # +23 (owner-approved, #269): +12 own lines, +11 from docstrings merged with #270.
+    # +2 (owner-approved, perf): fit_many skips bounds work for unbounded jobs (~340 ns/job).
+    # +8 (owner-approved, #271): this feature's own production lines, including the
+    # step_limit docstring clarification (+2) that the cap limits LM steps only.
+    # +51 (owner-approved, #183): multi-start p0, the trace/start accessors and their docs.
+    "python/symbfitrs/__init__.py": 391,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }

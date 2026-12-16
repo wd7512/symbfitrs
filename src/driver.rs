@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
-use crate::fit::{fit, fit_with};
-use crate::problem::Problem;
+use crate::fit::{clamp_start, fit, fit_with};
+use crate::problem::{Problem, Transform};
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tracker::{Observer, Tracker};
+use crate::tracker::{to_opt_vec, Tracker};
 
 /// Data for one fit: one column per variable, targets, optional weights and start.
 #[derive(Clone, Debug, Default)]
@@ -28,13 +28,42 @@ pub struct Data {
 
 #[derive(Clone, Debug)]
 pub struct FitOptions {
+    /// Wall-clock budget in ms; infinite means no deadline, so the work limits bound the fit.
     pub budget_ms: f64,
+    /// Caps on accepted LM steps and residual evaluations (`None` = uncapped); see `Tracker`.
+    pub max_iterations: Option<usize>,
+    pub max_nfev: Option<usize>,
     pub record_history: bool,
     /// Box constraints per parameter (±∞ = free), used by the bounded LM.
     pub lower: Option<Vec<f64>>,
     pub upper: Option<Vec<f64>>,
-    /// Record the start and every accepted iterate; stop after this many accepted steps.
+    /// Per-parameter reparameterisation in physical units (start and bounds
+    /// are physical; the solver maps them into optimised space once per fit).
+    pub transforms: Option<Vec<Option<Transform>>>,
+    /// Optional stopping tolerances; `None` keeps the defaults in `crate::constants`
+    /// (`FTOL`/`XTOL`/`GTOL`). Each must be finite and non-negative when set:
+    ///
+    /// * `ftol` stops after an accepted step whose actual and predicted SSE reductions
+    ///   are both at most `ftol * sse` — purely relative, so near an exact fit the
+    ///   threshold shrinks with `sse` (and the loss floor reports `exact` first);
+    /// * `xtol` stops when the scaled step norm is at most `xtol * (xtol + ‖x∘d‖)`,
+    ///   tending to an `xtol²` floor as `x` approaches zero rather than to `xtol`;
+    /// * `gtol` stops when the largest gradient cosine `|J_jᵀr| / (‖J_j‖·‖r‖)` over the
+    ///   free variables is at most `gtol`; variables held at an active bound with the
+    ///   gradient pointing out of the box are excluded, so a bound-held optimum can
+    ///   still converge on `gtol`.
+    pub ftol: Option<f64>,
+    pub xtol: Option<f64>,
+    pub gtol: Option<f64>,
+    /// Relative LM step cap r: |Δθᵢ| ≤ r · (1 + |θᵢ|) (`None` = uncapped, the default);
+    /// with transforms the cap applies to the optimised variable z
+    /// (|Δzᵢ| ≤ r(1 + |zᵢ|)), not θ. The cap limits LM steps only;
+    /// starting-point estimation/structural initialisation before LM is not capped.
+    pub step_limit: Option<f64>,
+    /// Record the start and every accepted iterate of the winning start (`FitResult.trace`).
     pub trace: bool,
+    /// Accepted-step cap per start; `#183`'s `max_steps` maps onto `max_iterations` (both
+    /// limit accepted steps), so `max_steps` wins when both are given.
     pub max_steps: Option<usize>,
 }
 
@@ -48,42 +77,64 @@ impl FitOptions {
     pub(crate) fn new(budget_ms: f64, record_history: bool) -> Self {
         Self {
             budget_ms,
+            max_iterations: None,
+            max_nfev: None,
             record_history,
             lower: None,
             upper: None,
+            transforms: None,
+            ftol: None,
+            xtol: None,
+            gtol: None,
+            step_limit: None,
             trace: false,
             max_steps: None,
         }
     }
 }
 
-/// Validate the bounds once per fit and hand them to the solver.
+/// Validate the bounds, transforms and tolerances once per fit and hand them to the solver.
 fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
-            return Err(format!(
-                "{side} bounds must have {p} values, one per parameter"
-            ));
+            return Err(format!("{side} bounds must have {p} values"));
         }
     }
-    let (lo, hi) = (o.lower.as_deref(), o.upper.as_deref());
-    if let (Some(lo), Some(hi)) = (lo, hi) {
-        if let Some((i, (lo, hi))) = lo.iter().zip(hi).enumerate().find(|(_, (lo, hi))| {
-            lo.is_nan() || hi.is_nan() || lo > hi || (lo == hi && !lo.is_finite())
-        }) {
-            return Err(format!("invalid bounds for parameter {i}: {lo}..{hi}"));
-        }
-    } else if let Some((i, _)) = lo
-        .or(hi)
-        .and_then(|b| b.iter().enumerate().find(|(_, v)| v.is_nan()))
-    {
-        return Err(format!("bounds for parameter {i} are NaN"));
+    if o.transforms.as_ref().is_some_and(|t| t.len() != p) {
+        return Err(format!("transforms must have {p} values"));
     }
-    Ok(Opts {
+    if o.step_limit.is_some_and(|r| !r.is_finite() || r <= 0.0) {
+        return Err("step_limit must be finite and positive".into());
+    }
+    for i in 0..p {
+        let l = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+        let h = o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]);
+        if l.is_nan() || h.is_nan() || l > h || (l == h && !l.is_finite()) {
+            return Err(format!("invalid bounds for parameter {i}: {l}..{h}"));
+        }
+        if let Some(Some(t)) = o.transforms.as_deref().map(|s| s[i]) {
+            t.z_bounds(l, h)
+                .map_err(|e| format!("parameter {i}: {e}"))?;
+        }
+    }
+    let mut opts = Opts {
         lower: o.lower.clone(),
         upper: o.upper.clone(),
+        transforms: o.transforms.clone(),
+        step_limit: o.step_limit,
         ..Opts::default()
-    })
+    };
+    let slots = [&mut opts.ftol, &mut opts.xtol, &mut opts.gtol];
+    let tols = [o.ftol, o.xtol, o.gtol];
+    for ((name, slot), val) in ["ftol", "xtol", "gtol"].into_iter().zip(slots).zip(tols) {
+        if let Some(v) = val {
+            if !v.is_finite() || v < 0.0 {
+                return Err(format!("{name} must be finite and non-negative, got {v}"));
+            }
+            *slot = v;
+        }
+    }
+    Ok(opts)
 }
 
 #[derive(Clone, Debug)]
@@ -94,8 +145,11 @@ pub struct FitResult {
     pub params: Vec<f64>,
     /// Mean of the squared (weighted) residuals at `params`.
     pub loss: f64,
-    /// converged | stalled | deadline | failure
+    /// converged | stalled | deadline | max_iterations | max_nfev | failure
     pub status: &'static str,
+    /// Stopping criterion when `status` is converged: `ftol`, `xtol`, `gtol`, `exact`
+    /// (loss at the floor) or `linear` (one exact solve); empty otherwise.
+    pub reason: &'static str,
     pub message: String,
     pub nfev: usize,
     pub time_ms: f64,
@@ -131,61 +185,9 @@ impl CompiledModel {
 /// saturation to `u64::MAX`. Fractional milliseconds are kept, via
 /// `Duration::try_from_secs_f64`, not truncated to whole milliseconds.
 fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
-    if budget_ms.is_nan() || budget_ms < 0.0 {
-        return Some(t0);
-    }
-    Duration::try_from_secs_f64(budget_ms / 1e3)
+    Duration::try_from_secs_f64(budget_ms.max(0.0) / 1e3)
         .ok()
         .and_then(|d| t0.checked_add(d))
-}
-
-/// A bounded fit starts inside the box: the solvers begin here and
-/// an unrecorded fit returns it. Unbounded fits skip the pass.
-fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
-    if let Some(o) = opts {
-        for (i, v) in theta0.iter_mut().enumerate() {
-            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-        }
-    }
-}
-
-// Structural start for recognised shapes, gated inside `staged`; the work
-// floor keeps it off small fits where its overhead cannot pay. The candidate
-// is clamped FIRST and accepted only if the actual problem loss of the
-// clamped candidate still beats the (already clamped) start, so the loss
-// guarantee `staged` checked pre-clamp is never voided by the box.
-fn staged_start(
-    c: &CompiledModel,
-    prob: &mut Problem,
-    theta0: &mut Vec<f64>,
-    opts: &Option<Opts>,
-    dl: Option<Instant>,
-) {
-    if let Some(shape) = &c.shape {
-        if prob.m.saturating_mul(theta0.len()) >= crate::shape_start::MIN_WORK {
-            if let Some(mut cand) = crate::shape_start::staged(shape, prob, theta0, dl) {
-                // The pre-clamp guard inside `staged` stands unless the box
-                // changes the candidate: only then is the actual-model pair
-                // (clamped candidate, clamped start) evaluated, so an
-                // unbounded fit pays no extra residual pass.
-                let mut clamped = cand.clone();
-                clamp_start(&mut clamped, opts);
-                if clamped != cand {
-                    cand = clamped;
-                    let mut buf = vec![0.0; prob.m];
-                    let (sc, s0) = (
-                        prob.residual(&cand, &mut buf),
-                        prob.residual(theta0, &mut buf),
-                    );
-                    if !(prob.loss(sc).is_finite() && prob.loss(sc) < prob.loss(s0)) {
-                        return;
-                    }
-                }
-                *theta0 = cand;
-            }
-        }
-    }
 }
 
 type TanhGate = Option<(f64, Vec<f64>, Option<Vec<f64>>)>;
@@ -227,7 +229,13 @@ fn new_tracker(options: &FitOptions, deadline: Option<Instant>, inv_scale: f64) 
     });
     let mut tr = Tracker::new(left, inv_scale);
     tr.record_history = options.record_history;
-    tr.observer = Observer::new(options.trace, options.max_steps);
+    // #183's `max_steps` maps onto dev's accepted-step cap: both limit accepted steps,
+    // so the two options are one knob and `max_steps` wins when both are given.
+    (tr.max_iterations, tr.max_nfev) = (
+        options.max_steps.or(options.max_iterations),
+        options.max_nfev,
+    );
+    tr.trace = options.trace.then(Vec::new);
     tr
 }
 
@@ -238,27 +246,37 @@ struct StartCtx<'a> {
     opts: &'a Option<Opts>,
     spec: &'a Option<(Vec<f64>, Vec<f64>)>,
     tanh: &'a TanhGate,
+    /// Estimator deadline of a work-limited fit: already expired, so staging gives up
+    /// without spending any of the counted work.
+    expired: Option<Instant>,
+    /// The estimators work in physical space and may propose a start outside a transform's
+    /// domain, so a transformed fit uses the caller's (validated) start as its start.
+    physical: bool,
 }
 
 impl StartCtx<'_> {
-    fn run(
-        &self,
-        prob: &mut Problem,
-        mut theta0: Vec<f64>,
-        deadline: Option<Instant>,
-    ) -> FitResult {
-        clamp_start(&mut theta0, self.opts);
-        if let (Some((sx, sy)), Some(det)) = (self.spec.as_ref(), &self.c.spectral) {
-            let start = crate::spectral::Start {
-                opts: self.opts,
-                det,
-                xy: (sx.as_slice(), sy.as_slice()),
-                deadline,
-            };
-            crate::spectral::apply(prob, &mut theta0, start);
+    /// Fit one start under `deadline`: structural estimators first, then the solver.
+    fn run(&self, prob: &mut Problem, theta0: Vec<f64>, deadline: Option<Instant>) -> FitResult {
+        let mut theta0 = theta0;
+        if self.physical {
+            if let (Some((sx, sy)), Some(det)) = (self.spec.as_ref(), &self.c.spectral) {
+                let start = crate::spectral::Start {
+                    opts: self.opts,
+                    det,
+                    xy: (sx.as_slice(), sy.as_slice()),
+                    deadline,
+                };
+                crate::spectral::apply(prob, &mut theta0, start);
+            }
+            try_tanh_start(prob, &mut theta0, self.opts, self.tanh, deadline);
+            crate::shape_start::staged_start(
+                self.c,
+                prob,
+                &mut theta0,
+                self.opts,
+                self.expired.or(deadline),
+            );
         }
-        try_tanh_start(prob, &mut theta0, self.opts, self.tanh, deadline);
-        staged_start(self.c, prob, &mut theta0, self.opts, deadline);
         let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
         let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
             Some(opts) => fit_with(prob, &theta0, &mut tr, opts),
@@ -272,9 +290,10 @@ impl StartCtx<'_> {
                 .unwrap_or_default();
             Status::Failure(format!("panicked: {msg}"))
         });
-        let message = match &status {
-            Status::Failure(m) => m.clone(),
-            _ => String::new(),
+        let (message, reason) = match &status {
+            Status::Failure(m) => (m.clone(), ""),
+            Status::Converged => (String::new(), tr.reason),
+            _ => (String::new(), ""),
         };
         let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
         FitResult {
@@ -282,6 +301,7 @@ impl StartCtx<'_> {
             params: tr.best_theta.unwrap_or(theta0),
             loss,
             status: status.kind(),
+            reason,
             message,
             nfev: tr.nfev,
             time_ms: 0.0,
@@ -289,40 +309,61 @@ impl StartCtx<'_> {
             n_nonfinite: tr.n_nonfinite,
             history_ms: tr.hist_t_ms,
             history_loss: tr.hist_loss,
-            trace: tr.observer.and_then(|o| o.trace),
+            trace: tr.trace,
             start_losses: Vec::new(),
             start_params: Vec::new(),
         }
     }
 }
 
+#[allow(clippy::too_many_lines)] // linear orchestration: bind starts, improve, solve, report
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    // The first start is p0, else the first of `starts`, else all ones; one start allocates
-    // nothing beyond it.
-    let mut rest = data.starts.into_iter();
-    let first = data
-        .p0
-        .or_else(|| rest.next())
-        .unwrap_or_else(|| vec![1.0; p]);
-    if let Some(s) = std::iter::once(&first)
-        .chain(rest.as_slice())
-        .find(|s| s.len() != p)
-    {
+    // The first start is `p0`, else the first of `starts`, else all ones; one start is
+    // exactly what a fit without multi-start used to build.
+    let mut starts = data.starts;
+    if let Some(p0) = data.p0 {
+        starts.insert(0, p0);
+    } else if starts.is_empty() {
+        starts.push(vec![1.0; p]);
+    }
+    if let Some(s) = starts.iter().find(|s| s.len() != p) {
         return Err(p0_error(s.len(), p));
     }
-    let opts = (options.lower.is_some() || options.upper.is_some())
-        .then(|| solver_opts(p, options))
-        .transpose()?;
+    let xf = options.transforms.as_deref();
+    let has_xf = xf.is_some_and(|s| s.iter().any(|t| t.is_some()));
+    let needs_opts = options.lower.is_some()
+        || options.upper.is_some()
+        || options.ftol.is_some()
+        || options.xtol.is_some()
+        || options.gtol.is_some()
+        || has_xf
+        || options.step_limit.is_some();
+    let opts = needs_opts.then(|| solver_opts(p, options)).transpose()?;
+    // Every start begins inside the box and inside its transforms' domains.
+    for s in &mut starts {
+        clamp_start(s, &opts);
+        if has_xf && to_opt_vec(xf.expect("transforms checked above"), s).is_none() {
+            return Err("start outside a transformed parameter's domain".into());
+        }
+    }
+    // Work-limited fits count every evaluation, so the uncounted estimator
+    // starts below must not run for them: their spectral/tanh gates stay off
+    // and the staged deadline is already expired. Deadline-only fits keep them.
+    let budgeted = options.max_steps.is_some()
+        || options.max_iterations.is_some()
+        || options.max_nfev.is_some();
+    let expired = budgeted.then_some(t0);
     // Spectral start data (detected mixtures only, small models):
     // cloned before the problem consumes them; estimator time comes
     // out of the same budget via the tracker deadline below.
-    let spec_data = ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some())
-        .then(|| (data.x[0].clone(), data.y.clone()));
+    let spec_data =
+        ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some() && !budgeted)
+            .then(|| (data.x[0].clone(), data.y.clone()));
     // Tanh start gate: enough parameters, not purely linear, and the output
     // structurally `±tanh(affine)` before any clone or probe happens.
-    let tanh_gate = (p >= crate::tanh_init::MIN_P && c.linear.len() < p)
+    let tanh_gate = (p >= crate::tanh_init::MIN_P && c.linear.len() < p && !budgeted)
         .then(|| crate::tanh_init::root_sign(&c.f))
         .flatten()
         .map(|sign| (sign, data.y.clone(), data.w.clone()));
@@ -333,12 +374,13 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         opts: &opts,
         spec: &spec_data,
         tanh: &tanh_gate,
+        expired,
+        physical: !has_xf,
     };
-    let r = if rest.as_slice().is_empty() {
+    let r = if starts.len() == 1 {
         let deadline = fit_deadline(t0, options.budget_ms);
-        ctx.run(&mut prob, first, deadline)
+        ctx.run(&mut prob, starts.pop().expect("one start"), deadline)
     } else {
-        let starts = std::iter::once(first).chain(rest).collect();
         best_of(&ctx, &mut prob, starts, t0)
     };
     Ok(FitResult {
@@ -513,7 +555,7 @@ mod tests {
             budget_ms: 200.0,
             lower,
             upper,
-            ..FitOptions::new(200.0, false)
+            ..Default::default()
         }
     }
 
@@ -580,6 +622,18 @@ mod tests {
     }
 
     #[test]
+    fn bad_step_limits_are_rejected() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        for r in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let opts = FitOptions {
+                step_limit: Some(r),
+                ..options(None, None)
+            };
+            assert!(c.fit(exp_data(2.0, 0.7, 0.3), &opts).is_err(), "{r}");
+        }
+    }
+
+    #[test]
     fn batch_keeps_order_and_reports_bad_jobs() {
         let vars = vec!["x".to_string()];
         let job = |expr: &str, d: Data| FitJob {
@@ -609,5 +663,249 @@ mod tests {
         assert!((r[0].as_ref().unwrap().params[0] - 2.0).abs() < 1e-8);
         assert!(r[1].is_err() && r[3].is_err());
         assert!((r[2].as_ref().unwrap().params[2] - 5.0).abs() < 1e-8);
+    }
+    fn work_options(max_iterations: Option<usize>, max_nfev: Option<usize>) -> FitOptions {
+        FitOptions {
+            budget_ms: f64::INFINITY,
+            max_iterations,
+            max_nfev,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn eval_budget_counts_initial_and_finite_rejected_trials() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let mut d = exp_data(2.0, 0.7, 0.3);
+        d.p0 = Some(vec![1.0, 1.0, 0.0]);
+        let zero = c.fit(d.clone(), &work_options(None, Some(0))).unwrap();
+        assert_eq!(
+            (zero.status, zero.nfev, zero.steps),
+            ("max_nfev", 0, 0),
+            "{zero:?}"
+        );
+        assert!(zero.loss.is_nan(), "{zero:?}");
+        let one = c.fit(d, &work_options(None, Some(1))).unwrap();
+        assert_eq!(
+            (one.status, one.nfev, one.steps),
+            ("max_nfev", 1, 0),
+            "{one:?}"
+        );
+        assert!(one.loss.is_finite(), "{one:?}");
+        // A finite rejected trial spends an evaluation and no step: from
+        // a=0.1 the Gauss-Newton step lands near a=-45 (loss ~4e6 vs the
+        // initial 81.1801), so evaluation 2 is a rejected finite trial by
+        // construction, with a margin of ~1e4 in loss on any rounding path.
+        let sq = compile("a^2", &["x".into()], None).unwrap();
+        let rejected = sq
+            .fit(
+                Data {
+                    x: vec![vec![0.0]],
+                    y: vec![-9.0],
+                    p0: Some(vec![0.1]),
+                    ..Default::default()
+                },
+                &work_options(None, Some(2)),
+            )
+            .unwrap();
+        assert_eq!(
+            (
+                rejected.status,
+                rejected.nfev,
+                rejected.steps,
+                rejected.n_nonfinite
+            ),
+            ("max_nfev", 2, 0, 0),
+            "{rejected:?}"
+        );
+        assert_eq!(rejected.params, vec![0.1], "{rejected:?}");
+        assert!((rejected.loss - 81.1801).abs() < 1e-9, "{rejected:?}");
+    }
+
+    #[test]
+    fn eval_budget_counts_nonfinite_trial() {
+        // A non-finite trial likewise spends an evaluation: from a=1 the
+        // step lands near a=-21, where sqrt is NaN, so evaluation 2 is
+        // non-finite and rejected by construction (margin ~21 against the
+        // domain edge at 0; platform rounding is ~1e-12 relative).
+        let root = compile("sqrt(a)", &["x".into()], None).unwrap();
+        let root_data = || Data {
+            x: vec![vec![0.0]],
+            y: vec![-10.0],
+            p0: Some(vec![1.0]),
+            ..Default::default()
+        };
+        let first = root.fit(root_data(), &work_options(None, Some(1))).unwrap();
+        assert_eq!(
+            (first.status, first.nfev, first.steps, first.n_nonfinite),
+            ("max_nfev", 1, 0, 0),
+            "{first:?}"
+        );
+        let capped = root.fit(root_data(), &work_options(None, Some(2))).unwrap();
+        assert_eq!(
+            (capped.status, capped.nfev, capped.steps),
+            ("max_nfev", 2, 0),
+            "{capped:?}"
+        );
+        assert_eq!(capped.n_nonfinite, 1, "{capped:?}");
+        assert!(capped.n_nonfinite <= capped.nfev, "{capped:?}");
+        assert_eq!(capped.params, vec![1.0], "{capped:?}");
+        assert!((capped.loss - 121.0).abs() < 1e-9, "{capped:?}");
+    }
+
+    #[test]
+    fn iteration_budget_counts_accepted_steps_only() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let mut d = exp_data(2.0, 0.7, 0.3);
+        d.p0 = Some(vec![1.0, 1.0, 0.0]);
+        let zero = c.fit(d.clone(), &work_options(Some(0), None)).unwrap();
+        assert_eq!(
+            (zero.status, zero.steps, zero.nfev),
+            ("max_iterations", 0, 1),
+            "{zero:?}"
+        );
+        let two = c.fit(d.clone(), &work_options(Some(2), None)).unwrap();
+        assert_eq!((two.status, two.steps), ("max_iterations", 2), "{two:?}");
+        assert!(two.loss < zero.loss, "{two:?}");
+        // The sqrt fit's first trial is non-finite by construction (the
+        // step lands near a=-21; see the eval-budget test), so reaching one
+        // accepted step necessarily spent at least one non-finite trial
+        // beyond the initial evaluation and the accepted step:
+        // nfev > steps + 1 with n_nonfinite > 0 on any rounding path.
+        let root = compile("sqrt(a)", &["x".into()], None).unwrap();
+        let rejected = root
+            .fit(
+                Data {
+                    x: vec![vec![0.0]],
+                    y: vec![-10.0],
+                    p0: Some(vec![1.0]),
+                    ..Default::default()
+                },
+                &work_options(Some(1), None),
+            )
+            .unwrap();
+        assert_eq!(
+            (rejected.status, rejected.steps),
+            ("max_iterations", 1),
+            "{rejected:?}"
+        );
+        assert!(rejected.nfev > rejected.steps + 1, "{rejected:?}");
+        assert!(
+            rejected.n_nonfinite > 0 && rejected.n_nonfinite <= rejected.nfev,
+            "{rejected:?}"
+        );
+        // A cap beyond convergence changes nothing, and dropping the deadline
+        // keeps the trajectory of a generous deadline fit exactly.
+        let capped = c.fit(d.clone(), &work_options(Some(10000), None)).unwrap();
+        let timed = c
+            .fit(
+                d,
+                &FitOptions {
+                    budget_ms: 10000.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(capped.status, timed.status, "{capped:?}");
+        assert_eq!((capped.nfev, capped.steps), (timed.nfev, timed.steps));
+        assert_eq!(capped.params, timed.params);
+    }
+
+    #[test]
+    fn bounded_and_deadline_fits_respect_work_limits() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let mut d = exp_data(2.0, 0.7, 0.3);
+        d.p0 = Some(vec![1.0, 0.2, 0.0]);
+        let bounds = |extra: FitOptions| FitOptions {
+            lower: Some(vec![f64::NEG_INFINITY; 3]),
+            upper: Some(vec![f64::INFINITY, 0.5, f64::INFINITY]),
+            ..extra
+        };
+        let capped = c
+            .fit(d.clone(), &bounds(work_options(Some(0), None)))
+            .unwrap();
+        assert_eq!(
+            (capped.status, capped.steps),
+            ("max_iterations", 0),
+            "{capped:?}"
+        );
+        assert!(capped.params[1] <= 0.5, "{capped:?}");
+        let held = c
+            .fit(d.clone(), &bounds(work_options(None, Some(10000))))
+            .unwrap();
+        assert_eq!(held.status, "converged", "{held:?}");
+        assert!((held.params[1] - 0.5).abs() < 1e-12, "{held:?}");
+        let by_eval = c.fit(d.clone(), &work_options(Some(100), Some(2))).unwrap();
+        assert_eq!(
+            (by_eval.status, by_eval.nfev),
+            ("max_nfev", 2),
+            "{by_eval:?}"
+        );
+        let by_step = c.fit(d.clone(), &work_options(Some(1), Some(100))).unwrap();
+        assert_eq!(
+            (by_step.status, by_step.steps),
+            ("max_iterations", 1),
+            "{by_step:?}"
+        );
+        let timed = c
+            .fit(
+                d,
+                &FitOptions {
+                    budget_ms: 10000.0,
+                    max_nfev: Some(2),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!((timed.status, timed.nfev), ("max_nfev", 2), "{timed:?}");
+    }
+
+    #[test]
+    fn work_limits_skip_the_uncounted_start_estimators() {
+        let c = compile("a/(1 + (-b + x)**2/c**2) + d", &["x".into()], None).unwrap();
+        let x: Vec<f64> = (0..128).map(|i| 0.01 + 0.99 * i as f64 / 127.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|t| 2.0 / (1.0 + (-0.5 + t).powi(2) / 0.01) + 0.3)
+            .collect();
+        let data = || Data {
+            x: vec![x.clone()],
+            y: y.clone(),
+            p0: Some(vec![9.0; 4]),
+            ..Default::default()
+        };
+        // The staged estimator would otherwise move the start to near the
+        // truth (about [2.01, 0.50, 0.096, 0.32]) without spending any budget.
+        let zero = c.fit(data(), &work_options(None, Some(0))).unwrap();
+        assert_eq!(
+            (zero.status, zero.nfev, zero.steps),
+            ("max_nfev", 0, 0),
+            "{zero:?}"
+        );
+        assert_eq!(zero.params, vec![9.0; 4], "{zero:?}");
+        assert!(zero.loss.is_nan(), "{zero:?}");
+        let one = c.fit(data(), &work_options(None, Some(1))).unwrap();
+        assert_eq!(
+            (one.status, one.nfev, one.steps),
+            ("max_nfev", 1, 0),
+            "{one:?}"
+        );
+        // The one evaluation is VarPro's initial projection at the caller's
+        // nonlinear start, not at the estimator's (b, c) near (0.5, 0.1).
+        assert_eq!(&one.params[1..3], &[9.0, 9.0], "{one:?}");
+        assert!(one.loss.is_finite(), "{one:?}");
+        let held = c.fit(data(), &work_options(Some(0), None)).unwrap();
+        assert_eq!(
+            (held.status, held.steps, held.nfev),
+            ("max_iterations", 0, 1),
+            "{held:?}"
+        );
+        assert_eq!(&held.params[1..3], &[9.0, 9.0], "{held:?}");
+        // Deadline-only (uncapped) fits keep the estimators and still converge.
+        let free = c.fit(data(), &work_options(None, None)).unwrap();
+        assert_eq!(free.status, "converged", "{free:?}");
+        for (got, want) in free.params.iter().zip([2.0, 0.5, 0.1, 0.3]) {
+            assert!((got - want).abs() < 1e-6, "{free:?}");
+        }
     }
 }

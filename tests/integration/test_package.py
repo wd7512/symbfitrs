@@ -216,7 +216,7 @@ def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     assert full.steps > 3
     for k in (0, 1, 3):
         r = m.fit(x, y, p0=[1, 1, 0], trace=True, max_steps=k)
-        assert (r.status, r.steps, len(r.trace)) == ("max_steps", k, k + 1)
+        assert (r.status, r.steps, len(r.trace)) == ("max_iterations", k, k + 1)
         np.testing.assert_array_equal(r.trace, full.trace[: k + 1])
         np.testing.assert_array_equal(r.params, r.trace[-1])
     # a cap beyond convergence changes nothing
@@ -246,7 +246,7 @@ def test_fit_many_trace_matches_fit():
     pooled = sf.Pool(threads=2).fit_many(jobs, progress=False, trace=True, max_steps=4)
     for (_, xx, yy, p0), got in zip(jobs, pooled, strict=True):
         want = m.fit(xx, yy, p0=p0, trace=True, max_steps=4)
-        assert got.status == want.status == "max_steps" and got.steps == 4
+        assert got.status == want.status == "max_iterations" and got.steps == 4
         np.testing.assert_array_equal(got.trace, want.trace)
     assert sf.Pool(threads=1).fit_many(jobs, progress=False)[0].trace is None
 

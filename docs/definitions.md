@@ -16,7 +16,8 @@ Every fit ends with exactly one `status`:
 | `converged` | A stopping tolerance (`ftol`, `xtol` or `gtol`) was met. | The best parameters found; the solver judged them to be at a minimum. |
 | `stalled` | The solver stopped on its own without meeting a tolerance: no smaller step improved the fit, or a later step produced non-finite numbers after the fit had already improved. | The best parameters found so far. Nothing is claimed about how good they are. |
 | `deadline` | The time budget ran out. | The best parameters found so far. |
-| `max_steps` | The caller's accepted-step limit (`max_steps`) was reached. | The best parameters found so far. |
+| `max_iterations` | The accepted-step limit (`max_iterations` or its alias `max_steps`) ran out. | The best parameters found so far. |
+| `max_nfev` | The evaluation limit (`max_nfev`) ran out. | The best parameters found so far. |
 | `failure` | The fit could not continue before making any progress, or hit an error: non-finite numbers at the start, a failed factorisation, a non-finite linear solve. | Possibly just the starting values; the loss may be NaN. |
 
 Derived flags:
@@ -26,6 +27,20 @@ Derived flags:
   finite. It means *the fit stopped on its own and handed back a usable answer*. It does
   **not** mean the answer is good: compare `loss` with your own tolerance.
 - A **finite `loss`** always identifies usable best-so-far parameters, whatever the status.
+
+### Multi-start
+
+A 2-D `p0` fits each start in turn, each with an equal share of the budget left when it
+begins, and the lowest loss wins (a NaN loss never wins). The single result then means:
+
+- `nfev`, `n_nonfinite` and `time_ms` cover **every** start;
+- `steps`, `status`, `message`, `reason`, `history_ms`, `history_loss` and `trace` describe
+  **the winning start only** — its history times are local to that start, and its `trace`
+  rows are physical parameters, transforms included;
+- `start_losses` and `start_params` report each start's final loss and parameters, in the
+  order given (one row for a 1-D `p0`);
+- the accepted-step limit (`max_iterations`, or its alias `max_steps`) caps each start
+  separately, not the batch.
 
 ## 2. What the gate counts as solved
 

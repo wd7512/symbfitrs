@@ -7,7 +7,7 @@
 //! different algorithm; add future bins at [`route`], never as one-off branches in a solver.
 //!
 //! Extension points:
-//! * a bound on a linear parameter, and a future prior, classify as `Full`;
+//! * a bound on a linear parameter, a step limit, and a future prior, classify as `Full`;
 //! * `profile` fixes parameters before classification;
 //! * `diagnose` reuses the selected route's factorisation instead of adding a route.
 
@@ -15,11 +15,11 @@ use nalgebra::{DMatrix, DVector};
 
 use crate::linalg::linear_fit;
 use crate::problem::Problem;
-use crate::solvers::core::{solve, Opts};
-use crate::solvers::full::FullLsq;
+use crate::solvers::core::Opts;
+use crate::solvers::full::{solve_maybe, z_space, FullLsq};
 use crate::solvers::varpro::VarPro;
 use crate::solvers::Status;
-use crate::tracker::{Stop, Tracker};
+use crate::tracker::{cols_of, Stop, Tracker};
 
 /// The algorithm a problem needs, decided once before any solver runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,8 +32,8 @@ enum Route {
     Full,
 }
 
-fn route(prob: &Problem, linear_bounded: bool) -> Route {
-    if prob.lin.is_empty() || prob.sep.is_none() || linear_bounded {
+fn route(prob: &Problem, linear_constrained: bool) -> Route {
+    if prob.lin.is_empty() || prob.sep.is_none() || linear_constrained {
         Route::Full
     } else if prob.nonlin.is_empty() {
         Route::Linear
@@ -49,6 +49,10 @@ pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
 
 /// `fit` with solver options. A bound on a linear parameter turns variable projection off;
 /// otherwise the nonlinear parameters' bounds pass through to the projected problem.
+/// Transforms are mapped once here (start and bounds into optimised space); a transform on
+/// a linear parameter also turns projection off, since θ(z) is then nonlinear. A step
+/// limit also turns projection (and the one-solve linear route) off, so it caps every
+/// parameter, linear ones included, as an ordinary LM variable.
 pub(crate) fn fit_with(
     prob: &mut Problem,
     theta0: &[f64],
@@ -56,25 +60,49 @@ pub(crate) fn fit_with(
     opts: &Opts,
 ) -> Status {
     tr.size_check_every(prob.m, prob.p);
-    let linear_bounded = prob.lin.iter().any(|&i| {
-        opts.lower
-            .as_ref()
-            .is_some_and(|b| b[i] != f64::NEG_INFINITY)
-            || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
-    });
-    match route(prob, linear_bounded) {
+    let xf = opts.transforms.as_deref();
+    // A bound on a linear parameter, or a transform on one (which makes it
+    // nonlinear in the optimised variable), turns variable projection off. A step
+    // limit does too, so linear parameters are capped as ordinary LM variables.
+    let linear_constrained = xf.is_some_and(|t| prob.lin.iter().any(|&i| t[i].is_some()))
+        || prob.lin.iter().any(|&i| {
+            opts.lower
+                .as_ref()
+                .is_some_and(|b| b[i] != f64::NEG_INFINITY)
+                || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
+        })
+        || opts.step_limit.is_some();
+    let Some((theta0, opts_z)) = z_space(opts, theta0) else {
+        return Status::Failure("start outside a transformed parameter's domain".into());
+    };
+    match route(prob, linear_constrained) {
         Route::Linear => solve_linear(prob, tr),
-        Route::Separable => solve_separable(prob, theta0, tr, opts),
-        Route::Full => solve(
+        Route::Separable => solve_separable(prob, &theta0, tr, &opts_z),
+        Route::Full => solve_maybe(
             &mut FullLsq { prob, tr },
-            &DVector::from_column_slice(theta0),
-            opts,
+            &DVector::from_column_slice(&theta0),
+            &opts_z,
+            cols_of(&opts_z, None),
         ),
+    }
+}
+
+/// A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
+/// returns it. Unbounded fits skip the pass.
+pub(crate) fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
+    if let Some(o) = opts {
+        for (i, v) in theta0.iter_mut().enumerate() {
+            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+        }
     }
 }
 
 /// One projected solve with α = Φ⁺(y − c); the left basis is not needed.
 fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
+    if tr.max_nfev.is_some_and(|m| tr.nfev >= m) {
+        return Status::Limit("max_nfev");
+    }
     let solved = tr.timed(|| {
         let (m, k) = (prob.m, prob.lin.len());
         let theta0 = vec![0.0; prob.p];
@@ -92,11 +120,8 @@ fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
     match solved {
         Ok(Some((theta, sse))) => {
             tr.record(&theta, sse);
-            if tr.tracing() {
-                tr.trace(theta.clone());
-            }
             if sse.is_finite() {
-                Status::Converged
+                tr.converged("linear")
             } else {
                 Status::Failure("non-finite linear solve".into())
             }
@@ -118,17 +143,19 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
     let mut vp_opts = opts.clone();
     vp_opts.lower = pick(&opts.lower);
     vp_opts.upper = pick(&opts.upper);
+    let cols = cols_of(opts, Some(&prob.nonlin));
     let mut vp = VarPro::new(prob, tr);
     let beta0 = vp.beta_of(theta0);
-    let status = solve(&mut vp, &beta0, &vp_opts);
+    let status = solve_maybe(&mut vp, &beta0, &vp_opts, cols);
     if !matches!(status, Status::Converged | Status::Stalled) || !vp.zero_rank() {
         return status;
     }
     let (prob, tr) = (vp.prob, vp.tr);
-    solve(
+    solve_maybe(
         &mut FullLsq { prob, tr },
         &DVector::from_column_slice(theta0),
         opts,
+        cols_of(opts, None),
     )
 }
 
