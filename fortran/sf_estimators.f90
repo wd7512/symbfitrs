@@ -43,8 +43,16 @@ contains
     do i = 1, size(x)
       idx(i) = i
     end do
-    call quicksort_idx(x, idx, 1, size(x))
-    i = 0; j = 0; tmp = 0
+    ! Already non-decreasing (the bench panels' linspace grids): the
+    ! identity is the sorted order, matching a stable sort's output.
+    do i = 2, size(x)
+      if (x(i) < x(i - 1)) then
+        call quicksort_idx(x, idx, 1, size(x))
+        j = 0; tmp = 0
+        return
+      end if
+    end do
+    j = 0; tmp = 0
   end subroutine sort_indices
 
   recursive subroutine quicksort_idx(x, idx, lo, hi)
@@ -179,36 +187,112 @@ contains
     integer, intent(out) :: nmodes
     integer :: m, rows, cols, i, j, lwork, info
     real(real64), allocatable :: hankel(:,:), bvec(:), sub(:,:), top(:,:), lower(:,:)
-    real(real64), allocatable :: gram(:,:), press(:,:), psi(:,:), L(:,:), work(:)
+    real(real64), allocatable :: gram(:,:), press(:,:), psi(:,:), L(:,:), work(:), rhs(:,:)
+    real(real64), allocatable :: ht(:,:), tau(:), rt(:,:), ur(:,:), vt(:,:), svals(:)
+    integer, allocatable :: iwork(:)
     type(sf_factor) :: fac
+    logical :: finite_h
     ok = .false.; nmodes = 0
     m = size(seq)
     rows = max(m / 3, 2 * rank + 2)
     if (rank == 0 .or. rows + rank > m) return
     cols = m - rows + 1
-    allocate(hankel(rows, cols), bvec(rows))
-    do j = 1, cols
-      do i = 1, rows
-        hankel(i, j) = seq(i + j - 1)
+    allocate(sub(rows, rank))
+    ! Dominant left singular subspace of the (rows x cols) Hankel matrix.
+    ! The usual window is wide (cols > rows) and a direct wide SVD costs
+    ! ~35 us in Accelerate at 21x44, while Householder QR of the transpose
+    ! (cols x rows, ~2 us) plus an SVD of the small rows x rows triangular
+    ! factor (~25 us) is measurably cheaper: H = R^T Q^T with H^T = Q R, so
+    ! with R^T = Ur S Vt the left singular vectors of H are exactly Ur
+    ! (descending order, same singular values to rounding; the Gram-matrix
+    ! route is not accurate enough here -- s(rank)/s(1) ~ 3e-8 for
+    ! exp_mixture_p8, so squaring loses the weak modes). The tall case
+    ! keeps the generic path.
+    if (cols >= rows) then
+      block
+        allocate(ht(cols, rows), tau(rows))
+        finite_h = .true.
+        do i = 1, rows
+          do j = 1, cols
+            ht(j, i) = seq(i + j - 1)
+            if (.not. is_finite(ht(j, i))) finite_h = .false.
+          end do
+        end do
+        if (.not. finite_h) then
+          deallocate(ht, tau, sub); return
+        end if
+        if (est_expired(deadline)) then
+          deallocate(ht, tau, sub); return
+        end if
+        allocate(work(1)); lwork = -1
+        call dgeqrf(cols, rows, ht, cols, tau, work, lwork, info)
+        lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+        call dgeqrf(cols, rows, ht, cols, tau, work, lwork, info)
+        deallocate(work)
+        if (info /= 0) then; deallocate(ht, tau, sub); return; end if
+        allocate(rt(rows, rows), ur(rows, rows), vt(rows, rows), svals(rows), iwork(8 * rows))
+        rt = 0.0_real64
+        do j = 1, rows
+          do i = j, rows
+            rt(i, j) = ht(j, i)
+          end do
+        end do
+        deallocate(ht, tau)
+        allocate(work(1)); lwork = -1
+        call dgesdd('S', rows, rows, rt, rows, svals, ur, rows, vt, rows, work, lwork, iwork, info)
+        lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+        ! keep a copy for the DGESVD fallback: DGESDD destroys its input
+        allocate(ht(rows, rows)); ht = rt
+        call dgesdd('S', rows, rows, rt, rows, svals, ur, rows, vt, rows, work, lwork, iwork, info)
+        deallocate(work)
+        if (info /= 0) then
+          allocate(work(1)); lwork = -1
+          call dgesvd('S', 'S', rows, rows, ht, rows, svals, ur, rows, vt, rows, work, lwork, info)
+          lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+          call dgesvd('S', 'S', rows, rows, ht, rows, svals, ur, rows, vt, rows, work, lwork, info)
+          deallocate(work)
+        end if
+        deallocate(ht)
+        if (info /= 0) then
+          deallocate(rt, ur, vt, svals, iwork, sub); return
+        end if
+        deallocate(rt, vt, iwork)
+        if (.not. (svals(rank) > 0.0_real64)) then
+          deallocate(ur, svals, sub); return
+        end if
+        sub = ur(:, 1:rank)
+        deallocate(ur, svals)
+      end block
+    else
+      allocate(hankel(rows, cols), bvec(rows))
+      do j = 1, cols
+        do i = 1, rows
+          hankel(i, j) = seq(i + j - 1)
+        end do
       end do
-    end do
-    if (est_expired(deadline)) then; deallocate(hankel, bvec); return; end if
-    bvec = 0.0_real64
-    call factor_svd(hankel, bvec, .true., fac)
-    deallocate(hankel, bvec)
-    if (.not. fac%ok .or. fac%r < rank) then; call factor_free(fac); return; end if
-    if (.not. (fac%s(rank) > 0.0_real64)) then; call factor_free(fac); return; end if
-    allocate(sub(rows, rank), top(rows - 1, rank), lower(rows - 1, rank))
-    sub = fac%u(:, 1:rank)
-    call factor_free(fac)
+      if (est_expired(deadline)) then; deallocate(hankel, bvec, sub); return; end if
+      bvec = 0.0_real64
+      call factor_svd(hankel, bvec, .true., fac)
+      deallocate(hankel, bvec)
+      if (.not. fac%ok .or. fac%r < rank) then; call factor_free(fac); deallocate(sub); return; end if
+      if (.not. (fac%s(rank) > 0.0_real64)) then; call factor_free(fac); deallocate(sub); return; end if
+      sub = fac%u(:, 1:rank)
+      call factor_free(fac)
+    end if
+    allocate(top(rows - 1, rank), lower(rows - 1, rank))
     top = sub(1:rows - 1, :); lower = sub(2:rows, :)
     deallocate(sub)
-    allocate(gram(rank, rank), psi(rank, rank), L(rank, rank))
+    allocate(gram(rank, rank), psi(rank, rank), L(rank, rank), rhs(rank, rank))
     call gram_mat(top, gram)
     call chol_factor(gram, L, ok)
-    if (.not. ok) then; deallocate(top, lower, gram, psi, L); return; end if
-    call cho_solve_mat(L, matmul(transpose(top), lower), psi)
-    deallocate(top, lower, gram, L)
+    if (.not. ok) then; deallocate(top, lower, gram, psi, L, rhs); return; end if
+    do j = 1, rank
+      do i = 1, rank
+        rhs(i, j) = dot8(rows - 1, top(:, i), lower(:, j))
+      end do
+    end do
+    call cho_solve_mat(L, rhs, psi)
+    deallocate(top, lower, gram, L, rhs)
     if (est_expired(deadline)) then; deallocate(psi); return; end if
     ! eigenvalues via LAPACK dgeev ('N','N')
     allocate(press(rank, rank), work(1))
@@ -403,29 +487,47 @@ contains
   end subroutine shape_value
 
   real(real64) function shape_loss_over(shape, th, xcol, y, stride, m) result(r)
+    ! Fused form of shape_value + mean squared residual over the strided
+    ! samples: per-element expressions and the accumulation order are
+    ! exactly shape_value's, without the two per-call allocations and the
+    ! strided-x copy the unfused version made.
     type(sf_shape), intent(in) :: shape
     real(real64), intent(in) :: th(:), xcol(:), y(:)
     integer, intent(in) :: stride, m
-    real(real64), allocatable :: vals(:), xs(:)
-    integer :: i, cnt, idx
+    integer :: i, cnt
+    real(real64) :: u, v
     cnt = 0
-    do i = 1, m, stride
-      cnt = cnt + 1
-    end do
-    allocate(vals(cnt), xs(cnt))
-    idx = 0
-    do i = 1, m, stride
-      idx = idx + 1; xs(idx) = xcol(i)
-    end do
-    call shape_value(shape, th, xs, vals)
     r = 0.0_real64
-    idx = 0
-    do i = 1, m, stride
-      idx = idx + 1
-      r = r + (vals(idx) - y(i))**2
-    end do
+    select case (shape%kind)
+    case (SHAPE_PEAK)
+      do i = 1, m, stride
+        cnt = cnt + 1
+        u = (xcol(i) - th(shape%roles(1) + 1)) / th(shape%roles(2) + 1)
+        v = th(shape%roles(3) + 1)
+        if (shape%roles(4) /= ROLE_NONE) then
+          v = v + th(shape%roles(4) + 1) * exp(shape%alpha(1) * u * u)
+        end if
+        if (shape%roles(5) /= ROLE_NONE) then
+          v = v + th(shape%roles(5) + 1) / (1.0_real64 + shape%alpha(2) * u * u)
+        end if
+        r = r + (v - y(i))**2
+      end do
+    case (SHAPE_CHIRP)
+      do i = 1, m, stride
+        cnt = cnt + 1
+        v = th(shape%roles(1) + 1) * sin(th(shape%roles(2) + 1) * xcol(i) + &
+          th(shape%roles(3) + 1) * xcol(i) * xcol(i) + th(shape%roles(4) + 1))
+        r = r + (v - y(i))**2
+      end do
+    case default
+      do i = 1, m, stride
+        cnt = cnt + 1
+        v = th(shape%roles(1) + 1) * (1.0_real64 + th(shape%roles(2) + 1) * &
+          cos(th(shape%roles(3) + 1) * xcol(i))) * sin(th(shape%roles(4) + 1) * xcol(i))
+        r = r + (v - y(i))**2
+      end do
+    end select
     r = r / real(max(1, cnt), real64)
-    deallocate(vals, xs)
   end function shape_loss_over
 
   real(real64) function var_over(vals, stride) result(r)
@@ -981,15 +1083,19 @@ contains
   logical function cgls_solve(a, b, deadline, x) result(ok)
     real(real64), intent(in) :: a(:,:), b(:), deadline
     real(real64), intent(out) :: x(:)
-    integer :: m, p, iter, maxit, ii
+    integer :: m, p, iter, maxit, ii, jj, kk2
     real(real64), allocatable :: r(:), s(:), dir(:), q(:), sn(:)
-    real(real64) :: gamma, s0, qq, alpha, gn, beta
+    real(real64) :: gamma, s0, qq, alpha, gn, beta, hj
     ok = .false.
     m = size(a, 1); p = size(a, 2)
     if (p == 0 .or. size(b) /= m) return
     allocate(r(m), s(p), dir(p), q(m), sn(p))
     x = 0.0_real64; r = b
-    s = matmul(transpose(a), r)
+    ! Column dots/dgemv by hand: matmul(transpose(a), r) materialised an
+    ! m x p transpose temporary on every CGLS iteration.
+    do jj = 1, p
+      s(jj) = dot8(m, a(:, jj), r)
+    end do
     gamma = dot_product(s, s)
     if (.not. is_finite(gamma)) then; deallocate(r, s, dir, q, sn); return; end if
     s0 = sqrt(gamma)
@@ -997,14 +1103,24 @@ contains
     maxit = min(4 * p, 200)
     do iter = 1, maxit
       if (est_expired(deadline)) then; deallocate(r, s, dir, q, sn); return; end if
-      q = matmul(a, dir)
+      q = 0.0_real64
+      do jj = 1, p
+        hj = dir(jj)
+        if (hj /= 0.0_real64) then
+          do kk2 = 1, m
+            q(kk2) = q(kk2) + hj * a(kk2, jj)
+          end do
+        end if
+      end do
       qq = dot_product(q, q)
       if (qq == 0.0_real64) then; deallocate(r, s, dir, q, sn); return; end if
       alpha = gamma / qq
       if (.not. is_finite(alpha)) then; deallocate(r, s, dir, q, sn); return; end if
       x = x + alpha * dir
       r = r - alpha * q
-      sn = matmul(transpose(a), r)
+      do jj = 1, p
+        sn(jj) = dot8(m, a(:, jj), r)
+      end do
       gn = dot_product(sn, sn)
       if (.not. is_finite(gn)) then; deallocate(r, s, dir, q, sn); return; end if
       if (sqrt(gn) <= 1.0e-12_real64 * s0) then
@@ -1058,25 +1174,44 @@ contains
       deallocate(zero)
     end block
     energy = 0.0_real64
+    ! Per-row scale factor (in vals, reused later for probe values):
+    ! fac(i) = 1/(w(i)*slope(i)), or 1/slope(i) unweighted, 0 on dead rows
+    ! (which also zeroes the row). The old row-major loop divided every
+    ! element by slope and walked a column-major matrix row by row
+    ! (stride-m access): 45 us at p=64. Column-major order with one
+    ! reciprocal per row is the same design to ~1 ulp per element.
     do i = 1, m
-      if (mod(i - 1, 64) == 0 .and. est_expired(deadline)) then
+      if (dead(i)) then
+        vals(i) = 0.0_real64
+      else
+        slope = sign * (1.0_real64 - f0(i) * f0(i))
+        if (has_w) then
+          vals(i) = 1.0_real64 / (w(i) * slope)
+        else
+          vals(i) = 1.0_real64 / slope
+        end if
+      end if
+    end do
+    do j = 1, p
+      if (mod(j - 1, 16) == 0 .and. est_expired(deadline)) then
         deallocate(dead, f0, z0, vals, a); return
       end if
-      if (dead(i)) then
-        a(i, :) = 0.0_real64; cycle
-      end if
-      slope = sign * (1.0_real64 - f0(i) * f0(i))
-      do j = 1, p
-        if (has_w) then
-          a(i, j) = a(i, j) / w(i) / slope
-        else
-          a(i, j) = a(i, j) / slope
-        end if
-        if (.not. is_finite(a(i, j))) then
-          deallocate(dead, f0, z0, vals, a); return
-        end if
-        energy = energy + a(i, j) * a(i, j)
+      do i = 1, m
+        a(i, j) = a(i, j) * vals(i)
       end do
+    end do
+    ! Dead rows were zeroed outright before scaling (0 * inf would be NaN).
+    if (any(dead)) then
+      do i = 1, m
+        if (dead(i)) a(i, :) = 0.0_real64
+      end do
+    end if
+    ! Energy via per-column dot8 (the old in-loop serial accumulation was
+    ! a latency chain over all m*p entries). Non-finite design entries
+    ! surface here exactly as the old per-element check caught them:
+    ! inf/nan entries make a column dot inf/nan, failing the gate below.
+    do j = 1, p
+      energy = energy + dot8(m, a(:, j), a(:, j))
     end do
     if (.not. (is_finite(energy) .and. energy > 0.0_real64)) then
       deallocate(dead, f0, z0, vals, a); return
@@ -1089,10 +1224,20 @@ contains
       end if
       call probe_point(int(z'0A0761D6478BD642F', int64) + int(kk, int64), p, pt)
       call tanh_values(prob, pt, w, has_w, dead, vals)
+      ! pred accumulated column by column into f0 (dead since the design
+      ! scaling): contiguous column access instead of strided row dots
+      ! (10 us per probe at p=64). Sequential over j per row, as a plain
+      ! dot product; differs from dot_product(a(i,:)) at rounding level.
+      f0 = z0
+      do j = 1, p
+        do i = 1, m
+          f0(i) = f0(i) + a(i, j) * pt(j)
+        end do
+      end do
       diff = 0.0_real64; norm = 0.0_real64
       do i = 1, m
         if (dead(i)) cycle
-        pred = dot_product(a(i, :), pt) + z0(i)
+        pred = f0(i)
         zp = atanh(max(-0.999_real64, min(0.999_real64, sign * vals(i))))
         diff = diff + (zp - pred)**2
         norm = norm + zp**2

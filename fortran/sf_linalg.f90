@@ -253,35 +253,34 @@ contains
   subroutine cho_solve_vec(L, b, x)
     real(real64), intent(in) :: L(:,:), b(:)
     real(real64), intent(out) :: x(:)
-    real(real64), allocatable :: y(:)
     integer :: n, i
     n = size(b)
-    allocate(y(n))
+    ! In place in x (formerly a heap-allocated y copy): forward row i reads
+    ! only x(1:i-1), already solved, and backward row i reads only
+    ! x(i+1:n), already solved -- identical arithmetic, no allocation.
+    x(1:n) = b(1:n)
     do i = 1, n
-      y(i) = (b(i) - dot_product(L(i, 1:i - 1), y(1:i - 1))) / L(i, i)
+      x(i) = (x(i) - dot_product(L(i, 1:i - 1), x(1:i - 1))) / L(i, i)
     end do
     do i = n, 1, -1
-      x(i) = (y(i) - dot_product(L(i + 1:n, i), x(i + 1:n))) / L(i, i)
+      x(i) = (x(i) - dot_product(L(i + 1:n, i), x(i + 1:n))) / L(i, i)
     end do
-    deallocate(y)
-
   end subroutine cho_solve_vec
 
   subroutine cho_solve_mat(L, B, X)
     real(real64), intent(in) :: L(:,:), B(:,:)
     real(real64), intent(out) :: X(:,:)
-    real(real64), allocatable :: Y(:,:)
     integer :: n, k, i
     n = size(B, 1); k = size(B, 2)
-    allocate(Y(n, k))
+    ! In place in X (formerly a heap-allocated Y): forward row i reads only
+    ! X(1:i-1,:), backward row i only X(i+1:n,:) -- identical arithmetic.
+    X(1:n, 1:k) = B(1:n, 1:k)
     do i = 1, n
-      Y(i, :) = (B(i, :) - matmul(L(i, 1:i - 1), Y(1:i - 1, :))) / L(i, i)
+      X(i, :) = (X(i, :) - matmul(L(i, 1:i - 1), X(1:i - 1, :))) / L(i, i)
     end do
     do i = n, 1, -1
-      X(i, :) = (Y(i, :) - matmul(L(i + 1:n, i), X(i + 1:n, :))) / L(i, i)
+      X(i, :) = (X(i, :) - matmul(L(i + 1:n, i), X(i + 1:n, :))) / L(i, i)
     end do
-    deallocate(Y)
-
   end subroutine cho_solve_mat
 
   subroutine factor_svd(a, b, want_u, fac)
@@ -477,28 +476,51 @@ contains
     real(real64), intent(in) :: a(:,:), b(:)
     real(real64), intent(out) :: x(:), L(:,:)
     logical, intent(out) :: ok
-    integer :: m, n, i
+    integer :: m, n
     real(real64), allocatable :: ata(:,:), g(:), dr(:), tmp(:)
-    real(real64) :: lo, hi
     m = size(a, 1); n = size(a, 2)
     ok = .false.
     if (n == 0 .or. m <= n) return
-    allocate(ata(n, n), g(n), dr(n), tmp(m))
-    ! Gram matrix via DSYRK (lower triangle; chol_factor reads 'L' only):
-    ! the BLAS kernel replaces the per-entry dot8 loops at O(mn^2) sizes
-    ! where the dot loops dominate (measured ~5x on the p99 shape).
-    call dsyrk('L', 'T', n, m, 1.0_real64, a, m, 0.0_real64, ata, n)
+    ! Stack scratch for the usual sizes: this runs on every VarPro trial
+    ! (and every tanh linear-fit fallback), and four heap allocations per
+    ! call were measurable on small fits. Large problems keep the heap path.
+    if (n <= 32 .and. m <= 2048) then
+      block
+        real(real64) :: ata_s(n, n), g_s(n), dr_s(n), tmp_s(m)
+        call normal_fit_body(a, b, x, L, ata_s, g_s, dr_s, tmp_s, ok)
+      end block
+    else
+      allocate(ata(n, n), g(n), dr(n), tmp(m))
+      call normal_fit_body(a, b, x, L, ata, g, dr, tmp, ok)
+      deallocate(ata, g, dr, tmp)
+    end if
+  end subroutine normal_fit
+
+  subroutine normal_fit_body(a, b, x, L, ata, g, dr, tmp, ok)
+    real(real64), intent(in) :: a(:,:), b(:)
+    real(real64), intent(out) :: x(:), L(:,:)
+    real(real64), intent(out) :: ata(:,:), g(:), dr(:), tmp(:)
+    logical, intent(out) :: ok
+    integer :: m, n, i
+    real(real64) :: lo, hi
+    m = size(a, 1); n = size(a, 2)
+    ok = .false.
+    ! Gram matrix via gram_mat: DSYRK (lower triangle; chol_factor reads
+    ! 'L' only) at larger sizes, per-entry dot8 loops below its threshold.
+    ! A direct DSYRK here cost a measured 0.3-0.4 us of call overhead even
+    ! at n=2, which dominated small fits' normal-equation attempts.
+    call gram_mat(a, ata)
     call chol_factor(ata, L, ok)
-    if (.not. ok) then; deallocate(ata, g, dr, tmp); return; end if
+    if (.not. ok) then; return; end if
     lo = L(1, 1); hi = L(1, 1)
     do i = 2, n
       lo = min(lo, L(i, i)); hi = max(hi, L(i, i))
     end do
     do i = 1, n
-      if (.not. is_finite(L(i, i))) then; ok = .false.; deallocate(ata, g, dr, tmp); return; end if
+      if (.not. is_finite(L(i, i))) then; ok = .false.; return; end if
     end do
     if (lo <= NORMAL_PIVOT * hi) then
-      ok = .false.; deallocate(ata, g, dr, tmp); return
+      ok = .false.; return
     end if
     do i = 1, n
       g(i) = dot8(m, a(:, i), b)
@@ -515,11 +537,10 @@ contains
     call cho_solve_vec(L, dr, tmp(1:n))
     x = x + tmp(1:n)
     do i = 1, n
-      if (.not. is_finite(x(i))) then; ok = .false.; deallocate(ata, g, dr, tmp); return; end if
+      if (.not. is_finite(x(i))) then; ok = .false.; return; end if
     end do
-    deallocate(ata, g, dr, tmp)
     ok = .true.
-  end subroutine normal_fit
+  end subroutine normal_fit_body
 
   ! Tall SVD for the projection path only: Householder QR of A (as in
   ! factor_svd_tall), then DGESDD of the small triangular factor R with
@@ -779,9 +800,19 @@ contains
         accept1 = is_finite(hi) .and. lo > thresh * hi
         if (accept1 .and. lo <= FAST_PIVOT * hi) then
           ! dtrcon's 1-norm estimator uses WORK(3*N) (DLACON scratch).
-          allocate(dwork(3 * n), diwork(n))
-          call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, dwork, diwork, info_d)
-          deallocate(dwork, diwork)
+          ! Stack arrays for the usual sizes: two heap allocations per
+          ! lmfac_new here were pure churn (identical values either way).
+          if (n <= 512) then
+            block
+              real(real64) :: dwork_s(3 * n)
+              integer :: diwork_s(n)
+              call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, dwork_s, diwork_s, info_d)
+            end block
+          else
+            allocate(dwork(3 * n), diwork(n))
+            call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, dwork, diwork, info_d)
+            deallocate(dwork, diwork)
+          end if
 
           accept1 = info_d == 0 .and. rcond > 1.0e-8_real64
         end if
