@@ -48,6 +48,15 @@ module sf_eval
     integer, allocatable :: reg_of_gid(:)
     real(real64), allocatable :: last_theta(:)
     logical :: theta_valid = .false.
+    ! Per-register parameter-dependency bitsets (dep_words x nops, built in
+    ! ws_init): bit k+1 set iff the register's subgraph reads theta(k+1).
+    ! Donor reuse only needs the donor's theta to agree on the bits a
+    ! register depends on (exp(b*x) is reusable when b agrees even if the
+    ! linear params differ, as in a VarPro trial vs its Jacobian), so a
+    ! donor copy stays bit-identical whenever it fires.
+    integer(c_int64_t), allocatable :: dep(:,:)
+    integer :: dep_words = 0
+    integer(c_int64_t), allocatable :: mism_words(:)  ! scratch, sized dep_words of a donor
   end type sf_workspace
 
   type, public :: sf_problem
@@ -125,6 +134,34 @@ contains
       allocate(ws%reg_of_gid(1))
       ws%reg_of_gid = 0
     end if
+    ! Parameter-dependency bitsets per register (for donor reuse).
+    if (allocated(ws%dep)) deallocate(ws%dep)
+    block
+      integer :: maxpar, widx
+      integer(c_int64_t) :: bit
+      maxpar = 0
+      do i = 1, prog%nops
+        if (prog%kind(i) == OP_PARAM) maxpar = max(maxpar, prog%sub(i) + 1)
+      end do
+      ws%dep_words = max(1, (maxpar + 63) / 64)
+      allocate(ws%dep(ws%dep_words, max(1, prog%nops)))
+      ws%dep = 0
+      do i = 1, prog%nops
+        select case (prog%kind(i))
+        case (OP_PARAM)
+          widx = prog%sub(i) / 64 + 1
+          bit = ishft(1_c_int64_t, mod(prog%sub(i), 64))
+          ws%dep(widx, i) = ior(ws%dep(widx, i), bit)
+        case (OP_UN, OP_POWI)
+          ws%dep(:, i) = ws%dep(:, prog%a(i))
+        case (OP_BIN)
+          ws%dep(:, i) = ior(ws%dep(:, prog%a(i)), ws%dep(:, prog%b(i)))
+        case (OP_SELECT)
+          ws%dep(:, i) = ior(ior(ws%dep(:, prog%a(i)), ws%dep(:, prog%b(i))), &
+            ws%dep(:, prog%c(i)))
+        end select
+      end do
+    end block
     ws%theta_valid = .false.
   end subroutine ws_init
 
@@ -138,6 +175,9 @@ contains
     if (allocated(ws%sval)) deallocate(ws%sval)
     if (allocated(ws%regs)) deallocate(ws%regs)
     if (allocated(ws%reg_of_gid)) deallocate(ws%reg_of_gid)
+    if (allocated(ws%dep)) deallocate(ws%dep)
+    if (allocated(ws%mism_words)) deallocate(ws%mism_words)
+    ws%dep_words = 0
     if (allocated(ws%last_theta)) deallocate(ws%last_theta)
     ws%theta_valid = .false.
     ws%m = 0; ws%nops = 0
@@ -178,18 +218,45 @@ contains
     real(real64), intent(in) :: xmat(:,:), theta(:)
     type(sf_workspace), intent(in) :: donor
     logical, intent(in) :: use_donor
-    integer :: i, r, a, b, c, m, dreg
+    integer :: i, r, a, b, c, m, dreg, kk, widx
     real(real64) :: av, bv, cv
-    logical :: reuse
+    logical :: reuse, donor_ok
     m = ws%m
+    ! Donor mismatch words: params where the donor's theta differs from the
+    ! current one. A donor register may be copied iff its dependency bits
+    ! avoid every mismatched param (bit-identical by construction).
+    donor_ok = .false.
+    if (use_donor .and. donor%theta_valid .and. allocated(donor%dep) .and. &
+        allocated(donor%last_theta) .and. size(donor%last_theta) == size(theta)) then
+      donor_ok = .true.
+      if (.not. allocated(ws%mism_words) .or. size(ws%mism_words) /= donor%dep_words) then
+        if (allocated(ws%mism_words)) deallocate(ws%mism_words)
+        allocate(ws%mism_words(donor%dep_words))
+      end if
+      ws%mism_words = 0_c_int64_t
+      do kk = 1, size(theta)
+        if (donor%last_theta(kk) /= theta(kk)) then
+          widx = (kk - 1) / 64 + 1
+          if (widx <= donor%dep_words) &
+            ws%mism_words(widx) = ior(ws%mism_words(widx), ishft(1_c_int64_t, mod(kk - 1, 64)))
+        end if
+      end do
+    end if
     do i = 1, prog%nops
       if (use_donor) then
         reuse = .false.; dreg = 0
         if (allocated(prog%gid) .and. allocated(donor%reg_of_gid)) then
           if (prog%gid(i) >= 1 .and. prog%gid(i) <= size(donor%reg_of_gid)) then
             dreg = donor%reg_of_gid(prog%gid(i))
-            if (dreg > 0 .and. (donor%is_scal(dreg) .eqv. ws%is_scal(i))) then
-              if (op_expensive(prog%kind(i), prog%sub(i))) reuse = .true.
+            if (dreg > 0 .and. donor_ok .and. (donor%is_scal(dreg) .eqv. ws%is_scal(i))) then
+              if (op_expensive(prog%kind(i), prog%sub(i))) then
+                reuse = .true.
+                do widx = 1, donor%dep_words
+                  if (iand(donor%dep(widx, dreg), ws%mism_words(widx)) /= 0_c_int64_t) then
+                    reuse = .false.; exit
+                  end if
+                end do
+              end if
             end if
           end if
         end if
@@ -301,10 +368,11 @@ contains
             case (BIN_MUL)
               do r = 1, m; ws%regs(r, i) = av * ws%regs(r, b); end do
             case (BIN_MULZ)
-              do r = 1, m
-                if (av == 0.0_real64) then; ws%regs(r, i) = 0.0_real64
-                else; ws%regs(r, i) = av * ws%regs(r, b); end if
-              end do
+              if (av == 0.0_real64) then
+                do r = 1, m; ws%regs(r, i) = 0.0_real64; end do
+              else
+                do r = 1, m; ws%regs(r, i) = av * ws%regs(r, b); end do
+              end if
             case (BIN_DIV)
               do r = 1, m; ws%regs(r, i) = av / ws%regs(r, b); end do
             case default
@@ -322,8 +390,8 @@ contains
             do r = 1, m; ws%regs(r, i) = ws%regs(r, a) * bv; end do
           case (BIN_MULZ)
             do r = 1, m
-              if (ws%regs(r, a) == 0.0_real64) then; ws%regs(r, i) = 0.0_real64
-              else; ws%regs(r, i) = ws%regs(r, a) * bv; end if
+              ws%regs(r, i) = merge(0.0_real64, ws%regs(r, a) * bv, &
+                ws%regs(r, a) == 0.0_real64)
             end do
           case (BIN_DIV)
             do r = 1, m; ws%regs(r, i) = ws%regs(r, a) / bv; end do
@@ -340,8 +408,8 @@ contains
             do r = 1, m; ws%regs(r, i) = ws%regs(r, a) * ws%regs(r, b); end do
           case (BIN_MULZ)
             do r = 1, m
-              if (ws%regs(r, a) == 0.0_real64) then; ws%regs(r, i) = 0.0_real64
-              else; ws%regs(r, i) = ws%regs(r, a) * ws%regs(r, b); end if
+              ws%regs(r, i) = merge(0.0_real64, ws%regs(r, a) * ws%regs(r, b), &
+                ws%regs(r, a) == 0.0_real64)
             end do
           case (BIN_DIV)
             do r = 1, m; ws%regs(r, i) = ws%regs(r, a) / ws%regs(r, b); end do
@@ -414,6 +482,7 @@ contains
     else
       do r = 1, ws%m; dest(r) = ws%regs(r, reg); end do
     end if
+
   end subroutine emit_col
 
   subroutine emit_col_scaled(ws, reg, dest, w)
@@ -427,6 +496,7 @@ contains
     else
       do r = 1, ws%m; dest(r) = ws%regs(r, reg) * w(r); end do
     end if
+
   end subroutine emit_col_scaled
 
   real(real64) function weighted_diff(a, b, w) result(r)
@@ -564,11 +634,11 @@ contains
     real(real64), intent(out) :: sse
     call ensure_ws_f(prob)
     if (.not. ws_theta_matches(prob%ws_f, theta)) then
-      if (prob%ws_fj_ready .and. ws_theta_matches(prob%ws_fj, theta)) then
+      if (prob%ws_fj_ready .and. prob%ws_fj%theta_valid) then
         call eval_tape(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%ws_fj, .true.)
-      else if (prob%ws_sep_ready .and. ws_theta_matches(prob%ws_sep, theta)) then
+      else if (prob%ws_sep_ready .and. prob%ws_sep%theta_valid) then
         call eval_tape(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%ws_sep, .true.)
-      else if (prob%ws_fjn_ready .and. ws_theta_matches(prob%ws_fjn, theta)) then
+      else if (prob%ws_fjn_ready .and. prob%ws_fjn%theta_valid) then
         call eval_tape(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%ws_fjn, .true.)
       else
         call eval_tape(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%ws_f, .false.)
@@ -576,6 +646,7 @@ contains
     end if
     call emit_col(prob%ws_f, prob%model%prog_f%out_reg(1), out)
     sse = prob_weighted_sse(prob, out)
+
   end subroutine prob_residual
 
   subroutine prob_jacobian(prob, theta, jac)
@@ -585,11 +656,11 @@ contains
     integer :: j
     call ensure_ws_fj(prob)
     if (.not. ws_theta_matches(prob%ws_fj, theta)) then
-      if (prob%ws_f_ready .and. ws_theta_matches(prob%ws_f, theta)) then
+      if (prob%ws_f_ready .and. prob%ws_f%theta_valid) then
         call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_f, .true.)
-      else if (prob%ws_sep_ready .and. ws_theta_matches(prob%ws_sep, theta)) then
+      else if (prob%ws_sep_ready .and. prob%ws_sep%theta_valid) then
         call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_sep, .true.)
-      else if (prob%ws_fjn_ready .and. ws_theta_matches(prob%ws_fjn, theta)) then
+      else if (prob%ws_fjn_ready .and. prob%ws_fjn%theta_valid) then
         call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_fjn, .true.)
       else
         call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_fj, .false.)
@@ -604,6 +675,7 @@ contains
         call emit_col(prob%ws_fj, prob%model%prog_fj%out_reg(j + 1), jac(:, j))
       end do
     end if
+
   end subroutine prob_jacobian
 
   subroutine prob_jacobian_nonlin(prob, theta, out)
@@ -616,13 +688,13 @@ contains
     if (prob%model%has_fj_nonlin) then
       call ensure_ws_fjn(prob)
       if (.not. ws_theta_matches(prob%ws_fjn, theta)) then
-        if (prob%ws_sep_ready .and. ws_theta_matches(prob%ws_sep, theta)) then
+        if (prob%ws_sep_ready .and. prob%ws_sep%theta_valid) then
           call eval_tape(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, &
             prob%ws_sep, .true.)
-        else if (prob%ws_fj_ready .and. ws_theta_matches(prob%ws_fj, theta)) then
+        else if (prob%ws_fj_ready .and. prob%ws_fj%theta_valid) then
           call eval_tape(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, &
             prob%ws_fj, .true.)
-        else if (prob%ws_f_ready .and. ws_theta_matches(prob%ws_f, theta)) then
+        else if (prob%ws_f_ready .and. prob%ws_f%theta_valid) then
           call eval_tape(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, &
             prob%ws_f, .true.)
         else
@@ -643,9 +715,9 @@ contains
     else
       call ensure_ws_fj(prob)
       if (.not. ws_theta_matches(prob%ws_fj, theta)) then
-        if (prob%ws_sep_ready .and. ws_theta_matches(prob%ws_sep, theta)) then
+        if (prob%ws_sep_ready .and. prob%ws_sep%theta_valid) then
           call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_sep, .true.)
-        else if (prob%ws_f_ready .and. ws_theta_matches(prob%ws_f, theta)) then
+        else if (prob%ws_f_ready .and. prob%ws_f%theta_valid) then
           call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_f, .true.)
         else
           call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_fj, .false.)
@@ -662,6 +734,7 @@ contains
         end do
       end if
     end if
+
   end subroutine prob_jacobian_nonlin
 
   subroutine prob_sep_target(prob, theta, target, phi)
