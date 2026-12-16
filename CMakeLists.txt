@@ -13,6 +13,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 add_library(symbfitrs_core STATIC
   fortran/sf_clock.c
+  fortran/sf_vec.c
   fortran/sf_model.f90
   fortran/sf_graph.f90
   fortran/sf_eval.f90
