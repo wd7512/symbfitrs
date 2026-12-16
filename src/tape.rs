@@ -55,7 +55,7 @@ pub enum Bin {
     ExpWErfc,
     Lt,
     Le,
-    /// Euclidean modulo `a - b * floor(a / b)`; the period `b` is a positive constant.
+    /// Euclidean remainder in `[0, b)` for a positive finite constant period `b`.
     Mod,
 }
 

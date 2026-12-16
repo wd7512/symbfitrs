@@ -1,5 +1,6 @@
 """The installed package: compile, fit and Pool.fit_many."""
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -203,9 +204,92 @@ def test_mod_is_euclidean_and_rejects_invalid_or_fitted_periods():
     np.testing.assert_allclose(
         m.predict(np.array([360 - eps, 360 + eps]), [0.0, 1.0]), [360 - eps, eps], atol=1e-7
     )
-    for bad in ("mod(x, 0)", "mod(x, -360)", "mod(x, p)", "mod(x, 360, 1)", "mod(x)"):
+    for bad in (
+        "mod(x, 0)",
+        "mod(x, -360)",
+        "mod(x, p)",
+        "mod(x, 360, 1)",
+        "mod(x)",
+        "mod(x, 1e999)",
+    ):
         with pytest.raises(ValueError):
             sf.compile(bad)
+
+
+def _euclidean(x, period):
+    r = math.fmod(x, period)
+    if r < 0.0:
+        r += period
+    return 0.0 if r >= period or r == 0.0 else r
+
+
+@pytest.mark.parametrize(
+    ("x", "period", "expected"),
+    [
+        (1e20, 3.0, 1.0),
+        (-1e20, 3.0, 2.0),
+        (-1e-17, 360.0, 0.0),
+        (-1e-300, 3.0, 0.0),
+        (-360.0, 360.0, 0.0),
+        (-370.0, 360.0, 350.0),
+        (1e20, 1e-300, 6.999974332962256e-301),
+        (1e300, 1e-300, 4.891554850853602e-301),
+        (-1e20, 1e-300, 3.000025667037744e-301),
+        (1e-320, 1e300, 1e-320),
+        (-1e-320, 3.0, 0.0),
+    ],
+)
+def test_mod_exact_remainders_match_fmod(x, period, expected):
+    assert _euclidean(x, period) == expected
+    m = sf.compile(f"a + mod(x, {period!r})")
+    got = m.predict(np.array([x]), [0.0])[0]
+    assert got == expected, (x, period, got, expected)
+
+
+def test_mod_is_always_in_range_even_with_tiny_periods():
+    values = [
+        -1e300,
+        -1e20,
+        -720.0,
+        -360.0,
+        -370.0,
+        -1e-300,
+        -0.0,
+        0.0,
+        1e-300,
+        1.0,
+        math.nextafter(360.0, 0.0),
+        math.nextafter(360.0, math.inf),
+        360.0,
+        720.0,
+        1e20,
+        1e300,
+    ]
+    x = np.asarray(values)
+    for period in (3.0, 360.0, 1e-300, 1e-320, 1e300):
+        m = sf.compile(f"a + mod(x, {period!r})")
+        got = m.predict(x, [0.0])
+        assert np.all((got >= 0.0) & (got < period)), (period, got)
+
+
+def test_mod_nonfinite_inputs_and_constant_folding():
+    m = sf.compile("a + mod(x, 3)")
+    got = m.predict(np.array([np.nan, np.inf, -np.inf]), [0.0])
+    assert np.all(np.isnan(got))
+    folded_inf = sf.compile("a + mod(1e999, 3)")
+    assert np.isnan(folded_inf.predict(np.array([0.0]), [0.0])[0])
+    for x, period in [
+        (1e20, 3.0),
+        (-1e20, 3.0),
+        (-1e-300, 3.0),
+        (1e20, 1e-300),
+        (1e300, 1e-300),
+    ]:
+        folded = sf.compile(f"a + b*mod({x!r}, {period!r})")
+        runtime = sf.compile(f"a + b*mod(x, {period!r})")
+        theta = [2.5, -3.0]
+        np.testing.assert_array_equal(runtime.predict([x], theta), folded.predict([0.0], theta))
+        np.testing.assert_array_equal(runtime.jacobian([x], theta), folded.jacobian([0.0], theta))
 
 
 def _exp_problem():

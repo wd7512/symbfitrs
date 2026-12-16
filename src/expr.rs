@@ -909,14 +909,19 @@ mod tests {
         }
         // Away from the period boundaries the argument has derivative 1 and the period none.
         let fj = eval(&c.fj, &[-10.0, 10.0, 369.5], &th);
-        for i in 0..3 {
-            assert_eq!((fj[1][i], fj[2][i]), (1.0, -1.0));
+        for (&d, &dp) in fj[1].iter().zip(&fj[2]) {
+            assert_eq!((d, dp), (1.0, -1.0));
         }
         // Exact multiples and rounding just below one wrap to 0, never to the period.
         for x in [-360.0, -1e-17, 0.0, 360.0, 720.0] {
             let v = eval(&c.f, &[x], &[0.0, 0.0])[0][0];
             assert!(v == 0.0 || v.abs() < 1e-12, "x={x} gave {v}");
         }
+        // Constant folding and the runtime tape agree, even where x / period is inexact.
+        let folded = compile("a + mod(1e20, 3) + mod(-1e20, 3)", &vars(), None).unwrap();
+        let runtime = compile("a + mod(x, 3) + mod(-x, 3)", &vars(), None).unwrap();
+        assert_eq!(eval(&folded.f, &[0.0], &[0.5])[0][0], 3.5);
+        assert_eq!(eval(&runtime.f, &[1e20], &[0.5])[0][0], 3.5);
         for bad in [
             "mod(x, 0)",
             "mod(x, -1)",

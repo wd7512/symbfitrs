@@ -27,8 +27,8 @@ TOP_LEVEL = {
 BUDGETS = {
     "src/lib.rs": 40,
     "src/constants.rs": 30,
-    # +7 (owner-approved, #275): Euclidean mod(x, period) in special.rs.
-    "src/special.rs": 77,
+    # +14 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
+    "src/special.rs": 84,
     # +8 (owner-approved, #276): transformed starts and bounds in the fit entry point.
     # +1 (owner-approved, #271): passes the step limit into the solver options.
     "src/fit.rs": 121,
