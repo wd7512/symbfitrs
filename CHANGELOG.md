@@ -3,23 +3,6 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## Unreleased
-
-- Multi-start fitting (#183): `p0` may be 2-D, one start per row, in `Model.fit` and
-  `Pool.fit_many` jobs. Each start gets an equal share of the budget left when it begins and
-  the lowest loss is kept; `FitResult.start_losses` and `start_params` report every start. The
-  data are bound once and a 1-D `p0` behaves as before. In Rust, `Data.starts` holds further
-  starts after `Data.p0`, which is unchanged. `nfev`, `n_nonfinite` and `time_ms` are summed
-  over the starts, while `steps`, `status`, `message`, `reason`, `history_*` and `trace`
-  describe the winning start (its history times are local to it).
-- Accepted-step trace and cap (#183): `Model.fit` and `Pool.fit_many` accept `trace=True`,
-  which returns the winning start's initial point (linear parameters already solved) and every
-  accepted iterate as `FitResult.trace`, one row per step in `names` order and in physical
-  units even under `transforms`, and `max_steps=k`, which stops a start after k accepted steps
-  with status `"max_iterations"` — the same per-start cap as `max_iterations`, which it
-  supersedes when both are given. A capped run's trace is a prefix of the uncapped one. Both
-  are off by default and absent from the default solver loop.
-
 ## 0.3.5 (2026-12-14)
 
 - Piecewise expressions (#264): ordered comparisons `<`, `<=`, `>`, `>=`

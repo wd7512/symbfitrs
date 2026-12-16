@@ -62,9 +62,6 @@ pub struct FitOptions {
     pub step_limit: Option<f64>,
     /// Record the start and every accepted iterate of the winning start (`FitResult.trace`).
     pub trace: bool,
-    /// Accepted-step cap per start; `#183`'s `max_steps` maps onto `max_iterations` (both
-    /// limit accepted steps), so `max_steps` wins when both are given.
-    pub max_steps: Option<usize>,
 }
 
 impl Default for FitOptions {
@@ -88,7 +85,6 @@ impl FitOptions {
             gtol: None,
             step_limit: None,
             trace: false,
-            max_steps: None,
         }
     }
 }
@@ -229,12 +225,7 @@ fn new_tracker(options: &FitOptions, deadline: Option<Instant>, inv_scale: f64) 
     });
     let mut tr = Tracker::new(left, inv_scale);
     tr.record_history = options.record_history;
-    // #183's `max_steps` maps onto dev's accepted-step cap: both limit accepted steps,
-    // so the two options are one knob and `max_steps` wins when both are given.
-    (tr.max_iterations, tr.max_nfev) = (
-        options.max_steps.or(options.max_iterations),
-        options.max_nfev,
-    );
+    (tr.max_iterations, tr.max_nfev) = (options.max_iterations, options.max_nfev);
     tr.trace = options.trace.then(Vec::new);
     tr
 }
@@ -320,15 +311,18 @@ impl StartCtx<'_> {
 fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitResult, String> {
     let t0 = Instant::now();
     let p = c.params.len();
-    // The first start is `p0`, else the first of `starts`, else all ones; one start is
-    // exactly what a fit without multi-start used to build.
+    // The first start is `p0`, else the first of `starts`, else all ones; a single start
+    // stays out of any start list, as without multi-start.
     let mut starts = data.starts;
-    if let Some(p0) = data.p0 {
-        starts.insert(0, p0);
-    } else if starts.is_empty() {
-        starts.push(vec![1.0; p]);
-    }
-    if let Some(s) = starts.iter().find(|s| s.len() != p) {
+    let mut first = match data.p0 {
+        Some(p0) => p0,
+        None if starts.is_empty() => vec![1.0; p],
+        None => starts.remove(0),
+    };
+    if let Some(s) = std::iter::once(&first)
+        .chain(&starts)
+        .find(|s| s.len() != p)
+    {
         return Err(p0_error(s.len(), p));
     }
     let xf = options.transforms.as_deref();
@@ -342,7 +336,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         || options.step_limit.is_some();
     let opts = needs_opts.then(|| solver_opts(p, options)).transpose()?;
     // Every start begins inside the box and inside its transforms' domains.
-    for s in &mut starts {
+    for s in std::iter::once(&mut first).chain(&mut starts) {
         clamp_start(s, &opts);
         if has_xf && to_opt_vec(xf.expect("transforms checked above"), s).is_none() {
             return Err("start outside a transformed parameter's domain".into());
@@ -351,9 +345,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // Work-limited fits count every evaluation, so the uncounted estimator
     // starts below must not run for them: their spectral/tanh gates stay off
     // and the staged deadline is already expired. Deadline-only fits keep them.
-    let budgeted = options.max_steps.is_some()
-        || options.max_iterations.is_some()
-        || options.max_nfev.is_some();
+    let budgeted = options.max_iterations.is_some() || options.max_nfev.is_some();
     let expired = budgeted.then_some(t0);
     // Spectral start data (detected mixtures only, small models):
     // cloned before the problem consumes them; estimator time comes
@@ -377,10 +369,10 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         expired,
         physical: !has_xf,
     };
-    let r = if starts.len() == 1 {
-        let deadline = fit_deadline(t0, options.budget_ms);
-        ctx.run(&mut prob, starts.pop().expect("one start"), deadline)
+    let r = if starts.is_empty() {
+        ctx.run(&mut prob, first, fit_deadline(t0, options.budget_ms))
     } else {
+        starts.insert(0, first);
         best_of(&ctx, &mut prob, starts, t0)
     };
     Ok(FitResult {

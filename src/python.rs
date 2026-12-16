@@ -38,7 +38,6 @@ type RawOptions = (
     Option<f64>,
     Option<f64>,
     bool,
-    Option<usize>,
 );
 type RawJob = (
     Option<Py<Model>>,
@@ -152,7 +151,7 @@ impl Model {
             .map_err(PyValueError::new_err)
     }
 
-    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None, step_limit=None, trace=false, max_steps=None))]
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None, step_limit=None, trace=false))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
@@ -170,7 +169,6 @@ impl Model {
         max_nfev: Option<usize>,
         step_limit: Option<f64>,
         trace: bool,
-        max_steps: Option<usize>,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         let transforms = transforms
@@ -205,7 +203,6 @@ impl Model {
                     gtol,
                     step_limit,
                     trace,
-                    max_steps,
                 },
             )
         })
@@ -234,7 +231,6 @@ fn raw_jobs(
         gtol,
         step_limit,
         trace,
-        max_steps,
     ): RawOptions,
 ) -> PyResult<Vec<FitJob>> {
     jobs.into_iter()
@@ -251,7 +247,7 @@ fn raw_jobs(
             (options.lower, options.upper) = (lower, upper);
             (options.ftol, options.xtol, options.gtol) = (ftol, xtol, gtol);
             options.step_limit = step_limit;
-            (options.trace, options.max_steps) = (trace, max_steps);
+            options.trace = trace;
             Ok(FitJob {
                 model,
                 data,

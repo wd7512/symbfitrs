@@ -154,10 +154,11 @@ def _starts(p0) -> list[float] | list[list[float]]:
     return a.tolist()
 
 
-def _max_steps(k):
+def _max_steps(k, max_iterations):
+    # `max_steps` is the accepted-step cap `max_iterations` under its #183 name; it wins.
     if k is not None and (int(k) != k or k < 0):
         raise ValueError("max_steps must be a non-negative integer")
-    return None if k is None else int(k)
+    return max_iterations if k is None else int(k)
 
 
 def _transforms(params, transforms):
@@ -172,8 +173,8 @@ def _transforms(params, transforms):
     return out
 
 
-def _budget(budget_ms, max_iterations, max_nfev, max_steps=None):
-    if budget_ms is None and max_iterations is None and max_nfev is None and max_steps is None:
+def _budget(budget_ms, max_iterations, max_nfev):
+    if budget_ms is None and max_iterations is None and max_nfev is None:
         raise ValueError("budget_ms=None requires max_iterations, max_nfev or max_steps")
     if any(v is not None and (not isinstance(v, int) or v < 0) for v in (max_iterations, max_nfev)):
         raise ValueError("max_iterations and max_nfev must be non-negative ints or None")
@@ -262,9 +263,9 @@ class Model:
                 and step_limit is None and not trace and max_steps is None):
             # the plain call: identical to a fit without trace/max_steps
             return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf, ftol, xtol, gtol))
-        max_steps = _max_steps(max_steps)
-        budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev, max_steps)
-        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace, max_steps))
+        max_iterations = _max_steps(max_steps, max_iterations)
+        budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
+        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
@@ -415,7 +416,7 @@ class Pool:
         """
         variables = list(variables)
         bounds = dict(bounds or {})
-        max_steps = _max_steps(max_steps)
+        max_iterations = _max_steps(max_steps, max_iterations)
         seen, raw, errors, params_cache = set(), [], {}, {}
         for i, job in enumerate(jobs):
             try:
@@ -457,8 +458,8 @@ class Pool:
 
             bar = tqdm(total=len(raw), unit="fit")
         try:
-            budget = _budget(budget_ms, max_iterations, max_nfev, max_steps)
-            options = (*budget, record_history, ftol, xtol, gtol, step_limit, trace, max_steps)
+            budget = _budget(budget_ms, max_iterations, max_nfev)
+            options = (*budget, record_history, ftol, xtol, gtol, step_limit, trace)
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:

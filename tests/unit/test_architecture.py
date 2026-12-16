@@ -38,13 +38,13 @@ BUDGETS = {
     # +9 (owner-approved, #270): this feature's own production lines.
     # +13 (owner-approved, #269): this feature's own production lines.
     # +4 (owner-approved, #271): the step_limit argument.
-    # +37 (owner-approved, #183): multi-start RawData/RawOptions, trace and max_steps bindings.
-    "src/python.rs": 302,
+    # +33 (owner-approved, #183): multi-start RawData/RawOptions and the trace binding.
+    "src/python.rs": 298,
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     "src/problem.rs": 299,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
-    # +106 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
-    "src/driver.rs": 402,
+    # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
+    "src/driver.rs": 398,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
