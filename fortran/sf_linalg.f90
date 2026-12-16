@@ -478,9 +478,7 @@ contains
       if (tau(j) == 0.0_real64) cycle
       dqtb = tau(j) * (qtb(j) + dot8(m - j, awork(j + 1:m, j), qtb(j + 1:m)))
       qtb(j) = qtb(j) - dqtb
-      do i = j + 1, m
-        qtb(i) = qtb(i) - dqtb * awork(i, j)
-      end do
+      qtb(j + 1:m) = qtb(j + 1:m) - dqtb * awork(j + 1:m, j)
     end do
 
     ! SVD of R: R = Ur S Vt (dgesdd: ~2x faster on these factors)
