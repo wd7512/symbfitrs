@@ -518,7 +518,7 @@ contains
     prog%nops = nops
     prog%nout = nout
     allocate(prog%kind(nops), prog%sub(nops), prog%a(nops), prog%b(nops), prog%c(nops), &
-      prog%konst(nops), prog%out_reg(nout))
+      prog%konst(nops), prog%gid(nops), prog%out_reg(nout))
     nsp = 0
     do i = 1, g%n
       if (.not. needed(i)) cycle
@@ -527,6 +527,7 @@ contains
       prog%kind(nsp) = g%kind(i)
       prog%sub(nsp) = g%sub(i)
       prog%konst(nsp) = g%konst(i)
+      prog%gid(nsp) = i
       prog%a(nsp) = 0; prog%b(nsp) = 0; prog%c(nsp) = 0
       select case (g%kind(i))
       case (OP_UN, OP_POWI)

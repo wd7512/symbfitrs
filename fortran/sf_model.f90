@@ -41,6 +41,7 @@ module sf_model
     integer, allocatable :: sub(:)    ! un/bin code, var/param index, powi exponent
     integer, allocatable :: a(:), b(:), c(:)
     real(real64), allocatable :: konst(:)
+    integer, allocatable :: gid(:)    ! graph node id (1-based) per register
     integer :: nout = 0
     integer, allocatable :: out_reg(:)
   contains
@@ -117,6 +118,7 @@ contains
     if (allocated(self%b)) deallocate(self%b)
     if (allocated(self%c)) deallocate(self%c)
     if (allocated(self%konst)) deallocate(self%konst)
+    if (allocated(self%gid)) deallocate(self%gid)
     if (allocated(self%out_reg)) deallocate(self%out_reg)
     self%nops = 0
     self%nout = 0

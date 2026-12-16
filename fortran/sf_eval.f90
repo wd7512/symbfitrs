@@ -2,8 +2,32 @@
 module sf_eval
   use sf_model
   use iso_fortran_env, only: real64
+  use iso_c_binding, only: c_double, c_int, c_int64_t
   implicit none
   private
+
+  ! Vectorised exp/sin/cos over one register column (fortran/sf_vec.c).
+  ! Offsets are element offsets into the flat register file.
+  interface
+    subroutine c_sf_vec_exp(base, out_off, in_off, n) bind(C, name="sf_vec_exp")
+      import c_double, c_int, c_int64_t
+      real(c_double), intent(inout) :: base(*)
+      integer(c_int64_t), value :: out_off, in_off
+      integer(c_int), value :: n
+    end subroutine c_sf_vec_exp
+    subroutine c_sf_vec_sin(base, out_off, in_off, n) bind(C, name="sf_vec_sin")
+      import c_double, c_int, c_int64_t
+      real(c_double), intent(inout) :: base(*)
+      integer(c_int64_t), value :: out_off, in_off
+      integer(c_int), value :: n
+    end subroutine c_sf_vec_sin
+    subroutine c_sf_vec_cos(base, out_off, in_off, n) bind(C, name="sf_vec_cos")
+      import c_double, c_int, c_int64_t
+      real(c_double), intent(inout) :: base(*)
+      integer(c_int64_t), value :: out_off, in_off
+      integer(c_int), value :: n
+    end subroutine c_sf_vec_cos
+  end interface
 
   type, public :: sf_workspace
     integer :: m = 0
@@ -11,6 +35,16 @@ module sf_eval
     logical, allocatable :: is_scal(:)
     real(real64), allocatable :: regs(:,:)  ! (m, nops) vector registers
     real(real64), allocatable :: sval(:)    ! scalar registers
+    ! Donor reuse across programs of the same model: reg_of_gid maps a graph
+    ! node id to the register holding it in this workspace (0 = absent), and
+    ! last_theta/theta_valid stamp the theta the registers were computed at.
+    ! When a later evaluation at the identical theta needs a node that is
+    ! already in a donor workspace (e.g. exp(b*x) computed by the separable
+    ! tape and again by the nonlinear-Jacobian tape), the column is copied
+    ! instead of recomputing the special function: bit-identical values.
+    integer, allocatable :: reg_of_gid(:)
+    real(real64), allocatable :: last_theta(:)
+    logical :: theta_valid = .false.
   end type sf_workspace
 
   type, public :: sf_problem
@@ -26,11 +60,11 @@ module sf_eval
     ! Workspaces are bound lazily on first use (Rust Tape::get does the same):
     ! a VarPro fit never needs ws_fj, a Full fit never needs ws_sep/ws_fjn,
     ! and allocating all four register files up front cost megabytes of
-    ! malloc + page faults per fit. outmat buffers are likewise reused
-    ! across evaluations instead of allocated per call.
+    ! malloc + page faults per fit. Tape outputs are emitted straight into
+    ! the caller's buffers (no intermediate outmat copy).
     logical :: ws_f_ready = .false., ws_fj_ready = .false.
     logical :: ws_fjn_ready = .false., ws_sep_ready = .false.
-    real(real64), allocatable :: outmat_f(:,:), outmat_fj(:,:), outmat_fjn(:,:), outmat_sep(:,:)
+    integer, allocatable :: nl_list(:)  ! cached non-linear parameter indices
   end type sf_problem
 
   public :: ws_init, ws_free, eval_prog
@@ -68,6 +102,18 @@ contains
           ws%is_scal(prog%c(i))
       end select
     end do
+    if (allocated(ws%reg_of_gid)) deallocate(ws%reg_of_gid)
+    if (allocated(prog%gid) .and. prog%nops > 0) then
+      allocate(ws%reg_of_gid(maxval(prog%gid)))
+      ws%reg_of_gid = 0
+      do i = 1, prog%nops
+        ws%reg_of_gid(prog%gid(i)) = i
+      end do
+    else
+      allocate(ws%reg_of_gid(1))
+      ws%reg_of_gid = 0
+    end if
+    ws%theta_valid = .false.
   end subroutine ws_init
 
   subroutine ws_free(ws)
@@ -75,18 +121,71 @@ contains
     if (allocated(ws%is_scal)) deallocate(ws%is_scal)
     if (allocated(ws%sval)) deallocate(ws%sval)
     if (allocated(ws%regs)) deallocate(ws%regs)
+    if (allocated(ws%reg_of_gid)) deallocate(ws%reg_of_gid)
+    if (allocated(ws%last_theta)) deallocate(ws%last_theta)
+    ws%theta_valid = .false.
     ws%m = 0; ws%nops = 0
   end subroutine ws_free
 
-  subroutine eval_prog(ws, prog, xmat, theta, outmat)
+  logical function op_expensive(kind, sub) result(r)
+    ! Ops whose per-element cost is a libm call: worth a donor copy instead
+    ! of recomputation (a column copy is a few streaming accesses).
+    integer, intent(in) :: kind, sub
+    r = .false.
+    if (kind == OP_UN) then
+      select case (sub)
+      case (UN_EXP, UN_LOG, UN_SIN, UN_COS, UN_TAN, UN_TANH, UN_SINH, UN_COSH, &
+            UN_ATAN, UN_ASIN, UN_ACOS, UN_ERF, UN_ERFC)
+        r = .true.
+      end select
+    else if (kind == OP_BIN) then
+      if (sub == BIN_POW .or. sub == BIN_ATAN2 .or. sub == BIN_EXPWERFC) r = .true.
+    else if (kind == OP_POWI) then
+      if (sub > 3 .or. sub < -2) r = .true.
+    end if
+  end function op_expensive
+
+  logical function ws_theta_matches(ws, theta) result(ok)
+    type(sf_workspace), intent(in) :: ws
+    real(real64), intent(in) :: theta(:)
+    ok = .false.
+    if (.not. ws%theta_valid) return
+    if (.not. allocated(ws%last_theta)) return
+    if (size(ws%last_theta) /= size(theta)) return
+    if (size(theta) == 0) then; ok = .true.; return; end if
+    ok = all(ws%last_theta == theta)
+  end function ws_theta_matches
+
+  subroutine eval_tape(ws, prog, xmat, theta, donor, use_donor)
     type(sf_workspace), intent(inout) :: ws
     type(sf_program), intent(in) :: prog
     real(real64), intent(in) :: xmat(:,:), theta(:)
-    real(real64), intent(out) :: outmat(:,:)
-    integer :: i, r, a, b, c, m
+    type(sf_workspace), intent(in) :: donor
+    logical, intent(in) :: use_donor
+    integer :: i, r, a, b, c, m, dreg
     real(real64) :: av, bv, cv
+    logical :: reuse
     m = ws%m
     do i = 1, prog%nops
+      if (use_donor) then
+        reuse = .false.; dreg = 0
+        if (allocated(prog%gid) .and. allocated(donor%reg_of_gid)) then
+          if (prog%gid(i) >= 1 .and. prog%gid(i) <= size(donor%reg_of_gid)) then
+            dreg = donor%reg_of_gid(prog%gid(i))
+            if (dreg > 0 .and. (donor%is_scal(dreg) .eqv. ws%is_scal(i))) then
+              if (op_expensive(prog%kind(i), prog%sub(i))) reuse = .true.
+            end if
+          end if
+        end if
+        if (reuse) then
+          if (ws%is_scal(i)) then
+            ws%sval(i) = donor%sval(dreg)
+          else if (m > 0) then
+            ws%regs(:, i) = donor%regs(:, dreg)
+          end if
+          cycle
+        end if
+      end if
       select case (prog%kind(i))
       case (OP_CONST)
         ws%sval(i) = prog%konst(i)
@@ -108,13 +207,28 @@ contains
           case (UN_SQRT)
             do r = 1, m; ws%regs(r, i) = sqrt(ws%regs(r, a)); end do
           case (UN_EXP)
-            do r = 1, m; ws%regs(r, i) = exp(ws%regs(r, a)); end do
+            if (m >= 16) then
+              call c_sf_vec_exp(ws%regs, int((i - 1) * m, c_int64_t), &
+                int((a - 1) * m, c_int64_t), int(m, c_int))
+            else
+              do r = 1, m; ws%regs(r, i) = exp(ws%regs(r, a)); end do
+            end if
           case (UN_LOG)
             do r = 1, m; ws%regs(r, i) = log(ws%regs(r, a)); end do
           case (UN_SIN)
-            do r = 1, m; ws%regs(r, i) = sin(ws%regs(r, a)); end do
+            if (m >= 16) then
+              call c_sf_vec_sin(ws%regs, int((i - 1) * m, c_int64_t), &
+                int((a - 1) * m, c_int64_t), int(m, c_int))
+            else
+              do r = 1, m; ws%regs(r, i) = sin(ws%regs(r, a)); end do
+            end if
           case (UN_COS)
-            do r = 1, m; ws%regs(r, i) = cos(ws%regs(r, a)); end do
+            if (m >= 16) then
+              call c_sf_vec_cos(ws%regs, int((i - 1) * m, c_int64_t), &
+                int((a - 1) * m, c_int64_t), int(m, c_int))
+            else
+              do r = 1, m; ws%regs(r, i) = cos(ws%regs(r, a)); end do
+            end if
           case (UN_TAN)
             do r = 1, m; ws%regs(r, i) = tan(ws%regs(r, a)); end do
           case (UN_TANH)
@@ -248,6 +362,21 @@ contains
         end if
       end select
     end do
+    if (.not. allocated(ws%last_theta) .or. size(ws%last_theta) /= size(theta)) then
+      if (allocated(ws%last_theta)) deallocate(ws%last_theta)
+      allocate(ws%last_theta(size(theta)))
+    end if
+    ws%last_theta = theta
+    ws%theta_valid = .true.
+  end subroutine eval_tape
+
+  subroutine eval_prog(ws, prog, xmat, theta, outmat)
+    type(sf_workspace), intent(inout) :: ws
+    type(sf_program), intent(in) :: prog
+    real(real64), intent(in) :: xmat(:,:), theta(:)
+    real(real64), intent(out) :: outmat(:,:)
+    integer :: i, a
+    call eval_tape(ws, prog, xmat, theta, ws, .false.)
     do i = 1, prog%nout
       a = prog%out_reg(i)
       if (ws%is_scal(a)) then
@@ -257,6 +386,32 @@ contains
       end if
     end do
   end subroutine eval_prog
+
+  subroutine emit_col(ws, reg, dest)
+    ! Copy register reg (length ws%m) into dest(1:ws%m).
+    type(sf_workspace), intent(in) :: ws
+    integer, intent(in) :: reg
+    real(real64), intent(out) :: dest(:)
+    integer :: r
+    if (ws%is_scal(reg)) then
+      do r = 1, ws%m; dest(r) = ws%sval(reg); end do
+    else
+      do r = 1, ws%m; dest(r) = ws%regs(r, reg); end do
+    end if
+  end subroutine emit_col
+
+  subroutine emit_col_scaled(ws, reg, dest, w)
+    type(sf_workspace), intent(in) :: ws
+    integer, intent(in) :: reg
+    real(real64), intent(out) :: dest(:)
+    real(real64), intent(in) :: w(:)
+    integer :: r
+    if (ws%is_scal(reg)) then
+      do r = 1, ws%m; dest(r) = ws%sval(reg) * w(r); end do
+    else
+      do r = 1, ws%m; dest(r) = ws%regs(r, reg) * w(r); end do
+    end if
+  end subroutine emit_col_scaled
 
   real(real64) function weighted_diff(a, b, w) result(r)
     real(real64), intent(in) :: a, b, w
@@ -302,6 +457,8 @@ contains
     ! Workspaces bind lazily on first use (see sf_problem); nothing to do here.
     prob%ws_f_ready = .false.; prob%ws_fj_ready = .false.
     prob%ws_fjn_ready = .false.; prob%ws_sep_ready = .false.
+    if (allocated(prob%nl_list)) deallocate(prob%nl_list)
+    prob%nl_list = prob_nonlin_list(prob)
   end subroutine problem_init
 
   subroutine problem_free(prob)
@@ -315,10 +472,7 @@ contains
     if (allocated(prob%nonlin)) deallocate(prob%nonlin)
     call ws_free(prob%ws_f); call ws_free(prob%ws_fj)
     call ws_free(prob%ws_fjn); call ws_free(prob%ws_sep)
-    if (allocated(prob%outmat_f)) deallocate(prob%outmat_f)
-    if (allocated(prob%outmat_fj)) deallocate(prob%outmat_fj)
-    if (allocated(prob%outmat_fjn)) deallocate(prob%outmat_fjn)
-    if (allocated(prob%outmat_sep)) deallocate(prob%outmat_sep)
+    if (allocated(prob%nl_list)) deallocate(prob%nl_list)
     prob%ws_f_ready = .false.; prob%ws_fj_ready = .false.
     prob%ws_fjn_ready = .false.; prob%ws_sep_ready = .false.
     prob%model => null()
@@ -384,7 +538,6 @@ contains
     type(sf_problem), intent(inout) :: prob
     if (prob%ws_f_ready) return
     call ws_init(prob%ws_f, prob%model%prog_f, prob%m)
-    allocate(prob%outmat_f(prob%m, prob%model%prog_f%nout))
     prob%ws_f_ready = .true.
   end subroutine ensure_ws_f
 
@@ -392,7 +545,6 @@ contains
     type(sf_problem), intent(inout) :: prob
     if (prob%ws_fj_ready) return
     call ws_init(prob%ws_fj, prob%model%prog_fj, prob%m)
-    allocate(prob%outmat_fj(prob%m, prob%model%prog_fj%nout))
     prob%ws_fj_ready = .true.
   end subroutine ensure_ws_fj
 
@@ -400,7 +552,6 @@ contains
     type(sf_problem), intent(inout) :: prob
     if (prob%ws_fjn_ready) return
     call ws_init(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%m)
-    allocate(prob%outmat_fjn(prob%m, prob%model%prog_fj_nonlin%nout))
     prob%ws_fjn_ready = .true.
   end subroutine ensure_ws_fjn
 
@@ -408,7 +559,6 @@ contains
     type(sf_problem), intent(inout) :: prob
     if (prob%ws_sep_ready) return
     call ws_init(prob%ws_sep, prob%model%prog_sep, prob%m)
-    allocate(prob%outmat_sep(prob%m, prob%model%prog_sep%nout))
     prob%ws_sep_ready = .true.
   end subroutine ensure_ws_sep
 
@@ -418,8 +568,18 @@ contains
     real(real64), intent(inout) :: out(:)
     real(real64), intent(out) :: sse
     call ensure_ws_f(prob)
-    call eval_prog(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%outmat_f)
-    out(1:prob%m) = prob%outmat_f(:, 1)
+    if (.not. ws_theta_matches(prob%ws_f, theta)) then
+      if (prob%ws_fj_ready .and. ws_theta_matches(prob%ws_fj, theta)) then
+        call eval_tape(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%ws_fj, .true.)
+      else if (prob%ws_sep_ready .and. ws_theta_matches(prob%ws_sep, theta)) then
+        call eval_tape(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%ws_sep, .true.)
+      else if (prob%ws_fjn_ready .and. ws_theta_matches(prob%ws_fjn, theta)) then
+        call eval_tape(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%ws_fjn, .true.)
+      else
+        call eval_tape(prob%ws_f, prob%model%prog_f, prob%xmat, theta, prob%ws_f, .false.)
+      end if
+    end if
+    call emit_col(prob%ws_f, prob%model%prog_f%out_reg(1), out)
     sse = prob_weighted_sse(prob, out)
   end subroutine prob_residual
 
@@ -429,13 +589,24 @@ contains
     real(real64), intent(inout) :: jac(:,:)  ! (m,p)
     integer :: j
     call ensure_ws_fj(prob)
-    call eval_prog(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%outmat_fj)
-    do j = 1, prob%p
-      jac(:, j) = prob%outmat_fj(:, j + 1)
-    end do
+    if (.not. ws_theta_matches(prob%ws_fj, theta)) then
+      if (prob%ws_f_ready .and. ws_theta_matches(prob%ws_f, theta)) then
+        call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_f, .true.)
+      else if (prob%ws_sep_ready .and. ws_theta_matches(prob%ws_sep, theta)) then
+        call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_sep, .true.)
+      else if (prob%ws_fjn_ready .and. ws_theta_matches(prob%ws_fjn, theta)) then
+        call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_fjn, .true.)
+      else
+        call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_fj, .false.)
+      end if
+    end if
     if (prob%has_w) then
       do j = 1, prob%p
-        jac(:, j) = jac(:, j) * prob%w
+        call emit_col_scaled(prob%ws_fj, prob%model%prog_fj%out_reg(j + 1), jac(:, j), prob%w)
+      end do
+    else
+      do j = 1, prob%p
+        call emit_col(prob%ws_fj, prob%model%prog_fj%out_reg(j + 1), jac(:, j))
       end do
     end if
   end subroutine prob_jacobian
@@ -444,28 +615,57 @@ contains
     type(sf_problem), intent(inout) :: prob
     real(real64), intent(in) :: theta(:)
     real(real64), intent(inout) :: out(:,:)  ! (m, n_nonlin)
-    integer, allocatable :: nl(:)
     integer :: k, nn
-    nl = prob_nonlin_list(prob)
-    nn = size(nl)
+    if (.not. allocated(prob%nl_list)) prob%nl_list = prob_nonlin_list(prob)
+    nn = size(prob%nl_list)
     if (prob%model%has_fj_nonlin) then
       call ensure_ws_fjn(prob)
-      call eval_prog(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, prob%outmat_fjn)
-      do k = 1, nn
-        out(:, k) = prob%outmat_fjn(:, k)
-      end do
+      if (.not. ws_theta_matches(prob%ws_fjn, theta)) then
+        if (prob%ws_sep_ready .and. ws_theta_matches(prob%ws_sep, theta)) then
+          call eval_tape(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, &
+            prob%ws_sep, .true.)
+        else if (prob%ws_fj_ready .and. ws_theta_matches(prob%ws_fj, theta)) then
+          call eval_tape(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, &
+            prob%ws_fj, .true.)
+        else if (prob%ws_f_ready .and. ws_theta_matches(prob%ws_f, theta)) then
+          call eval_tape(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, &
+            prob%ws_f, .true.)
+        else
+          call eval_tape(prob%ws_fjn, prob%model%prog_fj_nonlin, prob%xmat, theta, &
+            prob%ws_fjn, .false.)
+        end if
+      end if
+      if (prob%has_w) then
+        do k = 1, nn
+          call emit_col_scaled(prob%ws_fjn, prob%model%prog_fj_nonlin%out_reg(k), &
+            out(:, k), prob%w)
+        end do
+      else
+        do k = 1, nn
+          call emit_col(prob%ws_fjn, prob%model%prog_fj_nonlin%out_reg(k), out(:, k))
+        end do
+      end if
     else
       call ensure_ws_fj(prob)
-      call eval_prog(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%outmat_fj)
-      do k = 1, nn
-        out(:, k) = prob%outmat_fj(:, nl(k) + 2)
-      end do
-    end if
-    deallocate(nl)
-    if (prob%has_w) then
-      do k = 1, nn
-        out(:, k) = out(:, k) * prob%w
-      end do
+      if (.not. ws_theta_matches(prob%ws_fj, theta)) then
+        if (prob%ws_sep_ready .and. ws_theta_matches(prob%ws_sep, theta)) then
+          call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_sep, .true.)
+        else if (prob%ws_f_ready .and. ws_theta_matches(prob%ws_f, theta)) then
+          call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_f, .true.)
+        else
+          call eval_tape(prob%ws_fj, prob%model%prog_fj, prob%xmat, theta, prob%ws_fj, .false.)
+        end if
+      end if
+      if (prob%has_w) then
+        do k = 1, nn
+          call emit_col_scaled(prob%ws_fj, &
+            prob%model%prog_fj%out_reg(prob%nl_list(k) + 2), out(:, k), prob%w)
+        end do
+      else
+        do k = 1, nn
+          call emit_col(prob%ws_fj, prob%model%prog_fj%out_reg(prob%nl_list(k) + 2), out(:, k))
+        end do
+      end if
     end if
   end subroutine prob_jacobian_nonlin
 
@@ -474,22 +674,47 @@ contains
     real(real64), intent(in) :: theta(:)
     real(real64), intent(out) :: target(:)
     real(real64), intent(inout) :: phi(:,:)  ! (m, k)
-    integer :: k, kk
+    integer :: k, kk, reg1, r
     kk = size(prob%model%linear)
     call ensure_ws_sep(prob)
-    call eval_prog(prob%ws_sep, prob%model%prog_sep, prob%xmat, theta, prob%outmat_sep)
-    do k = 1, kk
-      phi(:, k) = prob%outmat_sep(:, k + 1)
-    end do
+    if (.not. ws_theta_matches(prob%ws_sep, theta)) then
+      if (prob%ws_fj_ready .and. ws_theta_matches(prob%ws_fj, theta)) then
+        call eval_tape(prob%ws_sep, prob%model%prog_sep, prob%xmat, theta, prob%ws_fj, .true.)
+      else if (prob%ws_f_ready .and. ws_theta_matches(prob%ws_f, theta)) then
+        call eval_tape(prob%ws_sep, prob%model%prog_sep, prob%xmat, theta, prob%ws_f, .true.)
+      else if (prob%ws_fjn_ready .and. ws_theta_matches(prob%ws_fjn, theta)) then
+        call eval_tape(prob%ws_sep, prob%model%prog_sep, prob%xmat, theta, prob%ws_fjn, .true.)
+      else
+        call eval_tape(prob%ws_sep, prob%model%prog_sep, prob%xmat, theta, prob%ws_sep, .false.)
+      end if
+    end if
+    reg1 = prob%model%prog_sep%out_reg(1)
     if (prob%has_w) then
-      do k = 1, prob%m
-        target(k) = weighted_diff(prob%raw_y(k), prob%outmat_sep(k, 1), prob%w(k))
-      end do
+      if (prob%ws_sep%is_scal(reg1)) then
+        do r = 1, prob%m
+          target(r) = weighted_diff(prob%raw_y(r), prob%ws_sep%sval(reg1), prob%w(r))
+        end do
+      else
+        do r = 1, prob%m
+          target(r) = weighted_diff(prob%raw_y(r), prob%ws_sep%regs(r, reg1), prob%w(r))
+        end do
+      end if
       do k = 1, kk
-        phi(:, k) = phi(:, k) * prob%w
+        call emit_col_scaled(prob%ws_sep, prob%model%prog_sep%out_reg(k + 1), phi(:, k), prob%w)
       end do
     else
-      target(1:prob%m) = prob%y_eff - prob%outmat_sep(:, 1)
+      if (prob%ws_sep%is_scal(reg1)) then
+        do r = 1, prob%m
+          target(r) = prob%y_eff(r) - prob%ws_sep%sval(reg1)
+        end do
+      else
+        do r = 1, prob%m
+          target(r) = prob%y_eff(r) - prob%ws_sep%regs(r, reg1)
+        end do
+      end if
+      do k = 1, kk
+        call emit_col(prob%ws_sep, prob%model%prog_sep%out_reg(k + 1), phi(:, k))
+      end do
     end if
   end subroutine prob_sep_target
 
