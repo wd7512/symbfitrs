@@ -8,7 +8,10 @@ module sf_eval
   type, public :: sf_workspace
     integer :: m = 0
     integer :: nops = 0
-    logical, allocatable :: is_scal(:)
+    ! Copy of the program's compile-time is_scal table (see ws_init);
+    ! owns_scal tracks whether ws_free may deallocate it.
+    logical, pointer :: is_scal(:) => null()
+    logical :: owns_scal = .false.
     real(real64), allocatable :: regs(:,:)  ! (m, nops) vector registers
     real(real64), allocatable :: sval(:)    ! scalar registers
   end type sf_workspace
@@ -21,7 +24,6 @@ module sf_eval
     real(real64), allocatable :: y(:), y_eff(:), raw_y(:), w(:)
     logical :: has_w = .false.
     real(real64) :: inv_scale = 0.0_real64
-    integer, allocatable :: lin(:), nonlin(:)
     type(sf_workspace) :: ws_f, ws_fj, ws_fjn, ws_sep
     ! Workspaces are bound lazily on first use (Rust Tape::get does the same):
     ! a VarPro fit never needs ws_fj, a Full fit never needs ws_sep/ws_fjn,
@@ -46,33 +48,47 @@ contains
     integer, intent(in) :: m
     integer :: i
     ws%m = m; ws%nops = prog%nops
-    allocate(ws%is_scal(prog%nops), ws%sval(prog%nops))
+    allocate(ws%sval(prog%nops))
     if (m > 0 .and. prog%nops > 0) then
       allocate(ws%regs(m, prog%nops))
     else
       allocate(ws%regs(max(1, m), max(1, prog%nops)))
     end if
-    ws%is_scal = .false.; ws%sval = 0.0_real64
-    do i = 1, prog%nops
-      select case (prog%kind(i))
-      case (OP_CONST, OP_PARAM)
-        ws%is_scal(i) = .true.
-      case (OP_VAR)
-        ws%is_scal(i) = .false.
-      case (OP_UN, OP_POWI)
-        ws%is_scal(i) = ws%is_scal(prog%a(i))
-      case (OP_BIN)
-        ws%is_scal(i) = ws%is_scal(prog%a(i)) .and. ws%is_scal(prog%b(i))
-      case (OP_SELECT)
-        ws%is_scal(i) = ws%is_scal(prog%a(i)) .and. ws%is_scal(prog%b(i)) .and. &
-          ws%is_scal(prog%c(i))
-      end select
-    end do
+    ws%sval = 0.0_real64
+    if (allocated(prog%is_scal)) then
+      allocate(ws%is_scal(prog%nops))
+      ws%owns_scal = .true.
+      ws%is_scal = prog%is_scal
+    else
+      ! fallback for a hand-built program: propagate here as before
+      allocate(ws%is_scal(prog%nops))
+      ws%owns_scal = .true.
+      ws%is_scal = .false.
+      do i = 1, prog%nops
+        select case (prog%kind(i))
+        case (OP_CONST, OP_PARAM)
+          ws%is_scal(i) = .true.
+        case (OP_VAR)
+          ws%is_scal(i) = .false.
+        case (OP_UN, OP_POWI)
+          ws%is_scal(i) = ws%is_scal(prog%a(i))
+        case (OP_BIN)
+          ws%is_scal(i) = ws%is_scal(prog%a(i)) .and. ws%is_scal(prog%b(i))
+        case (OP_SELECT)
+          ws%is_scal(i) = ws%is_scal(prog%a(i)) .and. ws%is_scal(prog%b(i)) .and. &
+            ws%is_scal(prog%c(i))
+        end select
+      end do
+    end if
   end subroutine ws_init
 
   subroutine ws_free(ws)
     type(sf_workspace), intent(inout) :: ws
-    if (allocated(ws%is_scal)) deallocate(ws%is_scal)
+    if (ws%owns_scal) then
+      if (associated(ws%is_scal)) deallocate(ws%is_scal)
+      ws%owns_scal = .false.
+    end if
+    nullify(ws%is_scal)
     if (allocated(ws%sval)) deallocate(ws%sval)
     if (allocated(ws%regs)) deallocate(ws%regs)
     ws%m = 0; ws%nops = 0
@@ -272,17 +288,24 @@ contains
   subroutine problem_init(prob, model, xmat, y, w, has_w)
     type(sf_problem), intent(inout) :: prob
     type(sf_model_state), pointer, intent(in) :: model
-    real(real64), intent(in) :: xmat(:,:), y(:)
+    ! xmat is taken over by move_alloc when allocated (fit_one builds it
+    ! once, at the right shape); the fallbacks keep the old copy semantics.
+    real(real64), allocatable, intent(inout) :: xmat(:,:)
+    real(real64), intent(in) :: y(:)
     real(real64), intent(in), optional :: w(:)
     logical, intent(in) :: has_w
-    integer :: i, m
+    integer :: m
     prob%model => model
     prob%p = model%nparams
     prob%m = size(y)
     m = prob%m
     prob%has_w = has_w
-    allocate(prob%xmat(m, model%nvars))
-    if (model%nvars > 0 .and. m > 0) prob%xmat = xmat(1:m, 1:model%nvars)
+    if (allocated(xmat) .and. size(xmat, 1) == m .and. size(xmat, 2) == model%nvars) then
+      call move_alloc(xmat, prob%xmat)
+    else
+      allocate(prob%xmat(m, model%nvars))
+      if (model%nvars > 0 .and. m > 0) prob%xmat = xmat(1:m, 1:model%nvars)
+    end if
     allocate(prob%y(m), prob%y_eff(m))
     prob%y = y
     if (has_w) then
@@ -294,11 +317,6 @@ contains
       prob%y_eff = y
     end if
     prob%inv_scale = 1.0_real64 / real(m, real64)
-    allocate(prob%lin(model%nparams), prob%nonlin(model%nparams))
-    prob%lin = 0; prob%nonlin = 0
-    do i = 1, size(model%linear)
-      prob%lin(i) = model%linear(i)
-    end do
     ! Workspaces bind lazily on first use (see sf_problem); nothing to do here.
     prob%ws_f_ready = .false.; prob%ws_fj_ready = .false.
     prob%ws_fjn_ready = .false.; prob%ws_sep_ready = .false.
@@ -311,8 +329,6 @@ contains
     if (allocated(prob%y_eff)) deallocate(prob%y_eff)
     if (allocated(prob%raw_y)) deallocate(prob%raw_y)
     if (allocated(prob%w)) deallocate(prob%w)
-    if (allocated(prob%lin)) deallocate(prob%lin)
-    if (allocated(prob%nonlin)) deallocate(prob%nonlin)
     call ws_free(prob%ws_f); call ws_free(prob%ws_fj)
     call ws_free(prob%ws_fjn); call ws_free(prob%ws_sep)
     if (allocated(prob%outmat_f)) deallocate(prob%outmat_f)
@@ -334,27 +350,6 @@ contains
     integer, intent(in) :: k
     idx = prob%model%linear(k)
   end function prob_lin_idx
-
-  function prob_nonlin_list(prob) result(list)
-    type(sf_problem), intent(in) :: prob
-    integer, allocatable :: list(:)
-    integer :: i, j, cnt
-    logical, allocatable :: islin(:)
-    allocate(islin(prob%p)); islin = .false.
-    do i = 1, size(prob%model%linear)
-      islin(prob%model%linear(i) + 1) = .true.
-    end do
-    cnt = 0
-    do i = 1, prob%p
-      if (.not. islin(i)) cnt = cnt + 1
-    end do
-    allocate(list(cnt))
-    j = 0
-    do i = 1, prob%p
-      if (.not. islin(i)) then; j = j + 1; list(j) = i - 1; end if
-    end do
-    deallocate(islin)
-  end function prob_nonlin_list
 
   real(real64) function prob_loss(prob, sse) result(r)
     type(sf_problem), intent(in) :: prob
@@ -444,9 +439,9 @@ contains
     type(sf_problem), intent(inout) :: prob
     real(real64), intent(in) :: theta(:)
     real(real64), intent(inout) :: out(:,:)  ! (m, n_nonlin)
-    integer, allocatable :: nl(:)
+    integer, pointer :: nl(:)
     integer :: k, nn
-    nl = prob_nonlin_list(prob)
+    nl => prob%model%nonlin
     nn = size(nl)
     if (prob%model%has_fj_nonlin) then
       call ensure_ws_fjn(prob)
@@ -461,7 +456,6 @@ contains
         out(:, k) = prob%outmat_fj(:, nl(k) + 2)
       end do
     end if
-    deallocate(nl)
     if (prob%has_w) then
       do k = 1, nn
         out(:, k) = out(:, k) * prob%w

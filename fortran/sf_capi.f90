@@ -230,39 +230,43 @@ contains
     call doubles_from_ptr(params_ptr, plen, params)
     oc = 0
     if (jac /= 0) then; oc = model%nparams; else; oc = 1; end if
-    allocate(outflat(max(1, oc * max(1, total_after(col_lens, ncols)))))
-    call evaluate_arrays(model, int(ncols), col_lens, cols, params, int(plen), jac /= 0, &
-      outflat, oc, err, ok)
-    if (.not. ok) then
-      call write_err(err_buf, err_cap, trim(err))
-      if (associated(cols)) nullify(cols)
-      if (associated(params)) nullify(params)
-      if (associated(col_lens)) nullify(col_lens)
-      if (allocated(outflat)) deallocate(outflat)
-      return
-    end if
-    if (out_cap > 0 .and. c_associated(out_ptr)) then
+    ! evaluate straight into the caller's buffer when it fits (the C shim
+    ! sizes it exactly); the allocatable path is the fallback
+    if (out_cap >= oc * max(1, total) .and. c_associated(out_ptr)) then
       call c_f_pointer(out_ptr, outp, [int(out_cap)])
-      outp(1:min(int(out_cap), size(outflat))) = outflat(1:min(int(out_cap), size(outflat)))
+      call evaluate_arrays(model, int(ncols), col_lens, cols, params, int(plen), jac /= 0, &
+        outp, oc, err, ok)
+      if (.not. ok) then
+        call write_err(err_buf, err_cap, trim(err))
+        if (associated(cols)) nullify(cols)
+        if (associated(params)) nullify(params)
+        if (associated(col_lens)) nullify(col_lens)
+        return
+      end if
+    else
+      allocate(outflat(max(1, oc * max(1, total))))
+      call evaluate_arrays(model, int(ncols), col_lens, cols, params, int(plen), jac /= 0, &
+        outflat, oc, err, ok)
+      if (.not. ok) then
+        call write_err(err_buf, err_cap, trim(err))
+        if (associated(cols)) nullify(cols)
+        if (associated(params)) nullify(params)
+        if (associated(col_lens)) nullify(col_lens)
+        deallocate(outflat)
+        return
+      end if
+      if (out_cap > 0 .and. c_associated(out_ptr)) then
+        call c_f_pointer(out_ptr, outp, [int(out_cap)])
+        outp(1:min(int(out_cap), size(outflat))) = outflat(1:min(int(out_cap), size(outflat)))
+      end if
+      deallocate(outflat)
     end if
     call c_f_pointer(out_count_ptr, out_count, [1])
     out_count(1) = int(oc, c_int)
     if (associated(cols)) nullify(cols)
     if (associated(params)) nullify(params)
     if (associated(col_lens)) nullify(col_lens)
-    if (allocated(outflat)) deallocate(outflat)
     rc = 0
-  contains
-    integer function total_after(lens, nc) result(t)
-      integer(c_int), intent(in) :: lens(*)
-      integer(c_int), intent(in) :: nc
-      integer :: ii
-      t = 0
-      do ii = 1, int(nc)
-        t = t + lens(ii)
-      end do
-      if (t == 0) t = 1
-    end function total_after
   end function sf_evaluate
 
   integer(c_int) function sf_fit(handle, ncols, col_lens_ptr, cols_ptr, &
@@ -311,12 +315,23 @@ contains
     else; nullify(loarr); end if
     if (has_hi /= 0) then; call doubles_from_ptr(hi_ptr, hi_len, hiarr)
     else; nullify(hiarr); end if
-    allocate(out_params(model%nparams))
-    call fit_one(model, int(ncols), col_lens, cols, int(y_len), yarr, w_len > 0, int(w_len), warr, &
-      p0_len > 0, int(p0_len), p0arr, real(budget_ms, real64), history /= 0, &
-      has_lo /= 0, int(lo_len), loarr, has_hi /= 0, int(hi_len), hiarr, &
-      out_params, loss_v, st, rs, msg, nf, time_v, &
-      steps_i, nonf_i, err, okrun)
+    ! fit straight into the caller's params buffer when it fits (the C shim
+    ! sizes it to nparams); the allocatable is the fallback
+    if (params_cap >= model%nparams .and. c_associated(params_ptr)) then
+      call c_f_pointer(params_ptr, params_out, [model%nparams])
+      call fit_one(model, int(ncols), col_lens, cols, int(y_len), yarr, w_len > 0, int(w_len), warr, &
+        p0_len > 0, int(p0_len), p0arr, real(budget_ms, real64), history /= 0, &
+        has_lo /= 0, int(lo_len), loarr, has_hi /= 0, int(hi_len), hiarr, &
+        params_out, loss_v, st, rs, msg, nf, time_v, &
+        steps_i, nonf_i, err, okrun)
+    else
+      allocate(out_params(model%nparams))
+      call fit_one(model, int(ncols), col_lens, cols, int(y_len), yarr, w_len > 0, int(w_len), warr, &
+        p0_len > 0, int(p0_len), p0arr, real(budget_ms, real64), history /= 0, &
+        has_lo /= 0, int(lo_len), loarr, has_hi /= 0, int(hi_len), hiarr, &
+        out_params, loss_v, st, rs, msg, nf, time_v, &
+        steps_i, nonf_i, err, okrun)
+    end if
     if (associated(cols)) nullify(cols)
     if (associated(yarr)) nullify(yarr)
     if (associated(warr)) nullify(warr)
@@ -326,10 +341,10 @@ contains
     if (associated(col_lens)) nullify(col_lens)
     if (.not. okrun) then
       call write_err(err_buf, err_cap, trim(err))
-      deallocate(out_params)
+      if (allocated(out_params)) deallocate(out_params)
       return
     end if
-    if (params_cap > 0 .and. c_associated(params_ptr)) then
+    if (allocated(out_params) .and. params_cap > 0 .and. c_associated(params_ptr)) then
       call c_f_pointer(params_ptr, params_out, [int(params_cap)])
       params_out(1:min(int(params_cap), model%nparams)) = &
         out_params(1:min(int(params_cap), model%nparams))
@@ -342,7 +357,7 @@ contains
     call c_f_pointer(steps_ptr, steps_p, [1]); steps_p(1) = int(steps_i, c_int)
     call c_f_pointer(nonfinite_ptr, nonf_p, [1]); nonf_p(1) = int(nonf_i, c_int)
     call write_err(msg_buf, msg_cap, trim(msg))
-    deallocate(out_params)
+    if (allocated(out_params)) deallocate(out_params)
     rc = 0
   end function sf_fit
 

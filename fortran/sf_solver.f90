@@ -202,8 +202,8 @@ contains
     character(len=*), intent(out) :: msg
     logical, intent(out) :: zero_rank
     integer :: n, m, p, k
-    integer, allocatable :: nl(:)
-    real(real64), allocatable :: x(:), r(:), js(:,:), d(:), cnorm(:), grad(:)
+    integer, pointer :: nl(:)
+    real(real64), allocatable, target :: x(:), r(:), js(:,:), d(:), cnorm(:), grad(:)
     real(real64), allocatable :: step(:), xt(:), rt(:), delta(:)
     real(real64) :: sse, sse_t, floor_sse, pred, rho, cosine, xs_norm
     real(real64) :: lambda, growth, scale
@@ -213,8 +213,10 @@ contains
     integer :: free_list(1024)
     integer :: nfree
     ! VarPro state
-    real(real64), allocatable :: theta_full(:), phi(:,:), dnl(:,:), alpha_cur(:), alpha_trial(:)
-    real(real64), allocatable :: target_copy(:)
+    real(real64), allocatable :: theta_full(:), phi(:,:), alpha_cur(:), alpha_trial(:)
+    ! Reusable per-trial / per-Jacobian scratch (jac_cb and the clipped
+    ! branch used to allocate these on every call)
+    real(real64), allocatable :: xtd_buf(:,:), bmat_buf(:,:), utd_buf(:,:), jd(:), sub_buf(:)
     type(sf_projection) :: proj_cur, proj_trial
     logical :: has_cur, has_trial
     integer :: i, j
@@ -223,15 +225,18 @@ contains
     reason = RS_NONE
     status = ST_FAILURE
     zero_rank = .false.
-    nl = prob_nonlin_list_pub(prob)
+    nl => prob%model%nonlin
     p = prob%p; m = prob%m; k = size(prob%model%linear)
     if (mode == MODE_VARPRO) then; n = size(nl); else; n = p; end if
     bounded = o%has_lo .or. o%has_hi
     allocate(x(n), r(m), js(m, n), d(n), cnorm(n), grad(n), step(n), xt(n), rt(m), delta(n))
-    x = x0; r = 0.0_real64; js = 0.0_real64; d = 0.0_real64
-    step = 0.0_real64; xt = 0.0_real64; rt = 0.0_real64; delta = 0.0_real64
-    allocate(theta_full(p), phi(m, max(1, k)), dnl(m, max(1, n)), target_copy(m))
-    theta_full = 0.0_real64; phi = 0.0_real64; dnl = 0.0_real64
+    ! r/js/step/xt/rt/delta are fully overwritten by resid_cb/jac_cb before
+    ! any read; only d needs its zero start (scale_cosine keeps a running
+    ! maximum in it). The old bulk zeroing touched O(m*n) per solve.
+    x = x0; d = 0.0_real64
+    allocate(theta_full(p), phi(m, max(1, k)))
+    allocate(xtd_buf(max(1, k), max(1, n)), bmat_buf(max(1, k), max(1, n)), &
+      utd_buf(max(1, k), max(1, n)), jd(m), sub_buf(max(1, n)))
     if (k > 0) then
       allocate(alpha_cur(k), alpha_trial(k))
     else
@@ -272,7 +277,7 @@ contains
       end if
       nfree = n
       if (bounded) then
-        call free_cosine(x, js, r, o, free_list, nfree, cosine)
+        call free_cosine(x, js, r, grad, o, free_list, nfree, cosine)
       end if
       if (cosine <= o%gtol) then
         status = ST_CONVERGED; reason = RS_GTOL; tr%reason = RS_GTOL
@@ -280,7 +285,8 @@ contains
       end if
       ! factorise selected columns
       block
-        real(real64), allocatable :: jsr(:,:)
+        real(real64), allocatable, target :: jsr(:,:)
+        real(real64), pointer :: jmat(:,:)
         logical :: use_grad
         integer :: sel_n
         if (bounded .and. nfree < n) then
@@ -289,17 +295,19 @@ contains
           do j = 1, sel_n
             jsr(:, j) = js(:, free_list(j) + 1)
           end do
+          jmat => jsr
           use_grad = .false.
         else
           sel_n = n
-          allocate(jsr(m, n))
-          jsr = js
+          jmat => js
           use_grad = .true.
         end if
-        call lmfac_new(jsr, r, grad, use_grad, scale, fac)
+        ! lmfac_new / lmfac_step only read the Jacobian, so the common
+        ! all-columns case factors js in place instead of copying m*n
+        call lmfac_new(jmat, r, grad, use_grad, scale, fac)
         if (fac%kind == 0) then
           status = ST_FAILURE; msg = 'factorisation failed'
-          deallocate(jsr)
+          if (allocated(jsr)) deallocate(jsr)
           exit outer
         end if
         xs_norm = sqrt(sum((x * d)**2))
@@ -307,23 +315,19 @@ contains
         inner: do while (.true.)
           if (bounded .and. nfree < n) then
             block
-              real(real64), allocatable :: sub(:), suba(:,:)
               integer :: jj
-              allocate(sub(sel_n), suba(m, sel_n))
-              suba = jsr
-              pred = lmfac_step(fac, suba, lambda, sub)
+              pred = lmfac_step(fac, jmat, lambda, sub_buf(1:sel_n))
               step = 0.0_real64
               do jj = 1, sel_n
-                step(free_list(jj) + 1) = sub(jj)
+                step(free_list(jj) + 1) = sub_buf(jj)
               end do
-              deallocate(sub, suba)
             end block
           else
-            pred = lmfac_step(fac, jsr, lambda, step)
+            pred = lmfac_step(fac, jmat, lambda, step)
           end if
           if (sqrt(sum(step**2)) <= o%xtol * (o%xtol + xs_norm)) then
             status = ST_CONVERGED; reason = RS_XTOL; tr%reason = RS_XTOL
-            deallocate(jsr)
+            if (allocated(jsr)) deallocate(jsr)
             exit outer
           end if
           xt = x + step / d
@@ -345,18 +349,13 @@ contains
           if (clipped) then
             delta = xt - x
             step = delta * d
-            block
-              real(real64), allocatable :: jd(:)
-              allocate(jd(m))
-              jd = matmul(js, step)
-              pred = -2.0_real64 * dot_product(r, jd) - dot_product(jd, jd)
-              deallocate(jd)
-            end block
+            jd = matmul(js, step)
+            pred = -2.0_real64 * dot_product(r, jd) - dot_product(jd, jd)
           end if
           call resid_cb(xt, rt, sse_t, hit)
           if (hit) then
             status = ST_DEADLINE
-            deallocate(jsr)
+            if (allocated(jsr)) deallocate(jsr)
             exit outer
           end if
           if (is_finite(sse_t) .and. sse_t < sse) then
@@ -380,12 +379,12 @@ contains
           growth = growth * 2.0_real64
           if (.not. is_finite(lambda) .or. lambda > LAMBDA_CEIL_CONST * scale * scale) then
             status = ST_STALLED; reason = RS_NONE
-            deallocate(jsr)
+            if (allocated(jsr)) deallocate(jsr)
             exit outer
           end if
         end do inner
         call lmfac_free(fac)
-        deallocate(jsr)
+        if (allocated(jsr)) deallocate(jsr)
       end block
       small_f = (sse - sse_t <= o%ftol * sse) .and. (pred <= o%ftol * sse)
       x = xt; r = rt; sse = sse_t
@@ -408,9 +407,9 @@ contains
 900 continue
     call proj_free(proj_cur)
     call proj_free(proj_trial)
-    call lmfac_free(fac)
+    call lmfac_dispose(fac)
     deallocate(x, r, js, d, cnorm, grad, step, xt, rt, delta)
-    deallocate(theta_full, phi, dnl, target_copy, nl)
+    deallocate(theta_full, phi, xtd_buf, bmat_buf, utd_buf, jd, sub_buf)
     if (allocated(alpha_cur)) deallocate(alpha_cur)
     if (allocated(alpha_trial)) deallocate(alpha_trial)
     if (allocated(lo_arr)) deallocate(lo_arr)
@@ -454,9 +453,9 @@ contains
           theta_full(prob%model%linear(ii) + 1) = 0.0_real64
         end do
         call prob_sep_target(prob, theta_full, rv, phi)
-        target_copy = rv
         call proj_free(proj_trial)
-        call projected_fit(phi, target_copy, alpha_trial, proj_trial, okp)
+        ! projected_fit only reads b, so rv itself is the target buffer
+        call projected_fit(phi, rv, alpha_trial, proj_trial, okp)
         if (.not. okp) then
           has_trial = .false.
           rv = huge(1.0_real64)
@@ -466,7 +465,7 @@ contains
           rv = ssev
         else
           has_trial = .true.
-          rv = -target_copy
+          rv = -rv
           do ii = 1, k
             rv = rv + alpha_trial(ii) * phi(:, ii)
           end do
@@ -489,13 +488,31 @@ contains
     subroutine accept_cb()
       if (mode /= MODE_VARPRO) return
       if (has_trial) then
+        ! move the trial projection into proj_cur component-wise instead of
+        ! derived-type assignment, which deep-copied every factor array
         call proj_free(proj_cur)
-        proj_cur = proj_trial
+        proj_cur%kind = proj_trial%kind
+        if (allocated(proj_trial%L)) call move_alloc(proj_trial%L, proj_cur%L)
+        if (allocated(proj_trial%keep)) call move_alloc(proj_trial%keep, proj_cur%keep)
+        proj_cur%fac%ok = proj_trial%fac%ok
+        proj_cur%fac%m = proj_trial%fac%m
+        proj_cur%fac%n = proj_trial%fac%n
+        proj_cur%fac%r = proj_trial%fac%r
+        if (allocated(proj_trial%fac%s)) call move_alloc(proj_trial%fac%s, proj_cur%fac%s)
+        if (allocated(proj_trial%fac%v)) call move_alloc(proj_trial%fac%v, proj_cur%fac%v)
+        if (allocated(proj_trial%fac%g)) call move_alloc(proj_trial%fac%g, proj_cur%fac%g)
+        if (allocated(proj_trial%fac%u)) call move_alloc(proj_trial%fac%u, proj_cur%fac%u)
+        proj_cur%fac%has_u = proj_trial%fac%has_u
+        proj_cur%fac%smax = proj_trial%fac%smax
+        proj_cur%fac%tol = proj_trial%fac%tol
+        proj_cur%fac%has_qr = proj_trial%fac%has_qr
+        if (allocated(proj_trial%fac%qr_a)) call move_alloc(proj_trial%fac%qr_a, proj_cur%fac%qr_a)
+        if (allocated(proj_trial%fac%qr_tau)) call move_alloc(proj_trial%fac%qr_tau, proj_cur%fac%qr_tau)
+        if (allocated(proj_trial%fac%qr_ur)) call move_alloc(proj_trial%fac%qr_ur, proj_cur%fac%qr_ur)
+        proj_trial%fac%ok = .false.; proj_trial%fac%has_u = .false.; proj_trial%fac%has_qr = .false.
         alpha_cur = alpha_trial
         has_cur = .true.
         has_trial = .false.
-        ! proj_trial now shares nothing (assignment copied allocatables); free it safely
-        call proj_free(proj_trial)
       end if
     end subroutine accept_cb
 
@@ -518,28 +535,26 @@ contains
       do ii = 1, k
         theta_full(prob%model%linear(ii) + 1) = alpha_cur(ii)
       end do
-      call prob_jacobian_nonlin(prob, theta_full, dnl)
+      ! projected Jacobian is built in place in jac: the cross-products
+      ! below only read the raw D columns before subtracting, so the old
+      ! separate dnl buffer + full copy into jac is unnecessary
+      call prob_jacobian_nonlin(prob, theta_full, jac)
       nn2 = size(nl)
       if (proj_cur%kind == 1) then
         block
-          real(real64), allocatable :: xtd(:,:), bmat(:,:)
           integer :: ii2, jj2, kk2
-          allocate(xtd(k, nn2), bmat(k, nn2))
           ! bmat = Phi^T D (phi still holds the accepted trial's Phi here)
           do jj2 = 1, nn2
             do ii2 = 1, k
-              bmat(ii2, jj2) = dot8(m, phi(:, ii2), dnl(:, jj2))
+              bmat_buf(ii2, jj2) = dot8(m, phi(:, ii2), jac(:, jj2))
             end do
           end do
-          call cho_solve_mat(proj_cur%L, bmat, xtd)
-          deallocate(bmat)
-          jac = dnl
+          call cho_solve_mat(proj_cur%L, bmat_buf(1:k, 1:nn2), xtd_buf(1:k, 1:nn2))
           do jj2 = 1, nn2
             do kk2 = 1, k
-              jac(:, jj2) = jac(:, jj2) - xtd(kk2, jj2) * phi(:, kk2)
+              jac(:, jj2) = jac(:, jj2) - xtd_buf(kk2, jj2) * phi(:, kk2)
             end do
           end do
-          deallocate(xtd)
         end block
       else if (proj_cur%kind == 2) then
         ! Form U only now (deferred from the trial that produced it).
@@ -547,25 +562,19 @@ contains
         if (.not. proj_cur%fac%has_u) then; okv = .false.; return; end if
         block
           integer :: nk, kk2, ii2, jj2
-          real(real64), allocatable :: utd(:,:)
           nk = size(proj_cur%keep)
           if (nk > 0) then
-            allocate(utd(nk, nn2))
             do jj2 = 1, nn2
               do ii2 = 1, nk
-                utd(ii2, jj2) = dot8(m, proj_cur%fac%u(:, proj_cur%keep(ii2) + 1), dnl(:, jj2))
+                utd_buf(ii2, jj2) = dot8(m, proj_cur%fac%u(:, proj_cur%keep(ii2) + 1), jac(:, jj2))
               end do
             end do
-            jac = dnl
             do jj2 = 1, nn2
               do kk2 = 1, nk
-                jac(:, jj2) = jac(:, jj2) - utd(kk2, jj2) * &
+                jac(:, jj2) = jac(:, jj2) - utd_buf(kk2, jj2) * &
                   proj_cur%fac%u(:, proj_cur%keep(kk2) + 1)
               end do
             end do
-            deallocate(utd)
-          else
-            jac = dnl
           end if
           jj = 0
         end block
@@ -601,8 +610,8 @@ contains
         jsv(:, jj) = jsv(:, jj) / dv(jj)
         if (norm > 0.0_real64) then; cnv(jj) = norm / dv(jj)
         else; cnv(jj) = 0.0_real64; end if
-      end do
-      do jj = 1, nn3
+        ! gradient dot on the just-scaled column (still cache-hot);
+        ! same dot8, same values as the separate second pass this replaces
         grv(jj) = dot8(mm3, jsv(:, jj), rv)
       end do
       rn = sqrt(ssev)
@@ -614,19 +623,16 @@ contains
       end do
     end subroutine scale_cosine
 
-    subroutine free_cosine(xv, jsv, rv, ov, freev, nfreev, cosv)
-      real(real64), intent(in) :: xv(:), jsv(:,:), rv(:)
+    subroutine free_cosine(xv, jsv, rv, grv, ov, freev, nfreev, cosv)
+      real(real64), intent(in) :: xv(:), jsv(:,:), rv(:), grv(:)
       type(sf_opts), intent(in) :: ov
       integer, intent(out) :: freev(:), nfreev
       real(real64), intent(out) :: cosv
-      real(real64), allocatable :: grv(:)
       integer :: jj, nn4
       real(real64) :: rn, lo, hi, cn, v
-      allocate(grv(size(xv)))
+      ! grv is scale_cosine's gradient on the same scaled js: identical
+      ! dots, so reuse instead of recomputing (and allocating) them here
       nn4 = size(xv)
-      do jj = 1, nn4
-        grv(jj) = dot8(size(rv), jsv(:, jj), rv)
-      end do
       rn = sqrt(sum(rv**2))
       nfreev = 0; cosv = 0.0_real64
       do jj = 1, nn4
@@ -642,7 +648,6 @@ contains
           if (v > cosv) cosv = v
         end if
       end do
-      deallocate(grv)
     end subroutine free_cosine
 
   end subroutine lm_solve
@@ -690,7 +695,7 @@ contains
     type(sf_opts), intent(in) :: o
     integer, intent(out) :: status, reason
     character(len=*), intent(out) :: msg
-    integer, allocatable :: nl(:)
+    integer, pointer :: nl(:)
     logical :: lin_bounded, zr
     integer :: i, k
     real(real64), allocatable :: beta0(:)
@@ -711,9 +716,8 @@ contains
       call lm_solve(prob, tr, MODE_FULL, theta0, o, status, reason, msg, zr)
       return
     end if
-    nl = prob_nonlin_list_pub(prob)
+    nl => prob%model%nonlin
     if (size(nl) == 0) then
-      deallocate(nl)
       call solve_linear(prob, tr, status, reason, msg)
       return
     end if
@@ -737,7 +741,6 @@ contains
     do i = 1, size(nl)
       beta0(i) = theta0(nl(i) + 1)
     end do
-    deallocate(nl)
     call lm_solve(prob, tr, MODE_VARPRO, beta0, vp_opts, status, reason, msg, zr)
     deallocate(beta0)
     call opts_free(vp_opts)
@@ -745,25 +748,5 @@ contains
       call lm_solve(prob, tr, MODE_FULL, theta0, o, status, reason, msg, zr)
     end if
   end subroutine fit_with_opts
-
-  function prob_nonlin_list_pub(prob) result(list)
-    type(sf_problem), intent(in) :: prob
-    integer, allocatable :: list(:)
-    integer :: i, j, cnt
-    logical, allocatable :: islin(:)
-    allocate(islin(prob%p)); islin = .false.
-    do i = 1, size(prob%model%linear)
-      islin(prob%model%linear(i) + 1) = .true.
-    end do
-    cnt = 0
-    do i = 1, prob%p
-      if (.not. islin(i)) cnt = cnt + 1
-    end do
-    allocate(list(cnt)); j = 0
-    do i = 1, prob%p
-      if (.not. islin(i)) then; j = j + 1; list(j) = i - 1; end if
-    end do
-    deallocate(islin)
-  end function prob_nonlin_list_pub
 
 end module sf_solver
