@@ -310,7 +310,10 @@ contains
           if (allocated(jsr)) deallocate(jsr)
           exit outer
         end if
-        xs_norm = sqrt(sum((x * d)**2))
+        ! Rust: x.component_mul(&d).norm(); dot8 keeps this on the same
+        ! summation kernel as the SSE/gradient dots it is compared against
+        delta = x * d
+        xs_norm = sqrt(dot8(n, delta, delta))
         if (lambda < 0.0_real64) lambda = o%tau * scale * scale
         inner: do while (.true.)
           if (bounded .and. nfree < n) then
@@ -325,7 +328,7 @@ contains
           else
             pred = lmfac_step(fac, jmat, lambda, step)
           end if
-          if (sqrt(sum(step**2)) <= o%xtol * (o%xtol + xs_norm)) then
+          if (sqrt(dot8(n, step, step)) <= o%xtol * (o%xtol + xs_norm)) then
             status = ST_CONVERGED; reason = RS_XTOL; tr%reason = RS_XTOL
             if (allocated(jsr)) deallocate(jsr)
             exit outer
@@ -687,7 +690,9 @@ contains
       ! grv is scale_cosine's gradient on the same scaled js: identical
       ! dots, so reuse instead of recomputing (and allocating) them here
       nn4 = size(xv)
-      rn = sqrt(sum(rv**2))
+      ! Rust: r.norm() in free_and_cosine; dot8 keeps rn^2 on the same kernel
+      ! (and value) as the SSE the cosine is tested against
+      rn = sqrt(dot8(size(rv), rv, rv))
       nfreev = 0; cosv = 0.0_real64
       do jj = 1, nn4
         lo = -huge(1.0_real64); hi = huge(1.0_real64)
