@@ -73,6 +73,11 @@ jobs:
         run: uv run --offline --no-sync -m bench.prepare
       - name: Fetch PSTR pilot data (fetched-only, SHA-256 pinned, never bundled)
         run: uv run --no-sync python -m bench.fetch_pstr
+      - name: Record benchmark CPU topology
+        run: |
+          lscpu
+          lscpu -e=CPU,CORE,SOCKET,ONLINE
+          uv run --no-sync python -c "from bench.topology import cpu_topology; print(cpu_topology())"
       - name: Suites, one core (native and through the package)
         run: |
           for s in $SUITES; do

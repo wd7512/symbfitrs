@@ -1,1 +1,1 @@
-Reporting: the throughput chart and manifest record physical cores, so a 4-vCPU/2-core runner shows its SMT ceiling instead of looking like a solver scaling regression.
+Reporting: record process-visible CPU topology in new benchmark runs, distinguish SMT from logical CPU oversubscription, and mark missing historical topology as unknown.

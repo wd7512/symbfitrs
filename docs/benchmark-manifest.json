@@ -9,11 +9,7 @@
   "symbfitrs_version": "0.3.4",
   "cpu": "Intel(R) Xeon(R) 6975P-C",
   "n_cpus": "4",
-  "cpu_topology": {
-    "logical_cpus": 4,
-    "physical_cores": 2,
-    "threads_per_core": 2
-  },
+  "cpu_topology": null,
   "pinning": "suites and --fitter runs: taskset -c 0; thread/throughput runs: unpinned",
   "python": "3.12.3",
   "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
