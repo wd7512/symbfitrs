@@ -46,12 +46,12 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    let solved = if o.step_limit.is_some() {
-        run_capped(f, x0, o)
-    } else if o.lower.is_none() && o.upper.is_none() {
-        run::<F, false, false>(f, x0, o)
+    // A step cap runs in the bounded loop (with infinite bounds if none are given), so the
+    // default unbounded loop stays exactly as it was.
+    let solved = if o.lower.is_none() && o.upper.is_none() && o.step_limit.is_none() {
+        run::<F, false>(f, x0, o)
     } else {
-        run::<F, true, false>(f, x0, o)
+        run::<F, true>(f, x0, o)
     };
     match solved {
         Ok(s) => s,
@@ -59,27 +59,23 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     }
 }
 
-/// The capped loops, kept out of line so `solve` holds only the default loops.
-#[inline(never)]
-fn run_capped<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Result<Status, Stop> {
-    if o.lower.is_none() && o.upper.is_none() {
-        run::<F, false, true>(f, x0, o)
-    } else {
-        run::<F, true, true>(f, x0, o)
-    }
-}
-
-/// The LM loop. `BOUNDED` and `CAPPED` are const parameters so the default uncapped loops
-/// stay exactly as on dev (the CI timing gate measured every runtime-check version ~0.7%
-/// slower); the capped copies live out of line in `run_capped`. Work limits stay runtime checks.
+/// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
+/// original closed-form loop; only the bounded instantiation carries the active-set work.
+/// Work limits are plain runtime checks rather than a `BUDGETED` const parameter, which
+/// doubled the compiled LM loop.
 #[allow(clippy::too_many_lines)]
-fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
+fn run<F: Lsq, const BOUNDED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
     o: &Opts,
 ) -> Result<Status, Stop> {
     let (n, m) = f.dims();
-    let bounds = Bounds::new(n, &o.lower, &o.upper);
+    let bounds = Bounds::new(n, &o.lower, &o.upper).or_else(|| {
+        BOUNDED.then(|| Bounds {
+            lo: DVector::from_element(n, f64::NEG_INFINITY),
+            hi: DVector::from_element(n, f64::INFINITY),
+        })
+    });
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
@@ -142,10 +138,10 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
             } else {
                 fac.step(jsr, damping.lambda, &mut step)
             };
-            // If clipped trials were rejected this iteration, lambda was inflated by those
-            // retries, so a tiny step is damping at work, not stationarity: stall.
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
-                if CAPPED && retried {
+                // after rejected capped trials, lambda was inflated by the retries: a tiny
+                // step is damping at work, not stationarity
+                if BOUNDED && retried && o.step_limit.is_some() {
                     return Ok(Status::Stalled);
                 }
                 return Ok(f.tracker().converged("xtol"));
@@ -162,7 +158,11 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
                     free.as_ref().expect("bounded run has a free set"),
                 );
                 free.iter().fold(false, |moved, &j| {
-                    let value = xt[j].clamp(b.lo[j], b.hi[j]);
+                    let mut value = xt[j].clamp(b.lo[j], b.hi[j]);
+                    if let Some(limit) = o.step_limit {
+                        let cap = limit * (1.0 + x[j].abs());
+                        value = value.clamp(x[j] - cap, x[j] + cap);
+                    }
                     let changed = value != xt[j];
                     xt[j] = value;
                     moved | changed
@@ -170,8 +170,6 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
             } else {
                 false
             };
-            let clipped =
-                clipped | (CAPPED && cap_step(o.step_limit.unwrap_or(f64::INFINITY), &x, &mut xt));
             if clipped {
                 // clipped by the box and/or the cap: predict from the step actually taken
                 delta.copy_from(&(&xt - &x));
@@ -197,8 +195,10 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
             }
             retried |= clipped;
         };
-        // accepted; a clipped step's tiny reduction is the clip, not convergence
-        let small_f = !(CAPPED && clipped) && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
+        // accepted; under a cap, a clipped step's tiny reduction is the clip, not convergence
+        let small_f = !(BOUNDED && clipped && o.step_limit.is_some())
+            && sse - sse_t <= o.ftol * sse
+            && pred <= o.ftol * sse;
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
@@ -209,18 +209,6 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
             return Ok(f.tracker().converged("ftol"));
         }
     }
-}
-
-/// Clamp each trial coordinate to |xt_j - x_j| <= limit (1 + |x_j|); whether any moved.
-fn cap_step(limit: f64, x: &DVector<f64>, xt: &mut DVector<f64>) -> bool {
-    let mut moved = false;
-    for j in 0..x.len() {
-        let cap = limit * (1.0 + x[j].abs());
-        let value = xt[j].clamp(x[j] - cap, x[j] + cap);
-        moved |= value != xt[j];
-        xt[j] = value;
-    }
-    moved
 }
 
 fn scale_and_max_cosine(

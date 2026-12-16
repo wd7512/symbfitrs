@@ -48,11 +48,10 @@ BUDGETS = {
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
-    # +29 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
-    # with the capped loops out of line in run_capped; the const CAPPED dispatch keeps the
-    # default loops identical to dev (the CI timing gate measured every runtime-check
-    # version ~0.7% slower).
-    "src/solvers/core.rs": 259,
+    # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
+    # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
+    # gate failed every version that added a capped loop copy or runtime checks to it).
+    "src/solvers/core.rs": 248,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
