@@ -1,0 +1,1 @@
+Fix premature convergence in logit fits and validate transformed starts before applying bounds. Preserve bare `mod` parameters and the crate-root Rust fitting API. Extended Rust fitting controls are available through `symbfitrs::advanced`.
