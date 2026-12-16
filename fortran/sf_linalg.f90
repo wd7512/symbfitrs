@@ -772,38 +772,22 @@ contains
     real(real64), allocatable :: L(:,:)
     call proj_free(proj)
     n = size(a, 2)
-    ! Normal-attempt skip-retry: for ill-conditioned bases (e.g. the
-    ! exp_mixture Phi, where only ~12 of 50 singular values are above the
-    ! rank tol and dpotrf on the Gram matrix fails at every trial) the
-    ! dsyrk+dpotrf attempt is pure waste before the QR+SVD path. After a
-    ! failure, skip the attempt for the next 7 calls on this projection
-    ! and retry on the 8th, so a basis that becomes well-conditioned
-    ! again (or was only transiently singular) returns to the cheap path
-    ! within a few trials instead of paying QR+SVD throughout; the SVD
-    ! path taken meanwhile is the same fallback the old code took after
-    ! the failed attempt, and when the normal path would succeed its
-    ! pivot check (lo > 1e-5*hi) implies no singular value is near the
-    ! truncation tol, so the two alphas agree to rounding. A success
-    ! clears the skip. Measured: normal-fit failures on exp_mixture
-    ! p99/p64 dropped from every trial to every 8th (~85% of the wasted
-    ! gram+chol attempts), with no change in panel nfev.
+    ! Match Rust: always try normal first, then fall back to SVD.
+    ! (The old skip-retry heuristic saved wasted gram+chol attempts on
+    ! exp_mixture but made the projection path choice diverge from Rust
+    ! on ill-conditioned bases, inflating xps_spectra nfev.)
     ok = .false.
-    if (proj%norm_skip > 0) then
-      proj%norm_skip = proj%norm_skip - 1
-    else
-      allocate(L(n, n))
-      call normal_fit(a, b, alpha, L, ok)
-      if (ok) then
-        proj%norm_skip = 0
-        allocate(proj%L(n, n))
-        proj%L = L
-        proj%kind = 1
-        deallocate(L)
-        return
-      end if
-      proj%norm_skip = 7
+    allocate(L(n, n))
+    call normal_fit(a, b, alpha, L, ok)
+    if (ok) then
+      proj%norm_skip = 0
+      allocate(proj%L(n, n))
+      proj%L = L
+      proj%kind = 1
       deallocate(L)
+      return
     end if
+    deallocate(L)
     call projected_svd(a, b, proj%fac)
     if (.not. proj%fac%ok) then; ok = .false.; return; end if
     call factor_solve_with_g(proj%fac, alpha)
