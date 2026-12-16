@@ -52,6 +52,12 @@ in Python. In Rust, set `FitOptions::record_history`. History records elapsed
 times and strictly improving losses. History is empty by default. Accepted steps and nonfinite
 evaluation counts are available in either mode.
 
+Use `Model.validate_output_bounds(grid, result, lower=..., upper=...)` to check the fitted curve
+on a separate grid against scalar or pointwise output limits; `mode="reject"` raises `ValueError`
+(carrying the `BoundsReport`) instead of returning it. Only the supplied grid points are checked,
+so a spike between points can be missed: a feasible report does not guarantee the curve stays
+inside the limits off-grid, and a finer grid is needed where the curve bends sharply.
+
 ## Benchmarks
 
 symbfitrs 0.3.4 as installed from PyPI. Share of fits reaching each suite's loose (top) and strict (bottom) target against time per fit, one thread per fit:

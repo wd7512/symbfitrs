@@ -3,6 +3,57 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.3.6 (2026-12-16)
+
+New options, all opt-in; defaults and existing calls behave as before.
+
+- Work budgets (#269): `budget_ms=None` with `max_iterations` (accepted steps) or
+  `max_nfev` (evaluations) in `Model.fit` and `Pool.fit_many`; the limit that stopped a fit
+  is its `status` (`"max_iterations"` or `"max_nfev"`).
+- Stopping tolerances (#270): `ftol`, `xtol` and `gtol` on `Model.fit`,
+  `Model.fit_with_history` and `Pool.fit_many`. A converged fit names the criterion that
+  stopped it in `FitResult.reason` (`ftol`, `xtol`, `gtol`, `exact` or `linear`).
+- Step limit (#271): `step_limit=r` caps every LM step at |Δθᵢ| ≤ r(1 + |θᵢ|) (with
+  `transforms`, on the optimised variable z), with the predicted reduction computed for the
+  clipped step. While set, variable projection is off, so linear parameters are capped too.
+  Starting-point estimation before LM is not capped.
+- Per-job bounds (#272): each `Pool.fit_many` job may carry its own `bounds` as its last
+  field, overriding the shared `bounds=` per parameter; an unknown name makes only that job
+  an error.
+- Output bounds (#273): `Model.validate_output_bounds` checks predictions on a supplied grid
+  against output limits, in report or reject mode.
+- `mod(x, period)` (#275): the Euclidean remainder in `[0, period)` for a positive finite
+  constant period, exact for large inputs and tiny periods (`mod(-10, 360)` is 350). The
+  derivative is 1 away from multiples of the period; parameters inside `mod` are fitted
+  nonlinearly.
+- Parameter transforms (#276): `transforms={name: "log"}` or `("logit", lo, hi)` optimise
+  z = log θ or logit θ; starts and results stay in physical units, and a transformed linear
+  parameter is fitted by full LM.
+- Float32 rescoring (#277): `Model.rescore` gives float64 and float32 losses per candidate,
+  with the expression evaluated in float32, so candidates that rely on float64 cancellation
+  rank below well-conditioned ones.
+- Multi-start (#183): a 2-D `p0` fits each row in turn, each with an equal share of the
+  budget left, and keeps the lowest loss. `nfev`, `n_nonfinite` and `time_ms` cover every
+  start; `steps`, `status`, `reason`, `history_*` and `trace` are the winning start's;
+  `start_losses` / `start_params` report each start. `trace=True` records the start and
+  every accepted iterate. `max_steps` is `max_iterations` under its #183 name and applies
+  per start.
+- Documentation (#279): the `compile` docstring covers `atan2`, `wrap`, comparisons,
+  `where` and `clip`.
+- Faster `Pool.fit_many`: jobs without bounds skip the per-job bounds bookkeeping.
+
+## 0.3.5 (2026-12-14)
+
+- Piecewise expressions (#264): ordered comparisons `<`, `<=`, `>`, `>=`
+  evaluate to 0 or 1 (NaN when either side is NaN; chained comparisons are
+  rejected), `where(condition, a, b)` selects `a` for a nonzero condition
+  and `b` for zero (NaN propagates) with only the selected branch's
+  derivative contributing, and `clip(x, low, high)` is
+  `min(max(x, low), high)`. Both `where` arms are evaluated, so selection
+  shields invalid inactive branches (e.g. `log` of a negative) from the
+  value and the Jacobian. An asymmetric tuning curve now compiles directly:
+  `a*exp(-0.5*(abs(wrap(x-c))/where(wrap(x-c)>=0, wr, wl))**p)`.
+
 ## 0.3.4 (2026-12-13)
 
 Three default-on starting-value mechanisms, each guarded by the caller's

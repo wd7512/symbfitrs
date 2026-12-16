@@ -53,6 +53,7 @@ pub fn encode(prog: &Program) -> Result<Encoded, String> {
             Op::Const(v) => (0, 0, 0, v),
             Op::Var(j) => (1, j as i32, 0, 0.0),
             Op::Param(j) => (2, j as i32, 0, 0.0),
+            Op::Select(..) => return Err("where has no Ceres op".into()),
             Op::Bin(op, x, y) => {
                 let code = match op {
                     Bin::Add => 3,
@@ -65,7 +66,9 @@ pub fn encode(prog: &Program) -> Result<Encoded, String> {
                     Bin::ExpWErfc => 10,
                     Bin::Atan2 => 11,
                     // only derivative tapes use it; encode sees the forward program
+                    Bin::Lt | Bin::Le => return Err("comparison has no Ceres op".into()),
                     Bin::MulZ => return Err("MulZ has no Ceres op".into()),
+                    Bin::Mod => return Err("mod has no Ceres op".into()),
                 };
                 (code, x as i32, y as i32, 0.0)
             }

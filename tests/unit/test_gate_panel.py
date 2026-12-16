@@ -1,12 +1,12 @@
-"""Gate v2 panel: the selection rule and the pinned panel-v4 membership."""
+"""Gate v2 panel: the selection rule and the pinned panel-v5 membership."""
 
 import json
 from pathlib import Path
 
 import pytest
 
-from bench.gate import panel
-from bench.gate.workload import COMPACT_V4_SHA256, build_compact_v4_workload
+from bench.gate import panel, worker
+from bench.gate.workload import COMPACT_V5_SHA256, build_compact_v5_workload
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTERNAL = ROOT / "data" / "external"
@@ -95,8 +95,8 @@ def test_whole_groups_are_not_capped():
 
 def test_panel_file_is_pinned():
     spec = panel.load()
-    assert spec["version"] == 4
-    assert spec["source"]["tier3_canonical_sha256"] == COMPACT_V4_SHA256
+    assert spec["version"] == 5
+    assert spec["source"]["tier3_canonical_sha256"] == COMPACT_V5_SHA256
     for key in ("stc", "panel"):
         assert len({panel.stratum(i) for i in spec[key] if i.startswith("shapes/")}) == 10
     assert set(spec["stc"]) <= set(spec["panel"])
@@ -106,12 +106,41 @@ def test_panel_file_is_pinned():
     # Weighted reproducer admitted from corrected-build evidence (see panel.py).
     assert "weighted/linear-cancellation" in spec["panel"]
     assert "weighted/linear-cancellation" in spec["stc"]
+    # Panel v5 retains the v4 timed membership verbatim; only the frontier grew.
+    v4 = json.loads(panel.PANEL_V4_FILE.read_text())
+    for key in ("panel", "stc", "repeats"):
+        assert spec[key] == v4[key]
+    piecewise = [i for i in spec["frontier"] if i.startswith("piecewise/")]
+    assert piecewise == spec["source"]["frontier_addition"]["cases"]
+    assert len(piecewise) == 12
+
+
+def test_worker_records_a_compile_failure_as_unsolved():
+    row = {
+        "id": "piecewise/broken",
+        "expr": "nosuchfn(x) + a",
+        "variables": ("x",),
+        "names": ["a"],
+        "x": [0.0, 1.0],
+        "y": [1.0, 2.0],
+        "p0": [1.0],
+        "weights": None,
+        "truth": [1.0],
+        "target_loss": 1e-10,
+        "param_tol": 1e-5,
+        "minimum_norm": None,
+        "budget_ms": 25.0,
+    }
+    record = worker.record(row, worker.Cases([row]).fit(0, 25.0))
+    assert record["status"] == "failure"
+    assert record["loss"] is None and record["finite_params"] is False
+    assert not panel.solved(row, record)
 
 
 def test_edited_panel_file_is_rejected(tmp_path):
     spec = json.loads(panel.PANEL_FILE.read_text())
     spec["panel"] = spec["panel"][1:]
-    edited = tmp_path / "panel-v4.json"
+    edited = tmp_path / "panel-v5.json"
     edited.write_text(json.dumps(spec))
     with pytest.raises(ValueError, match="new panel version"):
         panel.load(edited)
@@ -119,8 +148,8 @@ def test_edited_panel_file_is_rejected(tmp_path):
 
 @requires_data
 def test_panel_resolves_to_its_pinned_cases():
-    workload = build_compact_v4_workload()
-    for stage, sizes in (("stc", (117, 23)), ("ltc", (1016, 227))):
+    workload = build_compact_v5_workload()
+    for stage, sizes in (("stc", (117, 24)), ("ltc", (1016, 239))):
         cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])
@@ -136,24 +165,36 @@ def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):
     """Isolate serialization from fitting and the external evidence files."""
     spec = panel.load()
     source = spec["source"]
-    chosen = {k: v for k, v in spec.items() if k not in ("version", "source")}
-    # The fixture already contains the final measurement counts.
-    monkeypatch.setattr(panel, "v4_repeats", lambda repeats: repeats)
+    piecewise = source["frontier_addition"]["cases"]
+    cases = [_case(cid) for cid in spec["panel"] + spec["frontier"] if cid not in piecewise] + [
+        _case(cid) for cid in piecewise
+    ]
     evidence = tmp_path / "ev.json"
-    evidence.write_text(json.dumps({"runs": [[]] * source["runs"]}))
+    evidence.write_text(
+        json.dumps(
+            {
+                "builds": {
+                    "candidate": {"runs": [[_record(cid) for cid in piecewise]] * 3},
+                    "base": {
+                        "runs": [[_record(cid, status="failure", loss=1.0) for cid in piecewise]]
+                        * 3
+                    },
+                }
+            }
+        )
+    )
     pinned = panel.PANEL_FILE.read_text()
     output = tmp_path / "panel.json"
     monkeypatch.setattr(panel, "PANEL_FILE", output)
-    monkeypatch.setattr(panel, "select", lambda *args, **kwargs: chosen)
-    monkeypatch.setattr(
-        panel,
-        "build_compact_v4_workload",
-        lambda: [{"id": cid} for cid in spec["panel"] + spec["frontier"]],
-    )
+    monkeypatch.setattr(panel, "build_compact_v5_workload", lambda: cases)
     panel.main(["build", str(evidence), "--source", source["build"]])
     generated = json.loads(output.read_text())
     for key in ("evidence_sha256", "tier3_canonical_sha256"):
         generated["source"][key] = source[key]
+    addition = generated["source"]["frontier_addition"]
+    pinned_addition = source["frontier_addition"]
+    addition["evidence_sha256"] = pinned_addition["evidence_sha256"]
+    addition["slowest_ms"] = pinned_addition["slowest_ms"]
     assert json.dumps(generated, indent=1) + "\n" == pinned
 
 
