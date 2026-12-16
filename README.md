@@ -66,11 +66,11 @@ symbfitrs 0.3.4 as installed from PyPI. Share of fits reaching each suite's loos
 
 Parallel fits (1 to 5 at once) are charted in [docs/benchmarks-parallel.md](docs/benchmarks-parallel.md).
 
-Speed-up in clearing a queue of 1,123 fits, 100 ms budget per fit. The historical runner exposed
-4 vCPUs; its core topology was not recorded. A separate runner exposed two cores with
-SMT, which is consistent with, but does not establish the cause of, the observed scaling:
+Speed-up in clearing a queue of 1,123 fits, 100 ms budget per fit. The runner exposed 4 vCPUs
+as 2 physical cores with 2 threads each, recorded in the same sweep: scaling is linear to 2
+workers, and the third to fifth workers share cores through SMT.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-dark.png"><img alt="Speed-up in clearing a queue of 1,123 fits on a 4-vCPU runner with 1 to 5 workers: 1.99x with 2 workers, 2.41x with 3, 2.83x with 4 and 2.99x with 5; wall time 10.9 s with one worker, 3.6 s with five" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-light.png"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-dark.png"><img alt="Speed-up in clearing a queue of 1,123 fits on a runner with 2 physical cores and 4 hardware threads, with 1 to 5 workers: 2.00x with 2 workers, 2.41x with 3, 2.86x with 4 and 3.01x with 5; wall time 10.9 s with one worker, 3.6 s with five" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-light.png"></picture>
 
 ### Method for the published charts
 
@@ -79,9 +79,9 @@ SMT, which is consistent with, but does not establish the cause of, the observed
 - **Line styles:** solid is native with exact derivatives; dashed is driven from Python with finite-difference Jacobians, except PyTorch, which uses autograd.
 - **PyTorch Adam:** the usual defaults (lr 1e-3), with autograd on the same SymPy expressions.
 - **Timing:** setup (compiling, building Ceres's problem, PyTorch's first step) is not timed for any solver.
-- **Queue throughput:** 1,123 fits at a 100 ms budget per fit; every fit that settles on its own gives the same loss at every worker count. The historical sweep did not record core topology. A fresh sweep records process-visible topology; SMT is a possible contributor to sublinear scaling.
+- **Queue throughput:** 1,123 fits at a 100 ms budget per fit; every fit that settles on its own gives the same loss at every worker count. The sweep records the process-visible CPU topology (2 cores, 2 threads per core), so workers beyond 2 share cores.
 - **Version:** symbfitrs 0.3.4, the PyPI wheel; the native Ceres and GSL baselines are built against the 0.3.4 source, since they evaluate models with its expression tapes.
-- **Machine:** one sweep on a GitHub-hosted `ubuntu-24.04` runner (Intel Xeon 6975P-C, 4 vCPUs; core topology unknown; single-thread runs pinned to one logical CPU) by `.github/workflows/benchmark-charts.yml`, recorded in `docs/benchmark-manifest.json` with the libraries' versions. Hosted runners vary in CPU, so absolute times move between sweeps; the comparison between solvers in one sweep is what the charts show.
+- **Machine:** one sweep on a GitHub-hosted `ubuntu-24.04` runner (Intel Xeon 6975P-C, 4 vCPUs on 2 physical cores with 2 threads each; single-thread runs pinned to one logical CPU) by `.github/workflows/benchmark-charts.yml`, recorded in `docs/benchmark-manifest.json` with the libraries' versions. Hosted runners vary in CPU, so absolute times move between sweeps; the comparison between solvers in one sweep is what the charts show.
 
 More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/baselines.py`.
 
