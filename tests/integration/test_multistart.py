@@ -118,6 +118,6 @@ def test_start_lengths_are_validated():
 
 
 def test_an_error_result_reports_one_empty_start():
-    (r,) = sf.Pool(threads=1).fit_many([("a*", X, Y)], variables=["x"])
+    (r,) = sf.Pool(threads=1).fit_many([("a*", X, Y)], variables=["x"], progress=False)
     assert r.status == "error"
     assert r.start_params.shape == (1, 0) and r.start_losses.shape == (1,)
