@@ -29,23 +29,29 @@ BUDGETS = {
     "src/constants.rs": 30,
     "src/special.rs": 70,
     # +8 (owner-approved, #276): transformed starts and bounds in the fit entry point.
-    "src/fit.rs": 120,
+    # +1 (owner-approved, #271): passes the step limit into the solver options.
+    "src/fit.rs": 121,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
     "src/tracker.rs": 157,
     # +19 (owner-approved, #276): this feature's own production lines (transforms argument).
     # +9 (owner-approved, #270): this feature's own production lines.
     # +13 (owner-approved, #269): this feature's own production lines.
-    "src/python.rs": 261,
+    # +4 (owner-approved, #271): the step_limit argument.
+    "src/python.rs": 265,
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     "src/problem.rs": 299,
-    "src/driver.rs": 292,
+    # +4 (owner-approved, #271): step_limit validation and plumbing.
+    "src/driver.rs": 296,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
-    "src/solvers/core.rs": 230,
+    # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
+    # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
+    # gate failed every version that added a capped loop copy or runtime checks to it).
+    "src/solvers/core.rs": 248,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
@@ -59,7 +65,9 @@ BUDGETS = {
     # +11 (owner-approved, #270): _result fills FitResult.__dict__ directly (~0.5 µs/fit faster).
     # +23 (owner-approved, #269): +12 own lines, +11 from docstrings merged with #270.
     # +2 (owner-approved, perf): fit_many skips bounds work for unbounded jobs (~340 ns/job).
-    "python/symbfitrs/__init__.py": 332,
+    # +8 (owner-approved, #271): this feature's own production lines, including the
+    # step_limit docstring clarification (+2) that the cap limits LM steps only.
+    "python/symbfitrs/__init__.py": 340,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }

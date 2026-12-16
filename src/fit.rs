@@ -7,7 +7,7 @@
 //! different algorithm; add future bins at [`route`], never as one-off branches in a solver.
 //!
 //! Extension points:
-//! * a bound on a linear parameter, and a future prior, classify as `Full`;
+//! * a bound on a linear parameter, a step limit, and a future prior, classify as `Full`;
 //! * `profile` fixes parameters before classification;
 //! * `diagnose` reuses the selected route's factorisation instead of adding a route.
 
@@ -50,7 +50,9 @@ pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
 /// `fit` with solver options. A bound on a linear parameter turns variable projection off;
 /// otherwise the nonlinear parameters' bounds pass through to the projected problem.
 /// Transforms are mapped once here (start and bounds into optimised space); a transform on
-/// a linear parameter also turns projection off, since θ(z) is then nonlinear.
+/// a linear parameter also turns projection off, since θ(z) is then nonlinear. A step
+/// limit also turns projection (and the one-solve linear route) off, so it caps every
+/// parameter, linear ones included, as an ordinary LM variable.
 pub(crate) fn fit_with(
     prob: &mut Problem,
     theta0: &[f64],
@@ -60,14 +62,16 @@ pub(crate) fn fit_with(
     tr.size_check_every(prob.m, prob.p);
     let xf = opts.transforms.as_deref();
     // A bound on a linear parameter, or a transform on one (which makes it
-    // nonlinear in the optimised variable), turns variable projection off.
+    // nonlinear in the optimised variable), turns variable projection off. A step
+    // limit does too, so linear parameters are capped as ordinary LM variables.
     let linear_constrained = xf.is_some_and(|t| prob.lin.iter().any(|&i| t[i].is_some()))
         || prob.lin.iter().any(|&i| {
             opts.lower
                 .as_ref()
                 .is_some_and(|b| b[i] != f64::NEG_INFINITY)
                 || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
-        });
+        })
+        || opts.step_limit.is_some();
     let Some((theta0, opts_z)) = z_space(opts, theta0) else {
         return Status::Failure("start outside a transformed parameter's domain".into());
     };

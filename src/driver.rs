@@ -52,6 +52,11 @@ pub struct FitOptions {
     pub ftol: Option<f64>,
     pub xtol: Option<f64>,
     pub gtol: Option<f64>,
+    /// Relative LM step cap r: |Δθᵢ| ≤ r · (1 + |θᵢ|) (`None` = uncapped, the default);
+    /// with transforms the cap applies to the optimised variable z
+    /// (|Δzᵢ| ≤ r(1 + |zᵢ|)), not θ. The cap limits LM steps only;
+    /// starting-point estimation/structural initialisation before LM is not capped.
+    pub step_limit: Option<f64>,
 }
 
 impl Default for FitOptions {
@@ -73,6 +78,7 @@ impl FitOptions {
             ftol: None,
             xtol: None,
             gtol: None,
+            step_limit: None,
         }
     }
 }
@@ -86,6 +92,9 @@ fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     }
     if o.transforms.as_ref().is_some_and(|t| t.len() != p) {
         return Err(format!("transforms must have {p} values"));
+    }
+    if o.step_limit.is_some_and(|r| !r.is_finite() || r <= 0.0) {
+        return Err("step_limit must be finite and positive".into());
     }
     for i in 0..p {
         let l = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
@@ -102,6 +111,7 @@ fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
         lower: o.lower.clone(),
         upper: o.upper.clone(),
         transforms: o.transforms.clone(),
+        step_limit: o.step_limit,
         ..Opts::default()
     };
     let slots = [&mut opts.ftol, &mut opts.xtol, &mut opts.gtol];
@@ -212,7 +222,8 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         || options.ftol.is_some()
         || options.xtol.is_some()
         || options.gtol.is_some()
-        || has_xf;
+        || has_xf
+        || options.step_limit.is_some();
     let opts = needs_opts.then(|| solver_opts(p, options)).transpose()?;
     clamp_start(&mut theta0, &opts);
     if has_xf && to_opt_vec(xf.expect("transforms checked above"), &theta0).is_none() {
@@ -483,6 +494,18 @@ mod tests {
             assert!(c
                 .fit(exp_data(2.0, 0.7, 0.3), &options(lower, upper))
                 .is_err());
+        }
+    }
+
+    #[test]
+    fn bad_step_limits_are_rejected() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        for r in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let opts = FitOptions {
+                step_limit: Some(r),
+                ..options(None, None)
+            };
+            assert!(c.fit(exp_data(2.0, 0.7, 0.3), &opts).is_err(), "{r}");
         }
     }
 

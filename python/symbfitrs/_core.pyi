@@ -3,7 +3,14 @@ from collections.abc import Callable
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
 RawBounds = tuple[list[float], list[float]]
 RawOptions = tuple[
-    float | None, int | None, int | None, bool, float | None, float | None, float | None
+    float | None,
+    int | None,
+    int | None,
+    bool,
+    float | None,
+    float | None,
+    float | None,
+    float | None,
 ]
 Stats = tuple[int, float, int, int, tuple[list[float], list[float]] | None]
 RawResult = tuple[list[str], list[float], float, str, str, str, Stats]
@@ -30,6 +37,7 @@ class Model:
         gtol: float | None = None,
         max_iterations: int | None = None,
         max_nfev: int | None = None,
+        step_limit: float | None = None,
     ) -> RawResult: ...
     def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
     def rescore(self, raw: RawData, candidates: list[list[float]]) -> list[tuple[float, float]]: ...
