@@ -543,38 +543,70 @@ contains
       if (proj_cur%kind == 1) then
         block
           integer :: ii2, jj2, kk2
-          ! bmat = Phi^T D (phi still holds the accepted trial's Phi here)
-          do jj2 = 1, nn2
-            do ii2 = 1, k
-              bmat_buf(ii2, jj2) = dot8(m, phi(:, ii2), jac(:, jj2))
-            end do
-          end do
+          ! bmat = Phi^T D (phi still holds the accepted trial's Phi here);
+          ! both products are DGEMMs on (m, k) buffers, replacing per-entry
+          ! dot8 loops (same values to rounding)
+          call dgemm('T', 'N', k, nn2, m, 1.0_real64, phi, m, jac, m, 0.0_real64, &
+            bmat_buf, size(bmat_buf, 1))
           call cho_solve_mat(proj_cur%L, bmat_buf(1:k, 1:nn2), xtd_buf(1:k, 1:nn2))
-          do jj2 = 1, nn2
-            do kk2 = 1, k
-              jac(:, jj2) = jac(:, jj2) - xtd_buf(kk2, jj2) * phi(:, kk2)
-            end do
-          end do
+          call dgemm('N', 'N', m, nn2, k, -1.0_real64, phi, m, xtd_buf, size(xtd_buf, 1), &
+            1.0_real64, jac, m)
         end block
       else if (proj_cur%kind == 2) then
         ! Form U only now (deferred from the trial that produced it).
-        if (.not. proj_cur%fac%has_u) call factor_form_u(proj_cur%fac)
+        ! U = Q*[Ur;0]: applying the reflectors to the padded Ur with
+        ! dormqr is far cheaper than forming thin Q (dorgqr) + DGEMM.
+        if (.not. proj_cur%fac%has_u) then
+          block
+            integer :: nn3, mm3, lw, inf3
+            real(real64), allocatable :: wk(:)
+            mm3 = proj_cur%fac%m; nn3 = proj_cur%fac%n
+            if (proj_cur%fac%has_qr .and. nn3 >= 40) then
+              allocate(proj_cur%fac%u(mm3, nn3))
+              proj_cur%fac%u = 0.0_real64
+              proj_cur%fac%u(1:nn3, :) = proj_cur%fac%qr_ur
+              allocate(wk(1)); lw = -1
+              call dormqr('L', 'N', mm3, nn3, nn3, proj_cur%fac%qr_a, mm3, &
+                proj_cur%fac%qr_tau, proj_cur%fac%u, mm3, wk, lw, inf3)
+              lw = int(wk(1)) + 1; deallocate(wk); allocate(wk(lw))
+              call dormqr('L', 'N', mm3, nn3, nn3, proj_cur%fac%qr_a, mm3, &
+                proj_cur%fac%qr_tau, proj_cur%fac%u, mm3, wk, lw, inf3)
+              deallocate(wk)
+              if (inf3 == 0) then
+                proj_cur%fac%has_u = .true.
+              else
+                deallocate(proj_cur%fac%u)
+                call factor_form_u(proj_cur%fac)
+              end if
+            else
+              call factor_form_u(proj_cur%fac)
+            end if
+          end block
+        end if
         if (.not. proj_cur%fac%has_u) then; okv = .false.; return; end if
         block
           integer :: nk, kk2, ii2, jj2
           nk = size(proj_cur%keep)
           if (nk > 0) then
-            do jj2 = 1, nn2
-              do ii2 = 1, nk
-                utd_buf(ii2, jj2) = dot8(m, proj_cur%fac%u(:, proj_cur%keep(ii2) + 1), jac(:, jj2))
+            if (proj_cur%keep(nk) == nk - 1) then
+              ! keep is the leading prefix (singular values are descending)
+              call dgemm('T', 'N', nk, nn2, m, 1.0_real64, proj_cur%fac%u, m, jac, m, &
+                0.0_real64, utd_buf, size(utd_buf, 1))
+              call dgemm('N', 'N', m, nn2, nk, -1.0_real64, proj_cur%fac%u, m, utd_buf, &
+                size(utd_buf, 1), 1.0_real64, jac, m)
+            else
+              do jj2 = 1, nn2
+                do ii2 = 1, nk
+                  utd_buf(ii2, jj2) = dot8(m, proj_cur%fac%u(:, proj_cur%keep(ii2) + 1), jac(:, jj2))
+                end do
               end do
-            end do
-            do jj2 = 1, nn2
-              do kk2 = 1, nk
-                jac(:, jj2) = jac(:, jj2) - utd_buf(kk2, jj2) * &
-                  proj_cur%fac%u(:, proj_cur%keep(kk2) + 1)
+              do jj2 = 1, nn2
+                do kk2 = 1, nk
+                  jac(:, jj2) = jac(:, jj2) - utd_buf(kk2, jj2) * &
+                    proj_cur%fac%u(:, proj_cur%keep(kk2) + 1)
+                end do
               end do
-            end do
+            end if
           end if
           jj = 0
         end block

@@ -407,7 +407,10 @@ contains
     ok = .false.
     if (n == 0 .or. m <= n) return
     allocate(ata(n, n), g(n), dr(n), tmp(m))
-    call gram_mat(a, ata)
+    ! Gram matrix via DSYRK (lower triangle; chol_factor reads 'L' only):
+    ! the BLAS kernel replaces the per-entry dot8 loops at O(mn^2) sizes
+    ! where the dot loops dominate (measured ~5x on the p99 shape).
+    call dsyrk('L', 'T', n, m, 1.0_real64, a, m, 0.0_real64, ata, n)
     call chol_factor(ata, L, ok)
     if (.not. ok) then; deallocate(ata, g, dr, tmp); return; end if
     lo = L(1, 1); hi = L(1, 1)
@@ -441,6 +444,128 @@ contains
     ok = .true.
   end subroutine normal_fit
 
+  ! Tall SVD for the projection path only: Householder QR of A (as in
+  ! factor_svd_tall), then DGESVD of the small triangular factor R with
+  ! JOBZ='O' so Ur overwrites R (same algorithm as 'S', much cheaper at
+  ! these sizes). R's singular values are A's, so the RANK_RTOL truncation
+  ! in factor_solve_with_g / the keep list is unchanged. Q^T b is applied
+  ! reflector-by-reflector instead of dormqr. U is deferred exactly as on
+  ! the tall path (qr_a/qr_tau/qr_ur kept, U = Q*Ur formed on demand).
+  subroutine projected_svd(a, b, fac)
+    real(real64), intent(in) :: a(:,:), b(:)
+    type(sf_factor), intent(inout) :: fac
+    integer :: m, n, lwork, info, i, j
+    real(real64), allocatable :: work(:), awork(:,:), rwork(:,:), ur(:,:), vt(:,:)
+    real(real64), allocatable :: tau(:), qtb(:)
+    logical :: finite, use_o
+    call factor_free(fac)
+    m = size(a, 1); n = size(a, 2)
+    fac%m = m; fac%n = n
+    if (n == 0) return
+    finite = .true.
+    do j = 1, n
+      do i = 1, m
+        if (.not. (a(i, j) == a(i, j)) .or. abs(a(i, j)) > huge(1.0_real64)) finite = .false.
+      end do
+    end do
+    do i = 1, size(b)
+      if (.not. (b(i) == b(i)) .or. abs(b(i)) > huge(1.0_real64)) finite = .false.
+    end do
+    if (.not. finite) return
+    if (m <= n) then
+      call factor_svd(a, b, .true., fac)
+      return
+    end if
+    allocate(awork(m, n), tau(n), qtb(m), rwork(n, n), ur(n, n), vt(n, n), &
+      fac%s(n), fac%v(n, n), fac%g(n))
+    awork = a
+    qtb = b
+    allocate(work(1)); lwork = -1
+    call dgeqrf(m, n, awork, m, tau, work, lwork, info)
+    lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+    call dgeqrf(m, n, awork, m, tau, work, lwork, info)
+    if (info /= 0) then
+      deallocate(work, awork, tau, qtb, rwork, ur, vt); call factor_free(fac); return
+    end if
+    ! qtb <- Q^T b by applying the stored reflectors directly (the vector
+    ! case; dormqr's blocked machinery costs more than the O(mn) apply)
+    block
+      integer :: j
+      real(real64) :: f
+      do j = 1, n
+        if (tau(j) == 0.0_real64) cycle
+        f = tau(j) * (qtb(j) + dot8(m - j, awork(j+1:m, j), qtb(j+1:m)))
+        qtb(j) = qtb(j) - f
+        qtb(j+1:m) = qtb(j+1:m) - f * awork(j+1:m, j)
+      end do
+    end block
+    ! Extract R (n x n upper triangle)
+    rwork = 0.0_real64
+    do j = 1, n
+      do i = 1, j
+        rwork(i, j) = awork(i, j)
+      end do
+    end do
+    ! SVD of R with Ur overwriting R ('O'), falling back to 'S' on failure
+    use_o = .true.
+    if (allocated(work)) deallocate(work)
+    allocate(work(1)); lwork = -1
+    block
+      real(real64), allocatable :: qbuf(:,:)
+      allocate(qbuf(n, n)); qbuf = rwork
+      call dgesvd('O', 'S', n, n, qbuf, n, fac%s, ur, n, vt, n, work, lwork, info)
+      deallocate(qbuf)
+    end block
+    if (info /= 0 .or. .not. (work(1) > 0.0_real64)) then
+      lwork = max(1, 4 * n * n + 64 * n)
+    else
+      lwork = int(work(1)) + 1
+    end if
+    deallocate(work); allocate(work(lwork))
+    call dgesvd('O', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
+    if (info /= 0) then
+      use_o = .false.
+      rwork = 0.0_real64
+      do j = 1, n
+        do i = 1, j
+          rwork(i, j) = awork(i, j)
+        end do
+      end do
+      deallocate(work); allocate(work(1)); lwork = -1
+      call dgesvd('S', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
+      lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+      call dgesvd('S', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
+    end if
+    deallocate(work)
+    if (use_o) then
+      ! rwork now holds Ur; ur was only a dummy
+      call move_alloc(rwork, ur)
+    else
+      deallocate(rwork)
+    end if
+    if (info /= 0) then
+      deallocate(awork, tau, qtb, ur, vt); call factor_free(fac); return
+    end if
+    do i = 1, n
+      if (.not. (fac%s(i) == fac%s(i)) .or. abs(fac%s(i)) > huge(1.0_real64)) then
+        deallocate(awork, tau, qtb, ur, vt); call factor_free(fac); return
+      end if
+    end do
+    fac%r = n
+    do j = 1, n
+      fac%v(:, j) = vt(j, :)
+      fac%g(j) = dot8(n, ur(:, j), qtb(1:n))
+    end do
+    fac%smax = maxval(fac%s)
+    fac%tol = fac%smax * real(max(m, n), real64) * RANK_RTOL_CONST
+    call move_alloc(awork, fac%qr_a)
+    call move_alloc(tau, fac%qr_tau)
+    call move_alloc(ur, fac%qr_ur)
+    fac%has_qr = .true.
+    deallocate(qtb, vt)
+    fac%ok = .true.
+  end subroutine projected_svd
+
   subroutine projected_fit(a, b, alpha, proj, ok)
     real(real64), intent(in) :: a(:,:), b(:)
     real(real64), intent(out) :: alpha(:)
@@ -460,7 +585,7 @@ contains
       return
     end if
     deallocate(L)
-    call factor_svd(a, b, .true., proj%fac)
+    call projected_svd(a, b, proj%fac)
     if (.not. proj%fac%ok) then; ok = .false.; return; end if
     call factor_solve_with_g(proj%fac, alpha)
     cnt = 0
