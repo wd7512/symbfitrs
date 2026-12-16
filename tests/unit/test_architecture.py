@@ -27,7 +27,8 @@ TOP_LEVEL = {
 BUDGETS = {
     "src/lib.rs": 40,
     "src/constants.rs": 30,
-    "src/special.rs": 70,
+    # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
+    "src/special.rs": 81,
     # +8 (owner-approved, #276): transformed starts and bounds in the fit entry point.
     # +1 (owner-approved, #271): passes the step limit into the solver options.
     "src/fit.rs": 121,
@@ -59,7 +60,8 @@ BUDGETS = {
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
-    "src/expr.rs": 750,
+    # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
+    "src/expr.rs": 768,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
@@ -70,8 +72,9 @@ BUDGETS = {
     # +2 (owner-approved, perf): fit_many skips bounds work for unbounded jobs (~340 ns/job).
     # +8 (owner-approved, #271): this feature's own production lines, including the
     # step_limit docstring clarification (+2) that the cap limits LM steps only.
+    # +3 (owner-approved, #275): mod(x, period) in the compile docstring.
     # +51 (owner-approved, #183): multi-start p0, the trace/start accessors and their docs.
-    "python/symbfitrs/__init__.py": 391,
+    "python/symbfitrs/__init__.py": 394,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }

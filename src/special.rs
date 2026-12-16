@@ -81,6 +81,21 @@ pub(crate) fn wrap(x: f64) -> f64 {
     }
 }
 
+/// Euclidean modulo in `[0, period)` for a positive finite period. `%` is exact; only adding
+/// the period to a tiny negative remainder can round up to `period`, which wraps to 0.
+pub(crate) fn modulo(x: f64, period: f64) -> f64 {
+    if !x.is_finite() || !(period > 0.0 && period.is_finite()) {
+        return f64::NAN;
+    }
+    let r = x % period;
+    let r = if r < 0.0 { r + period } else { r };
+    if r == 0.0 || r >= period {
+        0.0
+    } else {
+        r
+    }
+}
+
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
 use crate::constants::{ERFCX_CF_FROM, ERFCX_CF_SHORT_FROM, ERFCX_CF_SHORT_TERMS, ERFCX_CF_TERMS};
@@ -136,5 +151,89 @@ mod tests {
         assert!(wrap(f64::NAN).is_nan());
         assert!(wrap(f64::INFINITY).is_nan());
         assert!(wrap(f64::NEG_INFINITY).is_nan());
+    }
+    #[test]
+    fn modulo_is_exact_and_in_range() {
+        assert_eq!(modulo(1e20, 3.0), 1.0); // 10^20 = 1 (mod 3)
+        assert_eq!(modulo(1e20, 3.0), 1e20_f64 % 3.0);
+        assert_eq!(modulo(-1e20, 3.0), 2.0);
+        assert_eq!(modulo(-1e-17, 360.0), 0.0);
+        assert_eq!(modulo(-1e-300, 3.0), 0.0); // tiny negative remainder rounds to period
+        assert_eq!(modulo(-360.0, 360.0).to_bits(), 0.0_f64.to_bits());
+        assert_eq!(modulo(-0.0, 3.0).to_bits(), 0.0_f64.to_bits());
+        assert_eq!(modulo(-370.0, 360.0), 350.0);
+        // x / period overflows to infinity, but fmod is exact without forming the quotient.
+        assert!((1e20_f64 / 1e-300).is_infinite());
+        assert_eq!(modulo(1e20, 1e-300), 6.999974332962256e-301);
+        assert_eq!(modulo(1e300, 1e-300), 4.891554850853602e-301);
+        assert_eq!(modulo(-1e20, 1e-300), 3.000025667037744e-301);
+        for (x, period) in [
+            (1e300, 1e-300),
+            (f64::MAX, 3.0),
+            (-f64::MAX, 3.0),
+            (-1e-320, 3.0),
+            (1e-320, 1e300),
+            (-1e-320, 1e300),
+        ] {
+            let got = modulo(x, period);
+            assert!(
+                got.is_finite() && (0.0..period).contains(&got),
+                "x={x} p={period} got={got}"
+            );
+        }
+        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(modulo(x, 3.0).is_nan());
+        }
+        for period in [0.0, -0.0, -3.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(modulo(1.0, period).is_nan(), "period={period}");
+        }
+    }
+
+    #[test]
+    fn constant_folded_modulo_matches_runtime() {
+        use crate::expr::compile;
+        use crate::tape::{Bin, Bound, Op};
+        let vars = ["x".to_string()];
+        let theta = [2.5, -3.0];
+        let eval = |c: &crate::expr::Compiled, x: f64| {
+            let mut bound = Bound::new(c.fj.clone(), &[vec![x]], 1, theta.len()).unwrap();
+            bound.eval(&theta);
+            (0..bound.n_outputs())
+                .map(|k| {
+                    let mut out = vec![0.0; 1];
+                    bound.output_into(k, &mut out);
+                    out[0]
+                })
+                .collect::<Vec<_>>()
+        };
+        for (constant, x, period) in [
+            (1e20, 1e20, 3.0),
+            (-1e20, -1e20, 3.0),
+            (-1e-300, -1e-300, 3.0),
+            (1e20, 1e20, 1e-300),
+        ] {
+            let folded =
+                compile(&format!("a + b*mod({constant:?}, {period:?})"), &vars, None).unwrap();
+            let runtime = compile(&format!("a + b*mod(x, {period:?})"), &vars, None).unwrap();
+            assert!(folded
+                .f
+                .ops
+                .iter()
+                .all(|op| !matches!(op, Op::Bin(Bin::Mod, _, _))));
+            assert!(runtime
+                .f
+                .ops
+                .iter()
+                .any(|op| matches!(op, Op::Bin(Bin::Mod, _, _))));
+            assert_eq!(
+                eval(&folded, 0.0),
+                eval(&runtime, x),
+                "x={x} period={period}"
+            );
+        }
+        let folded = compile("a + mod(1e999, 3)", &vars, None).unwrap();
+        let runtime = compile("a + mod(x, 3)", &vars, None).unwrap();
+        assert!(eval(&folded, 0.0)[0].is_nan());
+        assert!(eval(&runtime, f64::INFINITY)[0].is_nan());
     }
 }
