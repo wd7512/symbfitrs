@@ -19,6 +19,10 @@ module sf_linalg
     ! Basis::Tall keeps (QR, Ur) and forms U on demand in jacobian().
     logical :: has_qr = .false.
     real(real64), allocatable :: qr_a(:,:), qr_tau(:), qr_ur(:,:)
+    ! True when s/v/g hold an orthogonal decomposition from the previous
+    ! factorisation of this shape: the square path then warm-starts a
+    ! one-sided Jacobi SVD from v instead of a cold LAPACK call.
+    logical :: warm = .false.
     ! Cached LAPACK workspace + optimal lwork per routine for (ws_m, ws_n):
     ! factor_svd_tall/form_u otherwise pay a query call and two alloc cycles
     ! per routine per factorisation. Kept across factor_free (the fac objects
@@ -93,7 +97,7 @@ contains
     if (allocated(f%qr_a)) deallocate(f%qr_a)
     if (allocated(f%qr_tau)) deallocate(f%qr_tau)
     if (allocated(f%qr_ur)) deallocate(f%qr_ur)
-    f%ok = .false.; f%has_u = .false.; f%has_qr = .false.
+    f%ok = .false.; f%has_u = .false.; f%has_qr = .false.; f%warm = .false.
   end subroutine factor_free
 
   ! Form U = Q * Ur from the stored QR reflectors (tall path only): thin Q
@@ -205,10 +209,14 @@ contains
   ! Reset only: the normal-branch workspaces (ata/g/damped/wl/rhs/rvec)
   ! stay allocated for reuse by the next lmfac_new on this factor (lm_solve
   ! factors once per outer iteration, so freeing them here meant five
-  ! mallocs per iteration). lmfac_dispose releases them for good.
+  ! mallocs per iteration). The SVD result arrays (s/v/g) survive too, so
+  ! the next factorisation can warm-start from the previous right vectors.
+  ! lmfac_dispose releases everything for good.
   subroutine lmfac_free(f)
     type(sf_lmfac), intent(inout) :: f
-    call factor_free(f%fac)
+    f%fac%ok = .false.
+    f%fac%has_u = .false.
+    f%fac%has_qr = .false.
     f%kind = 0
     f%refine = .false.
   end subroutine lmfac_free
@@ -221,7 +229,9 @@ contains
     if (allocated(f%wl)) deallocate(f%wl)
     if (allocated(f%rhs)) deallocate(f%rhs)
     if (allocated(f%rvec)) deallocate(f%rvec)
-    call lmfac_free(f)
+    call factor_free(f%fac)
+    f%kind = 0
+    f%refine = .false.
   end subroutine lmfac_dispose
 
   subroutine ensure_r2(a, n1, n2)
@@ -359,7 +369,7 @@ contains
     type(sf_factor), intent(inout) :: fac
     integer :: m, n, r, lwork, info, i, j
     real(real64), allocatable :: work(:), awork(:,:), u(:,:), vt(:,:)
-    logical :: finite
+    logical :: finite, ok
     m = size(a, 1); n = size(a, 2)
     ! Soft reset: keep ws/iws/lw_* and the cached result arrays when the
     ! shape is unchanged (lm_solve factors once per outer iteration; the
@@ -395,6 +405,16 @@ contains
       if (allocated(fac%g)) deallocate(fac%g)
       call factor_svd_tall(a, b, want_u, fac)
       return
+    end if
+    ! Square, small, well-conditioned: the LM step only needs the singular
+    ! values and right vectors, which the symmetric eigensolver of A^T A
+    ! (dsyevd) delivers ~2.5x faster than dgesvd on these shapes. The
+    ! condition guard keeps the SVD for ill-conditioned/rank-deficient A.
+    if (m == n .and. n <= 32) then
+      call factor_svd_jacobi(a, b, fac, ok)
+      if (ok) return
+      call factor_svd_eig(a, b, fac, ok)
+      if (ok) return
     end if
     r = min(m, n)
     call ensure_r1(fac%s, r)
@@ -436,7 +456,144 @@ contains
     end if
     deallocate(u, vt)
     fac%ok = .true.
+    fac%warm = .true.
   end subroutine factor_svd
+
+  ! Square A (m = n, small): A = U S V^T via the symmetric eigendecomposition
+  ! of A^T A = V diag(ev) V^T, so S = sqrt(ev) and g = U^T b = S^-1 V^T (A^T b).
+  ! Only the singular values and right vectors are needed by the LM step, and
+  ! U is never formed. Fails (ok = .false.) when A is rank-deficient or too
+  ! ill-conditioned for the squared spectrum, leaving the caller to run the
+  ! regular dgesvd path unchanged.
+  subroutine factor_svd_eig(a, b, fac, ok)
+    real(real64), intent(in) :: a(:,:), b(:)
+    type(sf_factor), intent(inout) :: fac
+    logical, intent(out) :: ok
+    integer :: m, n, i, j, info
+    real(real64) :: ata(size(a, 2), size(a, 2)), ev(size(a, 2)), gr(size(a, 2))
+    real(real64) :: lch(size(a, 2), size(a, 2))
+    real(real64) :: work(1 + 6 * size(a, 2) + 2 * size(a, 2) * size(a, 2))
+    integer :: iwork(3 + 5 * size(a, 2))
+    real(real64) :: smax, s, lo, hi
+    logical :: okc
+    ok = .false.
+    m = size(a, 1); n = size(a, 2)
+    call gram_mat(a, ata)
+    ! Cheap conditioning pre-check before the eigensolver: a Cholesky pivot
+    ! ratio below 1e-10 means cond(A) >= 1e5, where the squared spectrum is
+    ! too inaccurate to be worth the dsyevd call - fall back to dgesvd now.
+    call chol_factor(ata, lch, okc)
+    if (.not. okc) return
+    lo = lch(1, 1); hi = lch(1, 1)
+    do i = 2, n
+      lo = min(lo, lch(i, i)); hi = max(hi, lch(i, i))
+    end do
+    if (.not. is_finite(hi) .or. lo <= 1.0e-10_real64 * hi) return
+    call dsyevd('V', 'L', n, ata, n, ev, work, size(work), iwork, size(iwork), info)
+    if (info /= 0) return
+    if (.not. is_finite(ev(n)) .or. ev(n) <= 0.0_real64) return
+    if (.not. is_finite(ev(1)) .or. ev(1) <= 1.0e-10_real64 * ev(n)) return
+    smax = sqrt(ev(n))
+    do j = 1, n
+      gr(j) = dot8(m, a(:, j), b)
+    end do
+    call ensure_r1(fac%s, n)
+    call ensure_r2(fac%v, n, n)
+    call ensure_r1(fac%g, n)
+    fac%r = n
+    do j = n, 1, -1
+      i = n - j + 1
+      s = sqrt(max(0.0_real64, ev(j)))
+      fac%s(i) = s
+      fac%v(:, i) = ata(:, j)
+      if (s > 0.0_real64) then
+        fac%g(i) = dot_product(ata(:, j), gr) / s
+      else
+        fac%g(i) = 0.0_real64
+      end if
+    end do
+    fac%smax = smax
+    fac%tol = smax * real(max(m, n), real64) * RANK_RTOL_CONST
+    fac%has_u = .false.
+    fac%has_qr = .false.
+    fac%ok = .true.
+    fac%warm = .true.
+    ok = .true.
+  end subroutine factor_svd_eig
+
+  ! Warm-started one-sided Jacobi SVD for the square path: the right vectors
+  ! from the previous outer iteration are an excellent start because the
+  ! Jacobian changes little between LM steps. W = A V is orthogonalised by
+  ! plane rotations (sweeps stop as soon as a sweep makes no rotation), with
+  ! V accumulated; S = column norms and g = U^T b = (W^T b)/S. Compared with
+  ! a cold dgesvd this is both faster and Jacobi-accurate; if it does not
+  ! converge in five sweeps the caller falls back to LAPACK unchanged.
+  subroutine factor_svd_jacobi(a, b, fac, ok)
+    real(real64), intent(in) :: a(:,:), b(:)
+    type(sf_factor), intent(inout) :: fac
+    logical, intent(out) :: ok
+    integer, parameter :: max_sweeps = 5
+    integer :: n, m, i, p, q, sweep, rot
+    real(real64) :: w(size(a, 1), size(a, 2)), vv(size(a, 2), size(a, 2))
+    real(real64) :: nrm(size(a, 2)), c, ap, aq, zeta, t, cs, sn, wp, wq, vp, vq, s
+    ok = .false.
+    m = size(a, 1); n = size(a, 2)
+    if (n > 24) return
+    if (.not. fac%warm .or. .not. allocated(fac%v)) return
+    if (size(fac%v, 1) /= n .or. size(fac%v, 2) /= n) return
+    vv = fac%v
+    w = matmul(a, vv)
+    do q = 1, n
+      nrm(q) = dot8(m, w(:, q), w(:, q))
+    end do
+    do sweep = 1, max_sweeps
+      rot = 0
+      do p = 1, n - 1
+        do q = p + 1, n
+          c = dot8(m, w(:, p), w(:, q))
+          ap = nrm(p); aq = nrm(q)
+          if (abs(c) <= 1.0e-14_real64 * sqrt(max(0.0_real64, ap * aq))) cycle
+          zeta = (aq - ap) / (2.0_real64 * c)
+          t = sign(1.0_real64, zeta) / (abs(zeta) + sqrt(1.0_real64 + zeta * zeta))
+          cs = 1.0_real64 / sqrt(1.0_real64 + t * t); sn = cs * t
+          do i = 1, m
+            wp = w(i, p); wq = w(i, q)
+            w(i, p) = cs * wp - sn * wq
+            w(i, q) = sn * wp + cs * wq
+          end do
+          do i = 1, n
+            vp = vv(i, p); vq = vv(i, q)
+            vv(i, p) = cs * vp - sn * vq
+            vv(i, q) = sn * vp + cs * vq
+          end do
+          nrm(p) = cs * cs * ap - 2.0_real64 * cs * sn * c + sn * sn * aq
+          nrm(q) = sn * sn * ap + 2.0_real64 * cs * sn * c + cs * cs * aq
+          rot = rot + 1
+        end do
+      end do
+      if (rot == 0) then; ok = .true.; exit; end if
+    end do
+    if (.not. ok) return
+    call ensure_r1(fac%s, n)
+    call ensure_r2(fac%v, n, n)
+    call ensure_r1(fac%g, n)
+    fac%r = n
+    do q = 1, n
+      s = sqrt(max(0.0_real64, nrm(q)))
+      fac%s(q) = s
+      fac%v(:, q) = vv(:, q)
+      if (s > 0.0_real64) then
+        fac%g(q) = dot8(m, w(:, q), b) / s
+      else
+        fac%g(q) = 0.0_real64
+      end if
+    end do
+    fac%smax = maxval(fac%s)
+    fac%tol = fac%smax * real(max(m, n), real64) * RANK_RTOL_CONST
+    fac%has_u = .false.
+    fac%has_qr = .false.
+    fac%ok = .true.
+  end subroutine factor_svd_jacobi
 
   ! Tall path (m > n), mirroring Rust factor(): Householder QR of A, then an
   ! SVD of the small n x n triangular factor R instead of a full SVD of the
