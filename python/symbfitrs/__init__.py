@@ -66,7 +66,7 @@ class FitResult:
     def start_params(self) -> np.ndarray:
         starts = self._extra and self._extra[2]
         rows = [self.params] if starts is None else starts[1]
-        return np.asarray(rows, dtype=float).reshape(-1, len(self.names))
+        return np.array(rows, dtype=float, ndmin=2)  # an error result has one empty row
 
     @property
     def history_ms(self) -> np.ndarray:

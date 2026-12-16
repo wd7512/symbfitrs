@@ -17,7 +17,6 @@ RawOptions = tuple[
     float | None,
     float | None,
     bool,
-    int | None,
 ]
 Stats = tuple[int, float, int, int, Extra | None]
 RawResult = tuple[list[str], list[float], float, str, str, str, Stats]

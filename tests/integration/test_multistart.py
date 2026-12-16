@@ -115,3 +115,9 @@ def test_multi_start_runs_under_transforms_and_a_step_limit():
 def test_start_lengths_are_validated():
     with pytest.raises(ValueError, match="p0 has 2 values, the model has 3 parameters"):
         _exp().fit(X, Y, p0=np.ones((2, 2)))
+
+
+def test_an_error_result_reports_one_empty_start():
+    (r,) = sf.Pool(threads=1).fit_many([("a*", X, Y)], variables=["x"])
+    assert r.status == "error"
+    assert r.start_params.shape == (1, 0) and r.start_losses.shape == (1,)
