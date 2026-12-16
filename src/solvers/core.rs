@@ -73,8 +73,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let bounds = BOUNDED.then(|| Bounds::new(n, &o.lower, &o.upper));
     // Steps can be capped (step_limit, or the logit tail cap): a clipped step is then not
     // evidence of convergence.
-    let capped = o.step_limit.is_some()
-        || (o.transforms.iter().flatten()).any(|t| matches!(t, Some(Transform::Logit(..))));
+    let capped = BOUNDED
+        && (o.step_limit.is_some()
+            || (o.transforms.iter().flatten()).any(|t| matches!(t, Some(Transform::Logit(..)))));
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
@@ -140,7 +141,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 // after rejected capped trials, lambda was inflated by the retries: a tiny
                 // step is damping at work, not stationarity
-                if BOUNDED && retried && capped {
+                if retried && capped {
                     return Ok(Status::Stalled);
                 }
                 return Ok(f.tracker().converged("xtol"));
@@ -201,8 +202,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             retried |= clipped;
         };
         // accepted; under a cap, a clipped step's tiny reduction is the clip, not convergence
-        let small_f =
-            !(BOUNDED && clipped && capped) && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
+        let small_f = !(clipped && capped) && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
