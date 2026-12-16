@@ -309,18 +309,6 @@ def compile(  # noqa: A001 (the natural name for the API)
     return Model(core, expr)
 
 
-def _job_bounds(params, bounds, own, seen):
-    # Shared bounds name the parameters they apply to, so record this job's
-    # parameters in `seen` (a shared name matching no job is reported later);
-    # the job's own bounds then override the shared ones by name.
-    if bounds:
-        seen.update(params)
-    merged = {k: v for k, v in bounds.items() if k in params}
-    if own:
-        merged.update(own)
-    return _bounds(params, merged) if merged else None
-
-
 class Pool:
     """Fits many (expression, data) jobs on `threads` threads (default: all cores)."""
 
@@ -376,7 +364,12 @@ class Pool:
                         if key not in params_cache:
                             params_cache[key] = _core.compile(expr, names, None).params
                         params = params_cache[key]
-                job_bounds = _job_bounds(params, bounds, own, seen) if bounds or own else None
+                job_bounds = None
+                if bounds or own:
+                    seen.update(params)
+                    merged = {k: v for k, v in bounds.items() if k in params}
+                    merged.update(own or {})
+                    job_bounds = _bounds(params, merged) if merged else None
                 raw.append((model, expr, names, _args(names, x, y, weights, start), job_bounds))
             except (ValueError, TypeError) as e:  # e.g. a 2-D p0: only this job fails
                 errors[i] = str(e)
