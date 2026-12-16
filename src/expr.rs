@@ -427,12 +427,14 @@ impl Graph {
         let n = grads.len();
         // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
         let deps = self.depends(n);
-        // A switch parameter can have zero derivative without being linear.
+        // A switch parameter can have zero derivative without being linear, and one inside a
+        // mod argument a constant derivative: mod's jumps make it nonlinear.
         let mut switches = vec![0u64; n.div_ceil(64)];
         for (i, node) in self.nodes[..=f as usize].iter().enumerate() {
             let cond = match *node {
                 Node::Select(c, _, _) => c as usize,
                 Node::Bin(Bin::Lt | Bin::Le, _, _) => i,
+                Node::Bin(Bin::Mod, a, _) => a as usize,
                 _ => continue,
             };
             for (word, bits) in switches.iter_mut().zip(&deps[cond]) {
@@ -902,6 +904,7 @@ mod tests {
     fn mod_is_euclidean_with_a_positive_constant_period() {
         let c = compile("a + mod(x - c, 360)", &vars(), None).unwrap();
         assert_eq!(c.params, ["a", "c"]);
+        assert_eq!(c.linear, [0]); // c shifts the jumps, so it is not linear
         let th = [5.0, 0.0];
         let f = eval(&c.f, &[-370.0, -10.0, 0.0, 350.0, 369.5], &th);
         for (got, want) in f[0].iter().zip([355.0, 355.0, 5.0, 355.0, 14.5]) {

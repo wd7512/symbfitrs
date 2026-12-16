@@ -292,6 +292,13 @@ def test_mod_nonfinite_inputs_and_constant_folding():
         np.testing.assert_array_equal(runtime.jacobian([x], theta), folded.jacobian([0.0], theta))
 
 
+def test_mod_phase_offset_is_fitted_nonlinearly():
+    x = np.linspace(0, 720, 145)
+    # Solving c as linear (it has constant derivative) gave a=4.83, c=-4.83 even from the truth.
+    r = sf.compile("a + mod(x - c, 360)").fit(x, 5 + np.mod(x - 20, 360), p0=[5.0, 20.0])
+    assert r["a"] == pytest.approx(5.0) and r["c"] == pytest.approx(20.0)
+
+
 def _exp_problem():
     x = np.linspace(0, 5, 60)
     return x, 2.0 * np.exp(-0.7 * x) + 0.3

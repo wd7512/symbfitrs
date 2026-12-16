@@ -57,8 +57,8 @@ BUDGETS = {
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
-    # +17 (owner-approved, #275): mod(x, period) parser, tape op and derivatives.
-    "src/expr.rs": 767,
+    # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
+    "src/expr.rs": 768,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
