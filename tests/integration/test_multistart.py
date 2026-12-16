@@ -24,6 +24,24 @@ def test_a_spent_budget_reports_a_deadline_and_keeps_every_start():
     assert r.start_params.shape == (3, 3)  # every start still ran and was reported
 
 
+def test_work_limits_skip_the_staged_estimator_for_every_start():
+    # A recognised peak shape (see test_budgets): the staged estimator would move each start
+    # before any counted evaluation, so a zero work budget must return every start unchanged.
+    x = 0.01 + 0.99 * np.arange(128) / 127.0
+    y = 2.0 / (1.0 + (-0.5 + x) ** 2 / 0.01) + 0.3
+    m = sf.compile("a/(1 + (-b + x)**2/c**2) + d")
+    starts = [[9.0, 9.0, 9.0, 9.0], [8.0, 7.0, 6.0, 5.0]]
+    for limit in ({"max_nfev": 0}, {"max_steps": 0}):
+        r = m.fit(x, y, p0=starts, budget_ms=None, **limit)
+        assert r.steps == 0 and r.nfev == (0 if "max_nfev" in limit else 2)
+        np.testing.assert_array_equal(r.start_params[:, 1:3], [[9.0, 9.0], [7.0, 6.0]])
+
+
+def test_an_empty_start_array_is_rejected():
+    with pytest.raises(ValueError, match="at least one"):
+        _exp().fit(X, Y, p0=np.empty((0, 3)))
+
+
 def test_every_start_failing_is_one_failure_reporting_each_start():
     m = sf.compile("exp(a*x)")  # each start overflows before any progress
     r = m.fit(X, np.zeros_like(X), p0=[[100.0], [200.0], [300.0]])

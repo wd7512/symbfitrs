@@ -149,8 +149,8 @@ def _args(variables, x, y, weights, p0):
 def _starts(p0) -> list[float] | list[list[float]]:
     """Several starts (or an array start) as nested or flat lists; `_args` handles None."""
     a = np.asarray(p0, dtype=np.float64)
-    if a.ndim not in (1, 2):
-        raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row)")
+    if a.ndim not in (1, 2) or not len(a):
+        raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row, at least one)")
     return a.tolist()
 
 
