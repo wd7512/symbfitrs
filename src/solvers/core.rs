@@ -238,7 +238,6 @@ fn xtol_stalled(step_limit_is_some: bool, retried: bool) -> bool {
 
 /// Damping update ratio for an accepted trial; a clipped trial with no predicted
 /// reduction counts as no agreement (rho = 0).
-#[cold]
 #[inline(never)]
 fn accepted_rho(clipped: bool, pred: f64, sse: f64, sse_t: f64) -> f64 {
     if clipped && pred <= 0.0 {
@@ -250,7 +249,6 @@ fn accepted_rho(clipped: bool, pred: f64, sse: f64, sse_t: f64) -> f64 {
 
 /// Whether an accepted step's reduction is small enough for ftol convergence; a
 /// clipped step under a step limit is the clip at work, not convergence.
-#[cold]
 #[inline(never)]
 fn ftol_small(
     clipped: bool,
@@ -264,7 +262,6 @@ fn ftol_small(
 }
 
 /// Record that a clipped trial was rejected this iteration (see the xtol test in `run`).
-#[cold]
 #[inline(never)]
 fn note_retry(retried: bool, clipped: bool) -> bool {
     retried | clipped
