@@ -1008,9 +1008,11 @@ contains
     logical, intent(in) :: has_grad
     real(real64), intent(out) :: scale
     type(sf_lmfac), intent(inout) :: fac
-    integer :: m, n, i, j
+    integer :: m, n, i, j, info_d
     logical :: ok, accept1
-    real(real64) :: lo, hi, smax2, rowsum
+    real(real64) :: lo, hi, smax2, rowsum, thresh, rcond
+    real(real64), allocatable :: dwork_a(:)
+    integer, allocatable :: diwork_a(:)
     call lmfac_free(fac)
     scale = 0.0_real64
     m = size(a, 1); n = size(a, 2)
@@ -1026,12 +1028,25 @@ contains
         do i = 2, n
           lo = min(lo, fac%wl(i, i)); hi = max(hi, fac%wl(i, i))
         end do
-        ! Match Rust's LmFactor::new: the normal-equations fast path needs
-        ! only a successful Cholesky with pivot spread above FAST_PIVOT.
-        ! The extra dtrcon tier that used to live here (accept down to
-        ! 1e-7 * hi when rcond > 1e-8) accepted steps on nearly singular
-        ! normal matrices that Rust solves with the SVD instead.
-        accept1 = is_finite(hi) .and. lo > FAST_PIVOT * hi
+        ! EXPERIMENT (band): restore the dtrcon tier that wsM removed --
+        ! accept normal equations down to a much looser pivot spread when the
+        ! 1-norm condition estimate says the Cholesky factor is usable.
+        thresh = max(1.0e-7_real64, 1.0e5_real64 * real(max(m, n), real64) * RANK_RTOL_CONST)
+        accept1 = is_finite(hi) .and. lo > thresh * hi
+        if (accept1 .and. lo <= FAST_PIVOT * hi) then
+          if (n <= 512) then
+            block
+              real(real64) :: dwork_s(3 * n)
+              integer :: diwork_s(n)
+              call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, dwork_s, diwork_s, info_d)
+            end block
+          else
+            allocate(dwork_a(3 * n), diwork_a(n))
+            call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, dwork_a, diwork_a, info_d)
+            deallocate(dwork_a, diwork_a)
+          end if
+          accept1 = info_d == 0 .and. rcond > 1.0e-8_real64
+        end if
         if (accept1) then
           call ensure_r1(fac%g, n)
           call ensure_r2(fac%damped, n, n)
