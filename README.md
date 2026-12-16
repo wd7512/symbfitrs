@@ -39,7 +39,23 @@ let data = Data {
     y: vec![1.0, 3.0, 5.0],
     ..Default::default()
 };
-let result = model.fit(data, &FitOptions::default())?;
+let result = model.fit(data.clone(), &FitOptions::default())?;
+```
+
+The Rust crate keeps the original `Data`, `FitOptions`, `FitResult` and `FitJob` layouts.
+For work limits, multiple starts, transforms or traces, use `symbfitrs::advanced` and
+`model.fit_advanced` or `advanced::fit_many`. Existing data and options convert with
+`.into()`. For example, given the same model and data as above,
+
+```rust
+use symbfitrs::advanced;
+
+let options = advanced::FitOptions {
+    max_nfev: Some(100),
+    trace: true,
+    ..Default::default()
+};
+let result = model.fit_advanced(data.into(), &options)?;
 ```
 
 `status` describes how the fit ended. `converged` is true when the status is

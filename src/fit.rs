@@ -19,7 +19,7 @@ use crate::solvers::core::Opts;
 use crate::solvers::full::{solve_maybe, z_space, FullLsq};
 use crate::solvers::varpro::VarPro;
 use crate::solvers::Status;
-use crate::tracker::{cols_of, Stop, Tracker};
+use crate::tracker::{Stop, Tracker};
 
 /// The algorithm a problem needs, decided once before any solver runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +82,6 @@ pub(crate) fn fit_with(
             &mut FullLsq { prob, tr },
             &DVector::from_column_slice(&theta0),
             &opts_z,
-            cols_of(&opts_z, None),
         ),
     }
 }
@@ -136,17 +135,18 @@ fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
 
 /// VarPro on the nonlinear block, handing rank-deficient cases to full LM.
 fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &Opts) -> Status {
-    let pick = |b: &Option<Vec<f64>>| {
-        b.as_ref()
-            .map(|b| prob.nonlin.iter().map(|&i| b[i]).collect::<Vec<_>>())
-    };
+    fn pick<T: Copy>(values: &Option<Vec<T>>, indices: &[usize]) -> Option<Vec<T>> {
+        values
+            .as_ref()
+            .map(|v| indices.iter().map(|&i| v[i]).collect())
+    }
     let mut vp_opts = opts.clone();
-    vp_opts.lower = pick(&opts.lower);
-    vp_opts.upper = pick(&opts.upper);
-    let cols = cols_of(opts, Some(&prob.nonlin));
+    vp_opts.lower = pick(&opts.lower, &prob.nonlin);
+    vp_opts.upper = pick(&opts.upper, &prob.nonlin);
+    vp_opts.transforms = pick(&opts.transforms, &prob.nonlin);
     let mut vp = VarPro::new(prob, tr);
     let beta0 = vp.beta_of(theta0);
-    let status = solve_maybe(&mut vp, &beta0, &vp_opts, cols);
+    let status = solve_maybe(&mut vp, &beta0, &vp_opts);
     if !matches!(status, Status::Converged | Status::Stalled) || !vp.zero_rank() {
         return status;
     }
@@ -155,7 +155,6 @@ fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &
         &mut FullLsq { prob, tr },
         &DVector::from_column_slice(theta0),
         opts,
-        cols_of(opts, None),
     )
 }
 

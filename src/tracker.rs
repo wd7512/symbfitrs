@@ -7,7 +7,6 @@
 use std::time::Instant;
 
 use crate::problem::Transform;
-use crate::solvers::core::Opts;
 use crate::solvers::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,27 +189,23 @@ pub(crate) fn to_opt_bounds(
     Some((lo_vec, hi_vec))
 }
 
-/// Whether any entry of a per-parameter transform spec is `Some`.
-pub(crate) fn any_transform(spec: &[Option<Transform>]) -> bool {
-    spec.iter().any(|t| t.is_some())
-}
-
-/// The transform of each solver column under `o`, or `None` when `o` carries
-/// no transforms (the plain path then allocates nothing). `idx` maps solver
-/// columns to parameter indices (`None` = identity, for the full problem).
-pub(crate) fn cols_of(o: &Opts, idx: Option<&[usize]>) -> Option<Vec<Option<Transform>>> {
-    let spec = o.transforms.as_deref().filter(|s| any_transform(s))?;
-    Some(idx.map_or_else(|| spec.to_vec(), |v| v.iter().map(|&i| spec[i]).collect()))
+/// Reject a trial outside the open domain before it reaches the best-so-far record.
+pub(crate) fn valid_trial(cols: &[Option<Transform>], theta: &[f64]) -> bool {
+    cols.iter().zip(theta).all(|(t, &v)| match t {
+        None => true,
+        Some(Transform::Log) => v > 0.0 && v.is_finite(),
+        Some(Transform::Logit(lo, hi)) => *lo < v && v < *hi,
+    })
 }
 
 /// Physical starts → optimised starts, per parameter; `None` if any transformed
 /// start lies outside its domain. Identity entries pass through unchanged.
 pub(crate) fn to_opt_vec(spec: &[Option<Transform>], theta: &[f64]) -> Option<Vec<f64>> {
-    let mut out = Vec::with_capacity(theta.len());
-    for (&t, s) in theta.iter().zip(spec) {
-        out.push(s.map_or(Some(t), |x| x.opt_of(t))?);
-    }
-    Some(out)
+    theta
+        .iter()
+        .zip(spec)
+        .map(|(&t, s)| s.map_or(Some(t), |x| x.opt_of(t)))
+        .collect()
 }
 
 /// Sampling interval for a problem of `m` residuals and `p` parameters. The work

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use nalgebra::DMatrix;
 
-use crate::driver::Data;
+use crate::advanced::Data;
 use crate::expr::{bin_f, un_f, Compiled};
 use crate::tape::{Bound, Op, Program};
 
@@ -57,12 +57,20 @@ pub enum Transform {
 
 impl Transform {
     /// Physical θ at optimised z (may overflow to ∞ for `Log`; the solver then
-    /// rejects the trial as non-finite). The logit form needs no branch: for
-    /// very negative z, exp(−z) overflows to ∞ and the quotient is exactly 0.
+    /// rejects the trial as non-finite). Compute the logit distance from the
+    /// nearer endpoint to avoid overflow and preserve small representable tails.
     pub(crate) fn phys(&self, z: f64) -> f64 {
         match self {
             Transform::Log => z.exp(),
-            Transform::Logit(lo, hi) => lo + (hi - lo) / (1.0 + (-z).exp()),
+            Transform::Logit(lo, hi) => {
+                let e = (-z.abs()).exp();
+                let tail = (hi - lo) * e / (1.0 + e);
+                if z < 0.0 {
+                    lo + tail
+                } else {
+                    hi - tail
+                }
+            }
         }
     }
 
@@ -99,22 +107,15 @@ impl Transform {
         // overflow (midpoint derivative span/4 is then unrepresentable).
         let bad_logit = matches!(self, Transform::Logit(..))
             && !(a.is_finite() && b.is_finite() && a < b && (b - a).is_finite());
-        if bad_logit || hi <= a || lo >= b {
+        if bad_logit || lo.is_nan() || hi.is_nan() || lo > hi || hi <= a || lo >= b {
             return Err("bounds do not meet the transform's domain");
         }
-        let zl = if lo <= a {
-            f64::NEG_INFINITY
-        } else {
-            self.opt_of(lo).ok_or("outside domain")?
-        };
-        let zh = if hi >= b {
-            f64::INFINITY
-        } else {
-            self.opt_of(hi).ok_or("outside domain")?
-        };
-        (zl <= zh)
-            .then_some((zl, zh))
-            .ok_or("bounds outside the transform's domain")
+        // Disjoint intervals were rejected above, so only an outer
+        // endpoint can fail the inverse mapping.
+        Ok((
+            self.opt_of(lo).unwrap_or(f64::NEG_INFINITY),
+            self.opt_of(hi).unwrap_or(f64::INFINITY),
+        ))
     }
 }
 

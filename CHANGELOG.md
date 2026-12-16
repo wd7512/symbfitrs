@@ -5,7 +5,11 @@ not listed here.
 
 ## 0.3.6 (2026-12-16)
 
-New options, all opt-in; defaults and existing calls behave as before.
+The Python and crate-root Rust fitting APIs remain compatible. In Rust, use
+`symbfitrs::advanced` with `Model::fit_advanced` or `advanced::fit_many` for the new controls.
+Code using lower-level modules may need changes. Exhaustive matches must handle
+`solvers::Status::Limit` and `tape::Bin::Mod`, and `solvers::core::Opts` literals need
+`transforms` and `step_limit` or a `..Default::default()` update.
 
 - Work budgets (#269): `budget_ms=None` with `max_iterations` (accepted steps) or
   `max_nfev` (evaluations) in `Model.fit` and `Pool.fit_many`; the limit that stopped a fit

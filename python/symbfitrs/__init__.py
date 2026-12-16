@@ -244,9 +244,9 @@ class Model:
         `step_limit=r` (finite, > 0) caps every LM step at |Δθᵢ| ≤ r(1 + |θᵢ|) — for a
         transformed parameter, at |Δzᵢ| ≤ r(1 + |zᵢ|) in the optimised variable z, not θ —
         with the predicted reduction computed for the clipped step; while set, variable
-        projection is off so linear parameters are capped too. `None` (the default) is uncapped.
-        The cap limits LM steps only; starting-point estimation/structural initialisation
-        before LM is not capped.
+        projection is off so linear parameters are capped too. Logit coordinates always use
+        r ≤ 1 to avoid jumping into the opposite flat tail. With `None` (default), only this
+        safeguard applies. Starting-point estimation before LM is uncapped.
 
         A 2-D `p0` fits each row in turn with an equal share of the budget left; the lowest loss
         wins and `start_losses` / `start_params` report every start. `nfev`, `n_nonfinite` and

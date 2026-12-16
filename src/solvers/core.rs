@@ -70,12 +70,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     o: &Opts,
 ) -> Result<Status, Stop> {
     let (n, m) = f.dims();
-    let bounds = Bounds::new(n, &o.lower, &o.upper).or_else(|| {
-        BOUNDED.then(|| Bounds {
-            lo: DVector::from_element(n, f64::NEG_INFINITY),
-            hi: DVector::from_element(n, f64::INFINITY),
-        })
-    });
+    let bounds = BOUNDED.then(|| Bounds::new(n, &o.lower, &o.upper));
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
@@ -159,7 +154,13 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 );
                 free.iter().fold(false, |moved, &j| {
                     let mut value = xt[j].clamp(b.lo[j], b.hi[j]);
-                    if let Some(limit) = o.step_limit {
+                    // A logit step crossing zero can overshoot into the flat
+                    // opposite tail. Allow at most one log-odds unit past zero.
+                    let limit = match o.transforms.as_ref().and_then(|v| v[j]) {
+                        Some(Transform::Logit(..)) => Some(o.step_limit.unwrap_or(1.0).min(1.0)),
+                        _ => o.step_limit,
+                    };
+                    if let Some(limit) = limit {
                         let cap = limit * (1.0 + x[j].abs());
                         value = value.clamp(x[j] - cap, x[j] + cap);
                     }

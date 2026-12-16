@@ -8,8 +8,8 @@ use std::time::Duration;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::problem::Transform;
-use crate::{driver, tape, Data, FitJob, FitOptions, FitResult, Model as RustModel};
+use crate::advanced::{self, CompiledModel as RustModel, Data, FitJob, FitOptions, FitResult};
+use crate::{problem::Transform, tape};
 
 fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
     match b.as_chunks::<8>() {
@@ -188,7 +188,7 @@ impl Model {
             })
             .transpose()?;
         py.detach(|| {
-            self.0.fit(
+            self.0.fit_advanced(
                 d,
                 &FitOptions {
                     budget_ms: budget_ms.unwrap_or(f64::INFINITY),
@@ -214,7 +214,7 @@ impl Model {
 #[pyfunction]
 #[pyo3(signature = (expr, variables, params=None))]
 fn compile(expr: &str, variables: Vec<String>, params: Option<Vec<String>>) -> PyResult<Model> {
-    driver::compile(expr, &variables, params.as_deref())
+    advanced::compile(expr, &variables, params.as_deref())
         .map(|c| Model(Arc::new(c)))
         .map_err(PyValueError::new_err)
 }
@@ -236,8 +236,8 @@ fn raw_jobs(
     jobs.into_iter()
         .map(|(model, expr, variables, raw, bounds)| {
             let model = match model {
-                Some(m) => driver::FitModel::Compiled(m.get().0.clone()),
-                None => driver::FitModel::Expression(expr, variables),
+                Some(m) => advanced::FitModel::Compiled(m.get().0.clone()),
+                None => advanced::FitModel::Expression(expr, variables),
             };
             let data = data(raw)?;
             let (lower, upper) =
@@ -277,7 +277,7 @@ fn fit_many(
     let results = py.detach(|| {
         std::thread::scope(|s| {
             let worker = s.spawn(|| {
-                let results = driver::fit_many(jobs, threads, &done, &cancel);
+                let results = advanced::fit_many(jobs, threads, &done, &cancel);
                 *completed.lock().unwrap() = true;
                 wake.notify_one();
                 results
