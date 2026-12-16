@@ -41,23 +41,23 @@ impl Default for Opts {
 }
 
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
-    let bounded = o.lower.is_some() || o.upper.is_some();
-    let solved = match (bounded, o.step_limit.is_some()) {
-        (false, false) => run::<F, false, false>(f, x0, o),
-        (false, true) => run::<F, false, true>(f, x0, o),
-        (true, false) => run::<F, true, false>(f, x0, o),
-        (true, true) => run::<F, true, true>(f, x0, o),
+    let solved = if o.lower.is_none() && o.upper.is_none() {
+        run::<F, false>(f, x0, o)
+    } else {
+        run::<F, true>(f, x0, o)
     };
-    solved.unwrap_or(Status::Deadline)
+    match solved {
+        Ok(s) => s,
+        Err(Stop::Deadline) => Status::Deadline,
+    }
 }
 
-/// The LM loop. `BOUNDED` and `CAPPED` are const parameters chosen once per fit, so the
-/// default path compiles to the original loop and only those instantiations carry their work.
-/// `inline(never)` keeps the four instantiations out of `solve`: inlined there they double
-/// its body, and the uncapped instantiation gains a `step_free` call the base loop never made.
+/// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
+/// original closed-form loop; only the bounded instantiation carries the active-set work.
+/// Work limits and the step cap are plain runtime checks rather than const parameters, which
+/// doubled the compiled LM loop.
 #[allow(clippy::too_many_lines)]
-#[inline(never)]
-fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
+fn run<F: Lsq, const BOUNDED: bool>(
     f: &mut F,
     x0: &DVector<f64>,
     o: &Opts,
@@ -65,7 +65,11 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
     let (n, m) = f.dims();
     let bounds = Bounds::new(n, &o.lower, &o.upper);
     let mut x = x0.clone(); // the driver clamps the start into any bounds
+    let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
+    if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
+        return Ok(Status::Limit("max_nfev"));
+    }
     let mut sse = f.residual(&x, &mut r)?;
     if !sse.is_finite() {
         return Ok(Status::Failure("non-finite initial residual".into()));
@@ -84,7 +88,7 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
     let mut progressed = false;
     loop {
         if sse <= floor {
-            return Ok(Status::Converged);
+            return Ok(f.tracker().converged("exact"));
         }
         if !f.jacobian(&x, &mut js)? {
             return Ok(f.tracker().nonfinite_abort(progressed));
@@ -101,7 +105,7 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
             (None, base)
         };
         if cosine <= o.gtol {
-            return Ok(Status::Converged);
+            return Ok(f.tracker().converged("gtol"));
         }
         let selected = free
             .as_ref()
@@ -123,26 +127,27 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
             // If clipped trials were rejected this iteration, lambda was inflated by those
             // retries, so a tiny step is damping at work, not stationarity: stall.
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
-                if CAPPED && retried {
+                if o.step_limit.is_some() && retried {
                     return Ok(Status::Stalled);
                 }
-                return Ok(Status::Converged);
+                return Ok(f.tracker().converged("xtol"));
+            }
+            if max_iterations.is_some_and(|m| f.tracker().steps >= m) {
+                return Ok(Status::Limit("max_iterations"));
             }
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
             }
             let mut clipped = false;
-            if BOUNDED || CAPPED {
+            if BOUNDED || o.step_limit.is_some() {
                 for j in 0..n {
                     let mut value = xt[j];
                     if BOUNDED {
                         let b = bounds.as_ref().expect("bounded run has bounds");
                         value = value.clamp(b.lo[j], b.hi[j]);
                     }
-                    if CAPPED {
-                        // The `CAPPED` dispatch guarantees `Some` here.
-                        let limit =
-                            o.step_limit.expect("capped run has a limit") * (1.0 + x[j].abs());
+                    if let Some(limit) = o.step_limit {
+                        let limit = limit * (1.0 + x[j].abs());
                         value = value.clamp(x[j] - limit, x[j] + limit);
                     }
                     clipped |= value != xt[j];
@@ -155,6 +160,9 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
                 step.copy_from(&delta.component_mul(&d));
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
+            }
+            if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
+                return Ok(Status::Limit("max_nfev"));
             }
             let sse_t = f.residual(&xt, &mut rt)?;
             if sse_t.is_finite() && sse_t < sse {
@@ -180,7 +188,7 @@ fn run<F: Lsq, const BOUNDED: bool, const CAPPED: bool>(
         f.tracker().steps += 1;
         progressed = true;
         if small_f {
-            return Ok(Status::Converged);
+            return Ok(f.tracker().converged("ftol"));
         }
     }
 }

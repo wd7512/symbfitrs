@@ -30,20 +30,29 @@ BUDGETS = {
     "src/special.rs": 70,
     "src/fit.rs": 112,
     "src/tracker.rs": 150,
-    "src/python.rs": 220,
+    # +9 (owner-approved, #270): this feature's own production lines.
+    # +13 (owner-approved, #269): this feature's own production lines.
+    "src/python.rs": 242,
     "src/problem.rs": 250,
     "src/driver.rs": 292,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
-    "src/solvers/core.rs": 220,
+    # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
+    "src/solvers/core.rs": 227,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     "src/expr.rs": 750,
-    "python/symbfitrs/__init__.py": 250,
+    # +19 (owner-approved, #273): output-bounds check and its public docstring live in
+    # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
+    # +5 (owner-approved, #277): this feature's own production lines.
+    # +10 (owner-approved, #270): this feature's own production lines.
+    # +11 (owner-approved, #270): _result fills FitResult.__dict__ directly (~0.5 µs/fit faster).
+    # +23 (owner-approved, #269): +12 own lines, +11 from docstrings merged with #270.
+    "python/symbfitrs/__init__.py": 316,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }

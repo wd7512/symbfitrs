@@ -42,16 +42,6 @@ fn route(prob: &Problem, no_projection: bool) -> Route {
     }
 }
 
-/// A bounded fit starts inside the box: the solvers begin here and
-/// an unrecorded fit returns it. Unbounded fits skip the pass.
-pub(crate) fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
-    let Some(o) = opts else { return };
-    for (i, v) in theta0.iter_mut().enumerate() {
-        let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
-        *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
-    }
-}
-
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
     fit_with(prob, theta0, tr, &Opts::default())
@@ -85,8 +75,22 @@ pub(crate) fn fit_with(
     }
 }
 
+/// A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
+/// returns it. Unbounded fits skip the pass.
+pub(crate) fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
+    if let Some(o) = opts {
+        for (i, v) in theta0.iter_mut().enumerate() {
+            let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+            *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
+        }
+    }
+}
+
 /// One projected solve with α = Φ⁺(y − c); the left basis is not needed.
 fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
+    if tr.max_nfev.is_some_and(|m| tr.nfev >= m) {
+        return Status::Limit("max_nfev");
+    }
     let solved = tr.timed(|| {
         let (m, k) = (prob.m, prob.lin.len());
         let theta0 = vec![0.0; prob.p];
@@ -105,7 +109,7 @@ fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
         Ok(Some((theta, sse))) => {
             tr.record(&theta, sse);
             if sse.is_finite() {
-                Status::Converged
+                tr.converged("linear")
             } else {
                 Status::Failure("non-finite linear solve".into())
             }

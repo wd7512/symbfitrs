@@ -2,8 +2,18 @@ from collections.abc import Callable
 
 RawData = tuple[list[bytes], bytes, bytes | None, list[float] | None]
 RawBounds = tuple[list[float], list[float]]
+RawOptions = tuple[
+    float | None,
+    int | None,
+    int | None,
+    bool,
+    float | None,
+    float | None,
+    float | None,
+    float | None,
+]
 Stats = tuple[int, float, int, int, tuple[list[float], list[float]] | None]
-RawResult = tuple[list[str], list[float], float, str, str, Stats]
+RawResult = tuple[list[str], list[float], float, str, str, str, Stats]
 
 RANK_RTOL: float  # rank cut-off: singular values below RANK_RTOL·σ_max·max(m, n) are zero
 
@@ -17,20 +27,26 @@ class Model:
     def fit(
         self,
         raw: RawData,
-        budget_ms: float,
+        budget_ms: float | None,
         history: bool,
         lower: list[float] | None = None,
         upper: list[float] | None = None,
+        ftol: float | None = None,
+        xtol: float | None = None,
+        gtol: float | None = None,
+        max_iterations: int | None = None,
+        max_nfev: int | None = None,
         step_limit: float | None = None,
     ) -> RawResult: ...
     def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
+    def rescore(self, raw: RawData, candidates: list[list[float]]) -> list[tuple[float, float]]: ...
 
 RawJob = tuple[Model | None, str, list[str], RawData, RawBounds | None]
 
 def compile(expr: str, variables: list[str], params: list[str] | None = None) -> Model: ...
 def fit_many(
     jobs: list[RawJob],
-    options: tuple[float, bool, float | None],
+    options: RawOptions,
     threads: int,
     progress: Callable[[int], object] | None = None,
 ) -> list[tuple[RawResult | None, str]]: ...
