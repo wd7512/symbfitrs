@@ -19,6 +19,15 @@ module sf_linalg
     ! Basis::Tall keeps (QR, Ur) and forms U on demand in jacobian().
     logical :: has_qr = .false.
     real(real64), allocatable :: qr_a(:,:), qr_tau(:), qr_ur(:,:)
+    ! Cached LAPACK workspace + optimal lwork per routine for (ws_m, ws_n):
+    ! factor_svd_tall/form_u otherwise pay a query call and two alloc cycles
+    ! per routine per factorisation. Kept across factor_free (the fac objects
+    ! live for a whole lm_solve); invalidated when (m, n) changes. Workspace
+    ! size does not affect LAPACK arithmetic, so results are unchanged.
+    real(real64), allocatable :: ws(:)
+    integer, allocatable :: iws(:)
+    integer :: ws_m = 0, ws_n = 0
+    integer :: lw_qrf = 0, lw_svd = 0, lw_org = 0
   end type sf_factor
 
   type, public :: sf_projection
@@ -50,8 +59,26 @@ module sf_linalg
 
 contains
 
+  ! Grow the cached workspace buffers to at least need doubles / needi ints.
+  subroutine fac_ws_grow(f, need, needi)
+    type(sf_factor), intent(inout) :: f
+    integer, intent(in) :: need, needi
+    if (allocated(f%ws) .and. size(f%ws) >= need) then
+      if (needi <= 0 .or. (allocated(f%iws) .and. size(f%iws) >= needi)) return
+    end if
+    if (.not. allocated(f%ws) .or. size(f%ws) < need) then
+      if (allocated(f%ws)) deallocate(f%ws)
+      allocate(f%ws(need))
+    end if
+    if (needi > 0 .and. (.not. allocated(f%iws) .or. size(f%iws) < needi)) then
+      if (allocated(f%iws)) deallocate(f%iws)
+      allocate(f%iws(needi))
+    end if
+  end subroutine fac_ws_grow
+
   subroutine factor_free(f)
     type(sf_factor), intent(inout) :: f
+    ! NOTE: f%ws/f%iws and the lw_* cache intentionally survive (see sf_factor).
     if (allocated(f%s)) deallocate(f%s)
     if (allocated(f%v)) deallocate(f%v)
     if (allocated(f%g)) deallocate(f%g)
@@ -73,16 +100,22 @@ contains
     m = fac%m; n = fac%n
     allocate(qthin(m, n))
     qthin = fac%qr_a
-    allocate(work(1)); lwork = -1
-    call dorgqr(m, n, n, qthin, m, fac%qr_tau, work, lwork, info)
-    lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
-    call dorgqr(m, n, n, qthin, m, fac%qr_tau, work, lwork, info)
-    deallocate(work)
+    if (fac%lw_org == 0 .or. fac%ws_m /= m .or. fac%ws_n /= n) then
+      fac%ws_m = m; fac%ws_n = n; fac%lw_org = 0
+      allocate(work(1)); lwork = -1
+      call dorgqr(m, n, n, qthin, m, fac%qr_tau, work, lwork, info)
+      fac%lw_org = int(work(1)) + 1; deallocate(work)
+    end if
+    call fac_ws_grow(fac, fac%lw_org, 0)
+    call dorgqr(m, n, n, qthin, m, fac%qr_tau, fac%ws, size(fac%ws), info)
+
     if (info /= 0) then; deallocate(qthin); return; end if
     allocate(fac%u(m, n))
     call dgemm('N', 'N', m, n, n, 1.0_real64, qthin, m, fac%qr_ur, n, 0.0_real64, fac%u, m)
+
     deallocate(qthin)
     fac%has_u = .true.
+
   end subroutine factor_form_u
 
   subroutine proj_free(p)
@@ -165,30 +198,50 @@ contains
     real(real64), intent(out) :: ata(:,:)
     integer :: m, n, i, j
     m = size(a, 1); n = size(a, 2)
+    if (n >= 8 .and. m >= 32) then
+      call gram_syrk(a, ata, m, n)
+    else
+      do j = 1, n
+        do i = j, n
+          ata(i, j) = dot8(m, a(:, i), a(:, j))
+          ata(j, i) = ata(i, j)
+        end do
+      end do
+    end if
+
+  end subroutine gram_mat
+
+  ! BLAS syrk computes the lower triangle ~9x faster than the hand dot loop
+  ! at 396x50; mirror it into the strict upper (callers read both triangles).
+  ! Explicit-shape dummies: the compiler copies if an actual arrives
+  ! non-contiguous, so the lda=m assumption always holds.
+  subroutine gram_syrk(a, ata, m, n)
+    integer, intent(in) :: m, n
+    real(real64), intent(in) :: a(m, n)
+    real(real64), intent(out) :: ata(n, n)
+    integer :: i, j
+    call dsyrk('L', 'T', n, m, 1.0_real64, a, m, 0.0_real64, ata, n)
     do j = 1, n
-      do i = j, n
-        ata(i, j) = dot8(m, a(:, i), a(:, j))
+      do i = j + 1, n
         ata(j, i) = ata(i, j)
       end do
     end do
-  end subroutine gram_mat
+  end subroutine gram_syrk
 
   subroutine chol_factor(ata, L, ok)
     real(real64), intent(in) :: ata(:,:)
     real(real64), intent(out) :: L(:,:)
     logical, intent(out) :: ok
-    integer :: n, info, i, j
+    integer :: n, info
     n = size(ata, 1)
     L = ata
     call dpotrf('L', n, L, n, info)
     ok = info == 0
-    if (.not. ok) return
-    ! dpotrf fills lower triangle; zero the strict upper for clarity of diag use.
-    do i = 1, n
-      do j = i + 1, n
-        L(i, j) = 0.0_real64
-      end do
-    end do
+    if (.not. ok) then; return; end if
+    ! Strict upper keeps the input values: every consumer reads only the
+    ! lower triangle/diagonal (cho_solve_*, dtrcon 'L'), so zeroing it was
+    ! pure overhead.
+
   end subroutine chol_factor
 
   subroutine cho_solve_vec(L, b, x)
@@ -205,6 +258,7 @@ contains
       x(i) = (y(i) - dot_product(L(i + 1:n, i), x(i + 1:n))) / L(i, i)
     end do
     deallocate(y)
+
   end subroutine cho_solve_vec
 
   subroutine cho_solve_mat(L, B, X)
@@ -221,6 +275,7 @@ contains
       X(i, :) = (Y(i, :) - matmul(L(i + 1:n, i), X(i + 1:n, :))) / L(i, i)
     end do
     deallocate(Y)
+
   end subroutine cho_solve_mat
 
   subroutine factor_svd(a, b, want_u, fac)
@@ -295,18 +350,27 @@ contains
     integer :: m, n, lwork, info, i, j
     real(real64), allocatable :: work(:), awork(:,:), rwork(:,:), ur(:,:), vt(:,:)
     real(real64), allocatable :: tau(:), qtb(:)
+    integer, allocatable :: iwork(:)
+    real(real64) :: dqtb
     m = size(a, 1); n = size(a, 2)
     allocate(awork(m, n), tau(n), qtb(m), rwork(n, n), ur(n, n), vt(n, n), &
       fac%s(n), fac%v(n, n), fac%g(n))
     awork = a
     qtb = b
+    if (fac%ws_m /= m .or. fac%ws_n /= n) then
+      fac%ws_m = m; fac%ws_n = n; fac%lw_qrf = 0; fac%lw_svd = 0; fac%lw_org = 0
+    end if
     ! QR: A = Q R (reflectors in awork, R in its upper triangle)
-    allocate(work(1)); lwork = -1
-    call dgeqrf(m, n, awork, m, tau, work, lwork, info)
-    lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
-    call dgeqrf(m, n, awork, m, tau, work, lwork, info)
+    if (fac%lw_qrf == 0) then
+      allocate(work(1)); lwork = -1
+      call dgeqrf(m, n, awork, m, tau, work, lwork, info)
+      fac%lw_qrf = int(work(1)) + 1; deallocate(work)
+    end if
+    call fac_ws_grow(fac, fac%lw_qrf, 0)
+    call dgeqrf(m, n, awork, m, tau, fac%ws, size(fac%ws), info)
+
     if (info /= 0) then
-      deallocate(work, awork, tau, qtb, rwork, ur, vt); call factor_free(fac); return
+      deallocate(awork, tau, qtb, rwork, ur, vt); call factor_free(fac); return
     end if
     ! Extract R (n x n upper triangle) before awork is overwritten by Q.
     rwork = 0.0_real64
@@ -315,27 +379,33 @@ contains
         rwork(i, j) = awork(i, j)
       end do
     end do
-    ! qtb <- Q^T b
-    lwork = -1
-    call dormqr('L', 'T', m, 1, n, awork, m, tau, qtb, m, work, lwork, info)
-    lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
-    call dormqr('L', 'T', m, 1, n, awork, m, tau, qtb, m, work, lwork, info)
-    deallocate(work)
-    if (info /= 0) then
-      deallocate(awork, tau, qtb, rwork, ur, vt); call factor_free(fac); return
-    end if
-    ! SVD of R: R = Ur S Vt
-    allocate(work(1)); lwork = -1
-    call dgesvd('S', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
-    lwork = int(work(1)) + 1; deallocate(work); allocate(work(lwork))
+    ! qtb <- Q^T b by direct reflector application
     do j = 1, n
-      do i = 1, n
-        rwork(i, j) = 0.0_real64
-        if (i <= j) rwork(i, j) = awork(i, j)
+      if (tau(j) == 0.0_real64) cycle
+      dqtb = tau(j) * (qtb(j) + dot8(m - j, awork(j + 1:m, j), qtb(j + 1:m)))
+      qtb(j) = qtb(j) - dqtb
+      do i = j + 1, m
+        qtb(i) = qtb(i) - dqtb * awork(i, j)
       end do
     end do
-    call dgesvd('S', 'S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, info)
-    deallocate(work, rwork)
+
+    ! SVD of R: R = Ur S Vt (dgesdd: ~2x faster on these factors)
+    if (fac%lw_svd == 0) then
+      allocate(iwork(8 * n))
+      allocate(work(1)); lwork = -1
+      call dgesdd('S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, iwork, info)
+      fac%lw_svd = int(work(1)) + 1; deallocate(work, iwork)
+      do j = 1, n
+        do i = 1, n
+          rwork(i, j) = 0.0_real64
+          if (i <= j) rwork(i, j) = awork(i, j)
+        end do
+      end do
+    end if
+    call fac_ws_grow(fac, fac%lw_svd, 8 * n)
+    call dgesdd('S', n, n, rwork, n, fac%s, ur, n, vt, n, fac%ws, size(fac%ws), fac%iws, info)
+    deallocate(rwork)
+
     if (info /= 0) then
       deallocate(awork, tau, qtb, ur, vt); call factor_free(fac); return
     end if
@@ -364,6 +434,7 @@ contains
       deallocate(awork, tau, qtb, ur, vt)
     end if
     fac%ok = .true.
+
   end subroutine factor_svd_tall
 
   subroutine factor_solve_with_g(fac, out)
@@ -660,6 +731,7 @@ contains
           allocate(dwork(3 * n), diwork(n))
           call dtrcon('1', 'L', 'N', n, fac%wl, n, rcond, dwork, diwork, info_d)
           deallocate(dwork, diwork)
+
           accept1 = info_d == 0 .and. rcond > 1.0e-8_real64
         end if
         if (accept1) then
@@ -684,6 +756,7 @@ contains
             smax2 = max(smax2, rowsum)
           end do
           scale = sqrt(smax2)
+
           return
         end if
       end if
@@ -692,17 +765,19 @@ contains
     if (.not. fac%fac%ok) then; fac%kind = 0; return; end if
     fac%kind = 2
     scale = fac%fac%smax
+
   end subroutine lmfac_new
 
   real(real64) function lmfac_step(fac, a, lam, out) result(pred)
     type(sf_lmfac), intent(inout) :: fac
     real(real64), intent(in) :: a(:,:), lam
     real(real64), intent(inout) :: out(:)
-    integer :: n, i, m
+    integer :: n, i, m, info_lm
     logical :: ok
     pred = 0.0_real64
     if (fac%kind == 2) then
       pred = factor_step(fac%fac, lam, out)
+
       return
     end if
     if (fac%kind /= 1) then
@@ -716,7 +791,11 @@ contains
     do i = 1, n
       fac%damped(i, i) = fac%damped(i, i) + lam
     end do
-    call chol_factor(fac%damped, fac%wl, ok)
+    ! dpotrf in place on the scratch copy (chol_factor would copy it again);
+    ! cho_solve_vec below reads only the lower triangle.
+    fac%wl = fac%damped
+    call dpotrf('L', n, fac%wl, n, info_lm)
+    ok = info_lm == 0
     if (.not. ok) then
       out = 0.0_real64; return
     end if
@@ -738,6 +817,7 @@ contains
     if (.not. is_finite(pred)) then
       out = 0.0_real64; pred = 0.0_real64
     end if
+
   end function lmfac_step
 
 end module sf_linalg
