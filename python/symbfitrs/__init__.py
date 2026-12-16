@@ -3,8 +3,7 @@
 model = symbfitrs.compile("a*exp(-b*x) + c")
 result = model.fit(x, y, budget_ms=5)
 
-results = symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...], budget_ms=5)
-"""
+results = symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...], budget_ms=5)"""
 
 from __future__ import annotations
 
@@ -115,6 +114,18 @@ def _args(variables, x, y, weights, p0):
     return xs, yb, w, None if p0 is None else [float(v) for v in p0]
 
 
+def _transforms(params, transforms):
+    # Names are checked here; the kind and the logit interval are validated by
+    # the Rust side (an unknown kind or lo >= hi is a ValueError from the fit).
+    out = [None] * len(params)
+    for name, spec in transforms.items():
+        if name not in params:
+            raise ValueError(f"unknown parameter {name!r} in transforms; expected one of {params}")
+        kind, lo, hi = ("log", 0.0, 0.0) if spec == "log" else spec
+        out[params.index(name)] = (kind, float(lo), float(hi))
+    return out
+
+
 def _budget(budget_ms, max_iterations, max_nfev):
     if budget_ms is None and max_iterations is None and max_nfev is None:
         raise ValueError("budget_ms=None requires max_iterations or max_nfev")
@@ -169,34 +180,41 @@ class Model:
     def fit(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
         max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
-        ftol=None, xtol=None, gtol=None
+        transforms=None, ftol=None, xtol=None, gtol=None
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`, or with
         no deadline when `budget_ms=None` (which then requires `max_iterations` or `max_nfev`).
         `nfev` counts the initial evaluation and every rejected or non-finite trial; `steps`
         counts only accepted updates (linear route: none). `bounds={name: (lo, hi)}` keeps params
         in their box (None side free, lo==hi fixes). `ftol`/`xtol`/`gtol` override the stopping
-        tolerances (finite and non-negative; see `FitResult.reason`)."""
+        tolerances (finite and non-negative; see `FitResult.reason`).
+        `transforms={name: "log"}` optimises z = log θ (so θ > 0) and `("logit", lo, hi)` optimises
+        z = logit θ on (lo, hi): starts and results stay in physical units, a start outside the
+        domain is a ValueError, bounds are mapped into the optimised space (a log bound at or
+        below zero is unreachable, logit bounds are the interval itself), and transforming a
+        linear parameter disables variable projection for that fit (full LM instead)."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
+        xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
         if budget_ms is not None and max_iterations is None and max_nfev is None:
-            return _result(self._core.fit(data, float(budget_ms), False, lower, upper, ftol, xtol, gtol))
+            return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf, ftol, xtol, gtol))
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, False, lower, upper, ftol, xtol, gtol, max_iterations, max_nfev))
+        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
         max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
-        ftol=None, xtol=None, gtol=None
+        transforms=None, ftol=None, xtol=None, gtol=None
     ) -> FitResult:
-        """Fit, record elapsed times and strictly improving losses, and allow `bounds`,
+        """Fit, record elapsed times and strictly improving losses, and allow `bounds`/`transforms`,
         work limits and tolerances as in `fit`."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
+        xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
         if budget_ms is not None and max_iterations is None and max_nfev is None:
-            return _result(self._core.fit(data, float(budget_ms), True, lower, upper, ftol, xtol, gtol))
+            return _result(self._core.fit(data, float(budget_ms), True, lower, upper, xf, ftol, xtol, gtol))
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, True, lower, upper, ftol, xtol, gtol, max_iterations, max_nfev))
+        return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev))
     # fmt: on
 
     def _evaluate(self, x, params, jacobian):

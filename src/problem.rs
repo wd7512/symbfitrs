@@ -43,6 +43,81 @@ impl Tape {
     }
 }
 
+/// An opt-in reparameterisation of one parameter: the solver works in the
+/// optimised variable `z`, the model always sees the physical `θ = phys(z)`.
+/// Starts and results stay physical; `opt_of` is the inverse used for starts
+/// and bounds, and returns `None` outside the open domain.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Transform {
+    /// θ = exp(z) ∈ (0, ∞): for positive parameters spanning orders of magnitude.
+    Log,
+    /// θ = lo + (hi − lo)·σ(z) ∈ (lo, hi): a parameter confined to a finite interval.
+    Logit(f64, f64),
+}
+
+impl Transform {
+    /// Physical θ at optimised z (may overflow to ∞ for `Log`; the solver then
+    /// rejects the trial as non-finite). The logit form needs no branch: for
+    /// very negative z, exp(−z) overflows to ∞ and the quotient is exactly 0.
+    pub(crate) fn phys(&self, z: f64) -> f64 {
+        match self {
+            Transform::Log => z.exp(),
+            Transform::Logit(lo, hi) => lo + (hi - lo) / (1.0 + (-z).exp()),
+        }
+    }
+
+    /// dθ/dz at z, for the chain rule on Jacobian columns.
+    pub(crate) fn deriv(&self, z: f64) -> f64 {
+        let t = self.phys(z);
+        match self {
+            Transform::Log => t,
+            // Ratio first: (t-lo)*(hi-t) overflows for spans above ~1e154
+            // although the derivative itself is finite (see tests below).
+            Transform::Logit(lo, hi) => ((t - lo) / (hi - lo)) * (hi - t),
+        }
+    }
+
+    /// Optimised z for a physical θ, or `None` if θ is outside the open domain.
+    pub(crate) fn opt_of(&self, theta: f64) -> Option<f64> {
+        match self {
+            Transform::Log => (theta > 0.0 && theta.is_finite()).then(|| theta.ln()),
+            Transform::Logit(lo, hi) => {
+                (*lo < theta && theta < *hi).then(|| (theta - lo).ln() - (hi - theta).ln())
+            }
+        }
+    }
+
+    /// Map physical bounds to optimised bounds: a side at or beyond the domain
+    /// edge becomes ∓∞ (log's ≤ 0 lower bound is unreachable anyway); bounds
+    /// disjoint from the domain are an error.
+    pub(crate) fn z_bounds(&self, lo: f64, hi: f64) -> Result<(f64, f64), &'static str> {
+        let (a, b) = match self {
+            Transform::Log => (0.0, f64::INFINITY),
+            Transform::Logit(dlo, dhi) => (*dlo, *dhi),
+        };
+        // The span must also be finite: hi-lo = ∞ would make phys/deriv
+        // overflow (midpoint derivative span/4 is then unrepresentable).
+        let bad_logit = matches!(self, Transform::Logit(..))
+            && !(a.is_finite() && b.is_finite() && a < b && (b - a).is_finite());
+        if bad_logit || hi <= a || lo >= b {
+            return Err("bounds do not meet the transform's domain");
+        }
+        let zl = if lo <= a {
+            f64::NEG_INFINITY
+        } else {
+            self.opt_of(lo).ok_or("outside domain")?
+        };
+        let zh = if hi >= b {
+            f64::INFINITY
+        } else {
+            self.opt_of(hi).ok_or("outside domain")?
+        };
+        (zl <= zh)
+            .then_some((zl, zh))
+            .ok_or("bounds outside the transform's domain")
+    }
+}
+
 pub struct Problem {
     pub p: usize,
     pub m: usize,
@@ -387,5 +462,70 @@ mod tests {
         let mut phi = DMatrix::zeros(1, 1);
         prob.separable_target(&[0.0, 0.0], &mut target, &mut phi);
         assert_eq!(target, [-0.2]);
+    }
+
+    #[test]
+    fn transform_roundtrips_and_derivatives_match_finite_differences() {
+        for (t, theta, z) in [
+            (Transform::Log, 3.7, 1.3),
+            (Transform::Logit(-2.0, 5.0), 1.1, 0.4),
+            (Transform::Logit(0.0, 1.0), 0.25, -1.1),
+        ] {
+            assert!((t.phys(t.opt_of(theta).unwrap()) - theta).abs() < 1e-12);
+            assert!((t.opt_of(t.phys(z)).unwrap() - z).abs() < 1e-12);
+            let h = 1e-6;
+            let fd = (t.phys(z + h) - t.phys(z - h)) / (2.0 * h);
+            assert!((t.deriv(z) - fd).abs() < 1e-6 * fd.abs().max(1.0), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn transform_domains_and_bounds_are_handled() {
+        assert_eq!(Transform::Log.opt_of(0.0), None);
+        assert_eq!(Transform::Log.opt_of(-1.0), None);
+        assert_eq!(Transform::Log.opt_of(f64::NAN), None);
+        assert_eq!(Transform::Logit(0.0, 1.0).opt_of(0.0), None);
+        assert_eq!(Transform::Logit(0.0, 1.0).opt_of(1.0), None);
+        assert!(Transform::Logit(1.0, 1.0)
+            .z_bounds(f64::NEG_INFINITY, f64::INFINITY)
+            .is_err());
+        assert!(Transform::Logit(0.0, f64::INFINITY)
+            .z_bounds(0.0, 1.0)
+            .is_err());
+        // A log bound at or below zero is unreachable: no lower bound in z.
+        assert_eq!(
+            Transform::Log.z_bounds(-3.0, f64::INFINITY),
+            Ok((f64::NEG_INFINITY, f64::INFINITY))
+        );
+        assert_eq!(
+            Transform::Log.z_bounds(2.0, 8.0),
+            Ok((2.0f64.ln(), 8.0f64.ln()))
+        );
+        assert!(Transform::Log.z_bounds(f64::NEG_INFINITY, 0.0).is_err());
+        // Logit endpoints map to unbounded z; disjoint bounds are rejected.
+        assert_eq!(
+            Transform::Logit(0.0, 1.0).z_bounds(0.0, 1.0),
+            Ok((f64::NEG_INFINITY, f64::INFINITY))
+        );
+        assert!(Transform::Logit(0.0, 1.0).z_bounds(2.0, 3.0).is_err());
+        assert!(Transform::Logit(0.0, 1.0).z_bounds(0.5, 0.5).is_ok());
+        // A span that overflows f64 is rejected (phys/deriv would overflow);
+        // a merely huge finite span is accepted with a finite derivative.
+        assert!(Transform::Logit(-1e308, 1e308)
+            .z_bounds(f64::NEG_INFINITY, f64::INFINITY)
+            .is_err());
+        let wide = Transform::Logit(0.0, 1e200);
+        assert!(wide.z_bounds(f64::NEG_INFINITY, f64::INFINITY).is_ok());
+        assert_eq!(Transform::Logit(-1e200, 1e200).deriv(0.0), 5e199);
+        let z = wide.opt_of(1e199).unwrap();
+        let d = wide.deriv(z);
+        assert!(d.is_finite() && (d - 9e198).abs() < 1e-12 * 9e198, "{d}");
+        // Vector helpers: an invalid transformed start fails the whole vector.
+        let spec = [None, Some(Transform::Log)];
+        assert_eq!(
+            crate::tracker::to_opt_vec(&spec, &[1.0, 2.0]),
+            Some(vec![1.0, 2.0f64.ln()])
+        );
+        assert_eq!(crate::tracker::to_opt_vec(&spec, &[1.0, 0.0]), None);
     }
 }
