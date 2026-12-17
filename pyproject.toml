@@ -1,10 +1,10 @@
 [build-system]
-requires = ["maturin>=1.9,<2"]
-build-backend = "maturin"
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "symbfitrs"
-dynamic = ["version"]
+version = "0.3.5"
 description = "Fast nonlinear least-squares fitting on millisecond CPU budgets."
 readme = "README.md"
 license = "MIT"
@@ -14,7 +14,6 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.23", "tqdm>=4.60"]
 keywords = ["curve fitting", "nonlinear least squares", "symbolic regression", "levenberg-marquardt"]
 classifiers = [
-    "License :: OSI Approved :: MIT License",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
@@ -22,7 +21,6 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
-    "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
 
@@ -53,7 +51,6 @@ baselines = [
 ]
 dev = [
     "wills-agentic-tools; python_version == '3.12.*'",
-    "maturin>=1.9,<2",
     "pytest>=8.3",
     "pytest-timeout>=2.3",
     "pytest-xdist>=3.6",
@@ -61,14 +58,10 @@ dev = [
     "ty>=0.0.1a0",
 ]
 
-[tool.maturin]
-manifest-path = "Cargo.toml"
-python-source = "python"
-module-name = "symbfitrs._core"
-features = ["python"]
-no-default-features = true
-strip = true
-include = [{ path = "LICENSE", format = "sdist" }]
+[tool.scikit-build]
+# scikit-build-core discovers the pure-Python package under python/symbfitrs
+# on its own; CMake (CMakeLists.txt) installs only the _core extension.
+cmake.args = ["-DCMAKE_BUILD_TYPE=Release"]
 
 [tool.ruff]
 line-length = 100
@@ -99,8 +92,8 @@ addopts = "-ra --dist=loadgroup"
 
 [tool.uv]
 default-groups = ["dev", "bench"]
-# rebuild the extension when the Rust sources change
-cache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "src/**/*.rs" }]
+# rebuild the extension when the Fortran/C sources change
+cache-keys = [{ file = "pyproject.toml" }, { file = "CMakeLists.txt" }, { file = "fortran/**/*.f90" }, { file = "csrc/**/*.c" }]
 
 [tool.uv.sources]
 wills-agentic-tools = { git = "https://github.com/wd7512/wills-agentic-tools", tag = "v0.2.1" }
@@ -116,7 +109,6 @@ unit_tests = "tests/unit"
 tests_dir = "tests"
 # Gate v2 tests cover bench/gate, which has no python/symbfitrs counterpart.
 mirror_exceptions = [
-    "tests/unit/test_architecture.py",
     "tests/unit/test_gate_fingerprint.py",
     "tests/unit/test_gate_panel.py",
     "tests/unit/test_gate_quality.py",
@@ -124,7 +116,6 @@ mirror_exceptions = [
     "tests/unit/test_gate_sprt.py",
     "tests/unit/test_gate_wiring.py",
     "tests/unit/test_gate_workload.py",
-    "tests/unit/test_rust_gate.py",
 ]
 changelog_dir = ".github/changes"
 changelog_exempt = ["docs/", "bench/", "tests/"]
