@@ -59,6 +59,7 @@ pub struct FitOptions {
     /// with transforms the cap applies to the optimised variable z
     /// (|Δzᵢ| ≤ r(1 + |zᵢ|)), not θ. The cap limits LM steps only;
     /// starting-point estimation/structural initialisation before LM is not capped.
+    /// Logit coordinates always use at most r = 1 to avoid jumping into the opposite flat tail.
     pub step_limit: Option<f64>,
     /// Record the start and every accepted iterate of the winning start (`FitResult.trace`).
     pub trace: bool,

@@ -6,8 +6,9 @@ not listed here.
 ## 0.4.0 (2026-12-17)
 
 The Python API is compatible: every new option is opt-in and defaults behave as before. The
-Rust crate has breaking changes: `Data`, `FitOptions` and `FitResult` gained fields, so struct
-literals need `..Default::default()`; exhaustive matches must handle `solvers::Status::Limit`
+Rust crate has breaking changes: `Data`, `FitOptions` and `FitResult` gained fields, so
+`Data` and `FitOptions` literals need `..Default::default()` and exhaustive `FitResult`
+patterns need `..`; exhaustive matches must handle `solvers::Status::Limit`
 and `tape::Bin::Mod`; and `solvers::core::Opts` literals need `transforms` and `step_limit`.
 
 - Work budgets (#269): `budget_ms=None` with `max_iterations` (accepted steps) or

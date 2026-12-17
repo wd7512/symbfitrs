@@ -25,7 +25,8 @@ pub struct Opts {
     /// Per-variable reparameterisation in optimised space; bounds above are
     /// already mapped into that space by the caller.
     pub transforms: Option<Vec<Option<Transform>>>,
-    /// Relative step cap r: |Δxᵢ| ≤ r · (1 + |xᵢ|) per step. `None` is uncapped.
+    /// Relative step cap r: |Δxᵢ| ≤ r · (1 + |xᵢ|) per step. `None` is uncapped,
+    /// except that logit-transformed columns are always capped at r ≤ 1.
     pub step_limit: Option<f64>,
 }
 
