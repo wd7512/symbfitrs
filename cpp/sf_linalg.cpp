@@ -277,7 +277,10 @@ static void gram_syrk(const double *a, std::vector<double> &ata, int m, int n) {
 }
 
 void gram_mat(const double *a, int m, int n, std::vector<double> &ata) {
-    if (n >= 8 && m >= 32) {
+    // For small n the hand dot-product path beats dsyrk's dispatch overhead
+    // (measured on Apple Accelerate: n<=12, m=200..2000 faster by hand;
+    // dsyrk wins clearly at n>=16). The hot xps shapes are m~941, n<=12.
+    if (n >= 16 && m >= 32) {
         gram_syrk(a, ata, m, n);
     } else {
         for (int j = 0; j < n; ++j) {
