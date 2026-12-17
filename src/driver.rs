@@ -12,7 +12,7 @@ use crate::fit::{clamp_start, fit, fit_with};
 use crate::problem::{Problem, Transform};
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tracker::{to_opt_vec, Tracker};
+use crate::tracker::{valid_trial, Tracker};
 
 /// Data for one fit: one column per variable, targets, optional weights and start.
 #[derive(Clone, Debug, Default)]
@@ -59,6 +59,7 @@ pub struct FitOptions {
     /// with transforms the cap applies to the optimised variable z
     /// (|Δzᵢ| ≤ r(1 + |zᵢ|)), not θ. The cap limits LM steps only;
     /// starting-point estimation/structural initialisation before LM is not capped.
+    /// Logit coordinates always use at most r = 1 to avoid jumping into the opposite flat tail.
     pub step_limit: Option<f64>,
     /// Record the start and every accepted iterate of the winning start (`FitResult.trace`).
     pub trace: bool,
@@ -90,7 +91,7 @@ impl FitOptions {
 }
 
 /// Validate the bounds, transforms and tolerances once per fit and hand them to the solver.
-fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
+fn solver_opts(p: usize, o: &FitOptions, has_xf: bool) -> Result<Opts, String> {
     for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
             return Err(format!("{side} bounds must have {p} values"));
@@ -116,7 +117,7 @@ fn solver_opts(p: usize, o: &FitOptions) -> Result<Opts, String> {
     let mut opts = Opts {
         lower: o.lower.clone(),
         upper: o.upper.clone(),
-        transforms: o.transforms.clone(),
+        transforms: if has_xf { o.transforms.clone() } else { None },
         step_limit: o.step_limit,
         ..Opts::default()
     };
@@ -334,13 +335,15 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         || options.gtol.is_some()
         || has_xf
         || options.step_limit.is_some();
-    let opts = needs_opts.then(|| solver_opts(p, options)).transpose()?;
+    let opts = needs_opts
+        .then(|| solver_opts(p, options, has_xf))
+        .transpose()?;
     // Every start begins inside the box and inside its transforms' domains.
     for s in std::iter::once(&mut first).chain(&mut starts) {
-        clamp_start(s, &opts);
-        if has_xf && to_opt_vec(xf.expect("transforms checked above"), s).is_none() {
+        if xf.is_some_and(|spec| !valid_trial(spec, s)) {
             return Err("start outside a transformed parameter's domain".into());
         }
+        clamp_start(s, &opts);
     }
     // Work-limited fits count every evaluation, so the uncounted estimator
     // starts below must not run for them: their spectral/tanh gates stay off

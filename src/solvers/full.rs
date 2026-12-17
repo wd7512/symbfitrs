@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use super::core::{solve, Opts};
 use super::{Lsq, Status};
 use crate::problem::{Problem, Transform};
-use crate::tracker::{any_transform, to_opt_bounds, to_opt_vec, Res, Tracker};
+use crate::tracker::{to_opt_bounds, to_opt_vec, Res, Tracker};
 
 pub struct FullLsq<'a> {
     pub prob: &'a mut Problem,
@@ -43,7 +43,7 @@ impl Lsq for FullLsq<'_> {
 /// VarPro: the caller routes those fits to full LM instead.
 pub(crate) struct Transformed<'a> {
     inner: &'a mut dyn Lsq,
-    cols: Vec<Option<Transform>>,
+    cols: &'a [Option<Transform>],
 }
 
 fn phys(cols: &[Option<Transform>], x: &DVector<f64>) -> DVector<f64> {
@@ -61,13 +61,22 @@ impl Lsq for Transformed<'_> {
         self.inner.tracker()
     }
     fn residual(&mut self, x: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
-        self.inner.residual(&phys(&self.cols, x), r)
+        let theta = phys(self.cols, x);
+        // A rounded endpoint can have finite loss but a zero Jacobian. Reject
+        // it before the inner solver can record it as the best iterate.
+        if !crate::tracker::valid_trial(self.cols, theta.as_slice()) {
+            let tr = self.tracker();
+            tr.timed(|| ())?;
+            tr.n_nonfinite += 1;
+            return Ok(f64::INFINITY);
+        }
+        self.inner.residual(&theta, r)
     }
     fn accept(&mut self) {
         self.inner.accept();
     }
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
-        let ok = self.inner.jacobian(&phys(&self.cols, x), j)?;
+        let ok = self.inner.jacobian(&phys(self.cols, x), j)?;
         if ok {
             for c in 0..x.len() {
                 if let Some(t) = self.cols[c] {
@@ -85,25 +94,19 @@ type ZSpace<'a> = Option<(Cow<'a, [f64]>, Cow<'a, Opts>)>;
 /// Physical start and bounds → optimised ones, once per fit. No (or all-None)
 /// transforms return the inputs borrowed, so the plain path allocates nothing.
 pub(crate) fn z_space<'a>(opts: &'a Opts, theta0: &'a [f64]) -> ZSpace<'a> {
-    let Some(spec) = opts.transforms.as_deref().filter(|s| any_transform(s)) else {
+    let Some(spec) = opts.transforms.as_deref() else {
         return Some((Cow::Borrowed(theta0), Cow::Borrowed(opts)));
     };
     let (lower, upper) = to_opt_bounds(spec, &opts.lower, &opts.upper)?;
     let mut opts = opts.clone();
-    opts.lower = opts.lower.is_some().then_some(lower);
-    opts.upper = opts.upper.is_some().then_some(upper);
+    // Logit steps need the clipping loop even without explicit physical bounds.
+    (opts.lower, opts.upper) = (Some(lower), Some(upper));
     Some((Cow::Owned(to_opt_vec(spec, theta0)?), Cow::Owned(opts)))
 }
 
-/// `solve` through [`Transformed`] when `cols` is `Some` (see `cols_of` in
-/// the tracker), else the plain call — chosen once per fit, never in the loop.
-pub(crate) fn solve_maybe<F: Lsq>(
-    f: &mut F,
-    x: &DVector<f64>,
-    o: &Opts,
-    cols: Option<Vec<Option<Transform>>>,
-) -> Status {
-    let Some(cols) = cols else {
+/// Select the transformed solver once, with columns in solver order.
+pub(crate) fn solve_maybe<F: Lsq>(f: &mut F, x: &DVector<f64>, o: &Opts) -> Status {
+    let Some(cols) = o.transforms.as_deref() else {
         return solve(f, x, o);
     };
     solve(&mut Transformed { inner: f, cols }, x, o)
@@ -125,7 +128,7 @@ mod tests {
         };
         let mut w = Transformed {
             inner: &mut inner,
-            cols: spec,
+            cols: &spec,
         };
         let (n, m) = w.dims();
         let z0 = DVector::from_column_slice(z);

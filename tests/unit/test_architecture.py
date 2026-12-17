@@ -45,7 +45,8 @@ BUDGETS = {
     "src/problem.rs": 299,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
-    "src/driver.rs": 398,
+    # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
+    "src/driver.rs": 400,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,

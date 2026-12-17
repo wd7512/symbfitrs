@@ -683,10 +683,8 @@ impl Parser<'_> {
                 let j = match self.params.iter().position(|p| *p == name) {
                     Some(j) => j,
                     None if FUNCS.iter().any(|(f, _)| *f == name)
-                        || [
-                            "max", "min", "pow", "atan2", "expwerfc", "where", "clip", "mod",
-                        ]
-                        .contains(&name.as_str()) =>
+                        || ["max", "min", "pow", "atan2", "expwerfc", "where", "clip"]
+                            .contains(&name.as_str()) =>
                     {
                         return Err(format!("{name} is a function: write {name}(...)"));
                     }

@@ -3,9 +3,13 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## 0.3.6 (2026-12-16)
+## 0.4.0 (2026-12-17)
 
-New options, all opt-in; defaults and existing calls behave as before.
+The Python API is compatible: every new option is opt-in and defaults behave as before. The
+Rust crate has breaking changes: `Data`, `FitOptions` and `FitResult` gained fields, so
+`Data` and `FitOptions` literals need `..Default::default()` and exhaustive `FitResult`
+patterns need `..`; exhaustive matches must handle `solvers::Status::Limit`
+and `tape::Bin::Mod`; and `solvers::core::Opts` literals need `transforms` and `step_limit`.
 
 - Work budgets (#269): `budget_ms=None` with `max_iterations` (accepted steps) or
   `max_nfev` (evaluations) in `Model.fit` and `Pool.fit_many`; the limit that stopped a fit

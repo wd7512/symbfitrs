@@ -25,7 +25,8 @@ pub struct Opts {
     /// Per-variable reparameterisation in optimised space; bounds above are
     /// already mapped into that space by the caller.
     pub transforms: Option<Vec<Option<Transform>>>,
-    /// Relative step cap r: |Δxᵢ| ≤ r · (1 + |xᵢ|) per step. `None` is uncapped.
+    /// Relative step cap r: |Δxᵢ| ≤ r · (1 + |xᵢ|) per step. `None` is uncapped,
+    /// except that logit-transformed columns are always capped at r ≤ 1.
     pub step_limit: Option<f64>,
 }
 
@@ -70,12 +71,12 @@ fn run<F: Lsq, const BOUNDED: bool>(
     o: &Opts,
 ) -> Result<Status, Stop> {
     let (n, m) = f.dims();
-    let bounds = Bounds::new(n, &o.lower, &o.upper).or_else(|| {
-        BOUNDED.then(|| Bounds {
-            lo: DVector::from_element(n, f64::NEG_INFINITY),
-            hi: DVector::from_element(n, f64::INFINITY),
-        })
-    });
+    let bounds = BOUNDED.then(|| Bounds::new(n, &o.lower, &o.upper));
+    // Steps can be capped (step_limit, or the logit tail cap): a clipped step is then not
+    // evidence of convergence.
+    let capped = BOUNDED
+        && (o.step_limit.is_some()
+            || (o.transforms.iter().flatten()).any(|t| matches!(t, Some(Transform::Logit(..)))));
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
@@ -141,7 +142,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 // after rejected capped trials, lambda was inflated by the retries: a tiny
                 // step is damping at work, not stationarity
-                if BOUNDED && retried && o.step_limit.is_some() {
+                if retried && capped {
                     return Ok(Status::Stalled);
                 }
                 return Ok(f.tracker().converged("xtol"));
@@ -159,7 +160,13 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 );
                 free.iter().fold(false, |moved, &j| {
                     let mut value = xt[j].clamp(b.lo[j], b.hi[j]);
-                    if let Some(limit) = o.step_limit {
+                    // A logit step crossing zero can overshoot into the flat
+                    // opposite tail. Allow at most one log-odds unit past zero.
+                    let limit = match o.transforms.as_ref().and_then(|v| v[j]) {
+                        Some(Transform::Logit(..)) => Some(o.step_limit.unwrap_or(1.0).min(1.0)),
+                        _ => o.step_limit,
+                    };
+                    if let Some(limit) = limit {
                         let cap = limit * (1.0 + x[j].abs());
                         value = value.clamp(x[j] - cap, x[j] + cap);
                     }
@@ -196,9 +203,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             retried |= clipped;
         };
         // accepted; under a cap, a clipped step's tiny reduction is the clip, not convergence
-        let small_f = !(BOUNDED && clipped && o.step_limit.is_some())
-            && sse - sse_t <= o.ftol * sse
-            && pred <= o.ftol * sse;
+        let small_f = !(clipped && capped) && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
