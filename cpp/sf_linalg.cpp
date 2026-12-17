@@ -68,16 +68,22 @@ void ensure_r2(std::vector<double> &a, int n1, int n2) {
     a.assign(need, 0.0);
 }
 
+void ensure_i1(std::vector<int> &a, int n1) {
+    if ((int)a.size() == n1) return;
+    a.assign(n1, 0);
+}
+
 inline double sign1(double x) { return x >= 0.0 ? 1.0 : -1.0; }
 
 }  // namespace
 
 void factor_free(SfFactor &f) {
-    // NOTE: f.ws/f.iws and the lw_* cache intentionally survive (see SfFactor).
+    // NOTE: f.ws/f.iws, the scratch buffers and the lw_* cache intentionally
+    // survive (see SfFactor); u is kept allocated too - has_u guards every
+    // read, and the contents are rewritten before use.
     f.s.clear();
     f.v.clear();
     f.g.clear();
-    f.u.clear();
     f.qr_a.clear();
     f.qr_tau.clear();
     f.qr_ur.clear();
@@ -108,7 +114,8 @@ void factor_form_u(SfFactor &fac) {
     int lwork = (int)fac.ws.size();
     dorgqr_(&m, &n, &n, qthin.data(), &m, fac.qr_tau.data(), fac.ws.data(), &lwork, &info);
     if (info != 0) return;
-    fac.u.assign((size_t)m * (size_t)n, 0.0);
+    // dgemm below writes every entry (beta = 0), so no zero-fill is needed.
+    fac.u.resize((size_t)m * (size_t)n);
     const double alpha = 1.0;
     const double beta = 0.0;
     dgemm_("N", "N", &m, &n, &n, &alpha, qthin.data(), &m, fac.qr_ur.data(), &n, &beta,
@@ -121,7 +128,8 @@ void factor_form_u_blocked(SfFactor &fac, int ncol) {
     const int nb = 16;
     int m = fac.m;
     int n = fac.n;
-    fac.u.assign((size_t)m * (size_t)n, 0.0);
+    // Columns beyond ncol are never read; ncol columns are written below.
+    fac.u.resize((size_t)m * (size_t)n);
     if (ncol > 0) {
         // fac.u(1:n,1:ncol) = fac.qr_ur(:,1:ncol) (different leading dims: m vs n)
         int cols = std::min(ncol, n);
@@ -1051,27 +1059,34 @@ static void normal_fit_body(const double *a, int m, int n, const double *b, doub
     ok = true;
 }
 
-void normal_fit(const double *a, int m, int n, const double *b, double *x,
-                std::vector<double> &L, bool &ok) {
+static void normal_fit_into(const double *a, int m, int n, const double *b, double *x,
+                            std::vector<double> &L, std::vector<double> &ata,
+                            std::vector<double> &g, std::vector<double> &dr,
+                            std::vector<double> &tmp, bool &ok) {
     ok = false;
     if (n == 0 || m <= n) return;
     ensure_r2(L, n, n);
-    std::vector<double> ata((size_t)n * (size_t)n, 0.0);
-    std::vector<double> g(n, 0.0);
-    std::vector<double> dr(n, 0.0);
-    std::vector<double> tmp(m, 0.0);
+    ensure_r2(ata, n, n);
+    ensure_r1(g, n);
+    ensure_r1(dr, n);
+    ensure_r1(tmp, m);
     normal_fit_body(a, m, n, b, x, L, ata, g, dr, tmp, ok);
+}
+
+void normal_fit(const double *a, int m, int n, const double *b, double *x,
+                std::vector<double> &L, bool &ok) {
+    std::vector<double> ata, g, dr, tmp;
+    normal_fit_into(a, m, n, b, x, L, ata, g, dr, tmp, ok);
 }
 
 void projected_fit(const double *a, int m, int n, const double *b, double *alpha,
                    SfProjection &proj, bool &ok) {
     proj_free(proj);
-    // try normal equations first
+    // try normal equations first; scratch and L live in proj across calls
     ok = false;
-    std::vector<double> L((size_t)n * (size_t)n, 0.0);
-    normal_fit(a, m, n, b, alpha, L, ok);
+    normal_fit_into(a, m, n, b, alpha, proj.L, proj.nf_ata, proj.nf_g, proj.nf_dr,
+                    proj.nf_tmp, ok);
     if (ok) {
-        proj.L = std::move(L);
         proj.kind = 1;
         return;
     }
@@ -1141,17 +1156,10 @@ void lmfac_new(const double *a, int m, int n, const double *b, const double *gra
             if (accept1 && lo <= FAST_PIVOT * hi) {
                 double rcond = 0.0;
                 int info_d = 0;
-                if (n <= 512) {
-                    std::vector<double> dwork(3 * n, 0.0);
-                    std::vector<int> diwork(n, 0);
-                    dtrcon_("1", "L", "N", &n, fac.wl.data(), &n, &rcond, dwork.data(), diwork.data(),
-                            &info_d, (size_t)1, (size_t)1, (size_t)1);
-                } else {
-                    std::vector<double> dwork(3 * n, 0.0);
-                    std::vector<int> diwork(n, 0);
-                    dtrcon_("1", "L", "N", &n, fac.wl.data(), &n, &rcond, dwork.data(), diwork.data(),
-                            &info_d, (size_t)1, (size_t)1, (size_t)1);
-                }
+                ensure_r1(fac.dt_work, 3 * n);
+                ensure_i1(fac.dt_iwork, n);
+                dtrcon_("1", "L", "N", &n, fac.wl.data(), &n, &rcond, fac.dt_work.data(),
+                        fac.dt_iwork.data(), &info_d, (size_t)1, (size_t)1, (size_t)1);
                 accept1 = (info_d == 0 && rcond > 1.0e-8);
             }
             if (accept1) {

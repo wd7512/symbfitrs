@@ -42,6 +42,8 @@ struct SfProjection {
     std::vector<double> L;  // (n, n)
     SfFactor fac;
     std::vector<int> keep;  // 0-based singular indices (kept)
+    // Reused scratch for the normal-equations attempt (one per projection).
+    std::vector<double> nf_ata, nf_g, nf_dr, nf_tmp;
 };
 
 struct SfLmfac {
@@ -55,6 +57,9 @@ struct SfLmfac {
     std::vector<double> wl;      // (n, n)
     std::vector<double> rhs;     // (n)
     std::vector<double> rvec;    // (m)
+    // Reused DTRCON workspaces (sized once per n).
+    std::vector<double> dt_work;
+    std::vector<int> dt_iwork;
 };
 
 constexpr double FAST_PIVOT = 1.0e-2;

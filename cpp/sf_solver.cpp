@@ -361,8 +361,9 @@ void lm_solve(SfProblem &prob, SfTracker &tr, int mode, const std::vector<double
                 if (proj_cur.fac.has_qr && ncol3 < nn3 && nn3 >= 24 && nn3 < 40) {
                     factor_form_u_blocked(proj_cur.fac, ncol3);
                 } else if (proj_cur.fac.has_qr && (nn3 >= 40 || ncol3 < nn3)) {
-                    proj_cur.fac.u.assign((size_t)mm3 * (size_t)nn3, 0.0);
-                    // u(1:nn3,1:ncol3) = qr_ur(:,1:ncol3)
+                    proj_cur.fac.u.resize((size_t)mm3 * (size_t)nn3);
+                    // u(1:nn3,1:ncol3) = qr_ur(:,1:ncol3); dormqr below
+                    // overwrites exactly those columns, and the rest are unread.
                     for (int col = 0; col < ncol3; ++col) {
                         for (int row = 0; row < nn3; ++row) {
                             proj_cur.fac.u[(size_t)col * mm3 + row] = proj_cur.fac.qr_ur[(size_t)col * nn3 + row];
@@ -375,10 +376,10 @@ void lm_solve(SfProblem &prob, SfTracker &tr, int mode, const std::vector<double
                             proj_cur.fac.qr_tau.data(), proj_cur.fac.u.data(), &mm3, &workq, &lw,
                             &inf3, (size_t)1, (size_t)1);
                     lw = (int)workq + 1;
-                    std::vector<double> wk(lw, 0.0);
+                    if ((int)proj_cur.fac.qr_wk.size() < lw) proj_cur.fac.qr_wk.assign(lw, 0.0);
                     dormqr_("L", "N", &mm3, &ncol3, &nn3, proj_cur.fac.qr_a.data(), &mm3,
-                            proj_cur.fac.qr_tau.data(), proj_cur.fac.u.data(), &mm3, wk.data(), &lw,
-                            &inf3, (size_t)1, (size_t)1);
+                            proj_cur.fac.qr_tau.data(), proj_cur.fac.u.data(), &mm3,
+                            proj_cur.fac.qr_wk.data(), &lw, &inf3, (size_t)1, (size_t)1);
                     if (inf3 == 0) {
                         proj_cur.fac.has_u = true;
                     } else {
@@ -648,7 +649,11 @@ void lm_solve(SfProblem &prob, SfTracker &tr, int mode, const std::vector<double
             if (inner_break_outer) break;
         }
         small_f = (sse - sse_t <= o.ftol * sse) && (pred <= o.ftol * sse);
-        x = xt; r = rt; sse = sse_t;
+        // xt/rt are fully overwritten by the next resid_cb, so swap instead of
+        // copying the m-vectors (x = xt; r = rt touched O(m) per accepted step)
+        x.swap(xt);
+        r.swap(rt);
+        sse = sse_t;
         accept_cb();
         tr.steps = tr.steps + 1;
         progressed = true;
