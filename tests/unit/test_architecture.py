@@ -45,7 +45,8 @@ BUDGETS = {
     "src/problem.rs": 299,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
-    "src/advanced.rs": 398,
+    # +2 (owner-approved, #294): keep dev's p0_error helper; inlining it shifted the hot code's alignment.
+    "src/advanced.rs": 400,
     # Stable 0.3.x structs and adapters for the extended driver.
     "src/driver.rs": 116,
     "src/linalg.rs": 320,

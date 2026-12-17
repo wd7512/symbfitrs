@@ -92,6 +92,10 @@ impl FitOptions {
 }
 
 /// Validate the bounds, transforms and tolerances once per fit and hand them to the solver.
+fn p0_error(got: usize, p: usize) -> String {
+    format!("p0 has {got} values, the model has {p} parameters")
+}
+
 fn solver_opts(p: usize, o: &FitOptions, has_xf: bool) -> Result<Opts, String> {
     for (side, b) in [("lower", &o.lower), ("upper", &o.upper)] {
         if b.as_ref().is_some_and(|b| b.len() != p) {
@@ -321,8 +325,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .chain(&starts)
         .find(|s| s.len() != p)
     {
-        let got = s.len();
-        return Err(format!("p0 has {got} values, the model has {p} parameters"));
+        return Err(p0_error(s.len(), p));
     }
     let xf = options.transforms.as_deref();
     let has_xf = xf.is_some_and(|s| s.iter().any(Option::is_some));
