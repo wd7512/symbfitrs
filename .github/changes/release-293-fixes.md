@@ -1,1 +1,1 @@
-Fix premature convergence in logit fits and validate transformed starts before applying bounds. Preserve bare `mod` parameters and the crate-root Rust fitting API. Extended Rust fitting controls are available through `symbfitrs::advanced`.
+Fix premature convergence in logit fits (logit steps capped at one log-odds unit; out-of-domain trials rejected) and validate transformed starts before applying bounds. Preserve bare `mod` parameters. Version 0.4.0: the Rust structs keep their new fields rather than a 0.3.5-compatible layer, which measured ~0.3% slower in STC timing.

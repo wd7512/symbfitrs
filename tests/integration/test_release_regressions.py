@@ -1,4 +1,4 @@
-"""Regression cases for the 0.3.6 release review."""
+"""Regression cases for the 0.4.0 release review."""
 
 import numpy as np
 import pytest

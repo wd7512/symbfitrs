@@ -3,13 +3,12 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## 0.3.6 (2026-12-16)
+## 0.4.0 (2026-12-17)
 
-The Python and crate-root Rust fitting APIs remain compatible. In Rust, use
-`symbfitrs::advanced` with `Model::fit_advanced` or `advanced::fit_many` for the new controls.
-Code using lower-level modules may need changes. Exhaustive matches must handle
-`solvers::Status::Limit` and `tape::Bin::Mod`, and `solvers::core::Opts` literals need
-`transforms` and `step_limit` or a `..Default::default()` update.
+The Python API is compatible: every new option is opt-in and defaults behave as before. The
+Rust crate has breaking changes: `Data`, `FitOptions` and `FitResult` gained fields, so struct
+literals need `..Default::default()`; exhaustive matches must handle `solvers::Status::Limit`
+and `tape::Bin::Mod`; and `solvers::core::Opts` literals need `transforms` and `step_limit`.
 
 - Work budgets (#269): `budget_ms=None` with `max_iterations` (accepted steps) or
   `max_nfev` (evaluations) in `Model.fit` and `Pool.fit_many`; the limit that stopped a fit

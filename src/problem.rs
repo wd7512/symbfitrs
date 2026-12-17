@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use nalgebra::DMatrix;
 
-use crate::advanced::Data;
+use crate::driver::Data;
 use crate::expr::{bin_f, un_f, Compiled};
 use crate::tape::{Bound, Op, Program};
 
