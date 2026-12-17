@@ -31,6 +31,10 @@ struct SfFactor {
     int ws_m = 0, ws_n = 0;
     int lw_qrf = 0, lw_svd = 0, lw_org = 0;
     int lw_psvd = 0;  // projected_svd's DGESDD workspace size
+    // Reused per-call scratch for the tall / projected SVD paths (survives
+    // factor_free; sized once per shape instead of malloc/free per call).
+    std::vector<double> sc_awork, sc_tau, sc_qtb, sc_rwork, sc_ur, sc_vt;
+    std::vector<double> qr_wk;  // dormqr workspace in the projected-Jacobian path
 };
 
 struct SfProjection {

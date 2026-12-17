@@ -632,17 +632,24 @@ static void factor_rsvd_jacobi(const double *rmat, const double *qtb, int n,
 }
 
 static void factor_svd_tall(const double *a, int m, int n, const double *b, bool want_u, SfFactor &fac) {
-    std::vector<double> awork((size_t)m * (size_t)n);
-    std::copy(a, a + (size_t)m * (size_t)n, awork.begin());
-    std::vector<double> tau(n, 0.0);
-    std::vector<double> qtb(m, 0.0);
-    std::copy(b, b + m, qtb.begin());
-    std::vector<double> rwork((size_t)n * (size_t)n, 0.0);
-    std::vector<double> ur((size_t)n * (size_t)n, 0.0);
-    std::vector<double> vt((size_t)n * (size_t)n, 0.0);
-    fac.s.assign(n, 0.0);
-    fac.v.assign((size_t)n * (size_t)n, 0.0);
-    fac.g.assign(n, 0.0);
+    ensure_r2(fac.sc_awork, m, n);
+    ensure_r1(fac.sc_tau, n);
+    ensure_r1(fac.sc_qtb, m);
+    ensure_r2(fac.sc_rwork, n, n);
+    ensure_r2(fac.sc_ur, n, n);
+    ensure_r2(fac.sc_vt, n, n);
+    double *awork = fac.sc_awork.data();
+    double *tau = fac.sc_tau.data();
+    double *qtb = fac.sc_qtb.data();
+    double *rwork = fac.sc_rwork.data();
+    double *ur = fac.sc_ur.data();
+    double *vt = fac.sc_vt.data();
+    std::copy(a, a + (size_t)m * (size_t)n, awork);
+    std::copy(b, b + m, qtb);
+    std::fill_n(rwork, (size_t)n * (size_t)n, 0.0);
+    ensure_r1(fac.s, n);
+    ensure_r2(fac.v, n, n);
+    ensure_r1(fac.g, n);
 
     if (fac.ws_m != m || fac.ws_n != n) {
         fac.ws_m = m; fac.ws_n = n; fac.lw_qrf = 0; fac.lw_svd = 0; fac.lw_org = 0;
@@ -652,13 +659,13 @@ static void factor_svd_tall(const double *a, int m, int n, const double *b, bool
     if (fac.lw_qrf == 0) {
         double workq = 0.0;
         int lwork = -1;
-        dgeqrf_(&m, &n, awork.data(), &m, tau.data(), &workq, &lwork, &info);
+        dgeqrf_(&m, &n, awork, &m, tau, &workq, &lwork, &info);
         fac.lw_qrf = (int)workq + 1;
     }
     fac_ws_grow(fac, fac.lw_qrf, 0);
     {
         int lwork = (int)fac.ws.size();
-        dgeqrf_(&m, &n, awork.data(), &m, tau.data(), fac.ws.data(), &lwork, &info);
+        dgeqrf_(&m, &n, awork, &m, tau, fac.ws.data(), &lwork, &info);
     }
     if (info != 0) {
         factor_free(fac);
@@ -675,12 +682,12 @@ static void factor_svd_tall(const double *a, int m, int n, const double *b, bool
         if (tau[j] == 0.0) continue;
         int len = m - (j + 1);
         double dot = 0.0;
-        if (len > 0) dot = dot8(len, awork.data() + (size_t)j * m + (j + 1), qtb.data() + (j + 1));
+        if (len > 0) dot = dot8(len, awork + (size_t)j * m + (j + 1), qtb + (j + 1));
         double dqtb = tau[j] * (qtb[j] + dot);
         qtb[j] = qtb[j] - dqtb;
         if (len > 0) {
-            double *qtail = qtb.data() + (j + 1);
-            const double *acol = awork.data() + (size_t)j * m + (j + 1);
+            double *qtail = qtb + (j + 1);
+            const double *acol = awork + (size_t)j * m + (j + 1);
             for (int i = 0; i < len; ++i) qtail[i] -= dqtb * acol[i];
         }
     }
@@ -690,7 +697,7 @@ static void factor_svd_tall(const double *a, int m, int n, const double *b, bool
         std::vector<int> iworkq(8 * n, 0);
         double workq = 0.0;
         int lwork = -1;
-        dgesdd_("S", &n, &n, rwork.data(), &n, fac.s.data(), ur.data(), &n, vt.data(), &n,
+        dgesdd_("S", &n, &n, rwork, &n, fac.s.data(), ur, &n, vt, &n,
                 &workq, &lwork, iworkq.data(), &info, (size_t)1);
         fac.lw_svd = (int)workq + 1;
         // restore rwork
@@ -704,7 +711,7 @@ static void factor_svd_tall(const double *a, int m, int n, const double *b, bool
     fac_ws_grow(fac, fac.lw_svd, 8 * n);
     {
         int lwork = (int)fac.ws.size();
-        dgesdd_("S", &n, &n, rwork.data(), &n, fac.s.data(), ur.data(), &n, vt.data(), &n,
+        dgesdd_("S", &n, &n, rwork, &n, fac.s.data(), ur, &n, vt, &n,
                 fac.ws.data(), &lwork, fac.iws.data(), &info, (size_t)1);
     }
     // deallocate rwork (automatic)
@@ -724,19 +731,16 @@ static void factor_svd_tall(const double *a, int m, int n, const double *b, bool
         for (int i = 0; i < n; ++i) {
             fac.v[(size_t)j * n + i] = vt[(size_t)i * n + j];
         }
-        fac.g[j] = dot8(n, ur.data() + (size_t)j * n, qtb.data());
+        fac.g[j] = dot8(n, ur + (size_t)j * n, qtb);
     }
     fac.smax = 0.0;
     for (int i = 0; i < n; ++i) if (fac.s[i] > fac.smax) fac.smax = fac.s[i];
     fac.tol = fac.smax * (double)std::max(m, n) * RANK_RTOL_CONST;
     if (want_u) {
-        fac.qr_a = std::move(awork);
-        fac.qr_tau = std::move(tau);
-        fac.qr_ur = std::move(ur);
+        fac.qr_a.assign(awork, awork + (size_t)m * (size_t)n);
+        fac.qr_tau.assign(tau, tau + n);
+        fac.qr_ur.assign(ur, ur + (size_t)n * (size_t)n);
         fac.has_qr = true;
-        // qtb, vt deallocated automatically
-    } else {
-        // all automatic
     }
     fac.ok = true;
 }
@@ -874,13 +878,13 @@ static void projected_svd(const double *a, int m, int n, const double *b, SfFact
     if (fac.lw_qrf == 0) {
         double workq = 0.0;
         int lwork = -1;
-        dgeqrf_(&m, &n, awork.data(), &m, tau.data(), &workq, &lwork, &info);
+        dgeqrf_(&m, &n, awork, &m, tau, &workq, &lwork, &info);
         fac.lw_qrf = (int)workq + 1;
     }
     fac_ws_grow(fac, fac.lw_qrf, 8 * n);
     {
         int lwork = (int)fac.ws.size();
-        dgeqrf_(&m, &n, awork.data(), &m, tau.data(), fac.ws.data(), &lwork, &info);
+        dgeqrf_(&m, &n, awork, &m, tau, fac.ws.data(), &lwork, &info);
     }
     if (info != 0) {
         factor_free(fac);
@@ -891,12 +895,12 @@ static void projected_svd(const double *a, int m, int n, const double *b, SfFact
         if (tau[j] == 0.0) continue;
         int len = m - (j + 1);
         double dot = 0.0;
-        if (len > 0) dot = dot8(len, awork.data() + (size_t)j * m + (j + 1), qtb.data() + (j + 1));
+        if (len > 0) dot = dot8(len, awork + (size_t)j * m + (j + 1), qtb + (j + 1));
         double f = tau[j] * (qtb[j] + dot);
         qtb[j] = qtb[j] - f;
         if (len > 0) {
-            double *qtail = qtb.data() + (j + 1);
-            const double *acol = awork.data() + (size_t)j * m + (j + 1);
+            double *qtail = qtb + (j + 1);
+            const double *acol = awork + (size_t)j * m + (j + 1);
             for (int i = 0; i < len; ++i) qtail[i] -= f * acol[i];
         }
     }
@@ -909,11 +913,10 @@ static void projected_svd(const double *a, int m, int n, const double *b, SfFact
     // Try Jacobi R-SVD
     {
         bool okj = false;
-        factor_rsvd_jacobi(rwork.data(), qtb.data(), n, fac, okj);
+        factor_rsvd_jacobi(rwork, qtb, n, fac, okj);
         if (okj) {
-            fac.qr_a = std::move(awork);
-            fac.qr_tau = std::move(tau);
-            // deallocate qtb, vt, ur, rwork automatically
+            fac.qr_a.assign(awork, awork + (size_t)m * (size_t)n);
+            fac.qr_tau.assign(tau, tau + n);
             return;
         }
     }
@@ -925,9 +928,9 @@ static void projected_svd(const double *a, int m, int n, const double *b, SfFact
     if (fac.lw_psvd == 0) {
         double workq = 0.0;
         int lwork = -1;
-        std::vector<double> qbuf = rwork;
+        std::vector<double> qbuf(rwork, rwork + (size_t)n * (size_t)n);
         std::vector<int> qiwork(8 * n, 0);
-        dgesdd_("O", &n, &n, qbuf.data(), &n, fac.s.data(), ur.data(), &n, vt.data(), &n,
+        dgesdd_("O", &n, &n, qbuf.data(), &n, fac.s.data(), ur, &n, vt, &n,
                 &workq, &lwork, qiwork.data(), &info, (size_t)1);
         if (info != 0 || !(workq > 0.0)) {
             fac.lw_psvd = std::max(1, 4 * n * n + 64 * n);
@@ -938,7 +941,7 @@ static void projected_svd(const double *a, int m, int n, const double *b, SfFact
     fac_ws_grow(fac, fac.lw_psvd, 8 * n);
     {
         int lwork = fac.lw_psvd;
-        dgesdd_("O", &n, &n, rwork.data(), &n, fac.s.data(), ur.data(), &n, vt.data(), &n,
+        dgesdd_("O", &n, &n, rwork, &n, fac.s.data(), ur, &n, vt, &n,
                 fac.ws.data(), &lwork, fac.iws.data(), &info, (size_t)1);
     }
     if (info != 0) {
@@ -952,20 +955,15 @@ static void projected_svd(const double *a, int m, int n, const double *b, SfFact
         }
         double workq = 0.0;
         int lwork = -1;
-        dgesvd_("S", "S", &n, &n, rwork.data(), &n, fac.s.data(), ur.data(), &n, vt.data(), &n,
+        dgesvd_("S", "S", &n, &n, rwork, &n, fac.s.data(), ur, &n, vt, &n,
                 &workq, &lwork, &info, (size_t)1, (size_t)1);
         lwork = (int)workq + 1;
         std::vector<double> workv(lwork, 0.0);
-        dgesvd_("S", "S", &n, &n, rwork.data(), &n, fac.s.data(), ur.data(), &n, vt.data(), &n,
+        dgesvd_("S", "S", &n, &n, rwork, &n, fac.s.data(), ur, &n, vt, &n,
                 workv.data(), &lwork, &info, (size_t)1, (size_t)1);
     }
-    std::vector<double> ur_use;
-    if (use_o) {
-        // rwork now holds Ur
-        ur_use = std::move(rwork);
-    } else {
-        ur_use = std::move(ur);
-    }
+    // rwork now holds Ur on the DGESDD 'O' path, ur on the DGESVD fallback.
+    const double *ur_use = use_o ? rwork : ur;
     if (info != 0) {
         factor_free(fac);
         return;
@@ -981,14 +979,14 @@ static void projected_svd(const double *a, int m, int n, const double *b, SfFact
         for (int i = 0; i < n; ++i) {
             fac.v[(size_t)j * n + i] = vt[(size_t)i * n + j]; // vt(j,:)
         }
-        fac.g[j] = dot8(n, ur_use.data() + (size_t)j * n, qtb.data());
+        fac.g[j] = dot8(n, ur_use + (size_t)j * n, qtb);
     }
     fac.smax = 0.0;
     for (int i = 0; i < n; ++i) if (fac.s[i] > fac.smax) fac.smax = fac.s[i];
     fac.tol = fac.smax * (double)std::max(m, n) * RANK_RTOL_CONST;
-    fac.qr_a = std::move(awork);
-    fac.qr_tau = std::move(tau);
-    fac.qr_ur = std::move(ur_use);
+    fac.qr_a.assign(awork, awork + (size_t)m * (size_t)n);
+    fac.qr_tau.assign(tau, tau + n);
+    fac.qr_ur.assign(ur_use, ur_use + (size_t)n * (size_t)n);
     fac.has_qr = true;
     fac.ok = true;
 }
