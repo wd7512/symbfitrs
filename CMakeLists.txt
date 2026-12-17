@@ -18,6 +18,9 @@ add_library(symbfitrs_core STATIC
   cpp/sf_eval.cpp
   cpp/sf_linalg.cpp
   cpp/sf_solver.cpp
+  cpp/sf_estimators.cpp
+  cpp/sf_driver.cpp
+  cpp/sf_capi.cpp
 )
 target_compile_features(symbfitrs_core PRIVATE cxx_std_17)
 target_compile_options(symbfitrs_core PRIVATE
