@@ -756,19 +756,21 @@ void factor_svd(const double *a, int m, int n, const double *b, bool want_u, SfF
     fac.qr_tau.clear();
     fac.qr_ur.clear();
     if (n == 0) return;
-    // finiteness scan (branchless form)
-    bool finite = true;
+    // finiteness scan (branchless form: accumulate, do not short-circuit, so
+    // the loop vectorises; same predicate abs(v) <= huge && v == v)
+    const double dmax = std::numeric_limits<double>::max();
+    int bad = 0;
     for (int j = 0; j < n; ++j) {
         for (int i = 0; i < m; ++i) {
             double v = a[(size_t)j * m + i];
-            finite = finite && (std::abs(v) <= std::numeric_limits<double>::max()) && (v == v);
+            bad |= (int)(!(std::abs(v) <= dmax)) | (int)(v != v);
         }
     }
     for (int i = 0; i < m; ++i) {
         double v = b[i];
-        finite = finite && (std::abs(v) <= std::numeric_limits<double>::max()) && (v == v);
+        bad |= (int)(!(std::abs(v) <= dmax)) | (int)(v != v);
     }
-    if (!finite) return;
+    if (bad) return;
     if (m > n) {
         fac.s.clear();
         fac.v.clear();
@@ -841,35 +843,43 @@ static void projected_svd(const double *a, int m, int n, const double *b, SfFact
     fac.m = m;
     fac.n = n;
     if (n == 0) return;
-    // finiteness scan
-    bool finite = true;
+    // finiteness scan (branchless accumulate form, vectorises)
+    const double dmax = std::numeric_limits<double>::max();
+    int bad = 0;
     for (int j = 0; j < n; ++j) {
         for (int i = 0; i < m; ++i) {
             double v = a[(size_t)j * m + i];
-            finite = finite && (std::abs(v) <= std::numeric_limits<double>::max()) && (v == v);
+            bad |= (int)(!(std::abs(v) <= dmax)) | (int)(v != v);
         }
     }
     for (int i = 0; i < m; ++i) {
         double v = b[i];
-        finite = finite && (std::abs(v) <= std::numeric_limits<double>::max()) && (v == v);
+        bad |= (int)(!(std::abs(v) <= dmax)) | (int)(v != v);
     }
-    if (!finite) return;
+    if (bad) return;
     if (m <= n) {
         factor_svd(a, m, n, b, true, fac);
         return;
     }
 
-    std::vector<double> awork((size_t)m * (size_t)n);
-    std::copy(a, a + (size_t)m * (size_t)n, awork.begin());
-    std::vector<double> tau(n, 0.0);
-    std::vector<double> qtb(m, 0.0);
-    std::copy(b, b + m, qtb.begin());
-    std::vector<double> rwork((size_t)n * (size_t)n, 0.0);
-    std::vector<double> ur((size_t)n * (size_t)n, 0.0);
-    std::vector<double> vt((size_t)n * (size_t)n, 0.0);
-    fac.s.assign(n, 0.0);
-    fac.v.assign((size_t)n * (size_t)n, 0.0);
-    fac.g.assign(n, 0.0);
+    ensure_r2(fac.sc_awork, m, n);
+    ensure_r1(fac.sc_tau, n);
+    ensure_r1(fac.sc_qtb, m);
+    ensure_r2(fac.sc_rwork, n, n);
+    ensure_r2(fac.sc_ur, n, n);
+    ensure_r2(fac.sc_vt, n, n);
+    double *awork = fac.sc_awork.data();
+    double *tau = fac.sc_tau.data();
+    double *qtb = fac.sc_qtb.data();
+    double *rwork = fac.sc_rwork.data();
+    double *ur = fac.sc_ur.data();
+    double *vt = fac.sc_vt.data();
+    std::copy(a, a + (size_t)m * (size_t)n, awork);
+    std::copy(b, b + m, qtb);
+    std::fill_n(rwork, (size_t)n * (size_t)n, 0.0);
+    ensure_r1(fac.s, n);
+    ensure_r2(fac.v, n, n);
+    ensure_r1(fac.g, n);
 
     if (fac.ws_m != m || fac.ws_n != n) {
         fac.ws_m = m; fac.ws_n = n; fac.lw_qrf = 0; fac.lw_svd = 0; fac.lw_org = 0;
