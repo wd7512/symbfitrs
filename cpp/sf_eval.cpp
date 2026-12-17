@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <utility>
 
 #include "sf_model.hpp"
@@ -59,6 +60,7 @@ bool ws_theta_matches(const SfWorkspace &ws, const std::vector<double> &theta) {
 void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double> &xmat,
                const std::vector<double> &theta, const SfWorkspace &donor, bool use_donor) {
     const int m = ws.m;
+    double *const regs = ws.regs.data();
     // Donor mismatch words: params where the donor's theta differs from the
     // current one. A donor register may be copied iff its dependency bits
     // avoid every mismatched param (bit-identical by construction).
@@ -105,9 +107,9 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
                 if (ws.is_scal[i]) {
                     ws.sval[i] = donor.sval[dreg];
                 } else if (m > 0) {
-                    for (int r = 0; r < m; ++r)
-                        ws.regs[(size_t)(i - 1) * m + r] =
-                            donor.regs[(size_t)(dreg - 1) * m + r];
+                    std::memcpy(regs + (size_t)(i - 1) * m,
+                                donor.regs.data() + (size_t)(dreg - 1) * m,
+                                sizeof(double) * (size_t)m);
                 }
                 continue;
             }
@@ -118,8 +120,8 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
             case OP_VAR:
                 if (m > 0) {
                     const double *xcol = xmat.data() + (size_t)prog.sub[i] * m;
-                    double *dst = ws.regs.data() + (size_t)(i - 1) * m;
-                    for (int r = 0; r < m; ++r) dst[r] = xcol[r];
+                    double *__restrict dst = regs + (size_t)(i - 1) * m;
+                    std::memcpy(dst, xcol, sizeof(double) * (size_t)m);
                 }
                 break;
             case OP_UN: {
@@ -127,8 +129,8 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
                 if (ws.is_scal[i]) {
                     ws.sval[i] = un_scalar(prog.sub[i], ws.sval[a]);
                 } else {
-                    double *dst = ws.regs.data() + (size_t)(i - 1) * m;
-                    const double *src = ws.regs.data() + (size_t)(a - 1) * m;
+                    double *__restrict dst = regs + (size_t)(i - 1) * m;
+                    const double *src = regs + (size_t)(a - 1) * m;
                     switch (prog.sub[i]) {
                         case UN_NEG:
                             for (int r = 0; r < m; ++r) dst[r] = -src[r];
@@ -215,8 +217,8 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
                 if (ws.is_scal[i]) {
                     ws.sval[i] = powi_scalar(ws.sval[a], prog.sub[i]);
                 } else {
-                    double *dst = ws.regs.data() + (size_t)(i - 1) * m;
-                    const double *src = ws.regs.data() + (size_t)(a - 1) * m;
+                    double *__restrict dst = regs + (size_t)(i - 1) * m;
+                    const double *src = regs + (size_t)(a - 1) * m;
                     switch (prog.sub[i]) {
                         case 2:
                             for (int r = 0; r < m; ++r) dst[r] = src[r] * src[r];
@@ -246,13 +248,13 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
                     ws.sval[i] = bin_scalar(prog.sub[i], ws.sval[a], ws.sval[b]);
                 } else if (ws.is_scal[a]) {
                     double av = ws.sval[a];
-                    double *dst = ws.regs.data() + (size_t)(i - 1) * m;
+                    double *__restrict dst = regs + (size_t)(i - 1) * m;
                     if (ws.is_scal[b]) {
                         // unreachable (both scalar => scal(i)), kept for safety
                         for (int r = 0; r < m; ++r)
                             dst[r] = bin_scalar(prog.sub[i], av, ws.sval[b]);
                     } else {
-                        const double *rb = ws.regs.data() + (size_t)(b - 1) * m;
+                        const double *rb = regs + (size_t)(b - 1) * m;
                         switch (prog.sub[i]) {
                             case BIN_ADD:
                                 for (int r = 0; r < m; ++r) dst[r] = av + rb[r];
@@ -281,8 +283,8 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
                     }
                 } else if (ws.is_scal[b]) {
                     double bv = ws.sval[b];
-                    double *dst = ws.regs.data() + (size_t)(i - 1) * m;
-                    const double *ra = ws.regs.data() + (size_t)(a - 1) * m;
+                    double *__restrict dst = regs + (size_t)(i - 1) * m;
+                    const double *ra = regs + (size_t)(a - 1) * m;
                     switch (prog.sub[i]) {
                         case BIN_ADD:
                             for (int r = 0; r < m; ++r) dst[r] = ra[r] + bv;
@@ -306,9 +308,9 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
                             break;
                     }
                 } else {
-                    double *dst = ws.regs.data() + (size_t)(i - 1) * m;
-                    const double *ra = ws.regs.data() + (size_t)(a - 1) * m;
-                    const double *rb = ws.regs.data() + (size_t)(b - 1) * m;
+                    double *__restrict dst = regs + (size_t)(i - 1) * m;
+                    const double *ra = regs + (size_t)(a - 1) * m;
+                    const double *rb = regs + (size_t)(b - 1) * m;
                     switch (prog.sub[i]) {
                         case BIN_ADD:
                             for (int r = 0; r < m; ++r) dst[r] = ra[r] + rb[r];
@@ -347,13 +349,13 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
                         ws.sval[i] = ws.sval[c];
                     }
                 } else {
-                    double *dst = ws.regs.data() + (size_t)(i - 1) * m;
+                    double *__restrict dst = regs + (size_t)(i - 1) * m;
                     for (int r = 0; r < m; ++r) {
                         double cv;
                         if (ws.is_scal[a]) {
                             cv = ws.sval[a];
                         } else {
-                            cv = ws.regs[(size_t)(a - 1) * m + r];
+                            cv = regs[(size_t)(a - 1) * m + r];
                         }
                         if (!(cv == cv)) {
                             dst[r] = cv;
@@ -361,13 +363,13 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
                             if (ws.is_scal[b]) {
                                 dst[r] = ws.sval[b];
                             } else {
-                                dst[r] = ws.regs[(size_t)(b - 1) * m + r];
+                                dst[r] = regs[(size_t)(b - 1) * m + r];
                             }
                         } else {
                             if (ws.is_scal[c]) {
                                 dst[r] = ws.sval[c];
                             } else {
-                                dst[r] = ws.regs[(size_t)(c - 1) * m + r];
+                                dst[r] = regs[(size_t)(c - 1) * m + r];
                             }
                         }
                     }
@@ -384,10 +386,10 @@ void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double>
 void emit_col(const SfWorkspace &ws, int reg, double *dest) {
     // Copy register reg (length ws.m) into dest(1:ws.m) -> dest[0..m-1].
     if (ws.is_scal[reg]) {
-        for (int r = 0; r < ws.m; ++r) dest[r] = ws.sval[reg];
+        std::fill_n(dest, ws.m, ws.sval[reg]);
     } else {
         const double *src = ws.regs.data() + (size_t)(reg - 1) * ws.m;
-        for (int r = 0; r < ws.m; ++r) dest[r] = src[r];
+        std::memcpy(dest, src, sizeof(double) * (size_t)ws.m);
     }
 }
 
@@ -396,7 +398,10 @@ void emit_col_scaled(const SfWorkspace &ws, int reg, double *dest, const double 
         for (int r = 0; r < ws.m; ++r) dest[r] = ws.sval[reg] * w[r];
     } else {
         const double *src = ws.regs.data() + (size_t)(reg - 1) * ws.m;
-        for (int r = 0; r < ws.m; ++r) dest[r] = src[r] * w[r];
+        double *__restrict d = dest;
+        const double *__restrict srcr = src;
+        const double *__restrict wr = w;
+        for (int r = 0; r < ws.m; ++r) d[r] = srcr[r] * wr[r];
     }
 }
 

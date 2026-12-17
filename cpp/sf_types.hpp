@@ -118,7 +118,7 @@ struct SfProgram {
     int nout = 0;
     std::vector<int> out_reg;  // 1-based
     // Per-register scalar flag, computed once at compile (build_program).
-    std::vector<bool> is_scal;  // 1-based
+    std::vector<unsigned char> is_scal;  // 1-based
     void free();               // sf_model.f90: program_free
 };
 

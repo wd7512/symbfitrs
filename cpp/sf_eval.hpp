@@ -14,7 +14,7 @@
 struct SfWorkspace {
     int m = 0;
     int nops = 0;
-    std::vector<bool> is_scal;  // 1-based copy of the program's flag
+    std::vector<unsigned char> is_scal;  // 1-based copy of the program's flag
     bool owns_scal = false;
     std::vector<double> regs;   // (m, nops) column-major
     std::vector<double> sval;   // 1-based
