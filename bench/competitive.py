@@ -54,8 +54,8 @@ def extract(results: Path, out: Path, patterns: list[str]) -> None:
         frames.append(d[CASE_COLS])
     cases = pd.concat(frames).sort_values(["suite", "problem", "start", "solver"])
     text = cases.to_csv(index=False, float_format="%.4g", lineterminator="\n")
-    with gzip.GzipFile(out, "wb", mtime=0) as fh:  # mtime=0: byte-identical reruns
-        fh.write(text.encode())
+    with out.open("wb") as raw, gzip.GzipFile("", "wb", fileobj=raw, mtime=0) as fh:
+        fh.write(text.encode())  # no name or time in the header: byte-identical reruns
 
 
 def bin_label(lo: int, hi: int, kind: str = "p") -> str:
@@ -101,7 +101,8 @@ def compare(cell: pd.DataFrame, comp: pd.DataFrame, col: str, policy: dict, rng)
         return {}
     missing = m.outcome_c.isna()  # no record (e.g. watchdog): counted as not solved
     sup = m.outcome_c.ne("unsupported")
-    s_ok, c_ok = m[col].notna(), m[f"{col}_c"].notna() & sup
+    cap = policy["cap_ms"]  # suites score to different caps; compare all at the common one
+    s_ok, c_ok = m[col].le(cap), m[f"{col}_c"].le(cap) & sup
     both = s_ok & c_ok
     logr = np.log(np.maximum(m[f"{col}_c"], 1e-6) / np.maximum(m[col], 1e-6)).where(both, 0.0)
     g = pd.DataFrame({"n": 1, "sup": sup, "s_all": s_ok, "s_sup": s_ok & sup, "c": c_ok,
@@ -212,9 +213,13 @@ def least_favourable(reg: pd.DataFrame) -> pd.DataFrame:
     """One status per cell: the worst measured comparison (unsupported/unverified rank last)."""
     rank = {s: i for i, s in enumerate(ORDER)} | {"unsupported": 4, "unverified": 5}
     r = reg.assign(rank=reg.status.map(rank), d=reg.get("delta_pp", 0).fillna(0),
-                   t=reg.get("time_ratio", 1).fillna(1))  # fmt: skip
+                   t=reg.get("time_ratio", 1).fillna(1), m=reg.get("rss_ratio", 1).fillna(1))  # fmt: skip
     keys = ["view", "row", "bin_kind", "bin", "target"]
-    return r.sort_values(keys + ["rank", "d", "t", "competitor"]).groupby(keys, sort=False).head(1)
+    return (
+        r.sort_values(keys + ["rank", "d", "t", "m", "competitor"])
+        .groupby(keys, sort=False)
+        .head(1)
+    )
 
 
 def matrix(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | None) -> list[list]:
@@ -363,7 +368,7 @@ def ram_table(tax: dict, recs: list[dict], target: str) -> str:
     solvers = sorted({r["solver"] for r in recs}, key=lambda s: (s != "symbfitrs", s))
     head = "| RAM budget | " + " | ".join(s if s == "symbfitrs" else tax["competitors"][s]["label"]
                                           for s in solvers) + " |\n|---|" + "---|" * len(solvers) + "\n"  # fmt: skip
-    body = ""
+    body, top = "", max(r["p"] for r in recs)
     for mib in tax["policy"]["ram_budgets_mib"]:
         best = []
         for s in solvers:
@@ -373,7 +378,7 @@ def ram_table(tax: dict, recs: list[dict], target: str) -> str:
                 if r["solver"] == s and r["rss_mib"] <= mib and r["time_to_target_s"][target]
             ]
             best.append(
-                f"p ≤ {max(ok):,}" + (" (largest tested)" if max(ok) == 1000 else "")
+                f"p = {max(ok):,}" + (" (largest tested)" if max(ok) == top else "")
                 if ok
                 else "none"
             )

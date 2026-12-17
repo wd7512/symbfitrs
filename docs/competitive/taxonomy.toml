@@ -7,6 +7,7 @@
 status = "proposed"            # becomes "approved" after owner review of taxonomy and policy
 time_band = 1.2                # parity band on time-to-common-target ratios (and peak RSS)
 success_margin_pp = 5.0        # success-rate difference needed to call a winner, points
+cap_ms = 25                    # common time cap: suites score to 25-1,000 ms, compare at 25
 min_problems = 3               # below this a measured cell stays unverified
 min_paired_cases = 10          # cases both solved before a time ratio counts
 unsupported_share = 0.5        # competitor rejects at least this share of cases -> unsupported
@@ -98,14 +99,13 @@ url = "https://github.com/wd7512/symbfitrs/actions/runs/50069634218"
 date = "2026-12-17"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, AMD EPYC 9V45, 2 cores/4 threads, pinned to one CPU"
-caps_ms = [1, 5, 10, 25]
 caveat = "Setup excluded; Python baselines use finite differences; targets are each suite's loose/strict; best-found references outside NIST/MGH/synthetic"
 
 [[source]]
 id = "pilot-0.3.4"
 kind = "pilot"
 row = "large_dense"
-log = "evidence/pilot-0.3.4/matched-target.log"
+log = "evidence/pilot-0.3.4/matched-target.txt"
 url = "https://github.com/wd7512/symbfitrs/actions/runs/49696389670"
 date = "2026-12-16"
 symbfitrs = "0.3.4 (PyPI)"
