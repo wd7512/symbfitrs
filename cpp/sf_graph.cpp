@@ -1099,7 +1099,7 @@ int graph_zeroed(SfGraphT &g, int id0, const std::vector<bool> &zero,
                              graph_zeroed(g, g.c[id0 + 1], zero, mkeys, mvals, nmemo));
             break;
         case OP_PARAM:
-            if (zero[g.sub[id0 + 1]]) {
+            if (zero[g.sub[id0 + 1] + 1]) {
                 r = graph_const(g, 0.0);
             } else {
                 r = id0;
