@@ -13,6 +13,7 @@
 pub mod advanced;
 pub mod constants;
 pub mod driver;
+mod engine;
 pub mod expr;
 pub mod fit;
 pub mod linalg;
