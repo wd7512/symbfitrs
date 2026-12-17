@@ -73,6 +73,10 @@ jobs:
         run: uv run --offline --no-sync -m bench.prepare
       - name: Fetch PSTR pilot data (fetched-only, SHA-256 pinned, never bundled)
         run: uv run --no-sync python -m bench.fetch_pstr
+      - name: Record benchmark CPU topology
+        run: |
+          lscpu
+          lscpu -e=CPU,CORE,SOCKET,ONLINE
       - name: Suites, one core (native and through the package)
         run: |
           for s in $SUITES; do
@@ -97,6 +101,8 @@ jobs:
           uv run --no-sync python - <<'EOF'
           import json, os, platform, subprocess
           from importlib.metadata import PackageNotFoundError, version
+
+          from bench.topology import cpu_topology
 
           def run(*cmd):
               try:
@@ -125,6 +131,7 @@ jobs:
               "symbfitrs_version": pkg("symbfitrs"),
               "cpu": cpu,
               "n_cpus": str(os.cpu_count()),
+              "cpu_topology": cpu_topology(),
               "pinning": "suites and --fitter runs: taskset -c 0; thread/throughput runs: unpinned",
               "python": platform.python_version(),
               "rustc": run("rustc", "--version"),
