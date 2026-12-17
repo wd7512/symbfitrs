@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="290" viewBox="0 0 1020 290" font-family="DejaVu Sans, sans-serif" font-size="10" role="img" aria-label="Time to MSE 1e-24 against peak RSS per solver, one panel per parameter count">
+<rect width="1020" height="290" fill="#ffffff"/>
+<text x="10" y="18" font-size="13" font-weight="bold" fill="#191919">Large dense pilot: time to MSE ≤ 1e-24 (log, x) against peak RSS (y); filled = Pareto-optimal</text>
+<rect x="50" y="40" width="190" height="200" fill="none" stroke="#999999"/>
+<text x="145.0" y="34" text-anchor="middle" fill="#191919">p = 100, n = 400</text>
+<line x1="107.4" y1="240" x2="107.4" y2="244" stroke="#999999"/>
+<text x="107.4" y="256" text-anchor="middle" fill="#666666">0.01 s</text>
+<line x1="183.5" y1="240" x2="183.5" y2="244" stroke="#999999"/>
+<text x="183.5" y="256" text-anchor="middle" fill="#666666">0.1 s</text>
+<text x="46" y="50" text-anchor="end" fill="#666666">99</text>
+<text x="46" y="240" text-anchor="end" fill="#666666">0 MiB</text>
+<circle cx="72.8" cy="71.0" r="4" fill="#191919" stroke="#191919"/>
+<text x="78.8" y="65.0" fill="#191919">L-BFGS-B</text>
+<circle cx="81.3" cy="66.1" r="4" fill="#ffffff" stroke="#191919"/>
+<text x="87.3" y="78.1" fill="#191919">symbfitrs</text>
+<circle cx="107.2" cy="72.9" r="4" fill="#191919" stroke="#191919"/>
+<text x="113.2" y="66.9" fill="#191919">SciPy lm</text>
+<circle cx="217.2" cy="73.7" r="4" fill="#191919" stroke="#191919"/>
+<text x="223.2" y="85.7" fill="#191919">SARAH</text>
+<rect x="280" y="40" width="190" height="200" fill="none" stroke="#999999"/>
+<text x="375.0" y="34" text-anchor="middle" fill="#191919">p = 250, n = 1000</text>
+<line x1="304.7" y1="240" x2="304.7" y2="244" stroke="#999999"/>
+<text x="304.7" y="256" text-anchor="middle" fill="#666666">0.01 s</text>
+<line x1="391.1" y1="240" x2="391.1" y2="244" stroke="#999999"/>
+<text x="391.1" y="256" text-anchor="middle" fill="#666666">0.1 s</text>
+<text x="276" y="50" text-anchor="end" fill="#666666">111</text>
+<text x="276" y="240" text-anchor="end" fill="#666666">0 MiB</text>
+<circle cx="305.9" cy="87.8" r="4" fill="#191919" stroke="#191919"/>
+<text x="311.9" y="81.8" fill="#191919">L-BFGS-B</text>
+<circle cx="372.7" cy="66.1" r="4" fill="#ffffff" stroke="#191919"/>
+<text x="378.7" y="78.1" fill="#191919">symbfitrs</text>
+<circle cx="401.1" cy="77.3" r="4" fill="#ffffff" stroke="#191919"/>
+<text x="407.1" y="71.3" fill="#191919">SciPy lm</text>
+<circle cx="444.1" cy="89.9" r="4" fill="#191919" stroke="#191919"/>
+<text x="450.1" y="101.9" fill="#191919">SARAH</text>
+<rect x="510" y="40" width="190" height="200" fill="none" stroke="#999999"/>
+<text x="605.0" y="34" text-anchor="middle" fill="#191919">p = 500, n = 2000</text>
+<line x1="573.3" y1="240" x2="573.3" y2="244" stroke="#999999"/>
+<text x="573.3" y="256" text-anchor="middle" fill="#666666">0.1 s</text>
+<line x1="670.6" y1="240" x2="670.6" y2="244" stroke="#999999"/>
+<text x="670.6" y="256" text-anchor="middle" fill="#666666">1 s</text>
+<text x="506" y="50" text-anchor="end" fill="#666666">164</text>
+<text x="506" y="240" text-anchor="end" fill="#666666">0 MiB</text>
+<circle cx="539.2" cy="130.4" r="4" fill="#191919" stroke="#191919"/>
+<text x="545.2" y="124.4" fill="#191919">L-BFGS-B</text>
+<circle cx="654.1" cy="66.1" r="4" fill="#ffffff" stroke="#191919"/>
+<text x="660.1" y="78.1" fill="#191919">symbfitrs</text>
+<circle cx="668.6" cy="131.5" r="4" fill="#191919" stroke="#191919"/>
+<text x="674.6" y="125.5" fill="#191919">SARAH</text>
+<circle cx="670.8" cy="94.8" r="4" fill="#ffffff" stroke="#191919"/>
+<text x="676.8" y="106.8" fill="#191919">SciPy lm</text>
+<rect x="740" y="40" width="190" height="200" fill="none" stroke="#999999"/>
+<text x="835.0" y="34" text-anchor="middle" fill="#191919">p = 1000, n = 4000</text>
+<line x1="749.8" y1="240" x2="749.8" y2="244" stroke="#999999"/>
+<text x="749.8" y="256" text-anchor="middle" fill="#666666">0.1 s</text>
+<line x1="830.8" y1="240" x2="830.8" y2="244" stroke="#999999"/>
+<text x="830.8" y="256" text-anchor="middle" fill="#666666">1 s</text>
+<line x1="911.7" y1="240" x2="911.7" y2="244" stroke="#999999"/>
+<text x="911.7" y="256" text-anchor="middle" fill="#666666">10 s</text>
+<text x="736" y="50" text-anchor="end" fill="#666666">375</text>
+<text x="736" y="240" text-anchor="end" fill="#666666">0 MiB</text>
+<circle cx="764.3" cy="179.5" r="4" fill="#191919" stroke="#191919"/>
+<text x="770.3" y="173.5" fill="#191919">L-BFGS-B</text>
+<circle cx="849.9" cy="179.9" r="4" fill="#191919" stroke="#191919"/>
+<text x="855.9" y="191.9" fill="#191919">SARAH</text>
+<circle cx="892.8" cy="66.1" r="4" fill="#ffffff" stroke="#191919"/>
+<text x="898.8" y="60.1" fill="#191919">symbfitrs</text>
+<circle cx="905.7" cy="115.5" r="4" fill="#ffffff" stroke="#191919"/>
+<text x="911.7" y="127.5" fill="#191919">SciPy lm</text>
+</svg>

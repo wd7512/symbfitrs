@@ -1,0 +1,277 @@
+# Competitive advantage map
+
+Where symbfitrs is measurably ahead of other fitters, where it is level or behind, and where
+nobody has measured yet. The statuses come from versioned evidence
+([`competitive/register.csv`](competitive/register.csv)) by fixed rules
+([`competitive/taxonomy.toml`](competitive/taxonomy.toml)). They are regenerated, not hand-edited
+(see [Updating the map](#updating-the-map)). Tracked in #291.
+
+> **Draft — awaiting owner review.** The taxonomy, the parity policy (1.2× time band, 5-point
+> success margin) and the research priorities below are proposals. Until they are approved, no
+> status here is a published competitive claim.
+
+## In two minutes
+
+- **Ahead (measured, 0.4.0):** every measured cell with p ≤ 8, for small dense, separable and
+  structured problems. symbfitrs solves at least as many cases as each of 13 alternatives and is
+  1.9–320× faster on the cases both solve (PyTorch Adam excluded: it solves almost none). Its lead is widest on separable and structured problems
+  with 33–99 parameters. There it solves 80–100% of cases at the strict target within 25 ms, while
+  the best general-purpose alternative solves 68–78%, and it is 35–1,100× faster on the cases
+  both solve (the specialised starts often solve these in one evaluation).
+- **Level:** small dense problems with 9–32 parameters (NIST, MGH, FitBenchmarking) against native
+  MINPACK and GSL LM. Success is 92% against 94%, and MINPACK takes 0.77× symbfitrs' time
+  (interval 0.51–1.16×). This is the closest race among the tested workloads.
+- **Behind (pilot, one seed):** large dense problems from p = 100 to 1,000. A hand-vectorised
+  L-BFGS reaches the same MSE 1.3× faster at p = 100 and about 39× faster at p = 1,000. At
+  p = 1,000 symbfitrs' whole-process peak RSS is about 2.9× L-BFGS's. It beats SciPy LM on time
+  but not on memory.
+- **Not measured:** sparse problems, observation counts varied independently of p, batched or
+  repeated-fit throughput against any alternative, every p > 99 apart from one pilot family, and
+  memory for every row except large dense. These are the
+  [highest-priority experiments](#research-backlog).
+- **Absolute weakness inside an advantage:** structured problems with 9–32 parameters. symbfitrs
+  wins the comparison but reaches the strict target on only 47% of cases (Stringer, best-found
+  references). Being ahead of the field is not the same as solving the class.
+
+## Runtime and success map
+
+<img alt="Runtime and success at the strict target by problem structure and parameter count. Small dense: advantage at p 1–8, parity at 9–32. Separable and structured: advantage at p 1–100. Large dense: disadvantage from p 33 to 1,000 (pilot). Sparse, large observation counts and batched throughput are unverified." src="competitive/runtime-map.svg">
+
+Each cell compares symbfitrs with every fixed competitor measured there and shows the **least
+favourable** result, so ▲ means "ahead of every alternative tested", not "ahead of the typical
+one". Main view: each suite's strict target, success within a 25 ms cap, one thread, setup
+excluded. Large-dense cells come from the pilot (MSE ≤ 1e-24, no cap).
+
+<!-- generated:runtime-strict -->
+| Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
+|---|---|---|---|---|---|---|---|---|
+| Small dense nonlinear curve fitting | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ● parity<br>vs MINPACK (Rust) | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Linear and separable nonlinear | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs VarProPy | ▲ advantage<br>vs MINPACK (Rust) | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Structured equations / specialised starts | ▲ advantage<br>vs Optimistix LM | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ▲ advantage<br>vs GSL LM (native) | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Large dense nonlinear | ? unverified | ? unverified | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified | ? unverified |
+| Sparse / local parameter dependencies | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Large observation counts (n independent of p) | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Repeated fits / symbolic regression / batched throughput | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+<!-- /generated -->
+
+<details><summary>Loose-target view</summary>
+
+<!-- generated:runtime-loose -->
+| Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
+|---|---|---|---|---|---|---|---|---|
+| Small dense nonlinear curve fitting | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ● parity<br>vs MINPACK (Rust) | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Linear and separable nonlinear | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs GSL LM (native) | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Structured equations / specialised starts | ▲ advantage<br>vs iminuit Migrad | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ▲ advantage<br>vs GSL LM (native) | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Large dense nonlinear | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Sparse / local parameter dependencies | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Large observation counts (n independent of p) | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Repeated fits / symbolic regression / batched throughput | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+<!-- /generated -->
+</details>
+
+<details><summary>Observations per parameter (n:p), strict target</summary>
+
+<!-- generated:runtime-np -->
+| Problem / workload | n:p ≤ 4 | n:p 4–16 | n:p 16–64 | n:p > 64 |
+|---|---|---|---|---|
+| Small dense nonlinear curve fitting | ● parity<br>vs GSL LM (native) | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs MINPACK (Rust) |
+| Linear and separable nonlinear | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs varpro crate | ? unverified |
+| Structured equations / specialised starts | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs VarProPy | ▲ advantage<br>vs VarProPy | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. |
+| Large dense nonlinear | ? unverified | ? unverified | ? unverified | ? unverified |
+| Sparse / local parameter dependencies | ? unverified | ? unverified | ? unverified | ? unverified |
+| Large observation counts (n independent of p) | ? unverified | ? unverified | ? unverified | ? unverified |
+| Repeated fits / symbolic regression / batched throughput | ? unverified | ? unverified | ? unverified | ? unverified |
+<!-- /generated -->
+</details>
+
+### Evidence behind each measured cell
+
+The least favourable competitor for each cell, at the strict target. Success counts all cases
+the competitor can express (supported cases), and unsolved cases count as failures. Δ is
+symbfitrs minus the competitor, in percentage points. The time ratio is the competitor's time
+over symbfitrs' (above 1 means symbfitrs is faster), as a geometric mean over the cases both
+solve. Intervals are 95% bootstraps over problems. The register has every competitor, both
+targets, unconditional success, unsupported and missing shares, and the caveats.
+
+<!-- generated:evidence -->
+| Row | p | Least favourable competitor | Status | Problems / cases | Success, symbfitrs vs competitor (supported) | Δ points [95% CI] | Time ratio [95% CI] | Source |
+|---|---|---|---|---|---|---|---|---|
+| Small dense nonlinear curve fitting | 1–8 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ▲ advantage (measured) | 114 / 177 | 92% vs 91% | +1.1 [-4.2, +6.4] | 6.90× [5.96, 8.07] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
+| Small dense nonlinear curve fitting | 9–32 | MINPACK (Rust) (native, exact derivatives) | ● parity (measured) | 18 / 49 | 92% vs 94% | -2.0 [-6.4, +0.0] | 0.77× [0.51, 1.16] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
+| Linear and separable nonlinear | 1–8 | varpro crate (native, exact derivatives) | ▲ advantage (measured) | 40 / 80 | 95% vs 94% | +1.2 [+0.0, +3.8] | 35.92× [16.14, 82.80] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
+| Linear and separable nonlinear | 9–32 | VarProPy (Python, finite differences) | ▲ advantage (measured) | 20 / 40 | 100% vs 100% | +0.0 [+0.0, +0.0] | 301.84× [283.70, 325.18] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
+| Linear and separable nonlinear | 33–100 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 40 / 80 | 100% vs 68% | +32.5 [+21.2, +45.0] | 48.62× [45.92, 51.67] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
+| Structured equations / specialised starts | 1–8 | Optimistix LM (Python/JAX, finite differences) | ▲ advantage (measured) | 338 / 626 | 93% vs 89% | +3.2 [+0.6, +5.8] | 53.67× [49.40, 58.28] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
+| Structured equations / specialised starts | 9–32 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ▲ advantage (measured) | 556 / 662 | 47% vs 44% | +3.0 [-0.6, +6.4] | 9.35× [7.45, 11.87] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
+| Structured equations / specialised starts | 33–100 | GSL LM (native) (native, exact derivatives) | ▲ advantage (measured) | 27 / 54 | 80% vs 78% | +1.9 [-5.6, +11.1] | 496.42× [429.68, 574.86] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
+| Large dense nonlinear | 33–100 | SciPy L-BFGS-B (Python, hand-vectorised gradient) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.77× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+| Large dense nonlinear | 101–250 | SciPy L-BFGS-B (Python, hand-vectorised gradient) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.17× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+| Large dense nonlinear | 251–500 | SciPy L-BFGS-B (Python, hand-vectorised gradient) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.07× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+| Large dense nonlinear | 501–1,000 | SciPy L-BFGS-B (Python, hand-vectorised gradient) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.03× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+<!-- /generated -->
+
+## Memory map
+
+Peak RSS is a separate dimension, not folded into runtime. Every number is whole-process peak
+RSS measured by `/usr/bin/time` around one fresh process. It includes the interpreter, imports,
+data and compiled model, not just the solver's own allocation. The ratio band is the same
+1.2× as for time.
+
+<img alt="Peak memory by problem structure and parameter count: only the large dense row is measured (pilot), parity at p 33–250 and disadvantage at p 251–1,000; every other cell is unverified." src="competitive/memory-map.svg">
+
+<!-- generated:memory -->
+| Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
+|---|---|---|---|---|---|---|---|---|
+| Small dense nonlinear curve fitting | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Linear and separable nonlinear | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Structured equations / specialised starts | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Large dense nonlinear | ? unverified | ? unverified | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | ? unverified | ? unverified |
+| Sparse / local parameter dependencies | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Large observation counts (n independent of p) | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+| Repeated fits / symbolic regression / batched throughput | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified | ? unverified |
+<!-- /generated -->
+
+### Speed and memory together
+
+At matched accuracy (MSE ≤ 1e-24, same start), filled points are Pareto-optimal: no other solver
+is both faster and smaller. symbfitrs is dominated by L-BFGS-B at every tested size.
+
+<img alt="Four panels, p = 100, 250, 500 and 1,000: time to MSE 1e-24 against peak RSS. L-BFGS-B is fastest and among the smallest at every size; symbfitrs is dominated at every size and uses the most memory at p = 500 and 1,000." src="competitive/pareto.svg">
+
+### RAM-budget feasibility
+
+The largest tested p each solver reached at the matched target, given each whole-process peak RSS
+budget. These are **inferred from uncapped peaks**. No run was killed or capped, so no OOM was
+observed. The capped rerun in the backlog (R5) replaces this table.
+
+<!-- generated:ram-budget -->
+| RAM budget | symbfitrs | SARAH (NumPy) | SciPy L-BFGS-B | SciPy lm |
+|---|---|---|---|---|
+| 128 MiB | p ≤ 250 | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 500 |
+| 256 MiB | p ≤ 500 | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) |
+| 512 MiB | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) |
+| 1,024 MiB | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) |
+| 2,048 MiB | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) |
+| 4,096 MiB | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) |
+| 8,192 MiB | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) | p ≤ 1,000 (largest tested) |
+<!-- /generated -->
+
+The seed run also measured peak RSS with each solver's own stopping rule
+([run 49695530063](https://github.com/wd7512/symbfitrs/actions/runs/49695530063), logs in
+`competitive/evidence/pilot-0.3.4/runtime-rss.log`). It gave the same picture: 327 MiB for
+symbfitrs at p = 1,000 against 114 MiB for L-BFGS and SARAH.
+
+## What the statuses mean
+
+| Status | Rule (proposed, `[policy]` in `taxonomy.toml`) |
+|---|---|
+| ▲ advantage | Success is ≥ 5 points higher with a 95% interval above 0, or success is tied and the time ratio is ≥ 1.2× with its interval above 1. No metric favours the competitor. |
+| ▼ disadvantage | The mirror image of advantage. |
+| ◆ mixed | One metric favours symbfitrs and the other favours the competitor, for example more solves but slower. |
+| ● parity | Neither success nor time separates the two. |
+| ✕ unsupported | The competitor cannot express at least 50% of the cases (VarPro packages need a separable form; PyTorch cannot take some expressions). This is recorded separately from failing. |
+| ? unverified | Fewer than 3 problems, or no evidence. |
+
+- **Grades:** *measured* cells meet the rules above. *Pilot* cells are one seed of one family, so
+  the status comes from the point estimate with no interval. Treat them as a hypothesis with a
+  number attached, not a result.
+- **Fixed competitor list:** one setting per library, fixed before any cell was computed (the
+  README chart's best settings plus the native crates), so the least-favourable rule cannot be
+  gamed by searching variants.
+- **Comparing like with like:**
+  - Python baselines use finite-difference Jacobians, so their time ratios include Python and
+    finite-difference overhead. The native rows (Ceres C++, MINPACK, GSL, varpro) are the fair
+    algorithmic comparison.
+  - Time is time to a common target, never final runtime alone.
+  - References follow each suite's type (certified, known zero, or best found; see #235 /
+    PR #236).
+- **Not the gate:** this map does not replace the calibrated STC/LTC regression gate and is not
+  read by it.
+
+## Edge cases and coverage
+
+Each entry says what covers it today. Full audit:
+[`plans/BENCHMARK_GAPS.md`](plans/BENCHMARK_GAPS.md).
+
+| Edge case | Covered by | Competitive status |
+|---|---|---|
+| Rank deficiency, ill-conditioning, near-collinear parameters | MGH singular problems, NIST Lanczos/Bennett5, gate rank reproducers (p ≤ 12) | Inside the small dense row only; not separated out |
+| n < p, n ≈ p | MGH (m = p for 13 problems); nothing at scale | Gap |
+| Noisy vs noise-free | Empirical suites are noisy; synthetic suites are noise-free with a zero reference | Not separated; no SNR sweep |
+| Near, far and adversarial starts | Synthetic near/far, NIST start1/start2, MGH x0/10x0/100x0 | Pooled into each row; a per-start view is a backlog item |
+| Local minima, permutation symmetry, identifiability | Mixtures (permutable), Stringer | Loss-based success only; parameter recovery needs #236 |
+| Non-finite evaluations, saturation | Soil retention, E. coli growth, tanh families | Pooled |
+| Weighted residuals | None (0 weighted problems) | Gap |
+| Bounds, transforms; linear blocks whose bounds disable VarPro | None in the benchmark | Gap |
+| Dense vs sparse Jacobians | Dense only | Gap (R4) |
+| Expression depth and size | Shallow (depth ~2–3) | Gap |
+| Large n independent of p | m ≤ 1,712 in the sweep and m = 4p in the pilot | Gap (R3) |
+| Memory pressure, deadline overruns at large p | Pilot; 0.4.0 scale diagnostic (exp mixture at p ≥ 512 hits its deadline) | Pilot only |
+| Compile cost vs steady-state fit | Excluded from every timing; recorded in the pilot and the scale diagnostic | Not compared (R6) |
+| Single vs many workers, SMT | symbfitrs only (`benchmarks-parallel.md`) | No competitor measured (R6) |
+| Equal loss vs equal parameter recovery; precision floor | Success is loss-based; the pilot reports parameter error | Recovery view waits on #236 |
+| Failure vs unsupported vs missing record | Split in the register (`unsupported_share`, `missing_share`) | Done |
+
+## Research backlog
+
+Ranked by practical impact, size of the measured gap, how plausible a structural advantage is,
+cost, and confidence in the current evidence. **Measure first. Nothing here asks for solver
+code,** and each item must leave small-fit STC/LTC no slower. Effort: S is under a day of
+runner time and scripting, M a few days, L a week or more.
+
+| # | Question (falsifiable hypothesis) | Baseline | Minimum decisive experiment | Success criterion | Effort | Links |
+|---|---|---|---|---|---|---|
+| R1 | Is the large-dense loss to L-BFGS structural? H: at p ≥ 250, L-BFGS-B reaches MSE ≤ 1e-12 at least 5× faster than symbfitrs on at least 3 of 4 dense families, seeds pooled. | SciPy L-BFGS-B, SciPy LM/TRF, Ceres dense LM, SARAH | 4 dense families (tanh/sin, exp mixture, rational, coupled tanh) × p ∈ (100, 250, 500, 1000) × 5 seeds, n = 4p. Gradients come from the **same symbolic expression** (no hand-vectorised advantage). Compile time recorded separately. | Confirmed if the 5× gap holds with intervals excluding 1 on ≥ 3 families. If refuted, mark the pilot cells obsolete. | M | Pilot below; #228 |
+| R2 | Where do the ~210 MiB that symbfitrs uses beyond L-BFGS at p = 1,000 go? H: more than half of symbfitrs' incremental peak is dense m×p copies (Jacobian, VarPro basis, J′J) beyond the theoretical ~40 MiB. | Theoretical workspace: m·p·8 B (≈ 32 MB) + p²·8 B | Allocation profile (heaptrack or RSS sampling) of the pilot fit at p = 500 and 1,000, attributing peak bytes to call sites | A named list of buffers that explains ≥ 80% of the incremental peak. Then a follow-up issue with a measured target. | S | Memory map |
+| R3 | Does time scale linearly in n at fixed p? H: for p ∈ (4, 32), symbfitrs' time to target grows ≤ 1.2× per doubling of n up to n = 10⁷, and its RSS stays within 2× of the data footprint. | SciPy LM/TRF, Ceres, L-BFGS, mini-batch Adam/SARAH | 2 families × n ∈ 10²…10⁷ (×10) × 3 seeds, at matched targets, with time and peak RSS | The large-n row gets measured statuses for p ≤ 32 | S | n:p view |
+| R4 | Is there a sparse/local-dependency class where symbolic sparsity wins? H: on block-structured problems (K independent local peaks, p = 100–5,000), Ceres sparse Cholesky beats symbfitrs' dense path by ≥ 10× from p ≥ 500. | Ceres SPARSE_NORMAL_CHOLESKY, SciPy TRF + `jac_sparsity`/LSMR | A sparse fixture generator (local peaks, piecewise spline coefficients), 3 seeds, at matched targets | Sparse row measured. A ≥ 10× gap justifies designing a symbolic-sparsity route; otherwise it is a recorded non-goal. | M | BENCHMARK_GAPS §2.2 |
+| R5 | What is the real RAM ceiling? H: under a 256 MiB cgroup cap symbfitrs solves p ≤ 500 dense problems, while L-BFGS solves p ≥ 1,000. | As R1 | R1's grid under `systemd-run -p MemoryMax=` at each budget, recording OOM kill, cap exceeded, timeout and unsupported separately | RAM-budget table regenerated from capped runs | S | RAM-budget table |
+| R6 | Does compile-once/fit-many beat alternatives end to end? H: on the 1,123-fit queue, symbfitrs' Pool clears the queue ≥ 5× faster than Ceres or SciPy in a process pool of equal size, compile and setup included. | Ceres (C++ and pyceres) and SciPy in a `multiprocessing` pool; PySR's internal optimiser for symbolic-regression candidate ranking | The existing throughput job with competitors added, timing compile and setup both amortised and unamortised, 1–5 workers | The batched row is measured. Fitter claims are kept apart from end-to-end symbolic-regression claims. | M | #278, #274 |
+| R7 | Why is p 9–32 small dense only level with MINPACK? H: MINPACK's 0.77× time ratio comes from a few problems with many cheap iterations, where symbfitrs' per-step overhead dominates. | MINPACK (Rust), GSL LM (native) | Per-problem time ratios from the existing sweep, then a trace of the slowest 3 problems | A named mechanism and a gate-sized speed PR, or a documented reason for the parity | S | Gate |
+| R8 | Are the structured-row wins real recoveries or best-found artefacts? H: under known-parameter references, the structured 9–32 strict success (47%) rises above 70% and the status holds. | Same competitors | Rerun the structured row with the reference types of PR #236 | The structured row is split by reference type | S (after #236) | #235, #236 |
+| R9 | Do the wins survive outside today's suites? H: on #228's new domains, symbfitrs keeps ▲ at p ≤ 32. | Same competitors | The next release sweep with #228's suites | Each new suite is a cell entry with its own status | L | #228, #157 |
+
+### Non-goals (revisit when the evidence changes)
+
+- **GPU and device-memory competition.** The library is a CPU fitter. Host RSS is never compared
+  with VRAM.
+- **End-to-end symbolic regression search.** PySR and SAGE-Fit are compared as fitters only.
+- **Optimising large or sparse cases at the expense of small-fit STC/LTC.** R1–R5 measure first;
+  any route they motivate must pass the gate like everything else.
+- **Claiming a class from one dataset.** A row is a sample of a class, never the class.
+
+## Updating the map
+
+1. After a release chart sweep (`benchmark-charts.yml`), download its `benchmark-charts`
+   artifact.
+2. Extract the cases:
+   `uv run python -m bench.competitive extract <artifact>/results docs/competitive/evidence/sweep-<version>/cases.csv.gz`.
+3. Copy `docs/benchmark-manifest.json` beside the cases.
+4. Add a `[[source]]` entry in `taxonomy.toml`. Retire the source it replaces by removing its entry
+   and keeping its files, so links to old evidence still resolve.
+5. Run `uv run python -m bench.competitive build`. It rewrites `register.csv`, the three SVGs and
+   the generated blocks of this page. `build --check` fails when any of them is stale, and a unit
+   test runs it.
+6. Review every status that changed against the raw records before merging. A status change is a
+   claim change and needs the owner. Mark incomparable evidence (a different target, harness or
+   reference type) in its source's `caveat` rather than mixing it in.
+
+Hand-written text outside the generated blocks, including the two-minute summary, must be
+checked against the regenerated numbers in the same PR.
+
+## Sources
+
+- **sweep-0.4.0:** `benchmark-charts` [run 50069634218](https://github.com/wd7512/symbfitrs/actions/runs/50069634218),
+  symbfitrs 0.4.0 from PyPI, 2026-12-17, AMD EPYC 9V45 (2 cores, 4 threads), pinned to one CPU.
+  Library versions are in [`evidence/sweep-0.4.0/manifest.json`](competitive/evidence/sweep-0.4.0/manifest.json).
+  Nine of the ten configured suites have records (corporate investment produced none), and each
+  measured cell has 40–662 cases. The case-level extract is in
+  [`evidence/sweep-0.4.0/cases.csv.gz`](competitive/evidence/sweep-0.4.0/cases.csv.gz).
+  The p = 128–999 scale diagnostic (symbfitrs only) is in `scale-diagnostic.jsonl`.
+- **pilot-0.3.4:** large-scale pilot, symbfitrs 0.3.4 from PyPI, 2026-12-16, Intel Xeon 6975P-C,
+  one seed, y = tanh(Aθ) + 0.1 sin(Aθ), n = 4p, FP64, all solvers from θ = 0.
+  [Matched-MSE run 49696389670](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) and
+  [runtime/RSS run 49695530063](https://github.com/wd7512/symbfitrs/actions/runs/49695530063).
+  The experiment's branch has been deleted, so its script, workflow, logs and CPU topology are kept
+  in [`evidence/pilot-0.3.4/`](competitive/evidence/pilot-0.3.4/). symbfitrs' hit times are shifted
+  up by the unobserved setup and tail (at most 0.76 s at p = 1,000), which favours the baselines.

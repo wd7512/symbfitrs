@@ -66,6 +66,10 @@ symbfitrs 0.4.0 as installed from PyPI. Share of fits reaching each suite's loos
 
 Parallel fits (1 to 5 at once) are charted in [docs/benchmarks-parallel.md](docs/benchmarks-parallel.md).
 
+Where symbfitrs is ahead, level or behind other fitters by problem type and size, and what is
+still unmeasured (large, sparse and memory-bound problems included): the evidence-backed
+[competitive advantage map](docs/competitive-advantage.md).
+
 Speed-up in clearing a queue of 1,123 fits, 100 ms budget per fit. The runner exposed 4 vCPUs
 as 2 physical cores with 2 threads each, recorded in the same sweep: scaling is near-linear to 2
 workers, and the third to fifth workers share cores through SMT.

@@ -1,0 +1,37 @@
+name: Large-scale solver pilot (v0.3.4)
+on:
+  push:
+    branches: ['benchmark-charts/large-scale-pilot-v034']
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+      - name: Install fixed solver version
+        run: |
+          uv venv --python 3.12
+          uv pip install symbfitrs==0.3.4 numpy==2.3.5 scipy==1.16.3
+      - name: Run pilot
+        run: |
+          set -o pipefail
+          lscpu | tee topology.txt
+          .venv/bin/python -c 'import numpy,scipy,symbfitrs; print(numpy.__version__,scipy.__version__,symbfitrs.__version__)'
+          for p in 100 250 500 1000; do
+            for solver in symbfitrs scipy_lm scipy_l_bfgs sarah; do
+              echo "p=$p solver=$solver"
+              if ! /usr/bin/time -f 'peak_rss_kib=%M elapsed_s=%e' timeout 120s .venv/bin/python scale_pilot.py "$p" "$solver" 2>&1 | tee -a pilot.log; then
+                echo "FAILED_OR_TIMEOUT p=$p solver=$solver" | tee -a pilot.log
+              fi
+            done
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: large-scale-pilot
+          path: |
+            pilot.log
+            topology.txt

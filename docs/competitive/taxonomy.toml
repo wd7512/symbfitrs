@@ -1,0 +1,114 @@
+# Competitive advantage map: taxonomy, evidence sources and status policy (#291).
+# `uv run python -m bench.competitive build` regenerates register.csv, the SVGs and the
+# generated blocks of docs/competitive-advantage.md from this file and evidence/.
+# Every threshold below is a PROPOSAL awaiting owner review; changing one changes statuses.
+
+[policy]
+status = "proposed"            # becomes "approved" after owner review of taxonomy and policy
+time_band = 1.2                # parity band on time-to-common-target ratios (and peak RSS)
+success_margin_pp = 5.0        # success-rate difference needed to call a winner, points
+min_problems = 3               # below this a measured cell stays unverified
+min_paired_cases = 10          # cases both solved before a time ratio counts
+unsupported_share = 0.5        # competitor rejects at least this share of cases -> unsupported
+bootstrap = 2000               # problem-level resamples for 95% intervals (seed 0)
+ram_budgets_mib = [128, 256, 512, 1024, 2048, 4096, 8192]
+
+# Parameter-count columns. A starting point, not a measured performance boundary.
+p_bins = [[1, 8], [9, 32], [33, 100], [101, 250], [251, 500], [501, 1000], [1001, 5000], [5001, 0]]
+# Observations per parameter, for the n:p view.
+np_bins = [[0, 4], [4, 16], [16, 64], [64, 0]]
+
+# Rows. `match` selects sweep cases by suite, optionally narrowed to dataset/model families.
+[[row]]
+id = "dense_small"
+label = "Small dense nonlinear curve fitting"
+competitors = "Ceres, SciPy LM/TRF, GSL, MINPACK, iminuit, lmfit, Optimistix"
+match = [{ suite = "nist_strd" }, { suite = "mgh" }, { suite = "fitbenchmarking" }]
+
+[[row]]
+id = "separable"
+label = "Linear and separable nonlinear"
+competitors = "VarProPy, Rust varpro, Ceres, SciPy, BLAS/LAPACK least squares"
+match = [{ suite = "synthetic_scale", models = ["exp_mixture", "sin_mixture"] }]
+
+[[row]]
+id = "structured"
+label = "Structured equations / specialised starts"
+competitors = "Ceres, multistart SciPy/LM, specialised methods"
+match = [
+  { suite = "synthetic_scale", models = ["coupled_tanh"] },
+  { suite = "synthetic_scale", dataset = "shapes" },
+  { suite = "stringer2019_gratings" }, { suite = "xps_spectra" }, { suite = "soil_retention" },
+  { suite = "impedance" }, { suite = "ecoli_growth" },
+]
+
+[[row]]
+id = "large_dense"
+label = "Large dense nonlinear"
+competitors = "L-BFGS(-B), Ceres dense/iterative, SciPy LM/TRF, Optimistix, SARAH, Adam"
+
+[[row]]
+id = "sparse"
+label = "Sparse / local parameter dependencies"
+competitors = "Ceres sparse/iterative, SciPy TRF/LSMR, matrix-free methods"
+
+[[row]]
+id = "large_n"
+label = "Large observation counts (n independent of p)"
+competitors = "L-BFGS, SARAH/SVRG, Adam, iterative least squares"
+
+[[row]]
+id = "batched"
+label = "Repeated fits / symbolic regression / batched throughput"
+competitors = "Ceres, SciPy, batched alternatives, PySR/SAGE-Fit ecosystem"
+
+# One setting per library, fixed before looking at cells (the README chart's best settings
+# plus the native crates), so the least-favourable comparison is not a search over variants.
+[competitors]
+ceres_rs_tight = { short = "Ceres C++", label = "Ceres C++ autodiff, tight tol.", interface = "native, exact derivatives" }
+ceres_lm = { short = "pyceres", label = "Ceres via pyceres", interface = "Python, finite differences" }
+minpack_rs = { short = "MINPACK", label = "MINPACK (Rust)", interface = "native, exact derivatives" }
+gslrs_lm = { short = "GSL (native)", label = "GSL LM (native)", interface = "native, exact derivatives" }
+varpro_rs = { short = "varpro crate", label = "varpro crate", interface = "native, exact derivatives" }
+scipy_lm = { short = "SciPy lm", label = "SciPy lm", interface = "Python, finite differences" }
+scipy_trf = { short = "SciPy trf", label = "SciPy trf", interface = "Python, finite differences" }
+gsl_lm = { short = "GSL (Python)", label = "GSL LM (Python)", interface = "Python, finite differences" }
+lmfit_leastsq = { short = "lmfit", label = "lmfit", interface = "Python, finite differences" }
+optx_lm = { short = "Optimistix", label = "Optimistix LM", interface = "Python/JAX, finite differences" }
+iminuit_tight = { short = "iminuit", label = "iminuit Migrad", interface = "Python, finite differences" }
+varpropy = { short = "VarProPy", label = "VarProPy", interface = "Python, finite differences" }
+torch_adam = { short = "PyTorch Adam", label = "PyTorch Adam", interface = "Python, autograd" }
+scipy_l_bfgs = { short = "L-BFGS-B", label = "SciPy L-BFGS-B", interface = "Python, hand-vectorised gradient" }
+sarah = { short = "SARAH", label = "SARAH (NumPy)", interface = "Python, hand-vectorised gradient" }
+
+# Errors meaning "this solver cannot express the problem", not "the fit failed".
+[unsupported]
+patterns = [
+  "needs both linear and nonlinear parameters",
+  "offset depends on the nonlinear parameters",
+  "must be Tensor",
+]
+
+[[source]]
+id = "sweep-0.4.0"
+kind = "sweep"
+cases = "evidence/sweep-0.4.0/cases.csv.gz"
+manifest = "evidence/sweep-0.4.0/manifest.json"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50069634218"
+date = "2026-12-17"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, AMD EPYC 9V45, 2 cores/4 threads, pinned to one CPU"
+caps_ms = [1, 5, 10, 25]
+caveat = "Setup excluded; Python baselines use finite differences; targets are each suite's loose/strict; best-found references outside NIST/MGH/synthetic"
+
+[[source]]
+id = "pilot-0.3.4"
+kind = "pilot"
+row = "large_dense"
+log = "evidence/pilot-0.3.4/matched-target.log"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/49696389670"
+date = "2026-12-16"
+symbfitrs = "0.3.4 (PyPI)"
+hardware = "GitHub ubuntu-24.04, Intel Xeon 6975P-C, 2 cores/4 threads"
+target = "1e-24"
+caveat = "One seed and one favourable family (tanh(Aθ)+0.1 sin(Aθ), n=4p); baselines use hand-vectorised gradients; compilation excluded; whole-process peak RSS"
