@@ -334,7 +334,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         || options.gtol.is_some()
         || has_xf
         || options.step_limit.is_some();
-    let opts = needs_opts.then(|| solver_opts(p, options, has_xf)).transpose()?;
+    let opts = needs_opts
+        .then(|| solver_opts(p, options, has_xf))
+        .transpose()?;
     // Every start begins inside the box and inside its transforms' domains.
     for s in std::iter::once(&mut first).chain(&mut starts) {
         if xf.is_some_and(|spec| !valid_trial(spec, s)) {
