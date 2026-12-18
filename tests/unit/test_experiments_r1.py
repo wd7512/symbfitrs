@@ -7,16 +7,31 @@ from bench.experiments import r1_dense as r1
 
 
 def test_output_columns_are_the_contract():
-    assert r1.COLS == ["suite", "dataset", "model", "problem", "start", "p", "m", "solver",
-                       "outcome", "ttt_loose", "ttt_strict", "rss_mib", "setup_ms"]
+    assert r1.COLS == [
+        "suite",
+        "dataset",
+        "model",
+        "problem",
+        "start",
+        "p",
+        "m",
+        "solver",
+        "outcome",
+        "ttt_loose",
+        "ttt_strict",
+        "rss_mib",
+        "setup_ms",
+    ]
     assert r1.SUITE == "r1_dense"
     assert r1.LOOSE == 1e-8 and r1.STRICT == 1e-12 and r1.CAP_S == 60.0
 
 
 def test_grid_shapes():
     quick = r1.grid_cases(True)
-    assert quick == [dict(family="tanh_sin", p=50, n=200, seed=0),
-                     dict(family="exp_mixture", p=50, n=200, seed=0)]
+    assert quick == [
+        dict(family="tanh_sin", p=50, n=200, seed=0),
+        dict(family="exp_mixture", p=50, n=200, seed=0),
+    ]
     full = r1.grid_cases(False)
     assert len(full) == 280  # 4 families x (4 p-values x 3 ratios + 2 x 1) x 5 seeds
     keys = {(c["family"], c["p"], c["n"], c["seed"]) for c in full}

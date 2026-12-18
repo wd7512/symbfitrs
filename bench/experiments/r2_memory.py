@@ -1,3 +1,4 @@
+# ruff: noqa: E402 -- thread env vars are pinned before numpy is imported
 """R2: where does symbfitrs' extra peak memory go at large p? (pilot problem, n = 4p).
 
 Measure only. Native staged RSS per p in fresh subprocesses; heap attribution at peak
@@ -10,15 +11,22 @@ J'J gram + clones); see the caveat in report.md.
     uv run --no-sync python -m bench.experiments.r2_memory --out DIR [--quick]
 Quick: p=100 native + p=100 massif. Full: native p in {250,500,1000}, massif p in {500,1000}.
 """
+
 from __future__ import annotations
 
 import os
 
-for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
-           "BLIS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+for _k in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLIS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+):
     os.environ[_k] = "1"
 
 import argparse
+import contextlib
 import json
 import platform
 import re
@@ -70,11 +78,15 @@ def child_main(argv) -> int:
     args = ap.parse_args(argv)
     t_start = time.perf_counter()
     import numpy as np
+
     import symbfitrs as sf
 
     def stage(t0):
-        return {"t_s": round(time.perf_counter() - t_start, 4),
-                "wall_s": round(time.perf_counter() - t0, 4), **_rss_kib()}
+        return {
+            "t_s": round(time.perf_counter() - t_start, 4),
+            "wall_s": round(time.perf_counter() - t0, 4),
+            **_rss_kib(),
+        }
 
     if args.child == "idle":
         print("R2JSON " + json.dumps({"p": args.p, "stages": {"idle": stage(t_start)}}), flush=True)
@@ -85,18 +97,17 @@ def child_main(argv) -> int:
     a, y, expr = _problem(p)
     st["data"] = stage(t0)
     t0 = time.perf_counter()
-    model = sf.compile(expr, variables=[f"x{i}" for i in range(p)],
-                       params=[f"a{i}" for i in range(p)])
+    model = sf.compile(
+        expr, variables=[f"x{i}" for i in range(p)], params=[f"a{i}" for i in range(p)]
+    )
     setup_s = time.perf_counter() - t0
     st["compile"] = stage(t0)
     peak, done = [0], threading.Event()
 
     def poll():
         while not done.is_set():
-            try:
+            with contextlib.suppress(Exception):
                 peak[0] = max(peak[0], _rss_kib().get("VmRSS", 0))
-            except Exception:
-                pass
             time.sleep(0.002)
 
     fit_t0 = time.perf_counter() - t_start
@@ -105,16 +116,36 @@ def child_main(argv) -> int:
     t0 = time.perf_counter()
     res = model.fit_with_history(a.T, y, p0=np.zeros(p), budget_ms=BUDGET_MS)
     done.set()
-    fit = {"t_start_s": round(fit_t0, 4), "wall_s": round(time.perf_counter() - t0, 4),
-           "poll_peak_rss_kib": peak[0], "status": res.status, "loss": float(res.loss),
-           "nfev": int(res.nfev), "steps": int(res.steps),
-           "linear": list(model.linear), **_rss_kib()}
-    print("R2JSON " + json.dumps({"p": p, "m": 4 * p, "seed": SEED0 + p, "stages": st,
-                                  "setup_s": round(setup_s, 4), "fit": fit}), flush=True)
+    fit = {
+        "t_start_s": round(fit_t0, 4),
+        "wall_s": round(time.perf_counter() - t0, 4),
+        "poll_peak_rss_kib": peak[0],
+        "status": res.status,
+        "loss": float(res.loss),
+        "nfev": int(res.nfev),
+        "steps": int(res.steps),
+        "linear": list(model.linear),
+        **_rss_kib(),
+    }
+    print(
+        "R2JSON "
+        + json.dumps(
+            {
+                "p": p,
+                "m": 4 * p,
+                "seed": SEED0 + p,
+                "stages": st,
+                "setup_s": round(setup_s, 4),
+                "fit": fit,
+            }
+        ),
+        flush=True,
+    )
     return 0
 
 
 # ---------------- massif parsing ----------------
+
 
 class _Node:
     __slots__ = ("depth", "nchild", "nbytes", "frame", "parent", "children")
@@ -130,8 +161,7 @@ def parse_massif(path: Path) -> dict:
     for line in path.read_text(errors="replace").splitlines():
         m = re.match(r"snapshot=(\d+)", line)
         if m:
-            cur = {"index": int(m.group(1)), "heap_B": 0, "time": 0,
-                   "is_peak": False, "lines": []}
+            cur = {"index": int(m.group(1)), "heap_B": 0, "time": 0, "is_peak": False, "lines": []}
             recs.append(cur)
             continue
         if cur is None:
@@ -144,7 +174,8 @@ def parse_massif(path: Path) -> dict:
             cur["is_peak"] = line.strip() == "heap_tree=peak"
         cur["lines"].append(line)
     peak_snap = next((r for r in recs if r["is_peak"]), None) or (
-        max(recs, key=lambda r: r["heap_B"]) if recs else None)
+        max(recs, key=lambda r: r["heap_B"]) if recs else None
+    )
     if peak_snap is None:
         return {"error": "no snapshots"}
     nodes, stack = [], []
@@ -160,9 +191,14 @@ def parse_massif(path: Path) -> dict:
             stack[-1].children.append(nd)
         stack.append(nd)
         nodes.append(nd)
-    return {"peak_index": peak_snap["index"], "peak_heap_B": peak_snap["heap_B"],
-            "peak_time_ms": peak_snap["time"], "n_snapshots": len(recs),
-            "root": nodes[0] if nodes else None, "nodes": nodes}
+    return {
+        "peak_index": peak_snap["index"],
+        "peak_heap_B": peak_snap["heap_B"],
+        "peak_time_ms": peak_snap["time"],
+        "n_snapshots": len(recs),
+        "root": nodes[0] if nodes else None,
+        "nodes": nodes,
+    }
 
 
 def _path_frames(node) -> list[str]:
@@ -180,8 +216,11 @@ def _frontier(root, peak_B: int):
     while changed:
         changed, out = False, []
         for s in sites:
-            if s.depth < 4 and "_core.abi3" in s.frame and \
-                    sum(c.nbytes >= 0.01 * peak_B for c in s.children) >= 2:
+            if (
+                s.depth < 4
+                and "_core.abi3" in s.frame
+                and sum(c.nbytes >= 0.01 * peak_B for c in s.children) >= 2
+            ):
                 out.extend(s.children)
                 changed = True
             else:
@@ -221,9 +260,14 @@ def classify(parsed: dict, p: int, m: int, idle_heap_B: int) -> dict:
     for s in sites[:10]:
         frames = _path_frames(s)
         lab = _label(" ".join(frames), s.nbytes, p, m)
-        rows.append({"bytes": s.nbytes, "label": lab,
-                     "share_of_peak": round(s.nbytes / peak_B, 6) if peak_B else 0.0,
-                     "frames": frames[:6]})
+        rows.append(
+            {
+                "bytes": s.nbytes,
+                "label": lab,
+                "share_of_peak": round(s.nbytes / peak_B, 6) if peak_B else 0.0,
+                "frames": frames[:6],
+            }
+        )
     incr = max(peak_B - idle_heap_B, 1)
     classes: dict[str, int] = {}
     for s in sites:
@@ -231,23 +275,36 @@ def classify(parsed: dict, p: int, m: int, idle_heap_B: int) -> dict:
         classes[lab] = classes.get(lab, 0) + s.nbytes
     explained = sum(v for k, v in classes.items() if not k.startswith("CPython"))
     mp8 = m * p * 8
-    return {"peak_heap_B": peak_B, "peak_time_ms": parsed["peak_time_ms"],
-            "peak_index": parsed["peak_index"], "idle_heap_B": idle_heap_B,
-            "incremental_heap_B": peak_B - idle_heap_B, "top_sites": rows,
-            "classes_B": classes,
-            "explained_share_of_incremental": round(explained / incr, 6),
-            "mp_sized_rust_blocks_live": (sum(round(v / mp8) for k, v in classes.items()
-                                             if k.startswith("Rust m x p")) if mp8 else 0),
-            "mp8_B": mp8, "p2_B": p * p * 8}
+    return {
+        "peak_heap_B": peak_B,
+        "peak_time_ms": parsed["peak_time_ms"],
+        "peak_index": parsed["peak_index"],
+        "idle_heap_B": idle_heap_B,
+        "incremental_heap_B": peak_B - idle_heap_B,
+        "top_sites": rows,
+        "classes_B": classes,
+        "explained_share_of_incremental": round(explained / incr, 6),
+        "mp_sized_rust_blocks_live": (
+            sum(round(v / mp8) for k, v in classes.items() if k.startswith("Rust m x p"))
+            if mp8
+            else 0
+        ),
+        "mp8_B": mp8,
+        "p2_B": p * p * 8,
+    }
 
 
 # ---------------- parent orchestration ----------------
 
+
 def _run(cmd, timeout_s: float):
     t0 = time.perf_counter()
     try:
-        return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout_s, cwd=ROOT), time.perf_counter() - t0, None
+        return (
+            subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, cwd=ROOT),
+            time.perf_counter() - t0,
+            None,
+        )
     except subprocess.TimeoutExpired:
         return None, time.perf_counter() - t0, "timeout"
     except Exception as e:  # noqa: BLE001
@@ -257,7 +314,7 @@ def _run(cmd, timeout_s: float):
 def _child_json(stdout: str):
     for line in (stdout or "").splitlines():
         if line.startswith("R2JSON "):
-            return json.loads(line[len("R2JSON "):])
+            return json.loads(line[len("R2JSON ") :])
     return None
 
 
@@ -268,9 +325,13 @@ def _ms_print_peak(path: Path, timeout_s: float):
     try:
         with open(tmp, "w") as fh:
             try:
-                rc = subprocess.run(["ms_print", str(path)], stdout=fh,
-                                    stderr=subprocess.DEVNULL, timeout=timeout_s,
-                                    cwd=ROOT).returncode
+                rc = subprocess.run(
+                    ["ms_print", str(path)],
+                    stdout=fh,
+                    stderr=subprocess.DEVNULL,
+                    timeout=timeout_s,
+                    cwd=ROOT,
+                ).returncode
             except Exception as e:  # noqa: BLE001
                 return {"error": f"{type(e).__name__}: {e}"}
         if rc != 0:
@@ -302,12 +363,17 @@ def _scaling(points: list[tuple[int, int]]) -> dict:
     for name, x in (("mp", 4 * ps * ps * 8), ("p2", ps * ps * 8)):
         a, c = np.polyfit(x, inc, 1)
         ss = float(((inc - inc.mean()) ** 2).sum())
-        res[name] = {"coef": float(a), "intercept_B": float(c),
-                     "r2": float(1 - ((inc - (a * x + c)) ** 2).sum() / ss) if ss else None}
-    return {"n_points": len(points),
-            "loglog_slope": float(np.polyfit(np.log(ps), np.log(np.maximum(inc, 1)), 1)[0]),
-            **res,
-            "note": "n=4p makes m*p = 4*p^2 exactly collinear; mp and p2 fits are equivalent here"}
+        res[name] = {
+            "coef": float(a),
+            "intercept_B": float(c),
+            "r2": float(1 - ((inc - (a * x + c)) ** 2).sum() / ss) if ss else None,
+        }
+    return {
+        "n_points": len(points),
+        "loglog_slope": float(np.polyfit(np.log(ps), np.log(np.maximum(inc, 1)), 1)[0]),
+        **res,
+        "note": "n=4p makes m*p = 4*p^2 exactly collinear; mp and p2 fits are equivalent here",
+    }
 
 
 def _cpu_info() -> dict:
@@ -334,11 +400,16 @@ def _cpu_info() -> dict:
 
 def _theoretical(p: int) -> dict:
     m = 4 * p
-    return {"python_A_B": m * p * 8, "problem_x_columns_B": m * p * 8,
-            "solver_jacobian_B": m * p * 8, "fj_tape_buf_min_B": (2 * p + 2) * m * 8,
-            "f_tape_buf_min_B": (p + 1) * m * 8, "gram_JTJ_B": p * p * 8,
-            "gram_plus_one_clone_B": 2 * p * p * 8,
-            "theory_mp_plus_p2_B": m * p * 8 + p * p * 8}
+    return {
+        "python_A_B": m * p * 8,
+        "problem_x_columns_B": m * p * 8,
+        "solver_jacobian_B": m * p * 8,
+        "fj_tape_buf_min_B": (2 * p + 2) * m * 8,
+        "f_tape_buf_min_B": (p + 1) * m * 8,
+        "gram_JTJ_B": p * p * 8,
+        "gram_plus_one_clone_B": 2 * p * p * 8,
+        "theory_mp_plus_p2_B": m * p * 8 + p * p * 8,
+    }
 
 
 def _estimate_full(fit100_s: float, idle_wall_s: float) -> float:
@@ -352,7 +423,7 @@ def _estimate_full(fit100_s: float, idle_wall_s: float) -> float:
 def main(argv=None) -> int:
     _argv = sys.argv[1:] if argv is None else list(argv)
     if "--child" in _argv:  # dispatch before --out is required
-        return child_main(_argv[_argv.index("--child"):])
+        return child_main(_argv[_argv.index("--child") :])
     ap = argparse.ArgumentParser(description="R2 memory attribution (see module docstring)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--quick", action="store_true")
@@ -368,10 +439,16 @@ def main(argv=None) -> int:
     py, results_native, results_massif = sys.executable, {}, {}
 
     for p in native_ps:
-        r, wall, err = _run([py, "-m", "bench.experiments.r2_memory", "--child",
-                             "staged", "--p", str(p)], 180 if args.quick else 600)
-        rec = {"p": p, "m": 4 * p, "wall_s": round(wall, 3),
-               "outcome": err or ("ran" if (r is not None and r.returncode == 0) else "error")}
+        r, wall, err = _run(
+            [py, "-m", "bench.experiments.r2_memory", "--child", "staged", "--p", str(p)],
+            180 if args.quick else 600,
+        )
+        rec = {
+            "p": p,
+            "m": 4 * p,
+            "wall_s": round(wall, 3),
+            "outcome": err or ("ran" if (r is not None and r.returncode == 0) else "error"),
+        }
         if r is not None and r.returncode == 0:
             rec["child"] = _child_json(r.stdout)
         elif r is not None:
@@ -381,28 +458,63 @@ def main(argv=None) -> int:
 
     idle_heap_B, idle_wall = 0, 0.0
     mfile = out_dir / "massif_idle.out"
-    _, idle_wall, err = _run(["valgrind", "--tool=massif", "--pages-as-heap=no",
-                              "--time-unit=ms", "--depth=10", "--threshold=0.1",
-                              f"--massif-out-file={mfile}", py, "-m",
-                              "bench.experiments.r2_memory", "--child", "idle",
-                              "--p", "100"], 300 if args.quick else 600)
+    _, idle_wall, err = _run(
+        [
+            "valgrind",
+            "--tool=massif",
+            "--pages-as-heap=no",
+            "--time-unit=ms",
+            "--depth=10",
+            "--threshold=0.1",
+            f"--massif-out-file={mfile}",
+            py,
+            "-m",
+            "bench.experiments.r2_memory",
+            "--child",
+            "idle",
+            "--p",
+            "100",
+        ],
+        300 if args.quick else 600,
+    )
     if err is None and mfile.exists():
-        heaps = [int(m.group(1)) for m in
-                 re.finditer(r"mem_heap_B=(\d+)", mfile.read_text(errors="replace"))]
+        heaps = [
+            int(m.group(1))
+            for m in re.finditer(r"mem_heap_B=(\d+)", mfile.read_text(errors="replace"))
+        ]
         # Live heap after imports settle: max excluding the final exit snapshot
         # (interpreter shutdown frees most of it).
         idle_heap_B = max(heaps[:-1]) if len(heaps) > 1 else (heaps[0] if heaps else 0)
 
     for p in massif_ps:
         mfile = out_dir / f"massif_p{p}.out"
-        r, wall, err = _run(["valgrind", "--tool=massif", "--pages-as-heap=no",
-                             "--time-unit=ms", "--depth=10", "--threshold=0.1",
-                             f"--massif-out-file={mfile}", py, "-m",
-                             "bench.experiments.r2_memory", "--child", "staged",
-                             "--p", str(p), "--no-poll"], 300 if args.quick else 1800)
-        rec = {"p": p, "m": 4 * p, "wall_s": round(wall, 3),
-               "outcome": "ran" if err is None else err,
-               "child": _child_json(r.stdout) if r else None}
+        r, wall, err = _run(
+            [
+                "valgrind",
+                "--tool=massif",
+                "--pages-as-heap=no",
+                "--time-unit=ms",
+                "--depth=10",
+                "--threshold=0.1",
+                f"--massif-out-file={mfile}",
+                py,
+                "-m",
+                "bench.experiments.r2_memory",
+                "--child",
+                "staged",
+                "--p",
+                str(p),
+                "--no-poll",
+            ],
+            300 if args.quick else 1800,
+        )
+        rec = {
+            "p": p,
+            "m": 4 * p,
+            "wall_s": round(wall, 3),
+            "outcome": "ran" if err is None else err,
+            "child": _child_json(r.stdout) if r else None,
+        }
         if err is None and mfile.exists():
             parsed = parse_massif(mfile)
             if "peak_heap_B" in parsed:
@@ -415,34 +527,57 @@ def main(argv=None) -> int:
         results_massif[str(p)] = rec
         print(f"[massif p={p}] outcome={rec['outcome']} wall={wall:.2f}s", flush=True)
 
-    inc_points = [(int(q), (r["child"]["fit"]["VmHWM"] - r["child"]["stages"]["idle"]["VmRSS"]) * 1024)
-                  for q, r in results_native.items() if r.get("child")]
+    inc_points = [
+        (int(q), (r["child"]["fit"]["VmHWM"] - r["child"]["stages"]["idle"]["VmRSS"]) * 1024)
+        for q, r in results_native.items()
+        if r.get("child")
+    ]
     scaling = _scaling(sorted(inc_points))
     base = results_native.get("100", {}).get("child") or results_native.get("250", {}).get("child")
-    est_full = (_estimate_full(base["fit"]["wall_s"] * (100 / base["p"]) ** 3, idle_wall)
-                if base else (sum(r["wall_s"] for r in results_native.values())
-                             + sum(r["wall_s"] for r in results_massif.values())))
+    est_full = (
+        _estimate_full(base["fit"]["wall_s"] * (100 / base["p"]) ** 3, idle_wall)
+        if base
+        else (
+            sum(r["wall_s"] for r in results_native.values())
+            + sum(r["wall_s"] for r in results_massif.values())
+        )
+    )
     if not args.quick and base:
-        est_full = round(sum(r["wall_s"] for r in results_native.values())
-                         + sum(r["wall_s"] for r in results_massif.values()), 1)
+        est_full = round(
+            sum(r["wall_s"] for r in results_native.values())
+            + sum(r["wall_s"] for r in results_massif.values()),
+            1,
+        )
 
-    meta = {"experiment": "R2", "module": "bench.experiments.r2_memory",
-            "command": f"uv run --no-sync python -m bench.experiments.r2_memory --out {args.out}"
-                       + (" --quick" if args.quick else ""),
-            "quick": args.quick, "seed0": SEED0,
-            "problem": "pilot: y=tanh(A@truth)+0.1*sin(A@truth), n=4p, A~N(0,1/p), start 0",
-            "budget_ms_per_fit": BUDGET_MS,
-            "env": "thread env pinned to 1 in module; children are fresh subprocesses",
-            "versions": {"python": platform.python_version(),
-                         "symbfitrs": _pkg_version("symbfitrs"), "numpy": _pkg_version("numpy")},
-            "valgrind": subprocess.run(["valgrind", "--version"], capture_output=True,
-                                       text=True).stdout.strip(),
-            "cpu": _cpu_info(), "native_p": native_ps, "massif_p": massif_ps,
-            "massif_idle_heap_B": idle_heap_B, "massif_idle_wall_s": round(idle_wall, 3),
-            "estimated_full_run_s": est_full, "scaling": scaling,
-            "theoretical_B": {str(p): _theoretical(p)
-                              for p in sorted(set(native_ps) | set(massif_ps))},
-            "native": results_native, "massif": results_massif}
+    meta = {
+        "experiment": "R2",
+        "module": "bench.experiments.r2_memory",
+        "command": f"uv run --no-sync python -m bench.experiments.r2_memory --out {args.out}"
+        + (" --quick" if args.quick else ""),
+        "quick": args.quick,
+        "seed0": SEED0,
+        "problem": "pilot: y=tanh(A@truth)+0.1*sin(A@truth), n=4p, A~N(0,1/p), start 0",
+        "budget_ms_per_fit": BUDGET_MS,
+        "env": "thread env pinned to 1 in module; children are fresh subprocesses",
+        "versions": {
+            "python": platform.python_version(),
+            "symbfitrs": _pkg_version("symbfitrs"),
+            "numpy": _pkg_version("numpy"),
+        },
+        "valgrind": subprocess.run(
+            ["valgrind", "--version"], capture_output=True, text=True
+        ).stdout.strip(),
+        "cpu": _cpu_info(),
+        "native_p": native_ps,
+        "massif_p": massif_ps,
+        "massif_idle_heap_B": idle_heap_B,
+        "massif_idle_wall_s": round(idle_wall, 3),
+        "estimated_full_run_s": est_full,
+        "scaling": scaling,
+        "theoretical_B": {str(p): _theoretical(p) for p in sorted(set(native_ps) | set(massif_ps))},
+        "native": results_native,
+        "massif": results_massif,
+    }
     (out_dir / "memory.json").write_text(json.dumps(meta, indent=1, default=str))
     (out_dir / "report.md").write_text(_report(meta))
     print(_summary_table(meta))
@@ -451,37 +586,49 @@ def main(argv=None) -> int:
 
 
 def _summary_table(meta: dict) -> str:
-    lines = [f"{'p':>6} {'peakRSS_MiB':>12} {'incr_MiB':>9} {'massifPeak_MiB':>15} "
-             f"{'explained':>10}  mp-sized Rust blocks"]
+    lines = [
+        f"{'p':>6} {'peakRSS_MiB':>12} {'incr_MiB':>9} {'massifPeak_MiB':>15} "
+        f"{'explained':>10}  mp-sized Rust blocks"
+    ]
     for p_s, rec in meta["native"].items():
         ch = rec.get("child")
         ms = meta["massif"].get(p_s, {}).get("massif", {})
         if ch:
-            lines.append(f"{p_s:>6} {ch['fit']['VmHWM'] / 1024:12.1f} "
-                         f"{(ch['fit']['VmHWM'] - ch['stages']['idle']['VmRSS']) / 1024:9.1f} "
-                         f"{ms.get('peak_heap_B', 0) / 1048576:15.2f} "
-                         f"{str(ms.get('explained_share_of_incremental', '')):>10}  "
-                         f"{ms.get('mp_sized_rust_blocks_live', '')}")
+            lines.append(
+                f"{p_s:>6} {ch['fit']['VmHWM'] / 1024:12.1f} "
+                f"{(ch['fit']['VmHWM'] - ch['stages']['idle']['VmRSS']) / 1024:9.1f} "
+                f"{ms.get('peak_heap_B', 0) / 1048576:15.2f} "
+                f"{str(ms.get('explained_share_of_incremental', '')):>10}  "
+                f"{ms.get('mp_sized_rust_blocks_live', '')}"
+            )
         else:
             lines.append(f"{p_s:>6}  outcome={rec['outcome']}")
     return "\n".join(lines)
 
 
 def _report(meta: dict) -> str:
-    L = ["# R2 memory attribution — report", "",
-         f"Command: `{meta['command']}` | quick={meta['quick']} | idle massif heap "
-         f"{meta['massif_idle_heap_B'] / 1048576:.2f} MiB | CPU {meta['cpu']['model']} "
-         f"x{meta['cpu']['cpus']}", "", "## Hypothesis verdict", ""]
+    L = [
+        "# R2 memory attribution — report",
+        "",
+        f"Command: `{meta['command']}` | quick={meta['quick']} | idle massif heap "
+        f"{meta['massif_idle_heap_B'] / 1048576:.2f} MiB | CPU {meta['cpu']['model']} "
+        f"x{meta['cpu']['cpus']}",
+        "",
+        "## Hypothesis verdict",
+        "",
+    ]
     for p_s, rec in meta["massif"].items():
         ms = rec.get("massif")
         if not ms:
             L.append(f"- p={p_s}: massif unavailable (outcome={rec['outcome']}).")
             continue
-        L.append(f"- p={p_s} (m={4 * int(p_s)}): massif peak heap {ms['peak_heap_B'] / 1048576:.1f} MiB, "
-                 f"incremental over idle {ms['incremental_heap_B'] / 1048576:.1f} MiB; named buffers explain "
-                 f"{100 * ms['explained_share_of_incremental']:.1f}% of incremental heap; "
-                 f"{ms['mp_sized_rust_blocks_live']} live Rust block(s) of size m*p*8 "
-                 f"({ms['mp8_B'] / 1048576:.1f} MiB each) at peak.")
+        L.append(
+            f"- p={p_s} (m={4 * int(p_s)}): massif peak heap {ms['peak_heap_B'] / 1048576:.1f} MiB, "
+            f"incremental over idle {ms['incremental_heap_B'] / 1048576:.1f} MiB; named buffers explain "
+            f"{100 * ms['explained_share_of_incremental']:.1f}% of incremental heap; "
+            f"{ms['mp_sized_rust_blocks_live']} live Rust block(s) of size m*p*8 "
+            f"({ms['mp8_B'] / 1048576:.1f} MiB each) at peak."
+        )
     L += ["", "## Named buffers (massif peak, by class)", ""]
     for p_s, rec in meta["massif"].items():
         ms = rec.get("massif")
@@ -489,32 +636,48 @@ def _report(meta: dict) -> str:
             continue
         L.append(f"### p={p_s}")
         for lab, b in sorted(ms["classes_B"].items(), key=lambda kv: -kv[1]):
-            L.append(f"- {lab}: {b / 1048576:.2f} MiB "
-                     f"({100 * b / ms['incremental_heap_B']:.1f}% of incremental heap)")
+            L.append(
+                f"- {lab}: {b / 1048576:.2f} MiB "
+                f"({100 * b / ms['incremental_heap_B']:.1f}% of incremental heap)"
+            )
         t = meta["theoretical_B"][p_s]
-        L.append(f"- theory m*p*8 + p*p*8 = {t['theory_mp_plus_p2_B'] / 1048576:.1f} MiB; "
-                 f"fj tape buf >= {t['fj_tape_buf_min_B'] / 1048576:.1f} MiB, "
-                 f"f tape buf >= {t['f_tape_buf_min_B'] / 1048576:.1f} MiB.")
+        L.append(
+            f"- theory m*p*8 + p*p*8 = {t['theory_mp_plus_p2_B'] / 1048576:.1f} MiB; "
+            f"fj tape buf >= {t['fj_tape_buf_min_B'] / 1048576:.1f} MiB, "
+            f"f tape buf >= {t['f_tape_buf_min_B'] / 1048576:.1f} MiB."
+        )
         L.append("")
     sc = meta["scaling"]
-    L += ["## Scaling", "",
-          f"- points: {sc.get('n_points')}; log-log slope of incremental RSS vs p: "
-          f"{sc.get('loglog_slope')}",
-          f"- vs m*p: coef {sc.get('mp', {}).get('coef')} (x m*p*8 B), R^2 {sc.get('mp', {}).get('r2')}",
-          f"- vs p^2: coef {sc.get('p2', {}).get('coef')} (x p*p*8 B), R^2 {sc.get('p2', {}).get('r2')}",
-          f"- {sc.get('note')}", "", "## Caveats (read before folding in)", "",
-          "- Installed `_core.abi3.so` is stripped: massif frames inside Rust are bare addresses.",
-          "  Buffers above are named by live block size + stack shape matched to the src/ inventory",
-          "  (src/problem.rs Problem.x, src/tape.rs Bound buffers, src/solvers/core.rs Jacobian js,",
-          "  src/linalg.rs gram/clones), not by symbol. m*p-sized Rust blocks therefore lump",
-          "  Problem.x columns, the solver Jacobian and any factorization clone of them.",
-          "- Massif peak is within its default 1% peak-inaccuracy; RSS peak (VmHWM) is exact.",
-          "- Incremental heap = massif peak - idle (imports-only) heap; RSS incremental uses",
-          "  VmHWM(peak) - VmRSS(idle). The two differ by non-heap RSS and allocator retention.",
-          "- Single seed (the pilot seed 20261216+p per p); n=4p only, so m*p and p^2 scaling",
-          "  cannot be separated (collinear). Full-LM route confirmed: model.linear == [] (no VarPro).",
-          *(["- NOT a result for p=1000 unless the full (non-quick) run measured it; quick=p100 only."]
-            if meta["quick"] else []), ""]
+    L += [
+        "## Scaling",
+        "",
+        f"- points: {sc.get('n_points')}; log-log slope of incremental RSS vs p: "
+        f"{sc.get('loglog_slope')}",
+        f"- vs m*p: coef {sc.get('mp', {}).get('coef')} (x m*p*8 B), R^2 {sc.get('mp', {}).get('r2')}",
+        f"- vs p^2: coef {sc.get('p2', {}).get('coef')} (x p*p*8 B), R^2 {sc.get('p2', {}).get('r2')}",
+        f"- {sc.get('note')}",
+        "",
+        "## Caveats (read before folding in)",
+        "",
+        "- Installed `_core.abi3.so` is stripped: massif frames inside Rust are bare addresses.",
+        "  Buffers above are named by live block size + stack shape matched to the src/ inventory",
+        "  (src/problem.rs Problem.x, src/tape.rs Bound buffers, src/solvers/core.rs Jacobian js,",
+        "  src/linalg.rs gram/clones), not by symbol. m*p-sized Rust blocks therefore lump",
+        "  Problem.x columns, the solver Jacobian and any factorization clone of them.",
+        "- Massif peak is within its default 1% peak-inaccuracy; RSS peak (VmHWM) is exact.",
+        "- Incremental heap = massif peak - idle (imports-only) heap; RSS incremental uses",
+        "  VmHWM(peak) - VmRSS(idle). The two differ by non-heap RSS and allocator retention.",
+        "- Single seed (the pilot seed 20261216+p per p); n=4p only, so m*p and p^2 scaling",
+        "  cannot be separated (collinear). Full-LM route confirmed: model.linear == [] (no VarPro).",
+        *(
+            [
+                "- NOT a result for p=1000 unless the full (non-quick) run measured it; quick=p100 only."
+            ]
+            if meta["quick"]
+            else []
+        ),
+        "",
+    ]
     return "\n".join(L)
 
 

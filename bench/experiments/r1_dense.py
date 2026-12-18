@@ -14,8 +14,13 @@ from __future__ import annotations
 
 import os
 
-for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
-           "BLIS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+for _k in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLIS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+):
     os.environ[_k] = "1"
 
 import argparse  # noqa: E402
@@ -39,18 +44,33 @@ PARENT_GRACE_S = 60.0  # parent kill window past the fit cap: setup + flush time
 LOOSE, STRICT = 1e-8, 1e-12
 FAMILIES = ["tanh_sin", "exp_mixture", "rational", "coupled_tanh"]
 SOLVERS = ["symbfitrs", "scipy_l_bfgs", "scipy_lm", "scipy_trf", "ceres_lm", "sarah"]
-COLS = ["suite", "dataset", "model", "problem", "start", "p", "m", "solver", "outcome",
-        "ttt_loose", "ttt_strict", "rss_mib", "setup_ms"]
+COLS = [
+    "suite",
+    "dataset",
+    "model",
+    "problem",
+    "start",
+    "p",
+    "m",
+    "solver",
+    "outcome",
+    "ttt_loose",
+    "ttt_strict",
+    "rss_mib",
+    "setup_ms",
+]
 # Fallback RSS wrapper, used only where /usr/bin/time is missing: run the child
 # and report its own ru_maxrss in the same "peak_rss_kib=N" stderr format.
-_WRAP = ("import resource,runpy,sys\n"
-         "sys.argv=['r1_dense','--child',sys.argv[1]]\n"
-         "try:\n"
-         "    runpy.run_module('bench.experiments.r1_dense',run_name='__main__')\n"
-         "except SystemExit:\n"
-         "    pass\n"
-         "print(f\"peak_rss_kib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}\","
-         "file=sys.stderr)\n")
+_WRAP = (
+    "import resource,runpy,sys\n"
+    "sys.argv=['r1_dense','--child',sys.argv[1]]\n"
+    "try:\n"
+    "    runpy.run_module('bench.experiments.r1_dense',run_name='__main__')\n"
+    "except SystemExit:\n"
+    "    pass\n"
+    'print(f"peak_rss_kib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}",'
+    "file=sys.stderr)\n"
+)
 
 
 def balanced(terms):
@@ -118,8 +138,19 @@ def build_case(family, p, n, seed):
     y = np.asarray(model.predict(xarg, truth), dtype=float)
     if not np.all(np.isfinite(y)):
         raise RuntimeError(f"non-finite fixture for {family} p={p}")
-    return dict(family=family, p=p, n=n, seed=seed, model=model, cols=cols, xarg=xarg,
-                y=y, truth=truth, theta0=np.asarray(theta0, float), start=start)
+    return dict(
+        family=family,
+        p=p,
+        n=n,
+        seed=seed,
+        model=model,
+        cols=cols,
+        xarg=xarg,
+        y=y,
+        truth=truth,
+        theta0=np.asarray(theta0, float),
+        start=start,
+    )
 
 
 def _ttt(hist, target):
@@ -183,29 +214,37 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
             ht = np.asarray(res.history_ms, float) / 1000.0
             hl = np.asarray(res.history_loss, float)
             shift = max(0.0, float(elapsed_ms) / 1000.0 - float(ht[-1])) if len(ht) else 0.0
-            hist = [(float(t + shift) * 1000.0, float(loss))
-                    for t, loss in zip(ht, hl, strict=True)]
+            hist = [
+                (float(t + shift) * 1000.0, float(loss)) for t, loss in zip(ht, hl, strict=True)
+            ]
             if not hist and np.isfinite(res.loss):
                 hist, best = [(elapsed_ms, float(res.loss))], float(res.loss)
             elif hist:
                 best = hist[-1][1]
         elif spec["solver"] == "scipy_l_bfgs":
+
             def fg(th):
                 r = resid(th)
                 return 0.5 * float(np.mean(r * r)), jac(th).T @ r / n
 
             # scipy's minimise spells the gradient tol "gtol" (the Fortran pgtol);
             # "pgtol" is silently ignored and the 1e-5 default stops far too early.
-            out = minimize(fg, theta0, jac=True, method="L-BFGS-B",
-                           options={"maxiter": 10000, "maxfun": 100000,
-                                    "ftol": 0.0, "gtol": 1e-15})
+            out = minimize(
+                fg,
+                theta0,
+                jac=True,
+                method="L-BFGS-B",
+                options={"maxiter": 10000, "maxfun": 100000, "ftol": 0.0, "gtol": 1e-15},
+            )
             theta = np.asarray(out.x, float)
         elif spec["solver"] in ("scipy_lm", "scipy_trf"):
             method = {"scipy_lm": "lm", "scipy_trf": "trf"}[spec["solver"]]
-            out = least_squares(resid, theta0, jac=jac, method=method,
-                                ftol=1e-15, xtol=1e-15, gtol=1e-15)
+            out = least_squares(
+                resid, theta0, jac=jac, method=method, ftol=1e-15, xtol=1e-15, gtol=1e-15
+            )
             theta = np.asarray(out.x, float)
         elif spec["solver"] == "ceres_lm":
+
             class Cost(pyceres.CostFunction):
                 def __init__(self):
                     super().__init__()
@@ -237,6 +276,7 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
             opts.logging_type = pyceres.LoggingType.SILENT
             pyceres.solve(opts, problem, pyceres.SolverSummary())
         elif spec["solver"] == "sarah":  # pilot port: lr=0.05p, batch 128, seed 42, 2000 epochs
+
             def grad(th, rows):
                 r = np.asarray(model.predict(xsub(rows), th), float) - y[rows]
                 return np.asarray(model.jacobian(xsub(rows), th), float).T @ r / len(r)
@@ -271,9 +311,21 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
         outcome, error = "unsupported", f"{type(exc).__name__}: {exc}"
     except Exception as exc:  # noqa: BLE001 - recorded as the fit outcome
         outcome, error = "error", f"{type(exc).__name__}: {exc}"
-    print("RESULT_JSON=" + json.dumps(dict(
-        outcome=outcome, error=error, setup_ms=setup_ms, start=case["start"],
-        ttt_loose=_ttt(hist, LOOSE), ttt_strict=_ttt(hist, STRICT), best_mse=best)), flush=True)
+    print(
+        "RESULT_JSON="
+        + json.dumps(
+            dict(
+                outcome=outcome,
+                error=error,
+                setup_ms=setup_ms,
+                start=case["start"],
+                ttt_loose=_ttt(hist, LOOSE),
+                ttt_strict=_ttt(hist, STRICT),
+                best_mse=best,
+            )
+        ),
+        flush=True,
+    )
 
 
 def grid_cases(quick):
@@ -293,22 +345,43 @@ def _parse_rss(text):
     return f"{int(m.group(1)) / 1024.0:.2f}" if m else ""
 
 
-def run_one(case, solver):
+def run_one(case, solver, prefix=()):
+    """One fresh-process fit; ``prefix`` wraps the command (R5 uses it for a RAM cap)."""
     spec = dict(case, solver=solver)
     env = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", ""))
     if Path("/usr/bin/time").exists():
-        cmd = ["/usr/bin/time", "-f", "peak_rss_kib=%M", sys.executable, "-m",
-               "bench.experiments.r1_dense", "--child", json.dumps(spec)]
+        cmd = [
+            "/usr/bin/time",
+            "-f",
+            "peak_rss_kib=%M",
+            sys.executable,
+            "-m",
+            "bench.experiments.r1_dense",
+            "--child",
+            json.dumps(spec),
+        ]
     else:  # measured here: /usr/bin/time may be absent on some machines
         cmd = [sys.executable, "-c", _WRAP, json.dumps(spec)]
-    row = dict(suite=SUITE, dataset=SUITE, model=case["family"],
-               problem=f"{case['family']}/p{case['p']}/m{case['n']}/s{case['seed']}",
-               start="zero" if case["family"] == "tanh_sin" else "near",
-               p=case["p"], m=case["n"], solver=solver, outcome="error",
-               ttt_loose="", ttt_strict="", rss_mib="", setup_ms="")
+    cmd = [*prefix, *cmd]
+    row = dict(
+        suite=SUITE,
+        dataset=SUITE,
+        model=case["family"],
+        problem=f"{case['family']}/p{case['p']}/m{case['n']}/s{case['seed']}",
+        start="zero" if case["family"] == "tanh_sin" else "near",
+        p=case["p"],
+        m=case["n"],
+        solver=solver,
+        outcome="error",
+        ttt_loose="",
+        ttt_strict="",
+        rss_mib="",
+        setup_ms="",
+    )
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, env=env,
-                              timeout=CAP_S + PARENT_GRACE_S)
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, cwd=ROOT, env=env, timeout=CAP_S + PARENT_GRACE_S
+        )
         out, err = proc.stdout, proc.stderr
     except subprocess.TimeoutExpired as exc:
         dec = lambda b: b.decode() if isinstance(b, bytes) else (b or "")  # noqa: E731
@@ -316,19 +389,31 @@ def run_one(case, solver):
         print(f"{row['problem']} {solver} timeout (parent kill)", flush=True)
         return row, "parent timeout past cap+grace"
     row["rss_mib"] = _parse_rss(err)
-    res = next((json.loads(line[12:]) for line in out.splitlines()
-                if line.startswith("RESULT_JSON=")), None)
+    res = next(
+        (json.loads(line[12:]) for line in out.splitlines() if line.startswith("RESULT_JSON=")),
+        None,
+    )
     if res is None:
-        print(f"{row['problem']} {solver} error: no child result; stderr tail: {err[-500:]}",
-              file=sys.stderr, flush=True)
+        print(
+            f"{row['problem']} {solver} error: no child result; stderr tail: {err[-500:]}",
+            file=sys.stderr,
+            flush=True,
+        )
         return row, "no child result"
     fmt = lambda v: "" if v is None else f"{v:.3f}"  # noqa: E731
-    row.update(outcome=res["outcome"], start=res.get("start", row["start"]),
-               ttt_loose=fmt(res["ttt_loose"]), ttt_strict=fmt(res["ttt_strict"]),
-               setup_ms=f"{res['setup_ms']:.3f}")
-    print(f"{row['problem']} {solver} {row['outcome']} loose={row['ttt_loose'] or '-'} "
-          f"strict={row['ttt_strict'] or '-'} rss={row['rss_mib']} "
-          f"setup_ms={row['setup_ms']}", flush=True)
+    row.update(
+        outcome=res["outcome"],
+        start=res.get("start", row["start"]),
+        ttt_loose=fmt(res["ttt_loose"]),
+        ttt_strict=fmt(res["ttt_strict"]),
+        setup_ms=f"{res['setup_ms']:.3f}",
+    )
+    print(
+        f"{row['problem']} {solver} {row['outcome']} loose={row['ttt_loose'] or '-'} "
+        f"strict={row['ttt_strict'] or '-'} rss={row['rss_mib']} "
+        f"setup_ms={row['setup_ms']}",
+        flush=True,
+    )
     return row, res.get("error", "")
 
 
@@ -343,63 +428,113 @@ def _meta(quick, rows, errors, wall_s):
 
     try:
         out = subprocess.run(["lscpu"], capture_output=True, text=True, timeout=10).stdout
-        cpu = {k.strip(): v.strip() for k, v in
-               (line.split(":", 1) for line in out.splitlines() if ":" in line)}
+        cpu = {
+            k.strip(): v.strip()
+            for k, v in (line.split(":", 1) for line in out.splitlines() if ":" in line)
+        }
     except Exception:
         cpu = {}
     deriv = "Python, symbfitrs-compiled derivatives (model.predict/model.jacobian)"
     full_fits = len(grid_cases(False)) * len(SOLVERS)
     est = wall_s * full_fits / max(1, len(rows)) if quick else wall_s
-    method = ("count-scaled extrapolation of this run's wall time to the full grid "
-              "(lower bound: large-p fits cost more per fit than the p=50 smoke)" if quick
-              else "measured wall time of this full run")
-    lscpu = {k: cpu[k] for k in ("Architecture", "Model name", "CPU(s)", "Thread(s) per core",
-                                 "Core(s) per socket", "Socket(s)") if k in cpu}
+    method = (
+        "count-scaled extrapolation of this run's wall time to the full grid "
+        "(lower bound: large-p fits cost more per fit than the p=50 smoke)"
+        if quick
+        else "measured wall time of this full run"
+    )
+    lscpu = {
+        k: cpu[k]
+        for k in (
+            "Architecture",
+            "Model name",
+            "CPU(s)",
+            "Thread(s) per core",
+            "Core(s) per socket",
+            "Socket(s)",
+        )
+        if k in cpu
+    }
     native = "native Rust via Python bindings"
     spec_rows = [
-        ("symbfitrs", "symbfitrs (fit_with_history)", native,
-         "budget_ms=60000; history shifted by elapsed-last_history (pilot)"),
-        ("scipy_l_bfgs", "SciPy L-BFGS-B", deriv,
-         "minimize jac=True on 0.5*MSE; ftol=0, gtol=1e-15, maxiter=10000"),
-        ("scipy_lm", "SciPy LM (MINPACK)", deriv,
-         "least_squares lm, analytic jac, ftol=xtol=gtol=1e-15"),
-        ("scipy_trf", "SciPy TRF", deriv,
-         "least_squares trf, analytic jac, ftol=xtol=gtol=1e-15"),
-        ("ceres_lm", "Ceres LM via pyceres", deriv,
-         "DENSE_QR, LM, tol 1e-15, max_iter=1000, time=cap, threads=1"),
-        ("sarah", "SARAH (port of pilot scale_pilot.py)", deriv,
-         "lr=0.05*p, batch=128, rng seed 42, <=2000 epochs, grad of 0.5*MSE"),
+        (
+            "symbfitrs",
+            "symbfitrs (fit_with_history)",
+            native,
+            "budget_ms=60000; history shifted by elapsed-last_history (pilot)",
+        ),
+        (
+            "scipy_l_bfgs",
+            "SciPy L-BFGS-B",
+            deriv,
+            "minimize jac=True on 0.5*MSE; ftol=0, gtol=1e-15, maxiter=10000",
+        ),
+        (
+            "scipy_lm",
+            "SciPy LM (MINPACK)",
+            deriv,
+            "least_squares lm, analytic jac, ftol=xtol=gtol=1e-15",
+        ),
+        ("scipy_trf", "SciPy TRF", deriv, "least_squares trf, analytic jac, ftol=xtol=gtol=1e-15"),
+        (
+            "ceres_lm",
+            "Ceres LM via pyceres",
+            deriv,
+            "DENSE_QR, LM, tol 1e-15, max_iter=1000, time=cap, threads=1",
+        ),
+        (
+            "sarah",
+            "SARAH (port of pilot scale_pilot.py)",
+            deriv,
+            "lr=0.05*p, batch=128, rng seed 42, <=2000 epochs, grad of 0.5*MSE",
+        ),
     ]
     solvers = {k: dict(label=x, interface=i, settings=s) for k, x, i, s in spec_rows}
     return dict(
-        experiment_id="R1", suite=SUITE,
+        experiment_id="R1",
+        suite=SUITE,
         hypothesis="At p>=250, L-BFGS-B reaches MSE<=1e-12 at least 5x faster than "
-                   "symbfitrs on at least 3 of 4 dense families, seeds pooled.",
+        "symbfitrs on at least 3 of 4 dense families, seeds pooled.",
         command="uv run --no-sync python -m bench.experiments.r1_dense --out DIR"
-                + (" --quick" if quick else ""),
+        + (" --quick" if quick else ""),
         targets=dict(loose=LOOSE, strict=STRICT, kind="absolute MSE"),
-        cap_per_fit_s=CAP_S, parent_timeout_s=CAP_S + PARENT_GRACE_S,
+        cap_per_fit_s=CAP_S,
+        parent_timeout_s=CAP_S + PARENT_GRACE_S,
         seeds=[0] if quick else list(range(5)),
-        grid=dict(quick=quick, families=FAMILIES[:2] if quick else FAMILIES,
-                  p=[50] if quick else [50, 100, 250, 500, 1000, 2000],
-                  n_over_p=[4] if quick else [4, 16, 64],
-                  full_problems=len(grid_cases(False)), full_fits=full_fits),
+        grid=dict(
+            quick=quick,
+            families=FAMILIES[:2] if quick else FAMILIES,
+            p=[50] if quick else [50, 100, 250, 500, 1000, 2000],
+            n_over_p=[4] if quick else [4, 16, 64],
+            full_problems=len(grid_cases(False)),
+            full_fits=full_fits,
+        ),
         family_notes=dict(
             tanh_sin="tanh(A th)+0.1 sin(A th), A~N(0,1)/sqrt(p), start zero",
             exp_mixture="sum a_k exp(-b_k x) (+c if odd p), synthetic.py near start",
             rational="(A u)/(1+(A v)^2), A~N(0,1)/sqrt(p/2), near start (sd 0.3)",
-            coupled_tanh="tanh(sum t_k cos(k pi x)/sqrt(p)), near start"),
+            coupled_tanh="tanh(sum t_k cos(k pi x)/sqrt(p)), near start",
+        ),
         solvers=solvers,
-        library_versions=dict(python=sys.version.split()[0], symbfitrs=ver("symbfitrs"),
-                              numpy=ver("numpy"), scipy=ver("scipy"), pyceres=ver("pyceres")),
-        lscpu=lscpu, rss_method="/usr/bin/time -f peak_rss_kib=%M where available, else "
-                                "child-process ru_maxrss wrapper printing the same format",
-        wall_time_s=round(wall_s, 3), estimated_full_run_wall_time_s=round(est, 1),
-        estimation_method=method, worst_case_cap_wall_time_s=full_fits * CAP_S,
+        library_versions=dict(
+            python=sys.version.split()[0],
+            symbfitrs=ver("symbfitrs"),
+            numpy=ver("numpy"),
+            scipy=ver("scipy"),
+            pyceres=ver("pyceres"),
+        ),
+        lscpu=lscpu,
+        rss_method="/usr/bin/time -f peak_rss_kib=%M where available, else "
+        "child-process ru_maxrss wrapper printing the same format",
+        wall_time_s=round(wall_s, 3),
+        estimated_full_run_wall_time_s=round(est, 1),
+        estimation_method=method,
+        worst_case_cap_wall_time_s=full_fits * CAP_S,
         fit_errors=errors,
         notes="Data generated noise-free from a random truth per (family,p,n,seed); "
-              "y=model.predict(truth). Timing starts at the fit call; setup excluded and "
-              "recorded per row (compile + data + solver imports). Threads pinned to 1.")
+        "y=model.predict(truth). Timing starts at the fit call; setup excluded and "
+        "recorded per row (compile + data + solver imports). Threads pinned to 1.",
+    )
 
 
 def main(argv=None):
@@ -420,8 +555,9 @@ def main(argv=None):
             row, err = run_one(case, solver)
             rows.append(row)
             if err and row["outcome"] in ("error", "timeout", "unsupported"):
-                errors.append(dict(problem=row["problem"], solver=solver,
-                                   outcome=row["outcome"], message=err))
+                errors.append(
+                    dict(problem=row["problem"], solver=solver, outcome=row["outcome"], message=err)
+                )
     a.out.mkdir(parents=True, exist_ok=True)
     with (a.out / "cases.csv").open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=COLS)
@@ -429,9 +565,12 @@ def main(argv=None):
         w.writerows(rows)
     wall = time.perf_counter() - t0
     (a.out / "meta.json").write_text(
-        json.dumps(_meta(a.quick, rows, errors, wall), indent=2) + "\n")
-    print(f"\n{'solver':<14} {'ran':>4} {'err':>4} {'tout':>4} {'unsup':>5} "
-          f"{'strict hits':>11} {'median ttt_strict ms':>21} {'median rss MiB':>15}")
+        json.dumps(_meta(a.quick, rows, errors, wall), indent=2) + "\n"
+    )
+    print(
+        f"\n{'solver':<14} {'ran':>4} {'err':>4} {'tout':>4} {'unsup':>5} "
+        f"{'strict hits':>11} {'median ttt_strict ms':>21} {'median rss MiB':>15}"
+    )
     for s in SOLVERS:
         r = [x for x in rows if x["solver"] == s]
         tt = [float(x["ttt_strict"]) for x in r if x["ttt_strict"] != ""]
@@ -443,10 +582,14 @@ def main(argv=None):
         def cnt(o, r=r):
             return sum(x["outcome"] == o for x in r)
 
-        print(f"{s:<14} {cnt('ran'):>4} {cnt('error'):>4} {cnt('timeout'):>4} "
-              f"{cnt('unsupported'):>5} {len(tt):>11} {med(tt):>21} {med(rss):>15}")
-    print(f"\nwrote {a.out / 'cases.csv'} and {a.out / 'meta.json'} in {wall:.1f} s "
-          f"({len(rows)} fits)")
+        print(
+            f"{s:<14} {cnt('ran'):>4} {cnt('error'):>4} {cnt('timeout'):>4} "
+            f"{cnt('unsupported'):>5} {len(tt):>11} {med(tt):>21} {med(rss):>15}"
+        )
+    print(
+        f"\nwrote {a.out / 'cases.csv'} and {a.out / 'meta.json'} in {wall:.1f} s "
+        f"({len(rows)} fits)"
+    )
     return 0
 
 

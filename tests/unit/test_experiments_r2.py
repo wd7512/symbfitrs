@@ -44,7 +44,10 @@ def test_parse_and_classify_peak(tmp_path: Path):
     cls = classify(parsed, p=100, m=400, idle_heap_B=400000)
     assert cls["incremental_heap_B"] == 500000
     assert cls["mp_sized_rust_blocks_live"] == 1
-    assert cls["classes_B"]["Rust m x p block (Problem.x columns / solver Jacobian / factor clone)"] == 320000
+    assert (
+        cls["classes_B"]["Rust m x p block (Problem.x columns / solver Jacobian / factor clone)"]
+        == 320000
+    )
     assert cls["classes_B"]["Rust p x p block (J'J gram / Cholesky or damped clone)"] == 80000
     # CPython excluded from explained: (320000 + 80000) / 500000
     assert cls["explained_share_of_incremental"] == 0.8

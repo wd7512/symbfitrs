@@ -1,0 +1,51 @@
+name: Competitive map experiments (temporary, #291)
+
+# Runs the research-backlog experiments (bench/experiments) on hosted 4-CPU Linux runners, one
+# runner each, and uploads each output directory as an artifact. Temporary: delete before #297
+# merges. Symbfitrs comes from PyPI at the release the map describes.
+
+on:
+  push:
+    branches: ["docs/competitive-map-291"]
+    paths: ["bench/experiments/**", ".github/workflows/competitive-experiments.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: competitive-experiments
+  cancel-in-progress: true
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        exp: [r1_dense, r2_memory, r3_large_n, r4_sparse, r5_ram_cap, r6_batched, r7_dense_mid]
+    env:
+      RELEASE: "0.4.0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - run: sudo apt-get update && sudo apt-get install -y time valgrind
+      - run: uv sync --locked --no-install-project --group bench --group baselines
+      - name: symbfitrs from PyPI
+        run: |
+          uv pip install "symbfitrs==$RELEASE"
+          uv run --no-sync python -c "import symbfitrs, sys; sys.exit(symbfitrs.__version__ != '$RELEASE')"
+      - name: PyTorch (CPU), optional R3 baseline
+        if: matrix.exp == 'r3_large_n'
+        run: uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: uv run --offline --no-sync -m bench.prepare
+      - run: lscpu && free -m
+      - shell: bash  # pipefail, so a failed run fails the job despite tee
+        run: uv run --no-sync python -m bench.experiments.${{ matrix.exp }} --out out/${{ matrix.exp }} 2>&1 | tee out-${{ matrix.exp }}.txt
+      - if: always()
+        run: mv out-${{ matrix.exp }}.txt out/${{ matrix.exp }}/ || true
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.exp }}
+          path: out/${{ matrix.exp }}

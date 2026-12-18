@@ -1,8 +1,8 @@
 """Unit checks for bench/experiments/r3_large_n.py (no fits are run here)."""
 
 import numpy as np
-import symbfitrs as sf
 
+import symbfitrs as sf
 from bench.experiments.r3_large_n import (
     CAP_FULL_MS,
     DENSE,
@@ -33,8 +33,16 @@ def test_first_hit_uses_best_so_far_and_cap_window():
 
 
 def test_dense_jacobian_skip_rule_matches_grid():
-    assert set(SOLVERS) == {"symbfitrs", "scipy_lm", "scipy_trf", "scipy_l_bfgs", "ceres_lm", "torch_adam", "sarah"}
+    assert set(SOLVERS) == {
+        "symbfitrs",
+        "scipy_lm",
+        "scipy_trf",
+        "scipy_l_bfgs",
+        "ceres_lm",
+        "torch_adam",
+        "sarah",
+    }
     # Largest full-grid Jacobian (32 x 1e7) is below the 4 GiB skip threshold, so nothing is skipped.
-    assert 32 * 10**7 * 8 <= JAC_SKIP_BYTES
+    assert JAC_SKIP_BYTES >= 32 * 10**7 * 8
     smaller = [s for s in SOLVERS if s in DENSE]
     assert smaller == ["scipy_lm", "scipy_trf", "scipy_l_bfgs", "ceres_lm"]

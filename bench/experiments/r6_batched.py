@@ -33,8 +33,14 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS",
-           "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+for _v in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLIS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+):
     os.environ[_v] = "1"
 import numpy as np  # noqa: E402 - after the thread-env pin above
 
@@ -48,11 +54,14 @@ CHILD_TIMEOUT_S = 20.0
 FAMILIES = ("exp_mixture", "sin_mixture", "coupled_tanh")
 PARAM_COUNTS = (2, 8, 32, 64, 99)
 
+
 class _Deadline(BaseException):
     pass
 
+
 class _Tracker:
     """Residual wrapper: 100 ms cooperative deadline + best-so-far history (normalised loss)."""
+
     def __init__(self, f, cols, y, denom):
         self.f, self.cols, self.y = f, cols, np.asarray(y, float)
         self.m, self.denom = self.y.size, denom
@@ -60,6 +69,7 @@ class _Tracker:
         self.best = float("inf")
         self.hist_t = []
         self.hist_l = []
+
     def resid(self, theta):
         if (time.perf_counter() - self.t0) * 1e3 >= BUDGET_MS:
             raise _Deadline
@@ -72,12 +82,15 @@ class _Tracker:
             self.hist_l.append(loss)
         return r
 
+
 def _compile_f(expr, params, variables):
     import sympy as sp
+
     ps = [sp.Symbol(s, real=True) for s in params]
     vs = [sp.Symbol(s, real=True) for s in variables]
     local = {s.name: s for s in (*vs, *ps)} | {"pi": sp.pi, "e": sp.E}
     return sp.lambdify([*vs, *ps], sp.parse_expr(expr, local_dict=local), modules="numpy", cse=True)
+
 
 def _fit_py(solver, f, cols, y, p0, denom):
     """One SciPy/Ceres fit on a precompiled lambdified residual."""
@@ -98,11 +111,18 @@ def _fit_py(solver, f, cols, y, p0, denom):
         pass
     except Exception as exc:  # noqa: BLE001 - recorded as this fit's outcome
         outcome, message = "error", f"{type(exc).__name__}: {exc}"[:200]
-    return {"outcome": outcome, "message": message, "loss_norm": tr.best,
-            "hist_t_ms": tr.hist_t, "hist_loss_norm": tr.hist_l}
+    return {
+        "outcome": outcome,
+        "message": message,
+        "loss_norm": tr.best,
+        "hist_t_ms": tr.hist_t,
+        "hist_loss_norm": tr.hist_l,
+    }
+
 
 _CACHE = {}
 _PRELOAD_S = 0.0
+
 
 def _compile_cached(expr, params, variables):
     key = (expr, tuple(variables), tuple(params))
@@ -112,6 +132,7 @@ def _compile_cached(expr, params, variables):
         return _CACHE[key], time.perf_counter() - t0
     return _CACHE[key], 0.0
 
+
 def _winit(solver, distinct, preload):
     global _PRELOAD_S
     if not preload:
@@ -119,18 +140,20 @@ def _winit(solver, distinct, preload):
     if solver == "scipy_lm":
         import scipy.optimize  # noqa: F401
     else:
-
         import bench.baselines  # noqa: F401
     _PRELOAD_S = sum(_compile_cached(e, p, v)[1] for e, v, p in distinct)
 
+
 def _noop(_):
     return _PRELOAD_S
+
 
 def _wfit(job):
     solver, expr, variables, params, x, y, p0, denom = job
     f, setup_s = _compile_cached(expr, params, variables)
     r = _fit_py(solver, f, list(x), y, p0, denom)
     return r["loss_norm"], setup_s, r["outcome"]
+
 
 def _tree_rss_mib(root):
     ppid, rss = {}, {}
@@ -151,45 +174,75 @@ def _tree_rss_mib(root):
         stack += [p for p, par in ppid.items() if par == pid]
     return total
 
+
 class _Sampler(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True)
         self.stop_ev, self.peak = threading.Event(), 0.0
+
     def run(self):
         while not self.stop_ev.is_set():
             self.peak = max(self.peak, _tree_rss_mib(os.getpid()))
             self.stop_ev.wait(0.02)
 
+
 def _build_queue(quick):
     from bench.experiment import ShapesDataset, SyntheticDataset
     from bench.fitter.export import symbolic_form
     from bench.suites import shapes, synthetic
+
     rng = np.random.default_rng(SEED)
-    probs = synthetic.build(SyntheticDataset(kind="synthetic", name="compact_scale", families=list(FAMILIES),
-                        param_counts=list(PARAM_COUNTS), n_curves=10), rng)
+    probs = synthetic.build(
+        SyntheticDataset(
+            kind="synthetic",
+            name="compact_scale",
+            families=list(FAMILIES),
+            param_counts=list(PARAM_COUNTS),
+            n_curves=10,
+        ),
+        rng,
+    )
     probs += shapes.build(ShapesDataset(kind="shapes", n_curves=10), rng)
     jobs = []
     for pb in probs:
         expr, variables, params, cols = symbolic_form(pb.model)
         for start, p0 in pb.starts.items():
-            jobs.append({"pid": f"{pb.model_name}/p{pb.p}/m{pb.m}/s{SEED}/{pb.curve}", "family": pb.model_name,
-                "start": start, "expr": expr, "variables": tuple(variables), "params": tuple(params),
-                "x": np.asarray(cols, float), "y": np.asarray(pb.y, float), "p0": np.asarray(p0, float),
-                "denom": float(pb.denom), "p": pb.p, "m": pb.m})
+            jobs.append(
+                {
+                    "pid": f"{pb.model_name}/p{pb.p}/m{pb.m}/s{SEED}/{pb.curve}",
+                    "family": pb.model_name,
+                    "start": start,
+                    "expr": expr,
+                    "variables": tuple(variables),
+                    "params": tuple(params),
+                    "x": np.asarray(cols, float),
+                    "y": np.asarray(pb.y, float),
+                    "p0": np.asarray(p0, float),
+                    "denom": float(pb.denom),
+                    "p": pb.p,
+                    "m": pb.m,
+                }
+            )
     jobs = [jobs[i] for i in np.random.default_rng(SEED).permutation(len(jobs))]
     return jobs[:40] if quick else jobs
+
 
 def _distinct(jobs):
     return list(dict.fromkeys((j["expr"], j["variables"], j["params"]) for j in jobs))
 
+
 def _run_queue_sf(w, mode, jobs, distinct, sampler):
     import symbfitrs as sf
+
     pool = sf.Pool(threads=w)
     if mode == "amortised":
         t0 = time.perf_counter()
         models = {k: sf.compile(k[0], list(k[1]), list(k[2])) for k in distinct}
         setup_s = time.perf_counter() - t0
-        spec = [(models[(j["expr"], j["variables"], j["params"])], j["x"], j["y"], j["p0"]) for j in jobs]
+        spec = [
+            (models[(j["expr"], j["variables"], j["params"])], j["x"], j["y"], j["p0"])
+            for j in jobs
+        ]
         sampler.start()
         t0 = time.perf_counter()
         res = pool.fit_many(spec, budget_ms=BUDGET_MS, progress=False)
@@ -203,20 +256,35 @@ def _run_queue_sf(w, mode, jobs, distinct, sampler):
         sampler.start()
         t0 = time.perf_counter()
         res = [None] * len(jobs)
-        for variables in dict.fromkeys(j["variables"] for j in jobs):  # expr jobs share one variables list per call
+        for variables in dict.fromkeys(
+            j["variables"] for j in jobs
+        ):  # expr jobs share one variables list per call
             idx = [i for i, j in enumerate(jobs) if j["variables"] == variables]
-            got = pool.fit_many([(jobs[i]["expr"], jobs[i]["x"], jobs[i]["y"], jobs[i]["p0"]) for i in idx],
-                                variables=list(variables), budget_ms=BUDGET_MS, progress=False)
+            got = pool.fit_many(
+                [(jobs[i]["expr"], jobs[i]["x"], jobs[i]["y"], jobs[i]["p0"]) for i in idx],
+                variables=list(variables),
+                budget_ms=BUDGET_MS,
+                progress=False,
+            )
             for i, r in zip(idx, got, strict=True):
                 res[i] = r
         wall = time.perf_counter() - t0
-    losses = [float(r.loss) / jobs[i]["denom"] if np.isfinite(r.loss) else float("inf") for i, r in enumerate(res)]
+    losses = [
+        float(r.loss) / jobs[i]["denom"] if np.isfinite(r.loss) else float("inf")
+        for i, r in enumerate(res)
+    ]
     return wall, setup_s, losses
+
 
 def _run_queue_mp(solver, w, mode, jobs, distinct, sampler):
     ctx = mp.get_context("fork")
-    payloads = [(solver, j["expr"], j["variables"], j["params"], j["x"], j["y"], j["p0"], j["denom"]) for j in jobs]
-    pool = ctx.Pool(processes=w, initializer=_winit, initargs=(solver, distinct, mode == "amortised"))
+    payloads = [
+        (solver, j["expr"], j["variables"], j["params"], j["x"], j["y"], j["p0"], j["denom"])
+        for j in jobs
+    ]
+    pool = ctx.Pool(
+        processes=w, initializer=_winit, initargs=(solver, distinct, mode == "amortised")
+    )
     try:
         if mode == "amortised":
             setup_s = float(sum(pool.map(_noop, range(w))))  # barrier: workers through initializer
@@ -231,6 +299,7 @@ def _run_queue_mp(solver, w, mode, jobs, distinct, sampler):
         setup_s = float(sum(r[1] for r in results))
     return wall, setup_s, [float(r[0]) for r in results]
 
+
 def _run_queue(solver, w, mode, jobs):
     sampler = _Sampler()
     if solver == "symbfitrs":
@@ -239,28 +308,51 @@ def _run_queue(solver, w, mode, jobs):
         wall, setup_s, losses = _run_queue_mp(solver, w, mode, jobs, _distinct(jobs), sampler)
     sampler.stop_ev.set()
     sampler.join(timeout=2)
-    return {"solver": solver, "workers": w, "mode": mode, "wall_s": wall, "fits": len(jobs),
-            "solved_loose": sum(v <= LOOSE for v in losses), "solved_strict": sum(v <= STRICT for v in losses),
-            "setup_s": setup_s, "peak_rss_mib": sampler.peak}
+    return {
+        "solver": solver,
+        "workers": w,
+        "mode": mode,
+        "wall_s": wall,
+        "fits": len(jobs),
+        "solved_loose": sum(v <= LOOSE for v in losses),
+        "solved_strict": sum(v <= STRICT for v in losses),
+        "setup_s": setup_s,
+        "peak_rss_mib": sampler.peak,
+    }
+
 
 def _fit_single(solver, spec):
     """Fresh-child fit: compile (timed as setup, incl. first library import) then fit."""
-    out = {"outcome": "ran", "message": "", "loss_norm": None, "hist_t_ms": [], "hist_loss_norm": [], "setup_ms": 0.0}
+    out = {
+        "outcome": "ran",
+        "message": "",
+        "loss_norm": None,
+        "hist_t_ms": [],
+        "hist_loss_norm": [],
+        "setup_ms": 0.0,
+    }
     cols = [np.asarray(c, float) for c in spec["x"]]
     y, p0, denom = np.asarray(spec["y"], float), np.asarray(spec["p0"], float), float(spec["denom"])
     t0 = time.perf_counter()
     try:
         if solver == "symbfitrs":
             import symbfitrs as sf
+
             model = sf.compile(spec["expr"], list(spec["variables"]), list(spec["params"]))
         elif solver == "scipy_lm":
             import scipy.optimize  # noqa: F401
+
             f = _compile_f(spec["expr"], spec["params"], spec["variables"])
         else:
             import bench.baselines  # noqa: F401
+
             f = _compile_f(spec["expr"], spec["params"], spec["variables"])
     except Exception as exc:  # noqa: BLE001 - solver cannot express/compile this expression
-        out.update(outcome="unsupported", message=f"{type(exc).__name__}: {exc}"[:200], setup_ms=(time.perf_counter() - t0) * 1e3)
+        out.update(
+            outcome="unsupported",
+            message=f"{type(exc).__name__}: {exc}"[:200],
+            setup_ms=(time.perf_counter() - t0) * 1e3,
+        )
         return out
     out["setup_ms"] = (time.perf_counter() - t0) * 1e3
     if solver == "symbfitrs":
@@ -281,12 +373,19 @@ def _fit_single(solver, spec):
         out["loss_norm"] = float(r.loss) / denom if np.isfinite(r.loss) else None
         return out
     r = _fit_py(solver, f, cols, y, p0, denom)
-    out.update(outcome=r["outcome"], message=r["message"], hist_t_ms=r["hist_t_ms"], hist_loss_norm=r["hist_loss_norm"],
-               loss_norm=r["loss_norm"] if np.isfinite(r["loss_norm"]) else None)
+    out.update(
+        outcome=r["outcome"],
+        message=r["message"],
+        hist_t_ms=r["hist_t_ms"],
+        hist_loss_norm=r["hist_loss_norm"],
+        loss_norm=r["loss_norm"] if np.isfinite(r["loss_norm"]) else None,
+    )
     return out
+
 
 def _ttt(hist_t, hist_l, target):
     return next((float(t) for t, loss in zip(hist_t, hist_l, strict=False) if loss <= target), None)
+
 
 def _run_cases(jobs):
     env = dict(os.environ)
@@ -294,15 +393,50 @@ def _run_cases(jobs):
     rows = []
     for solver in SOLVERS:
         for job in jobs:
-            spec = {"expr": job["expr"], "variables": list(job["variables"]), "params": list(job["params"]),
-                    "x": job["x"].tolist(), "y": job["y"].tolist(), "p0": job["p0"].tolist(), "denom": job["denom"]}
-            row = {"suite": SUITE, "dataset": SUITE, "model": job["family"], "problem": job["pid"], "start": job["start"],
-                   "p": job["p"], "m": job["m"], "solver": solver, "outcome": "timeout", "ttt_loose": "", "ttt_strict": "",
-                   "rss_mib": "", "setup_ms": ""}
-            cmd = ["/usr/bin/time", "-f", "peak_rss_kib=%M", sys.executable, "-m", "bench.experiments.r6_batched", "--child", solver]
+            spec = {
+                "expr": job["expr"],
+                "variables": list(job["variables"]),
+                "params": list(job["params"]),
+                "x": job["x"].tolist(),
+                "y": job["y"].tolist(),
+                "p0": job["p0"].tolist(),
+                "denom": job["denom"],
+            }
+            row = {
+                "suite": SUITE,
+                "dataset": SUITE,
+                "model": job["family"],
+                "problem": job["pid"],
+                "start": job["start"],
+                "p": job["p"],
+                "m": job["m"],
+                "solver": solver,
+                "outcome": "timeout",
+                "ttt_loose": "",
+                "ttt_strict": "",
+                "rss_mib": "",
+                "setup_ms": "",
+            }
+            cmd = [
+                "/usr/bin/time",
+                "-f",
+                "peak_rss_kib=%M",
+                sys.executable,
+                "-m",
+                "bench.experiments.r6_batched",
+                "--child",
+                solver,
+            ]
             try:
-                cp = subprocess.run(cmd, input=json.dumps(spec), capture_output=True, text=True,
-                                    timeout=CHILD_TIMEOUT_S, cwd=ROOT, env=env)
+                cp = subprocess.run(
+                    cmd,
+                    input=json.dumps(spec),
+                    capture_output=True,
+                    text=True,
+                    timeout=CHILD_TIMEOUT_S,
+                    cwd=ROOT,
+                    env=env,
+                )
             except subprocess.TimeoutExpired:
                 rows.append(row)
                 continue
@@ -315,14 +449,23 @@ def _run_cases(jobs):
                 row.update(outcome="error")
                 rows.append(row)
                 continue
-            tl, ts = _ttt(got["hist_t_ms"], got["hist_loss_norm"], LOOSE), _ttt(got["hist_t_ms"], got["hist_loss_norm"], STRICT)
-            row.update(outcome=got["outcome"], ttt_loose="" if tl is None else f"{tl:.3f}",
-                       ttt_strict="" if ts is None else f"{ts:.3f}", setup_ms=f"{got['setup_ms']:.3f}")
+            tl, ts = (
+                _ttt(got["hist_t_ms"], got["hist_loss_norm"], LOOSE),
+                _ttt(got["hist_t_ms"], got["hist_loss_norm"], STRICT),
+            )
+            row.update(
+                outcome=got["outcome"],
+                ttt_loose="" if tl is None else f"{tl:.3f}",
+                ttt_strict="" if ts is None else f"{ts:.3f}",
+                setup_ms=f"{got['setup_ms']:.3f}",
+            )
             rows.append(row)
     return rows
 
+
 def _machine_meta():
     from importlib.metadata import version
+
     vers = {}
     for dist in ("symbfitrs", "numpy", "scipy", "sympy", "pyceres"):
         try:
@@ -339,6 +482,7 @@ def _machine_meta():
     except Exception:  # noqa: BLE001
         pass
     return vers, cpu
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -364,45 +508,135 @@ def main(argv=None):
     a.out.mkdir(parents=True, exist_ok=True)
     with open(a.out / "throughput.csv", "w", newline="") as fh:
         wr = csv.writer(fh)
-        wr.writerow(["solver", "workers", "mode", "wall_s", "fits", "solved_loose", "solved_strict", "setup_s", "peak_rss_mib"])
+        wr.writerow(
+            [
+                "solver",
+                "workers",
+                "mode",
+                "wall_s",
+                "fits",
+                "solved_loose",
+                "solved_strict",
+                "setup_s",
+                "peak_rss_mib",
+            ]
+        )
         for r in rows:
-            wr.writerow([r["solver"], r["workers"], r["mode"], f"{r['wall_s']:.3f}", r["fits"], r["solved_loose"], r["solved_strict"], f"{r['setup_s']:.3f}", f"{r['peak_rss_mib']:.1f}"])
-    cols = ["suite", "dataset", "model", "problem", "start", "p", "m", "solver", "outcome", "ttt_loose", "ttt_strict", "rss_mib", "setup_ms"]
+            wr.writerow(
+                [
+                    r["solver"],
+                    r["workers"],
+                    r["mode"],
+                    f"{r['wall_s']:.3f}",
+                    r["fits"],
+                    r["solved_loose"],
+                    r["solved_strict"],
+                    f"{r['setup_s']:.3f}",
+                    f"{r['peak_rss_mib']:.1f}",
+                ]
+            )
+    cols = [
+        "suite",
+        "dataset",
+        "model",
+        "problem",
+        "start",
+        "p",
+        "m",
+        "solver",
+        "outcome",
+        "ttt_loose",
+        "ttt_strict",
+        "rss_mib",
+        "setup_ms",
+    ]
     with open(a.out / "cases.csv", "w", newline="") as fh:
         wr = csv.DictWriter(fh, fieldnames=cols)
         wr.writeheader()
         wr.writerows(cases)
     est_full = elapsed if not a.quick else elapsed * (500 / 40) * 1.3
     vers, cpu = _machine_meta()
-    meta = {"experiment": "r6_batched", "command": " ".join([sys.executable, "-m", "bench.experiments.r6_batched", "--out", str(a.out)] + (["--quick"] if a.quick else [])),
+    meta = {
+        "experiment": "r6_batched",
+        "command": " ".join(
+            [sys.executable, "-m", "bench.experiments.r6_batched", "--out", str(a.out)]
+            + (["--quick"] if a.quick else [])
+        ),
         "hypothesis": "symbfitrs Pool clears the queue >=5x faster than Ceres/SciPy in an equal-size process pool, compile/setup included",
-        "targets": {"loose": LOOSE, "strict": STRICT, "kind": "absolute normalised MSE (mean(y^2) denom, ref 0)"},
-        "cap_per_fit_ms": BUDGET_MS, "child_timeout_s": CHILD_TIMEOUT_S, "seeds": SEED,
-        "grid": {"queue": "compact synthetic_scale + shapes (see module docstring)", "full_fits": 500, "quick_fits": 40,
-                 "fits_this_run": len(jobs), "distinct_models_full": 25, "workers": list(workers), "modes": ["unamortised", "amortised"],
-                 "note": "Substitute for README 1,123-fit queue; prepared external suites not built offline"},
-        "solvers": {"symbfitrs": {"label": "symbfitrs Pool", "interface": "Pool(threads=w).fit_many budget_ms=100", "settings": "unamortised expr jobs grouped by variables; amortised precompiled Models"},
-                    "scipy_lm": {"label": "SciPy LM lambdify FD", "interface": "fork Pool(w); least_squares(method='lm') defaults", "settings": "2-point FD Jacobian; 100 ms tracked deadline"},
-                    "ceres_lm": {"label": "pyceres LM lambdify FD", "interface": "fork Pool(w); bench.baselines.ceres_lm defaults", "settings": "forward FD Jacobian; 100 ms tracked deadline"}},
-        "library_versions": vers, "python": sys.version.split()[0], "lscpu": cpu,
-        "rss": {"throughput": "/proc VmRSS summed over process tree every 20 ms during timed wall (shared pages counted per process; amortised excludes prebuild)",
-                "cases": "whole-process peak from /usr/bin/time -f peak_rss_kib=%M per fresh child"},
+        "targets": {
+            "loose": LOOSE,
+            "strict": STRICT,
+            "kind": "absolute normalised MSE (mean(y^2) denom, ref 0)",
+        },
+        "cap_per_fit_ms": BUDGET_MS,
+        "child_timeout_s": CHILD_TIMEOUT_S,
+        "seeds": SEED,
+        "grid": {
+            "queue": "compact synthetic_scale + shapes (see module docstring)",
+            "full_fits": 500,
+            "quick_fits": 40,
+            "fits_this_run": len(jobs),
+            "distinct_models_full": 25,
+            "workers": list(workers),
+            "modes": ["unamortised", "amortised"],
+            "note": "Substitute for README 1,123-fit queue; prepared external suites not built offline",
+        },
+        "solvers": {
+            "symbfitrs": {
+                "label": "symbfitrs Pool",
+                "interface": "Pool(threads=w).fit_many budget_ms=100",
+                "settings": "unamortised expr jobs grouped by variables; amortised precompiled Models",
+            },
+            "scipy_lm": {
+                "label": "SciPy LM lambdify FD",
+                "interface": "fork Pool(w); least_squares(method='lm') defaults",
+                "settings": "2-point FD Jacobian; 100 ms tracked deadline",
+            },
+            "ceres_lm": {
+                "label": "pyceres LM lambdify FD",
+                "interface": "fork Pool(w); bench.baselines.ceres_lm defaults",
+                "settings": "forward FD Jacobian; 100 ms tracked deadline",
+            },
+        },
+        "library_versions": vers,
+        "python": sys.version.split()[0],
+        "lscpu": cpu,
+        "rss": {
+            "throughput": "/proc VmRSS summed over process tree every 20 ms during timed wall (shared pages counted per process; amortised excludes prebuild)",
+            "cases": "whole-process peak from /usr/bin/time -f peak_rss_kib=%M per fresh child",
+        },
         "setup_s_note": "Total compile work; symbfitrs unamortised is a parent proxy (fit_many does not report compile time); mp amortised is summed per-worker preload reported via barrier",
-        "caveats": ["Synthetic+shapes substitute queue, not README 1,123 fits",
-                    "Lambdify builds the function only (no Jacobian); SciPy/Ceres use FD Jacobians like README Python baselines",
-                    "FD perturbation evaluations enter best-so-far history, as in bench.runner",
-                    "cases.csv fresh subprocesses are separate from pooled throughput runs",
-                    "Child setup_ms includes first library import (sympy/scipy/pyceres) in that fresh process"],
-        "smoke_elapsed_s": elapsed, "quick": a.quick, "estimated_full_run_wall_time_s": est_full,
-        "estimate_method": "full run measured directly" if not a.quick else "smoke elapsed x (500/40 fits) x 1.3 for the extra worker count; rough"}
+        "caveats": [
+            "Synthetic+shapes substitute queue, not README 1,123 fits",
+            "Lambdify builds the function only (no Jacobian); SciPy/Ceres use FD Jacobians like README Python baselines",
+            "FD perturbation evaluations enter best-so-far history, as in bench.runner",
+            "cases.csv fresh subprocesses are separate from pooled throughput runs",
+            "Child setup_ms includes first library import (sympy/scipy/pyceres) in that fresh process",
+        ],
+        "smoke_elapsed_s": elapsed,
+        "quick": a.quick,
+        "estimated_full_run_wall_time_s": est_full,
+        "estimate_method": "full run measured directly"
+        if not a.quick
+        else "smoke elapsed x (500/40 fits) x 1.3 for the extra worker count; rough",
+    }
     (a.out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-    print(f"{'solver':<10} {'w':>2} {'mode':<12} {'wall_s':>8} {'fits':>5} {'loose':>6} {'strict':>7} {'setup_s':>8} {'rss_mib':>8}")
+    print(
+        f"{'solver':<10} {'w':>2} {'mode':<12} {'wall_s':>8} {'fits':>5} {'loose':>6} {'strict':>7} {'setup_s':>8} {'rss_mib':>8}"
+    )
     for r in rows:
-        print(f"{r['solver']:<10} {r['workers']:>2} {r['mode']:<12} {r['wall_s']:>8.2f} {r['fits']:>5} {r['solved_loose']:>6} {r['solved_strict']:>7} {r['setup_s']:>8.2f} {r['peak_rss_mib']:>8.0f}")
+        print(
+            f"{r['solver']:<10} {r['workers']:>2} {r['mode']:<12} {r['wall_s']:>8.2f} {r['fits']:>5} {r['solved_loose']:>6} {r['solved_strict']:>7} {r['setup_s']:>8.2f} {r['peak_rss_mib']:>8.0f}"
+        )
     for solver in SOLVERS:
         cs = [c for c in cases if c["solver"] == solver]
-        print(f"cases {solver}: n={len(cs)} loose={sum(c['ttt_loose'] != '' for c in cs)} strict={sum(c['ttt_strict'] != '' for c in cs)} outcomes={ {o: sum(c['outcome'] == o for c in cs) for o in sorted({c['outcome'] for c in cs})} }")
-    print(f"elapsed {elapsed:.1f} s; estimated full run {est_full:.0f} s; wrote {a.out}/throughput.csv, cases.csv, meta.json")
+        print(
+            f"cases {solver}: n={len(cs)} loose={sum(c['ttt_loose'] != '' for c in cs)} strict={sum(c['ttt_strict'] != '' for c in cs)} outcomes={ {o: sum(c['outcome'] == o for c in cs) for o in sorted({c['outcome'] for c in cs})} }"
+        )
+    print(
+        f"elapsed {elapsed:.1f} s; estimated full run {est_full:.0f} s; wrote {a.out}/throughput.csv, cases.csv, meta.json"
+    )
+
 
 if __name__ == "__main__":
     main()
