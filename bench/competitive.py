@@ -453,6 +453,8 @@ def build(check: bool) -> int:
     tax = tomllib.loads((BASE / "taxonomy.toml").read_text())
     rows, pilot = [], None
     for src in tax["source"]:
+        if src.get("superseded_by"):  # kept as evidence, off the map
+            continue
         if src["kind"] == "sweep":
             rows += sweep_rows(tax, src)
         else:

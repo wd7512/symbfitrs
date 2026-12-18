@@ -433,6 +433,13 @@ def grid_cases(quick, grid="full"):
             dict(family=f, p=p, n=128 * p, seed=s) for f in fams for p in (50, 100) for s in seeds
         ]
         return small + tall
+    if grid == "seeds":  # p 1,000/2,000 have 5 cases per family; two more seed sets make 10+
+        return [
+            dict(family=f, p=p, n=4 * p, seed=s)
+            for f in FAMILIES
+            for p in (1000, 2000)
+            for s in range(5, 10)
+        ]
     if grid == "huge":  # p > 5,000: building one p=8,000 case alone peaks near 10 GB, so 5,200
         return [dict(family=f, p=5200, n=4 * 5200, seed=s) for f in FAMILIES for s in range(3)]
     if quick:
@@ -667,7 +674,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m bench.experiments.r1_dense", description=__doc__)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--quick", action="store_true")
-    ap.add_argument("--grid", choices=["full", "gaps", "huge"], default="full")
+    ap.add_argument("--grid", choices=["full", "gaps", "huge", "seeds"], default="full")
     ap.add_argument("--family", choices=FAMILIES)
     ap.add_argument("--deriv", choices=["compiled", "numpy"], default="compiled")
     ap.add_argument("--child", metavar="JSON")  # internal: one fresh-process fit

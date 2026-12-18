@@ -159,6 +159,9 @@ caveat = "R6 queue (500 synthetic/shapes fits, 25 models), one fit per fresh pro
 
 [[source]]
 id = "r1-0.4.0"
+# Same cases with every competitor on the compiled symbfitrs model: a solver-overhead control.
+# Its competitor times include symbfitrs' derivative code, so r1n replaces it on the map.
+superseded_by = "r1n-0.4.0"
 kind = "sweep"
 cases = "evidence/r1-0.4.0/cases.csv.gz"
 cap_ms = 60000
@@ -168,6 +171,18 @@ date = "2026-12-18"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, 4 vCPU"
 caveat = "R1 dense families (tanh_sin, rational, exp_mixture, coupled_tanh), noise-free, 3-5 seeds, one fit per fresh process, 60 s cap, setup excluded, whole-process peak RSS; small-p cases (suite r1_small) stand in for the small rows' memory"
+
+[[source]]
+id = "r1n-0.4.0"
+kind = "sweep"
+cases = "evidence/r1n-0.4.0/cases.csv.gz"
+cap_ms = 60000
+interface = "Python, closed-form NumPy derivatives"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50371879789"
+date = "2026-12-18"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R1 rerun with each competitor given hand-written NumPy residuals and Jacobians instead of the compiled symbfitrs model, so competitor time and memory exclude symbfitrs' tape; same cases, seeds, cap and process isolation as r1-0.4.0; symbfitrs fits from its own compiled model"
 
 [[source]]
 id = "r3-0.4.0"

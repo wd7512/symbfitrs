@@ -24,16 +24,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # R1 again with closed-form NumPy derivatives for every baseline (--deriv numpy), so
-        # their time and RSS no longer include the compiled symbfitrs model; rows now also
-        # record each fit's parameter error against the known truth (R8's recovery half).
+        # R1 with NumPy derivatives (--deriv numpy), seeds 5-9 at p 1,000 and 2,000, so those
+        # bins reach the policy's 10 paired cases.
         include:
-          - { exp: r1_dense, grid: full, fam: tanh_sin, deriv: numpy }
-          - { exp: r1_dense, grid: full, fam: exp_mixture, deriv: numpy }
-          - { exp: r1_dense, grid: full, fam: rational, deriv: numpy }
-          - { exp: r1_dense, grid: full, fam: coupled_tanh, deriv: numpy }
-          - { exp: r1_dense, grid: gaps, deriv: numpy }
-          - { exp: r1_dense, grid: huge, deriv: numpy }
+          - { exp: r1_dense, grid: seeds, fam: tanh_sin, deriv: numpy }
+          - { exp: r1_dense, grid: seeds, fam: exp_mixture, deriv: numpy }
+          - { exp: r1_dense, grid: seeds, fam: rational, deriv: numpy }
+          - { exp: r1_dense, grid: seeds, fam: coupled_tanh, deriv: numpy }
     env:
       RELEASE: "0.4.0"
     steps:
