@@ -88,15 +88,15 @@
   },
   "lscpu": {
     "Architecture": "x86_64",
-    "Model name": "AMD EPYC 9V74 80-Core Processor",
+    "Model name": "Intel(R) Xeon(R) 6975P-C",
     "CPU(s)": "4",
     "Thread(s) per core": "2",
     "Core(s) per socket": "2",
     "Socket(s)": "1"
   },
   "rss_method": "/usr/bin/time -f peak_rss_kib=%M where available, else child-process ru_maxrss wrapper printing the same format",
-  "wall_time_s": 7332.948,
-  "estimated_full_run_wall_time_s": 7332.9,
+  "wall_time_s": 7267.729,
+  "estimated_full_run_wall_time_s": 7267.7,
   "estimation_method": "measured wall time of this full run",
   "worst_case_cap_wall_time_s": 100800.0,
   "fit_errors": [
@@ -128,7 +128,7 @@
       "problem": "tanh_sin/p5200/m20800/s0",
       "solver": "ceres_lm",
       "outcome": "timeout",
-      "message": "fit cap exceeded"
+      "message": "parent timeout past cap+grace"
     },
     {
       "problem": "tanh_sin/p5200/m20800/s0",
@@ -164,7 +164,7 @@
       "problem": "tanh_sin/p5200/m20800/s1",
       "solver": "ceres_lm",
       "outcome": "timeout",
-      "message": "fit cap exceeded"
+      "message": "parent timeout past cap+grace"
     },
     {
       "problem": "tanh_sin/p5200/m20800/s1",
@@ -200,7 +200,7 @@
       "problem": "tanh_sin/p5200/m20800/s2",
       "solver": "ceres_lm",
       "outcome": "timeout",
-      "message": "fit cap exceeded"
+      "message": "parent timeout past cap+grace"
     },
     {
       "problem": "tanh_sin/p5200/m20800/s2",
@@ -230,7 +230,7 @@
       "problem": "exp_mixture/p5200/m20800/s0",
       "solver": "scipy_trf",
       "outcome": "timeout",
-      "message": "parent timeout past cap+grace"
+      "message": "fit cap exceeded"
     },
     {
       "problem": "exp_mixture/p5200/m20800/s0",
@@ -260,7 +260,7 @@
       "problem": "exp_mixture/p5200/m20800/s1",
       "solver": "scipy_trf",
       "outcome": "timeout",
-      "message": "parent timeout past cap+grace"
+      "message": "fit cap exceeded"
     },
     {
       "problem": "exp_mixture/p5200/m20800/s1",
@@ -290,7 +290,7 @@
       "problem": "exp_mixture/p5200/m20800/s2",
       "solver": "scipy_trf",
       "outcome": "timeout",
-      "message": "parent timeout past cap+grace"
+      "message": "fit cap exceeded"
     },
     {
       "problem": "exp_mixture/p5200/m20800/s2",
@@ -320,7 +320,7 @@
       "problem": "rational/p5200/m20800/s0",
       "solver": "scipy_trf",
       "outcome": "timeout",
-      "message": "parent timeout past cap+grace"
+      "message": "fit cap exceeded"
     },
     {
       "problem": "rational/p5200/m20800/s0",
@@ -356,7 +356,7 @@
       "problem": "rational/p5200/m20800/s1",
       "solver": "scipy_trf",
       "outcome": "timeout",
-      "message": "parent timeout past cap+grace"
+      "message": "fit cap exceeded"
     },
     {
       "problem": "rational/p5200/m20800/s1",
@@ -392,7 +392,7 @@
       "problem": "rational/p5200/m20800/s2",
       "solver": "scipy_trf",
       "outcome": "timeout",
-      "message": "parent timeout past cap+grace"
+      "message": "fit cap exceeded"
     },
     {
       "problem": "rational/p5200/m20800/s2",
