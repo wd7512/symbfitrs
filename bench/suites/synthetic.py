@@ -77,8 +77,9 @@ def make_problem(
     near_scale: float = config.NEAR_SCALE,
     curve: int | None = None,
     loss_norm: str = "mean_square",
+    n_points: int | None = None,
 ) -> Problem:
-    x = np.linspace(0.0, 1.0, max(64, 4 * p))
+    x = np.linspace(0.0, 1.0, n_points or max(64, 4 * p))
     lo, hi = _box(family, p)
     model = make_family(family, x, p)
     theta_true = _true_params(family, p, rng)

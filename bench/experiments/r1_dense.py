@@ -40,6 +40,7 @@ import symbfitrs as sf  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = "r1_dense"
 CAP_S = 60.0
+CHILD_AS_BYTES = 13 * 1024**3  # per-fit address-space cap on the 16 GB hosted runner
 PARENT_GRACE_S = 60.0  # parent kill window past the fit cap: setup + flush time
 LOOSE, STRICT = 1e-8, 1e-12
 FAMILIES = ["tanh_sin", "exp_mixture", "rational", "coupled_tanh"]
@@ -165,6 +166,9 @@ class _Deadline(Exception):
 def run_child(spec):  # noqa: C901 - one branch per solver, by design
     """One fit in a fresh process; prints one RESULT_JSON= line for the parent."""
     t_setup = time.perf_counter()
+    import resource  # a case too big for the machine raises MemoryError instead of starving it
+
+    resource.setrlimit(resource.RLIMIT_AS, (CHILD_AS_BYTES, CHILD_AS_BYTES))
     case = build_case(spec["family"], spec["p"], spec["n"], spec["seed"])
     model, cols, y, theta0 = case["model"], case["cols"], case["y"], case["theta0"]
     p, n = case["p"], case["n"]
@@ -328,7 +332,17 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
     )
 
 
-def grid_cases(quick):
+def grid_cases(quick, grid="full"):
+    if grid == "gaps":  # map cells the full grid leaves unverified (see r1_dense.md)
+        fams, seeds = FAMILIES, range(3)
+        small = [dict(family=f, p=p, n=4 * p, seed=s, suite="r1_small")
+                 for f in fams for p in (2, 4, 8, 16, 32) for s in seeds]  # fmt: skip
+        tall = [
+            dict(family=f, p=p, n=128 * p, seed=s) for f in fams for p in (50, 100) for s in seeds
+        ]
+        return small + tall
+    if grid == "huge":  # p > 5,000: building one p=8,000 case alone peaks near 10 GB, so 5,200
+        return [dict(family=f, p=5200, n=4 * 5200, seed=s) for f in FAMILIES for s in range(3)]
     if quick:
         return [dict(family=fam, p=50, n=200, seed=0) for fam in FAMILIES[:2]]
     cases = []
@@ -364,8 +378,8 @@ def run_one(case, solver, prefix=()):
         cmd = [sys.executable, "-c", _WRAP, json.dumps(spec)]
     cmd = [*prefix, *cmd]
     row = dict(
-        suite=SUITE,
-        dataset=SUITE,
+        suite=case.get("suite", SUITE),
+        dataset=case.get("suite", SUITE),
         model=case["family"],
         problem=f"{case['family']}/p{case['p']}/m{case['n']}/s{case['seed']}",
         start="zero" if case["family"] == "tanh_sin" else "near",
@@ -541,6 +555,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m bench.experiments.r1_dense", description=__doc__)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--grid", choices=["full", "gaps", "huge"], default="full")
     ap.add_argument("--child", metavar="JSON")  # internal: one fresh-process fit
     a = ap.parse_args(argv)
     if a.child:
@@ -550,7 +565,7 @@ def main(argv=None):
         ap.error("--out is required (unless --child is given)")
     t0 = time.perf_counter()
     rows, errors = [], []
-    for case in grid_cases(a.quick):
+    for case in grid_cases(a.quick, a.grid):
         for solver in SOLVERS:
             row, err = run_one(case, solver)
             rows.append(row)

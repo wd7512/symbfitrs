@@ -553,6 +553,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out")
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--grid", choices=["full", "gaps"], default="full")
     ap.add_argument("--child", action="store_true")
     ap.add_argument("--family")
     ap.add_argument("--p-target", type=int)
@@ -568,98 +569,103 @@ def main(argv=None):
     os.makedirs(a.out, exist_ok=True)
     t_start = time.perf_counter()
     rows, skipped, errors, fits = [], [], {}, []
+    # gaps: p > 5,000 and n:p > 64, which the full grid leaves unverified
+    grid = [
+        (pt, r) for pt in ([50, 100] if a.quick else P_GRID) for r in ([4] if a.quick else RATIOS)
+    ]
+    if a.grid == "gaps":
+        grid = [(10000, 4)] + [(pt, 128) for pt in (50, 100, 250)]
     for fam in FAMILIES:
-        for pt in [50, 100] if a.quick else P_GRID:
-            for ratio in [4] if a.quick else RATIOS:
-                for seed in [1] if a.quick else SEEDS:
-                    p, m, _ = shape(fam, pt, ratio)
-                    problem = f"{fam}/p{p}/m{m}/s{seed}"
-                    for solver in SOLVERS:
-                        if solver in DENSE and m * p * 8 > DENSE_LIMIT:
-                            skipped.append(
-                                dict(problem=problem, solver=solver, dense_jacobian_bytes=m * p * 8)
-                            )
-                            continue
-                        cmd = [
-                            sys.executable,
-                            "-m",
-                            "bench.experiments.r4_sparse",
-                            "--child",
-                            "--family",
-                            fam,
-                            "--p-target",
-                            str(pt),
-                            "--ratio",
-                            str(ratio),
-                            "--seed",
-                            str(seed),
-                            "--solver",
-                            solver,
-                        ]
-                        got = _spawn(cmd)
-                        wall = got["wall"]
-                        res, rss = None, None
-                        mm = re.search(r"peak_rss_kib=(\d+)", got["err"])
-                        if mm:
-                            rss = round(int(mm.group(1)) / 1024, 3)
-                        for line in got["out"].splitlines():
-                            if line.startswith("RESULT\t"):
-                                try:
-                                    res = json.loads(line[7:])
-                                except Exception:
-                                    res = None
-                        if got["killed"] or res is None:
-                            outcome = "timeout" if got["killed"] else "error"
-                            ttt_l = ttt_s = setup = ""
-                            if not got["killed"]:
-                                errors[f"{problem}|{solver}"] = (got["err"] or got["out"])[-500:]
-                        else:
-                            outcome, ttt_l, ttt_s, setup = (
-                                res["outcome"],
-                                res["ttt_loose_ms"],
-                                res["ttt_strict_ms"],
-                                res["setup_ms"],
-                            )
-                            if rss is None and res.get("rss_mib_self") is not None:
-                                rss = round(float(res["rss_mib_self"]), 3)
-                            if res.get("error"):
-                                errors[f"{problem}|{solver}"] = res["error"]
-                            fits.append(
-                                dict(
-                                    solver=solver,
-                                    family=fam,
-                                    p=p,
-                                    m=m,
-                                    fit_s=res.get("fit_s") or 0.0,
-                                    overhead=max(
-                                        0.0,
-                                        wall
-                                        - (res.get("fit_s") or 0)
-                                        - (res.get("setup_ms") or 0) / 1000,
-                                    ),
-                                )
-                            )
-                        rows.append(
+        for pt, ratio in grid:
+            for seed in [1] if a.quick else SEEDS:
+                p, m, _ = shape(fam, pt, ratio)
+                problem = f"{fam}/p{p}/m{m}/s{seed}"
+                for solver in SOLVERS:
+                    if solver in DENSE and m * p * 8 > DENSE_LIMIT:
+                        skipped.append(
+                            dict(problem=problem, solver=solver, dense_jacobian_bytes=m * p * 8)
+                        )
+                        continue
+                    cmd = [
+                        sys.executable,
+                        "-m",
+                        "bench.experiments.r4_sparse",
+                        "--child",
+                        "--family",
+                        fam,
+                        "--p-target",
+                        str(pt),
+                        "--ratio",
+                        str(ratio),
+                        "--seed",
+                        str(seed),
+                        "--solver",
+                        solver,
+                    ]
+                    got = _spawn(cmd)
+                    wall = got["wall"]
+                    res, rss = None, None
+                    mm = re.search(r"peak_rss_kib=(\d+)", got["err"])
+                    if mm:
+                        rss = round(int(mm.group(1)) / 1024, 3)
+                    for line in got["out"].splitlines():
+                        if line.startswith("RESULT\t"):
+                            try:
+                                res = json.loads(line[7:])
+                            except Exception:
+                                res = None
+                    if got["killed"] or res is None:
+                        outcome = "timeout" if got["killed"] else "error"
+                        ttt_l = ttt_s = setup = ""
+                        if not got["killed"]:
+                            errors[f"{problem}|{solver}"] = (got["err"] or got["out"])[-500:]
+                    else:
+                        outcome, ttt_l, ttt_s, setup = (
+                            res["outcome"],
+                            res["ttt_loose_ms"],
+                            res["ttt_strict_ms"],
+                            res["setup_ms"],
+                        )
+                        if rss is None and res.get("rss_mib_self") is not None:
+                            rss = round(float(res["rss_mib_self"]), 3)
+                        if res.get("error"):
+                            errors[f"{problem}|{solver}"] = res["error"]
+                        fits.append(
                             dict(
-                                suite=SUITE,
-                                dataset=SUITE,
-                                model=fam,
-                                problem=problem,
-                                start="near",
+                                solver=solver,
+                                family=fam,
                                 p=p,
                                 m=m,
-                                solver=solver,
-                                outcome=outcome,
-                                ttt_loose="" if ttt_l is None else round(float(ttt_l), 3),
-                                ttt_strict="" if ttt_s is None else round(float(ttt_s), 3),
-                                rss_mib="" if rss is None else rss,
-                                setup_ms=setup,
+                                fit_s=res.get("fit_s") or 0.0,
+                                overhead=max(
+                                    0.0,
+                                    wall
+                                    - (res.get("fit_s") or 0)
+                                    - (res.get("setup_ms") or 0) / 1000,
+                                ),
                             )
                         )
-                        print(
-                            f"{problem} {solver}: {outcome} ttt_strict_ms={ttt_s} wall={wall:.2f}s",
-                            flush=True,
+                    rows.append(
+                        dict(
+                            suite=SUITE,
+                            dataset=SUITE,
+                            model=fam,
+                            problem=problem,
+                            start="near",
+                            p=p,
+                            m=m,
+                            solver=solver,
+                            outcome=outcome,
+                            ttt_loose="" if ttt_l is None else round(float(ttt_l), 3),
+                            ttt_strict="" if ttt_s is None else round(float(ttt_s), 3),
+                            rss_mib="" if rss is None else rss,
+                            setup_ms=setup,
                         )
+                    )
+                    print(
+                        f"{problem} {solver}: {outcome} ttt_strict_ms={ttt_s} wall={wall:.2f}s",
+                        flush=True,
+                    )
     cols = [
         "suite",
         "dataset",

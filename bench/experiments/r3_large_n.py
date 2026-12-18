@@ -652,6 +652,7 @@ def main(argv=None):
     ap.add_argument("--out")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--worker", action="store_true")
+    ap.add_argument("--grid", choices=["full", "gaps"], default="full")
     for f, t in [
         ("--family", str),
         ("--p", int),
@@ -673,6 +674,8 @@ def main(argv=None):
     quick = a.quick
     cap_ms = CAP_QUICK_MS if quick else CAP_FULL_MS
     ps, ns, seeds = (QUICK_P, QUICK_N, QUICK_SEEDS) if quick else (FULL_P, FULL_N, FULL_SEEDS)
+    if a.grid == "gaps":  # n:p 4-16 at both p, which the decade grid skips
+        ps, ns, seeds = FULL_P, [50, 300], FULL_SEEDS
     skipped, errors, records, rows = [], [], [], []
     t_all = time.perf_counter()
     with open(os.path.join(a.out, "cases.csv"), "w", newline="") as fh:

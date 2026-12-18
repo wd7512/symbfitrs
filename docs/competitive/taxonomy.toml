@@ -29,7 +29,10 @@ p_range = [1, 32]  # p > 32 is the large dense row
 fills = { runtime = "R1", np = "R1", memory = "R5" }
 label = "Small dense nonlinear curve fitting"
 competitors = "Ceres, SciPy LM/TRF, GSL, MINPACK, iminuit, lmfit, Optimistix"
-match = [{ suite = "nist_strd" }, { suite = "mgh" }, { suite = "fitbenchmarking" }]
+match = [
+  { suite = "nist_strd" }, { suite = "mgh" }, { suite = "fitbenchmarking" },
+  { suite = "r1_small", models = ["tanh_sin", "rational"] },
+]
 
 [[row]]
 id = "separable"
@@ -40,6 +43,7 @@ competitors = "VarProPy, Rust varpro, Ceres, SciPy, BLAS/LAPACK least squares"
 match = [
   { suite = "synthetic_scale", models = ["exp_mixture", "sin_mixture"] },
   { suite = "r1_dense", models = ["exp_mixture"] },
+  { suite = "r1_small", models = ["exp_mixture"] },
 ]
 
 [[row]]
@@ -54,6 +58,7 @@ match = [
   { suite = "stringer2019_gratings" }, { suite = "xps_spectra" }, { suite = "soil_retention" },
   { suite = "impedance" }, { suite = "ecoli_growth" },
   { suite = "r1_dense", models = ["coupled_tanh"] },
+  { suite = "r1_small", models = ["coupled_tanh"] },
 ]
 
 [[row]]

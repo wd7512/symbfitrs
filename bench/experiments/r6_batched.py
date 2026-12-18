@@ -186,7 +186,7 @@ class _Sampler(threading.Thread):
             self.stop_ev.wait(0.02)
 
 
-def _build_queue(quick):
+def _build_queue(quick, grid="full"):
     from bench.experiment import ShapesDataset, SyntheticDataset
     from bench.fitter.export import symbolic_form
     from bench.suites import shapes, synthetic
@@ -203,6 +203,9 @@ def _build_queue(quick):
         rng,
     )
     probs += shapes.build(ShapesDataset(kind="shapes", n_curves=10), rng)
+    if grid == "gaps":  # n:p > 64, which the queue's own point counts never reach
+        probs = [synthetic.make_problem(f, p, rng, "r6_tall", curve=c, n_points=512)
+                 for f in FAMILIES for p in (2, 3, 4) for c in range(10)]  # fmt: skip
     jobs = []
     for pb in probs:
         expr, variables, params, cols = symbolic_form(pb.model)
@@ -488,6 +491,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path)
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--grid", choices=["full", "gaps"], default="full")
     ap.add_argument("--child", choices=SOLVERS)
     a = ap.parse_args(argv)
     if a.child:
@@ -496,8 +500,8 @@ def main(argv=None):
     if a.out is None:
         ap.error("--out is required (unless --child)")
     t_start = time.perf_counter()
-    jobs = _build_queue(a.quick)
-    workers = (1, 2) if a.quick else (1, 2, 4)
+    jobs = _build_queue(a.quick, a.grid)
+    workers = () if a.grid == "gaps" else (1, 2) if a.quick else (1, 2, 4)  # gaps: cases only
     rows = []
     for solver in SOLVERS:
         for w in workers:
