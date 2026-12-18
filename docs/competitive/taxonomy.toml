@@ -4,7 +4,6 @@
 # Every threshold below is a PROPOSAL awaiting owner review; changing one changes statuses.
 
 [policy]
-status = "proposed"            # becomes "approved" after owner review of taxonomy and policy
 time_band = 1.2                # parity band on time-to-common-target ratios (and peak RSS)
 success_margin_pp = 5.0        # success-rate difference needed to call a winner, points
 cap_ms = 25                    # common time cap: suites score to 25-1,000 ms, compare at 25
@@ -99,7 +98,7 @@ url = "https://github.com/wd7512/symbfitrs/actions/runs/50069634218"
 date = "2026-12-17"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, AMD EPYC 9V45, 2 cores/4 threads, pinned to one CPU"
-caveat = "Setup excluded; Python baselines use finite differences; targets are each suite's loose/strict; best-found references outside NIST/MGH/synthetic"
+caveat = "Setup excluded; Python baselines use finite differences (PyTorch Adam: autograd); targets are each suite's loose/strict; best-found references outside NIST/MGH/synthetic"
 
 [[source]]
 id = "pilot-0.3.4"
@@ -111,4 +110,5 @@ date = "2026-12-16"
 symbfitrs = "0.3.4 (PyPI)"
 hardware = "GitHub ubuntu-24.04, Intel Xeon 6975P-C, 2 cores/4 threads"
 target = "1e-24"
-caveat = "One seed and one favourable family (tanh(Aθ)+0.1 sin(Aθ), n=4p); baselines use hand-vectorised gradients; compilation excluded; whole-process peak RSS"
+interface = "Python, analytic derivatives hand-written for this equation"
+caveat = "One seed and one favourable family (tanh(Aθ)+0.1 sin(Aθ), n=4p); baselines (SciPy LM included) use hand-written analytic derivatives; compilation excluded; whole-process peak RSS"

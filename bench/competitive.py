@@ -183,9 +183,8 @@ def read_pilot(path: Path) -> list[dict]:
     return recs
 
 
-def pilot_rows(tax: dict, src: dict) -> list[dict]:
+def pilot_rows(tax: dict, src: dict, recs: list[dict]) -> list[dict]:
     pol = tax["policy"]
-    recs = read_pilot(BASE / src["log"])
     out = []
     for p in sorted({r["p"] for r in recs}):
         at = {r["solver"]: r for r in recs if r["p"] == p}
@@ -200,7 +199,8 @@ def pilot_rows(tax: dict, src: dict) -> list[dict]:
             time = 0 if ratio is None else (ratio >= band) - (ratio <= 1 / band)
             rss = r["rss_mib"] / s["rss_mib"]
             common = dict(row=src["row"], bin_kind="p", bin=b, target=src["target"], competitor=c,
-                          problems=1, cases=1, grade="pilot", p=p, **meta(src))  # fmt: skip
+                          interface=src["interface"], problems=1, cases=1, grade="pilot", p=p,
+                          **meta(src))  # fmt: skip
             status = "unverified" if ts is None and tc is None else status_of(succ, time)
             out.append(common | dict(view="runtime", status=status, time_ratio=ratio,
                                      seconds_symbfitrs=ts, seconds_competitor=tc))  # fmt: skip
@@ -357,7 +357,7 @@ def evidence_table(tax: dict, reg: pd.DataFrame) -> str:
     for _, r in sel.sort_values("k").iterrows():
         ss, sc = r.get("success_symbfitrs_supported"), r.get("success_competitor_supported")
         succ = f"{fmt(ss, '.0%')} vs {fmt(sc, '.0%')}" if ss == ss and ss is not None else "–"
-        body += (f"| {rows[r.row]} | {r.bin} | {comps[r.competitor]['label']} ({comps[r.competitor]['interface']}) | "
+        body += (f"| {rows[r.row]} | {r.bin} | {comps[r.competitor]['label']} ({r.interface}) | "
                  f"{SYMBOL[r.status]} {r.status} ({r.grade}) | {r.problems} / {r.cases} | {succ} | "
                  f"{fmt(r.get('delta_pp'), '+.1f')} [{fmt(r.get('delta_lo'), '+.1f')}, {fmt(r.get('delta_hi'), '+.1f')}] | "
                  f"{fmt(r.get('time_ratio'), '.2f')}× [{fmt(r.get('ratio_lo'), '.2f')}, {fmt(r.get('ratio_hi'), '.2f')}] | "
@@ -378,10 +378,9 @@ def ram_table(tax: dict, recs: list[dict], target: str) -> str:
                 for r in recs
                 if r["solver"] == s and r["rss_mib"] <= mib and r["time_to_target_s"][target]
             ]
+            hi = max(ok, default=None)
             best.append(
-                f"p = {max(ok):,}" + (" (largest tested)" if max(ok) == top else "")
-                if ok
-                else "none"
+                "none" if hi is None else f"p = {hi:,}" + (" (largest tested)" if hi == top else "")
             )
         body += f"| {mib:,} MiB | " + " | ".join(best) + " |\n"
     return head + body
@@ -394,10 +393,12 @@ def build(check: bool) -> int:
         if src["kind"] == "sweep":
             rows += sweep_rows(tax, src)
         else:
-            rows += pilot_rows(tax, src)
             pilot = (read_pilot(BASE / src["log"]), src["target"])
+            rows += pilot_rows(tax, src, pilot[0])
     reg = pd.DataFrame(rows)
-    reg["interface"] = reg.competitor.map(lambda c: tax["competitors"][c]["interface"])
+    # a source may override a competitor's usual interface (the pilot's analytic derivatives)
+    default = reg.competitor.map(lambda c: tax["competitors"][c]["interface"])
+    reg["interface"] = reg["interface"].fillna(default) if "interface" in reg else default
     lead = [
         "view",
         "row",
@@ -412,20 +413,19 @@ def build(check: bool) -> int:
     reg = reg[lead + [c for c in reg.columns if c not in lead]]
     reg = reg.sort_values(lead[:6], kind="stable").reset_index(drop=True)
     cells = least_favourable(reg)
+    runtime, memory = merged(tax, cells, "strict"), matrix(tax, cells, "memory", "p", None)
     blocks = {
-        "runtime-strict": md_matrix(tax, merged(tax, cells, "strict")),
+        "runtime-strict": md_matrix(tax, runtime),
         "runtime-loose": md_matrix(tax, matrix(tax, cells, "runtime", "p", "loose")),
         "runtime-np": md_matrix(tax, matrix(tax, cells, "runtime", "np", "strict")),
-        "memory": md_matrix(tax, matrix(tax, cells, "memory", "p", None)),
+        "memory": md_matrix(tax, memory),
         "evidence": evidence_table(tax, reg),
         "ram-budget": ram_table(tax, *pilot),
     }  # fmt: skip
     files = {
         "register.csv": reg.to_csv(index=False, float_format="%.6g", lineterminator="\n"),
-        "runtime-map.svg": svg_matrix(tax, merged(tax, cells, "strict"),
-                                      "Runtime and success at the strict target, by parameter count"),
-        "memory-map.svg": svg_matrix(tax, matrix(tax, cells, "memory", "p", None),
-                                     "Peak memory (whole process), by parameter count"),
+        "runtime-map.svg": svg_matrix(tax, runtime, "Runtime and success at the strict target, by parameter count"),
+        "memory-map.svg": svg_matrix(tax, memory, "Peak memory (whole process), by parameter count"),
         "pareto.svg": svg_pareto(pilot[0], pilot[1], tax["competitors"]),
     }  # fmt: skip
     doc = DOC.read_text()

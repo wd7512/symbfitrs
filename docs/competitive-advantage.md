@@ -109,10 +109,10 @@ targets, unconditional success, unsupported and missing shares, and the caveats.
 | Structured equations / specialised starts | 1–8 | iminuit Migrad (Python, finite differences) | ▲ advantage (measured) | 338 / 626 | 92% vs 89% | +3.2 [+0.3, +6.1] | 48.30× [44.66, 51.96] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
 | Structured equations / specialised starts | 9–32 | GSL LM (native) (native, exact derivatives) | ▲ advantage (measured) | 556 / 662 | 45% vs 38% | +6.6 [+3.2, +10.3] | 3.12× [2.38, 4.10] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
 | Structured equations / specialised starts | 33–100 | Optimistix LM (Python/JAX, finite differences) | ▲ advantage (measured) | 27 / 54 | 74% vs 74% | +0.0 [+0.0, +0.0] | 432.88× [366.00, 512.35] | [sweep-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) |
-| Large dense nonlinear | 33–100 | SciPy L-BFGS-B (Python, hand-vectorised gradient) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.77× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
-| Large dense nonlinear | 101–250 | SciPy L-BFGS-B (Python, hand-vectorised gradient) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.17× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
-| Large dense nonlinear | 251–500 | SciPy L-BFGS-B (Python, hand-vectorised gradient) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.07× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
-| Large dense nonlinear | 501–1,000 | SciPy L-BFGS-B (Python, hand-vectorised gradient) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.03× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+| Large dense nonlinear | 33–100 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.77× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+| Large dense nonlinear | 101–250 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.17× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+| Large dense nonlinear | 251–500 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.07× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+| Large dense nonlinear | 501–1,000 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.03× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
 <!-- /generated -->
 
 ## Memory map
@@ -185,8 +185,8 @@ same picture: 327 MiB for symbfitrs at p = 1,000 against 114 MiB for L-BFGS and 
   gamed by searching variants.
 - **Comparing like with like:**
   - The Python sweep baselines use finite-difference Jacobians (PyTorch Adam uses autograd), so
-    their time ratios include Python and Jacobian overhead. The pilot's L-BFGS-B and SARAH use
-    hand-vectorised gradients written for that one equation. The native rows (Ceres C++, MINPACK, GSL, varpro) are the fair
+    their time ratios include Python and Jacobian overhead. The pilot's baselines (SciPy LM
+    included) use analytic derivatives hand-written for that one equation. The native rows (Ceres C++, MINPACK, GSL, varpro) are the fair
     algorithmic comparison.
   - Time is time to a common target, never final runtime alone.
   - References follow each suite's type (certified, known zero, or best found; see #235 /
