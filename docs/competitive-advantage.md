@@ -38,6 +38,10 @@ nobody has measured yet. The statuses come from versioned evidence
   gradients, L-BFGS was 1.3–39× faster than symbfitrs at p = 100–1,000. With gradients from the
   compiled symbfitrs expression (R1), L-BFGS is 2.6–15× slower than symbfitrs up to p = 1,000.
   From p = 1,001 to 5,000 it solves all cases within 60 s, against symbfitrs' 50%.
+- **New domains and reference types (R8, R9):** the wins hold at p ≤ 32 on biology, electrical
+  physics and chemistry (XPS) data. Soil retention is ◆ mixed: 85× faster than VarProPy but 91%
+  against 99% success. With a known zero reference the structured p 9–32 row solves 100%. Its 45%
+  overall comes from the measured suites, not from best-found references.
 - **Memory caveat:** in R1, R3 and R5 each competitor's process also holds the compiled symbfitrs
   model it takes derivatives from (R2: its tape buffers are 40% of symbfitrs' extra heap at
   p = 1,000). Their memory cells therefore overstate any symbfitrs lead. Against the pilot's
@@ -49,13 +53,14 @@ nobody has measured yet. The statuses come from versioned evidence
 
 ## Start here: where to contribute
 
-Every cell of the map is now measured or n/a. Experiments R1–R7 are done; what they found is
+Every cell of the map is now measured or n/a. Experiments R1–R9 are done; what they found is
 in the [research backlog](#research-backlog). What is left to contribute:
 
 | Next step | What it settles | Blocked on | Effort |
 |---|---|---|---|
-| [R8](#research-backlog) Reference types | Whether the structured wins are true recoveries | PR #236 | S |
-| [R9](#research-backlog) New domains | Whether the wins hold outside today's suites | #228 | L |
+| Parameter recovery (rest of [R8](#research-backlog)) | Whether the structured wins recover the true parameters, not just the loss | PR #236 | S |
+| Soil retention success | Why symbfitrs solves 91% of soil-retention cases against VarProPy's 99% (R9's one ◆) | — | S |
+| Sorption and economics domains (rest of [R9](#research-backlog)) | Whether the wins hold on #228's last two domains | #228 | L |
 | Memory with competitors' own derivatives | The large-dense and separable memory cells without the symbfitrs tape in every competitor's process (see the memory caveat) | — | M |
 | A symbolic-sparsity route | R4's sparse loss (13–67× from p = 251, out of memory at 10,000) | Design first | L |
 | Per-step overhead | R7's ~12 µs per step, the whole of the small dense 9–32 parity | — | M |
@@ -351,8 +356,8 @@ runner time and scripting, M a few days, L a week or more.
 | R5 | Done | **Refuted.** Under a 256 MiB cap symbfitrs solves p = 500, as predicted, but so does every competitor. At 1 GiB symbfitrs alone reaches p = 2,000. See [RAM-budget feasibility](#ram-budget-feasibility). | `r5-0.4.0` |
 | R6 | Done | **Confirmed.** The 500-fit queue clears 6.8–8.9× faster than SciPy LM or Ceres in equal-sized process pools (1, 2 and 4 workers), compile and setup included, with 495 strict solves against 364–413. | `r6-0.4.0` (`throughput-full.csv`) |
 | R7 | Done | **Partly confirmed.** Iteration counts match MINPACK (median ratio 1.08). The gap is a fixed ~12 µs per step, decisive when MINPACK's whole fit takes 0.01–0.25 ms, plus the indicator-column harness MGH uses. Two start points stop just short of the strict target, worth 1–2 success points. | `r7-0.4.0/report.md` |
-| R8 | Blocked | Waits on PR #236's reference types. | — |
-| R9 | Blocked | Waits on #228's new domains. | — |
+| R8 | Done (reference split); recovery waits on PR #236 | **Confirmed on the split.** With a known zero reference (synthetic coupled tanh and shapes) structured p 9–32 strict success is 100%, against 43% on measured data scored to the best loss found. Both halves keep ▲: 186× faster than native GSL LM on the known-reference problems, and +7 points and 2.0× faster on the measured ones. The low 45% is the measured suites (XPS, Stringer), not a reference artefact. The known-reference half is 10 problems, and they are not the same problems as the measured half. Whether the fitted parameters are recovered needs PR #236's recovery reports. | `r8-0.4.0/report.md` (`bench/experiments/r8_reference_types.py`) |
+| R9 | Done for the 4 domains #228 has built | **Mostly confirmed.** At p ≤ 32 symbfitrs keeps ▲ on biology (E. coli growth: 98% vs 100% success, 50× faster), electrical physics (impedance: 3.2–5.1× against MINPACK) and chemistry (XPS: 3.8× against native GSL LM at p 1–8, +5 points at 9–32). On soil physics (Hohenbrink retention) it is **◆ mixed**: 85× faster than VarProPy but solving 91% against 99%. Chemistry sorption has no suite yet, and the economics suite (PSTR) runs but its results are not published, for data-rights reasons. | `r9-0.4.0/report.md` (`bench/experiments/r9_domains.py`) |
 
 ### Non-goals (revisit when the evidence changes)
 
