@@ -31,6 +31,22 @@ SEED = 42
 FAMILIES = ("exp_mixture", "sin_mixture", "coupled_tanh")
 PARAM_COUNTS = (2, 8, 32, 96)
 
+# Noise-robustness audit: the gate's equation families x noise type x relative scale
+# (scale = sigma for Gaussian, gamma for Cauchy, relative to the clean signal's RMS).
+NOISE_AUDIT_FAMILIES = (
+    "linear",
+    "exp",
+    "gaussian",
+    "rational",
+    "damped",
+    "sigmoid",
+    "power",
+    "multi",
+)
+NOISE_AUDIT_TYPES = ("none", "gaussian", "cauchy")
+NOISE_AUDIT_SCALES = (1e-2, 1e-1)
+NOISE_AUDIT_SIZES = (42, 128, 512)
+
 # Time budget (milliseconds)
 BUDGETS_MS = (1, 5, 10, 25)
 RUN_DEADLINE_MS = 25.0
