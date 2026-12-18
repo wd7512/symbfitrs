@@ -85,9 +85,13 @@ workers, and the third to fifth workers share cores through SMT.
 
 More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/baselines.py`.
 
-### Reproduce
+### Independent capped comparisons
 
-The charts above record the 0.4.0 sweep. The current [compact configs](bench/configs/compact)
+The [current reports](docs/benchmarks.md) score parameter recovery, fixed reference
+loss and experiment best-found loss separately. Each solver starts afresh at each
+cap. The published 0.4.0 charts above used the earlier timing protocol.
+
+The current [compact configs](bench/configs/compact)
 sample 50 Stringer cells across all ten equations (500 fits). The synthetic comparison
 uses ten curves per family and size, each with near and far starts. It retains the three
 scalable families through p=99 and adds [ten shapes](bench/suites/shapes.py) covering peaks,
@@ -95,9 +99,7 @@ growth, kinetics, modulated signals and three-variable models. That gives 500 sy
 and 1,226 fits across five suites. The parallel runs omit MGH, leaving a 1,123-fit queue.
 Regenerate both baseline and fitter records together.
 For the earlier sample sizes pass an explicit path such as
-`bench/configs/synthetic_scale.toml`. The [gate panel](docs/calibration/panel-v2.md) selects from 2,768 pinned
-pre-release cases. STC times 118 cases and checks 21 additional frontier cases. LTC
-times 1,065 and checks 201 more. Both time all ten new shapes.
+`bench/configs/synthetic_scale.toml`. The [calibrated gate](docs/calibration/panel-v5.md) runs separately.
 
 The synthetic `--fitter` run also writes `results/synthetic_scale_rust/scale.jsonl`.
 This separate package-only diagnostic fits one near start for coupled tanh and exponential
@@ -114,16 +116,17 @@ fixture is for noncommercial use only (CC BY-NC 4.0).
 ```bash
 uv sync --locked
 uv run --offline --no-sync -m bench.prepare
-for s in nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings; do
-  uv run python -m bench run $s && uv run python -m bench run $s --fitter; done
-uv run python -m bench.figure
+uv run python -m bench.figure nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings
 ```
+
+See `results/comparison/` for the manifest, summary, per-start results, tolerance
+sensitivity and four charts per objective.
 
 The optional SAGE-Fit experiment is separate. Running `uv run -m bench.fetch_sagefit`
 clones external Python code that the experiment executes. Only use trusted sources.
 
 The next release chart sweep also includes soil retention, E. coli growth, XPS,
-corporate investment and impedance. For the expanded sweep or the v4 gate, run
+corporate investment and impedance. For the expanded sweep or the calibrated gate, run
 `uv run --no-sync python -m bench.fetch_pstr` after `bench.prepare`.
 This verifies and converts the [Hansen replication archive](bench/PSTR.md) locally.
 The source and converted panel stay outside the repository.

@@ -50,7 +50,7 @@ would make the (s, c) Jacobian columns vanish), with estimate
 the first quartile. Unweighted MSE in raw units. References follow the
 #235 classification: the eight linear problems are *reference optimisation*
 (the within-OLS solution is their exact computable minimum, supplied as a
-fixed `given` reference), while the eight smooth problems are *competitive
+fixed OLS reference), while the eight smooth problems are *competitive
 optimisation* against a best-found reference -- validation tables report
 the two groups separately and never pooled. Run
 `uv run python -m bench run pstr_investment --no-plot` and `--fitter` after
@@ -62,6 +62,6 @@ The 16 linear fits qualify for timing. The 16 smooth fits remain in the
 full pre-release workload only. Smoke, charts, the PR gate and pre-release
 fetch the archive on the runner. The loader verifies the SHA-256 digest of
 the converted CSV. A network failure or digest mismatch stops the job.
-Smoke and chart artifacts exclude both PSTR results directories, including
+Smoke and chart artifacts exclude exported problem files, including
 the transformed inputs in `problems.json`. Keep these files local pending
 permission to distribute the prepared dataset.

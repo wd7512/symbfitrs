@@ -200,11 +200,11 @@ def test_build_folds_deterministic(tmp_path):
         assert all(np.isfinite(p.loss_at(s)) for s in p.starts.values())
         if p.model_name == "fixed_effects":
             # Reference optimisation: OLS start is the exact given reference.
-            assert p.ref_mode == "given"
-            np.testing.assert_allclose(p.ref_params, p.starts["estimate"])
+            assert p.objective == "fixed"
+            np.testing.assert_allclose(p.fitted_params, p.starts["estimate"])
             assert p.ref_loss == pytest.approx(p.loss_at(p.starts["estimate"]))
         else:
-            assert p.ref_mode == "best_found"
+            assert p.objective == "competitive"
         if p.model_name == "pstr":
             # Conditional-OLS starts: regime coefficients are generally
             # nonzero and the (s, c) Jacobian columns do not vanish.

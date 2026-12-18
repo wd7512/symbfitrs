@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import config as defaults
 from .baselines import BASELINES, available_baselines
+from .reference import Objective, Policy
 
 
 class _Strict(BaseModel):
@@ -43,7 +44,6 @@ class NistDataset(_Strict):
     name: str = "nist"
     path: Path  # directory with the 27 .dat files (uv run -m bench.prepare)
     problems: list[str] | Literal["all"] = "all"
-    reference: Literal["certified", "best_found"] = "certified"
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mean_square"
 
 
@@ -198,21 +198,27 @@ class ExperimentConfig(_Strict):
     # registered baselines whose optional libraries are installed (name any to require it)
     solvers: list[str] = Field(default_factory=available_baselines)
     budgets_ms: list[float] = list(defaults.BUDGETS_MS)
-    targets: list[float] = list(defaults.TARGETS)
     worker_deadline_s: float = defaults.WORKER_DEADLINE_S
     watchdog_s: float = defaults.WATCHDOG_S
-    # Success at a checkpoint (L = best loss so far, R = reference, L0 = initial loss):
-    #   absolute   L - R <= target
-    #   relative   L - R <= target * max(R, relative_floor)
-    #   reduction  L - R <= target * (L0 - R)        (More & Wild 2009 convergence test)
-    success: Literal["absolute", "relative", "reduction"] = "absolute"
-    relative_floor: float = 1e-20
+    policies: dict[str, dict[Objective, Policy]] = {}
+    # Index of the first dataset in each constituent suite -> original seed.
+    suite_seeds: dict[int, int] = {}
+
+    @field_validator("budgets_ms")
+    @classmethod
+    def _grid(cls, v):
+        if not v or sorted(set(v)) != v or not all(0 < b < float("inf") for b in v):
+            raise ValueError("require positive increasing checkpoints")
+        return v
+
     full_history: bool = False  # save every finite trial instead of first + improvements
     datasets: list[Dataset]
 
     @field_validator("solvers")
     @classmethod
     def _known(cls, v):
+        if not v or len(set(v)) != len(v):
+            raise ValueError("require unique solvers")
         if bad := set(v) - set(BASELINES):
             raise ValueError(f"unknown baselines {sorted(bad)}; choose from {list(BASELINES)}")
         return v
@@ -233,6 +239,8 @@ def _resolve(path: Path, base: Path) -> Path:
 
 def load_config(path: str | Path) -> ExperimentConfig:
     path = Path(path)
+    if path.suffix == ".json":
+        return ExperimentConfig.model_validate_json(path.read_bytes())
     with open(path, "rb") as fh:
         raw = tomllib.load(fh)
     cfg = ExperimentConfig.model_validate(raw)

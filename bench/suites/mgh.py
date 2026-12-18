@@ -582,7 +582,8 @@ def build(spec, rng=None):
                 y=np.zeros(mp.m),
                 starts=starts,
                 ref_loss=mp.fstar,
-                ref_mode="given_or_best",
+                objective="fixed",
+                source="MGH (1981) tabulated f* for this dimension",
                 loss_norm="sum_of_squares",
                 tags={"size": "n<=4" if mp.n <= 4 else "n>4"},
             )

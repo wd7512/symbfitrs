@@ -44,5 +44,5 @@ def test_mixed_topologies_rejected(tmp_path, monkeypatch):
 def test_unknown_topology_renders(tmp_path):
     for mode, theme in throughput.THEMES.items():
         path = tmp_path / f"{mode}.png"
-        throughput.draw({1: 2.0, 2: 1.0}, path, theme, mode, 1, None)
+        throughput.draw({1: 2.0, 2: 1.0}, path, theme, 1, None)
         assert path.stat().st_size > 0

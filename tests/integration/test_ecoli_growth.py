@@ -37,7 +37,7 @@ def test_ecoli_growth(tmp_path):
         p.pid for p in build_problems(cfg, np.random.default_rng(42))
     ]
     for p in problems:
-        assert p.ref_mode == "best_found"
+        assert p.objective == "competitive"
         assert p.model.n_linear == 2
         assert p.m == 10 and p.p == 4
         assert all(np.isfinite(p.loss_at(start)) for start in p.starts.values())

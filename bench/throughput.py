@@ -20,8 +20,16 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 from .config import SUITES  # noqa: E402
-from .figure import THEMES, THREAD_RAMPS  # noqa: E402
 from .topology import Topology  # noqa: E402
+
+THEMES = {
+    "light": dict(
+        line="#0b3f86", surface="#ffffff", text="#191919", muted="#666666", grid="#e6e6e6"
+    ),
+    "dark": dict(
+        line="#1d6fd0", surface="#0d1117", text="#efefef", muted="#9c9c9c", grid="#30363d"
+    ),
+}
 
 RTOL, ATOL = 1e-6, 1e-12  # losses agree if |a - b| <= ATOL + RTOL * max(a, b)
 
@@ -76,13 +84,13 @@ def agreement(fits: dict[int, dict]) -> dict[int, dict[str, float]]:
 
 
 def draw(
-    wall: dict[int, float], path: Path, theme: dict, mode: str, n_fits: int, topo: Topology | None
+    wall: dict[int, float], path: Path, theme: dict, n_fits: int, topo: Topology | None
 ) -> None:
     ns = sorted(wall)
     physical = topo.get("physical_cores") if topo else None
     threads = topo.get("threads_per_core") if topo else None
     logical = topo.get("logical_cpus") if topo else None
-    color = THREAD_RAMPS[mode][-1]  # the N=1 blue
+    color = theme["line"]
     fig, ax = plt.subplots(figsize=(9.5, 4.2))
     fig.patch.set_facecolor(theme["surface"])
     ax.set_facecolor(theme["surface"])
@@ -147,7 +155,7 @@ def main(results: Path = Path("results"), out: Path = Path("docs")) -> None:
     wall, fits, topo = load(results)
     n_fits = len(fits[1])
     for mode, theme in THEMES.items():
-        draw(wall, out / f"benchmark-throughput-{mode}.png", theme, mode, n_fits, topo)
+        draw(wall, out / f"benchmark-throughput-{mode}.png", theme, n_fits, topo)
     agree = agreement(fits)
     print(f"{n_fits} fits queued per N")
     if topo is None:

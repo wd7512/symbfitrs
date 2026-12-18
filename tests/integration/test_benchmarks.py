@@ -11,13 +11,13 @@ import pandas as pd
 import pytest
 from scipy.optimize import least_squares
 
+from bench.metrics import reaches
 from bench.models import (
     SymbolicModel,
     VectorResidualModel,
     python_function_model,
 )
 from bench.models.families import make_family
-from bench.scoring import tolerance
 from bench.suites import fitbenchmarking, mgh, nist
 
 EXT = Path(__file__).resolve().parents[2] / "data" / "external"
@@ -116,10 +116,10 @@ def test_python_function_traced_and_fallback():
     np.testing.assert_allclose(fb.jacobian(th), fd(fb.predict, th), rtol=1e-6, atol=1e-9)
 
 
-def test_reduction_tolerance():
-    df = pd.DataFrame({"ref": [1.0, 0.0], "loss0": [11.0, None]})
-    tol = tolerance(df, 1e-3, "reduction")
-    assert tol.iloc[0] == pytest.approx(1e-2) and np.isinf(tol.iloc[1])
+def test_fixed_tolerance():
+    assert reaches(0, 1, 0, 0)
+    assert reaches(1e-12, 0, 1e-12, 0)
+    assert not reaches(1e-11, 0, 1e-12, 1e-6)
 
 
 # ---- NIST --------------------------------------------------------------------------------

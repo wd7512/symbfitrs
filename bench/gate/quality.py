@@ -9,7 +9,8 @@ is not a code-determined outcome and never counts.
 
 import hashlib
 import json
-import math
+
+from bench.metrics import reaches
 
 from .policy import POLICY
 
@@ -23,7 +24,7 @@ def solved(case: dict, record: dict) -> bool:
     if record["status"] not in FINISHED or not record["finite_params"]:
         return False
     loss = record["loss"]
-    if loss is None or not math.isfinite(loss) or loss > case["target_loss"]:
+    if not reaches(loss, 0.0, case["target_loss"], 0.0):
         return False
     if case["truth"] is not None:
         error = record["parameter_error"]

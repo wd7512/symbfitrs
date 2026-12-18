@@ -49,11 +49,11 @@ def build(spec, rng: np.random.Generator):
                     model=model,
                     y=y,
                     starts=starts,
-                    ref_mode="best_found",
+                    objective="competitive",
                     loss_norm=spec.loss_norm,
                     tags={
                         "candidate": f"c{k}",
-                        "paper_nmse": float(ev.get("new_best_nmse", "nan")),
+                        "paper_nmse": ev.get("new_best_nmse"),
                     },
                 )
             )

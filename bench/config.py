@@ -23,7 +23,6 @@ SUITES = [
     "pstr_investment",
     "impedance",
 ]
-MAX_THETA_P = 128  # store parameters in records only for models up to this size
 
 SEED = 42
 
@@ -35,9 +34,6 @@ PARAM_COUNTS = (2, 8, 32, 96)
 BUDGETS_MS = (1, 5, 10, 25)
 RUN_DEADLINE_MS = 25.0
 
-# Success targets on normalised MSE
-TARGETS = (1e-6, 1e-10)
-
 # Global limits (seconds). The worker stops launching jobs cooperatively at
 # WORKER_DEADLINE_S; the parent kills it unconditionally at WATCHDOG_S.
 WORKER_DEADLINE_S = 7.5
@@ -46,8 +42,8 @@ WATCHDOG_S = 9.0
 # Near starts: theta_true + NEAR_SCALE * box_width * N(0, 1)
 NEAR_SCALE = 0.05
 
-# Mixtures with p >= this are reported as the "high-order mixture" (poorly
-# identifiable) regime, separately from the well-posed cases.
+# Conservative ceiling for recovery. Smaller mixtures also need a local
+# conditioning margin above one (see docs/benchmarks.md).
 HIGH_ORDER_MIXTURE_P = 32
 
 # Threading environment applied to the worker before numpy is imported
