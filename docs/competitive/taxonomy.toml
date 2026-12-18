@@ -82,10 +82,11 @@ match = [{ suite = "r3_large_n" }]
 
 [[row]]
 id = "batched"
-p_range = [1, 32]  # symbolic-regression candidates are small
+p_range = [1, 100]  # symbolic-regression candidates are small; R6 runs p ≤ 99
 fills = { runtime = "R6", np = "R6", memory = "R6" }
 label = "Repeated fits / symbolic regression / batched throughput"
 competitors = "Ceres, SciPy, batched alternatives, PySR/SAGE-Fit ecosystem"
+match = [{ suite = "r6_batched" }]
 
 # One setting per library, fixed before looking at cells (the README chart's best settings
 # plus the native crates), so the least-favourable comparison is not a search over variants.
@@ -139,3 +140,14 @@ hardware = "GitHub ubuntu-24.04, Intel Xeon 6975P-C, 2 cores/4 threads"
 target = "1e-24"
 interface = "Python, analytic derivatives hand-written for this equation"
 caveat = "One seed and one favourable family (tanh(Aθ)+0.1 sin(Aθ), n=4p); baselines (SciPy LM included) use hand-written analytic derivatives; compilation excluded; whole-process peak RSS"
+
+[[source]]
+id = "r6-0.4.0"
+kind = "sweep"
+cases = "evidence/r6-0.4.0/cases.csv.gz"
+cap_ms = 100
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50288391051"
+date = "2026-12-18"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R6 queue (500 synthetic/shapes fits, 25 models), one fit per fresh process, 100 ms budget, setup excluded, whole-process peak RSS; pooled throughput is in throughput.csv"

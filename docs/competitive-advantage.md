@@ -84,7 +84,7 @@ more than 64 observations per parameter).
 | Large dense nonlinear | — n/a | — n/a | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified<br>→ R1 | ? unverified |
 | Sparse / local parameter dependencies | — n/a | — n/a | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified |
 | Large observation counts (n independent of p) | ? unverified<br>→ R3 | ? unverified<br>→ R3 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Repeated fits / symbolic regression / batched throughput | ? unverified<br>→ R6 | ? unverified<br>→ R6 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | — n/a | — n/a | — n/a | — n/a | — n/a |
 <!-- /generated -->
 
 <details><summary>Loose-target view</summary>
@@ -98,7 +98,7 @@ more than 64 observations per parameter).
 | Large dense nonlinear | — n/a | — n/a | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified<br>→ R1 | ? unverified |
 | Sparse / local parameter dependencies | — n/a | — n/a | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified |
 | Large observation counts (n independent of p) | ? unverified<br>→ R3 | ? unverified<br>→ R3 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Repeated fits / symbolic regression / batched throughput | ? unverified<br>→ R6 | ? unverified<br>→ R6 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs Ceres via pyceres | — n/a | — n/a | — n/a | — n/a | — n/a |
 <!-- /generated -->
 </details>
 
@@ -113,7 +113,7 @@ more than 64 observations per parameter).
 | Large dense nonlinear | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
 | Sparse / local parameter dependencies | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified |
 | Large observation counts (n independent of p) | ? unverified<br>→ R3 | ? unverified<br>→ R3 | ? unverified<br>→ R3 | ? unverified<br>→ R3 |
-| Repeated fits / symbolic regression / batched throughput | ? unverified<br>→ R6 | ? unverified<br>→ R6 | ? unverified<br>→ R6 | ? unverified<br>→ R6 |
+| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs Ceres via pyceres | ? unverified<br>→ R6 |
 <!-- /generated -->
 </details>
 
@@ -142,6 +142,9 @@ targets, unconditional success, unsupported and missing shares, and the caveats.
 | Large dense nonlinear | 101–250 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.17× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
 | Large dense nonlinear | 251–500 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.07× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
 | Large dense nonlinear | 501–1,000 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.03× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+| Repeated fits / symbolic regression / batched throughput | 1–8 | SciPy lm (Python, finite differences) | ▲ advantage (measured) | 160 / 320 | 98% vs 87% | +11.6 [+8.1, +15.0] | 14.01× [13.37, 14.77] | [r6-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50288391051) |
+| Repeated fits / symbolic regression / batched throughput | 9–32 | SciPy lm (Python, finite differences) | ▲ advantage (measured) | 30 / 60 | 100% vs 95% | +5.0 [+0.0, +11.7] | 30.40× [25.54, 35.71] | [r6-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50288391051) |
+| Repeated fits / symbolic regression / batched throughput | 33–100 | SciPy lm (Python, finite differences) | ▲ advantage (measured) | 60 / 120 | 100% vs 65% | +35.0 [+24.2, +45.8] | 19.21× [15.45, 23.83] | [r6-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50288391051) |
 <!-- /generated -->
 
 ## Memory map
@@ -161,7 +164,7 @@ data and compiled model, not just the solver's own allocation. The ratio band is
 | Large dense nonlinear | — n/a | — n/a | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | ? unverified<br>→ R5 | ? unverified |
 | Sparse / local parameter dependencies | — n/a | — n/a | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified |
 | Large observation counts (n independent of p) | ? unverified<br>→ R3 | ? unverified<br>→ R3 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Repeated fits / symbolic regression / batched throughput | ? unverified<br>→ R6 | ? unverified<br>→ R6 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | — n/a | — n/a | — n/a | — n/a | — n/a |
 <!-- /generated -->
 
 ### Speed and memory together
