@@ -12,40 +12,48 @@ nobody has measured yet. The statuses come from versioned evidence
 
 ## In two minutes
 
-- **Ahead (measured, 0.4.0):** small dense p ≤ 8; separable and structured problems from p = 1
-  to 5,000; large dense from p = 33 to 500; observation counts up to n = 10⁷; batched queues.
-  symbfitrs solves at least as many cases as every alternative tested, and is faster on the cases
-  both solve: 1.5–5.3× against Ceres via pyceres on large dense, 4.7–9.7× on large n, up to 320×
-  on the separable row. In R1 and R3 every competitor takes its derivatives from the same compiled
-  symbfitrs model, so these gaps are solver overhead, not derivative code.
+- **Ahead (measured, 0.4.0):** small dense p ≤ 8; separable problems from p = 1 to 5,000;
+  structured problems at p ≤ 32; observation counts up to n = 10⁷; batched queues. symbfitrs
+  solves at least as many cases as every alternative tested, and is faster on the cases both
+  solve: 4.7–9.7× on large n, 7–49× against L-BFGS-B on the separable row (exp-mixture), where
+  above p = 500 the others solve 0–40% of cases against symbfitrs' 100%.
 - **Batched (R6):** a 500-fit queue clears in 0.5–2.0 s with symbfitrs against 4.5–18 s for
   SciPy LM or Ceres in a process pool of the same size (1–4 workers). symbfitrs solves 495 of 500
   at the strict target; the others solve 363–413.
 - **Level:** small dense problems with 9–32 parameters against native MINPACK (0.77× symbfitrs'
   time, interval 0.51–1.16×). R7 found the same iteration counts and a fixed cost of about 12 µs
-  per step, amplified by the indicator-column harness MGH uses. Also level: large dense p 501–1,000
-  against Ceres (1.16×, inside the 1.2× band), and everything above p = 5,000, where no solver
-  reaches the strict target within 60 s.
+  per step, amplified by the indicator-column harness MGH uses. Also level: large dense p 33–100
+  against L-BFGS-B (1.02×).
 - **Behind (measured):**
+  - Large, well-conditioned dense and structured problems from p ≈ 100, against SciPy L-BFGS-B
+    with hand-written NumPy gradients: 1.7–4.3× slower on structured p 33–500, 3.4–25× on large
+    dense p 101–5,000. Above p = 5,000 L-BFGS-B reaches the strict target within 60 s on every
+    case, symbfitrs on none. Both recover the true parameters, so the loss is speed, not accuracy.
+    Pooled over p ≥ 250, L-BFGS-B is 16× faster on tanh/sin, 4.3× on coupled tanh and 3.2× on the
+    rational family. symbfitrs' Levenberg–Marquardt step costs O(n·p²) against L-BFGS-B's O(n·p),
+    and these families need few steps.
   - Sparse problems from p = 251. symbfitrs fits the whole expression densely. Sparse Ceres and
     SciPy TRF with LSMR are 13–67× faster at p 251–1,000, and above p = 1,000 they solve 80–94% of
     cases against 0–27%. At p = 10,000 symbfitrs runs out of memory under a 12 GiB cap.
-  - Large dense p 1,001–5,000: symbfitrs reaches the target within 60 s on 50% of cases, Ceres on
-    100%.
-  - Memory: large observation counts (0.53–0.67× the RSS of SARAH, which streams mini-batches),
-    sparse problems from p = 101, and structured problems above p = 1,000.
-- **The 0.3.4 pilot's loss to L-BFGS was the derivative code.** With hand-vectorised NumPy
-  gradients, L-BFGS was 1.3–39× faster than symbfitrs at p = 100–1,000. With gradients from the
-  compiled symbfitrs expression (R1), L-BFGS is 2.6–15× slower than symbfitrs up to p = 1,000.
-  From p = 1,001 to 5,000 it solves all cases within 60 s, against symbfitrs' 50%.
-- **New domains and reference types (R8, R9):** the wins hold at p ≤ 32 on biology, electrical
-  physics and chemistry (XPS) data. Soil retention is ◆ mixed: 85× faster than VarProPy but 91%
-  against 99% success. With a known zero reference the structured p 9–32 row solves 100%. Its 45%
-  overall comes from the measured suites, not from best-found references.
-- **Memory caveat:** in R1, R3 and R5 each competitor's process also holds the compiled symbfitrs
-  model it takes derivatives from (R2: its tape buffers are 40% of symbfitrs' extra heap at
-  p = 1,000). Their memory cells therefore overstate any symbfitrs lead. Against the pilot's
-  hand-written derivatives, symbfitrs used 2.9× L-BFGS's memory at p = 1,000.
+  - Memory: large dense and structured problems from p = 101 (0.28–0.72× the RSS of SARAH or
+    L-BFGS-B), large observation counts (0.53–0.67× SARAH, which streams mini-batches), sparse
+    problems from p = 101.
+- **Where symbfitrs still wins at large p: hard problems.** On the exp-mixture family symbfitrs
+  is 9× faster than L-BFGS-B pooled over p ≥ 250 and solves 8 cases it misses; at p 1,000–2,000
+  it is the only solver to solve every case.
+- **Derivative code matters as much as the solver.** An earlier R1 run gave every competitor its
+  derivatives from the compiled symbfitrs model. There L-BFGS-B was 2.6–15× slower than symbfitrs,
+  because each of its many steps paid symbfitrs' per-call cost from Python. With hand-written NumPy
+  derivatives it is the fastest solver above p ≈ 100, as the 0.3.4 pilot found. The map uses the
+  NumPy run; the earlier one stays in the evidence as a solver-overhead control.
+- **Parameter recovery (R8):** wherever a solver reaches the strict MSE target on an identifiable
+  family it recovers the true parameters (relative error ≤ 1e-4), so loss-based success and
+  recovery agree. Exp-mixture parameters are not identifiable above p = 8 for any solver.
+- **New domains (R9):** the wins hold at p ≤ 32 on biology, electrical physics and chemistry (XPS)
+  data. Soil retention is ◆ mixed: 85× faster than VarProPy but 91% against 99% success.
+- **Memory caveat:** R1's memory cells use competitors' own NumPy derivatives. R3 and R5 still give
+  competitors the compiled symbfitrs model, whose tape buffers are 40% of symbfitrs' extra heap
+  at p = 1,000 (R2), so those cells overstate any symbfitrs lead.
 - **Absolute weakness inside an advantage:** structured problems with 9–32 parameters. symbfitrs
   wins the comparison but reaches the strict target within 25 ms on only 45% of cases: Stringer
   56%, impedance 50%, XPS 8% (XPS fits are scored to 1 s in the README and mostly need more than
@@ -58,10 +66,10 @@ in the [research backlog](#research-backlog). What is left to contribute:
 
 | Next step | What it settles | Blocked on | Effort |
 |---|---|---|---|
-| Parameter recovery (rest of [R8](#research-backlog)) | Whether the structured wins recover the true parameters, not just the loss | PR #236 | S |
 | Soil retention success | Why symbfitrs solves 91% of soil-retention cases against VarProPy's 99% (R9's one ◆) | — | S |
 | Sorption and economics domains (rest of [R9](#research-backlog)) | Whether the wins hold on #228's last two domains | #228 | L |
-| Memory with competitors' own derivatives | The large-dense and separable memory cells without the symbfitrs tape in every competitor's process (see the memory caveat) | — | M |
+| A first-order or quasi-Newton path for large p | R1's loss to L-BFGS-B on well-conditioned problems from p ≈ 100 | Design first | L |
+| R3 and R5 with competitors' own derivatives | The large-n memory cells and the RAM-cap table without the symbfitrs tape in every competitor's process | — | M |
 | A symbolic-sparsity route | R4's sparse loss (13–67× from p = 251, out of memory at 10,000) | Design first | L |
 | Per-step overhead | R7's ~12 µs per step, the whole of the small dense 9–32 parity | — | M |
 
@@ -71,7 +79,7 @@ open a PR. The map's evidence is `needs-owner`, so the owner reviews the new sta
 
 ## Runtime and success map
 
-<img alt="Runtime and success at the strict target by problem structure and parameter count. Small dense: advantage at p 1–8, parity at 9–32. Separable and structured: advantage from p 1 to 5,000, parity above. Large dense: advantage at p 33–500, parity at 501–1,000, disadvantage at 1,001–5,000, parity above. Sparse: advantage at p 33–250, disadvantage from 251. Large observation counts and batched throughput: advantage at every measured size." src="competitive/runtime-map.svg">
+<img alt="Runtime and success at the strict target by problem structure and parameter count. Small dense: advantage at p 1–8, parity at 9–32. Separable: advantage from p 1 to 5,000, parity above. Structured: advantage at p 1–32, disadvantage at 33–500 and above 5,000. Large dense: parity at p 33–100, disadvantage from 101. Sparse: advantage at p 33–250, disadvantage from 251. Large observation counts and batched throughput: advantage at every measured size." src="competitive/runtime-map.svg">
 
 
 Each cell compares symbfitrs with every fixed competitor measured there and shows the **least
@@ -79,7 +87,7 @@ favourable** result, so ▲ means "ahead of every alternative tested", not "ahea
 one". Main view: each suite's strict target, success within a 25 ms cap, one thread, setup
 excluded. The 25 ms cap is common to every suite. The README scores some suites to 100 ms or
 1 s, and those later solves count as unsolved here, for symbfitrs and competitors alike.
-Large-dense cells come from R1 (60 s cap per fit). The
+Large-dense cells come from R1 with competitors' own NumPy derivatives (60 s cap per fit). The
 small squares in each box show every solver compared there, one square each, coloured by its own
 status; the box's text names the least favourable one and how many were compared.
 
@@ -191,9 +199,9 @@ targets, unconditional success, unsupported and missing shares, and the caveats.
 Peak RSS is a separate dimension, not folded into runtime. Every number is whole-process peak
 RSS measured by `/usr/bin/time` around one fresh process. It includes the interpreter, imports,
 data and compiled model, not just the solver's own allocation. The ratio band is the same
-1.2× as for time. In R1, R3 and R5 every competitor's process also holds the compiled symbfitrs
+1.2× as for time. In R3 and R5 every competitor's process also holds the compiled symbfitrs
 model it takes derivatives from, so those cells overstate any symbfitrs lead (see the memory
-caveat in [In two minutes](#in-two-minutes)).
+caveat in [In two minutes](#in-two-minutes)). R1's competitors use their own NumPy derivatives.
 
 
 <!-- generated:memory -->
@@ -296,7 +304,7 @@ of memory.
 - **Comparing like with like:**
   - The Python sweep baselines use finite-difference Jacobians (PyTorch Adam uses autograd), so
     their time ratios include Python and Jacobian overhead. The pilot's baselines (SciPy LM
-    included) use analytic derivatives hand-written for that one equation. The native rows (Ceres C++, MINPACK, GSL, varpro) are the fair
+    included) use analytic derivatives hand-written for that one equation, and R1's baselines closed-form NumPy residuals and Jacobians for each family. The native rows (Ceres C++, MINPACK, GSL, varpro) are the fair
     algorithmic comparison.
   - Time is time to a common target, never final runtime alone.
   - References follow each suite's type (certified, known zero, or best found; see #235 /
@@ -315,7 +323,7 @@ Each entry says what covers it today. Full audit:
 | n < p, n ≈ p | MGH (m = p for 14 problems); nothing at scale | Gap |
 | Noisy vs noise-free | Empirical suites are noisy; synthetic suites are noise-free with a zero reference | Not separated; no SNR sweep |
 | Near, far and adversarial starts | Synthetic near/far, NIST start1/start2, MGH x0/10x0/100x0 | Pooled into each row; a per-start view is a backlog item |
-| Local minima, permutation symmetry, identifiability | Mixtures (permutable), Stringer | Loss-based success only; parameter recovery needs #236 |
+| Local minima, permutation symmetry, identifiability | Mixtures (permutable), Stringer | R1 parameter error is permutation- and sign-aware; exp-mixture is unidentifiable above p = 8 |
 | Non-finite evaluations, saturation | Soil retention, E. coli growth, tanh families | Pooled |
 | Weighted residuals | Impedance and soil retention fit weighted residuals; FitBenchmarking has error columns but runs without them | Pooled, not separated |
 | Bounds, transforms; linear blocks whose bounds disable VarPro | None in the benchmark | Gap |
@@ -325,7 +333,7 @@ Each entry says what covers it today. Full audit:
 | Memory pressure, deadline overruns at large p | R5 capped runs; R1 to p = 5,200; R4 to p = 10,000 under a 12 GiB cap | Measured |
 | Compile cost vs steady-state fit | R6 times the queue amortised and unamortised | Measured (R6) |
 | Single vs many workers, SMT | R6 with 1, 2 and 4 workers | Workers measured; SMT not separated |
-| Equal loss vs equal parameter recovery; precision floor | Success is loss-based; the pilot reports parameter error | Recovery view waits on #236 |
+| Equal loss vs equal parameter recovery; precision floor | R1 records each fit's parameter error against the known truth | Measured (R8): strict-MSE success and recovery agree on identifiable families |
 | Failure vs unsupported vs missing record | Split in the register (`unsupported_share`, `missing_share`) | Done |
 
 ## Research backlog
@@ -351,14 +359,14 @@ runner time and scripting, M a few days, L a week or more.
 
 | # | Status | Finding | Evidence |
 |---|---|---|---|
-| R1 | Done | **Refuted up to p = 1,000** with gradients from the same compiled expression: L-BFGS-B is 2.6–15× slower than symbfitrs there. From p = 1,001 to 5,000 L-BFGS-B and Ceres solve every case within 60 s against symbfitrs' 50%, so the large-p loss stands, as a success gap. symbfitrs is ahead of every competitor up to p = 500, level at 501–1,000, and behind at 1,001–5,000 (50% vs 100% success within 60 s). At p = 5,200 no solver reaches the target within 60 s. | `r1-0.4.0` ([run 50323082052](https://github.com/wd7512/symbfitrs/actions/runs/50323082052), [p = 5,200: run 50346440200](https://github.com/wd7512/symbfitrs/actions/runs/50346440200)) |
+| R1 | Done | **Direction confirmed, 5× threshold not met.** With hand-written NumPy derivatives for every competitor, L-BFGS-B is faster than symbfitrs on 3 of 4 families at p ≥ 250 (pooled: 16× on tanh/sin, 4.3× on coupled tanh, 3.2× on rational), so only one family clears 5×. On exp-mixture symbfitrs is 9× faster and solves 8 cases L-BFGS-B misses. At p = 5,200 L-BFGS-B reaches the target within 60 s on every tanh/sin, rational and coupled-tanh case; no other solver reaches it on any. An earlier run with competitors on the compiled symbfitrs model showed the reverse (L-BFGS-B 2.6–15× slower), which measured derivative cost, not the solver; it stays as `r1-0.4.0`, off the map. | `r1n-0.4.0` ([run 50371879789](https://github.com/wd7512/symbfitrs/actions/runs/50371879789)); control `r1-0.4.0` ([run 50323082052](https://github.com/wd7512/symbfitrs/actions/runs/50323082052)) |
 | R2 | Done | **Confirmed.** Named buffers explain 86% of the incremental heap at p = 1,000: tape bound buffers 92 MiB (40%), m×p blocks 61 MiB (26%), interpreter 37 MiB (16%), the NumPy data 31 MiB (13%), J′J 15 MiB (7%). The tape alone is 2.4× the theoretical m·p + p² workspace. | `r2-0.4.0/report.md` |
 | R3 | Done | **Confirmed on time.** symbfitrs is the fastest at every n up to 10⁷. At n = 10⁷ it uses less memory than the LM solvers (2.7 GB against 4.5 GB) but more than SARAH (0.3 GB), which streams mini-batches. | `r3-0.4.0` ([run 50306157865](https://github.com/wd7512/symbfitrs/actions/runs/50306157865)) |
 | R4 | Done | **Confirmed.** Up to p = 250 symbfitrs is ahead (1.8–2.3× against SciPy LM). From p = 251 sparse Ceres and SciPy TRF + LSMR are 13–67× faster, and above p = 1,000 symbfitrs mostly misses the 60 s cap. At p = 10,000 the dense path runs out of memory. A ≥ 10× gap justifies designing a symbolic-sparsity route. | `r4-0.4.0` ([run 50340086534](https://github.com/wd7512/symbfitrs/actions/runs/50340086534)) |
-| R5 | Done | **Refuted.** Under a 256 MiB cap symbfitrs solves p = 500, as predicted, but so does every competitor. At 1 GiB symbfitrs alone reaches p = 2,000. See [RAM-budget feasibility](#ram-budget-feasibility). | `r5-0.4.0` |
+| R5 | Done | **Refuted.** Under a 256 MiB cap symbfitrs solves p = 500, as predicted, but so does every competitor. At 1 GiB symbfitrs alone reaches p = 2,000. Competitors here still use the compiled symbfitrs model; R1's NumPy-derivative run shows L-BFGS-B at 0.5× symbfitrs' RSS from p = 1,000, so this table flatters symbfitrs. See [RAM-budget feasibility](#ram-budget-feasibility). | `r5-0.4.0` |
 | R6 | Done | **Confirmed.** The 500-fit queue clears 6.8–8.9× faster than SciPy LM or Ceres in equal-sized process pools (1, 2 and 4 workers), compile and setup included, with 495 strict solves against 364–413. | `r6-0.4.0` (`throughput-full.csv`) |
 | R7 | Done | **Partly confirmed.** Iteration counts match MINPACK (median ratio 1.08). The gap is a fixed ~12 µs per step, decisive when MINPACK's whole fit takes 0.01–0.25 ms, plus the indicator-column harness MGH uses. Two start points stop just short of the strict target, worth 1–2 success points. | `r7-0.4.0/report.md` |
-| R8 | Done (reference split); recovery waits on PR #236 | **Confirmed on the split.** With a known zero reference (synthetic coupled tanh and shapes) structured p 9–32 strict success is 100%, against 43% on measured data scored to the best loss found. Both halves keep ▲: 186× faster than native GSL LM on the known-reference problems, and +7 points and 2.0× faster on the measured ones. The low 45% is the measured suites (XPS, Stringer), not a reference artefact. The known-reference half is 10 problems, and they are not the same problems as the measured half. Whether the fitted parameters are recovered needs PR #236's recovery reports. | `r8-0.4.0/report.md` (`bench/experiments/r8_reference_types.py`) |
+| R8 | Done | **Confirmed.** Reference split: with a known zero reference (synthetic coupled tanh and shapes) structured p 9–32 strict success is 100%, against 43% on measured data scored to the best loss found; both halves keep ▲ (186× faster than native GSL LM on the known-reference problems, +7 points and 2.0× on the measured ones). Recovery: R1 records every fit's relative parameter error against the known truth (permutation- and sign-aware). On tanh/sin, rational and coupled tanh every strict solve by every solver recovers the parameters to ≤ 1e-4, so loss-based success is not hiding wrong answers. Exp-mixture parameters are not identifiable above p = 8: every solver reaches the loss with median errors of 0.06–0.24. | `r8-0.4.0/report.md`, `r1n-0.4.0` (`param_err`) |
 | R9 | Done (owner scope: the 4 domains #228 has built; sorption and economics are #228 follow-ups) | **Mostly confirmed.** At p ≤ 32 symbfitrs keeps ▲ on biology (E. coli growth: 98% vs 100% success, 50× faster), electrical physics (impedance: 3.2–5.1× against MINPACK) and chemistry (XPS: 3.8× against native GSL LM at p 1–8, +5 points at 9–32). On soil physics (Hohenbrink retention) it is **◆ mixed**: 85× faster than VarProPy but solving 91% against 99%. Chemistry sorption has no suite yet, and the economics suite (PSTR) runs but its results are not published, for data-rights reasons. | `r9-0.4.0/report.md` (`bench/experiments/r9_domains.py`) |
 
 ### Non-goals (revisit when the evidence changes)
