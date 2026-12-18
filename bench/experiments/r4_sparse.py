@@ -575,7 +575,7 @@ def main(argv=None):
     ]
     if a.grid == "gaps":
         grid = [(10000, 4)] + [(pt, 128) for pt in (50, 100, 250)]
-    for fam in FAMILIES:
+    for fam in [a.family] if a.family else FAMILIES:  # --family splits a run across machines
         for pt, ratio in grid:
             for seed in [1] if a.quick else SEEDS:
                 p, m, _ = shape(fam, pt, ratio)
@@ -656,8 +656,8 @@ def main(argv=None):
                             m=m,
                             solver=solver,
                             outcome=outcome,
-                            ttt_loose="" if ttt_l is None else round(float(ttt_l), 3),
-                            ttt_strict="" if ttt_s is None else round(float(ttt_s), 3),
+                            ttt_loose="" if ttt_l in (None, "") else round(float(ttt_l), 3),
+                            ttt_strict="" if ttt_s in (None, "") else round(float(ttt_s), 3),
                             rss_mib="" if rss is None else rss,
                             setup_ms=setup,
                         )

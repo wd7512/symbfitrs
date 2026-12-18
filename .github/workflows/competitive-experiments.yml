@@ -25,12 +25,12 @@ jobs:
       fail-fast: false
       matrix:
         # Gap grids: cells the full grids (run 50288391051, R3 re-run 50306157865) leave unverified.
+        # Re-runs after fixes: R4 (crashed on a timed-out fit), R1 huge (orphaned workers).
         include:
-          - { exp: r1_dense, grid: gaps }
           - { exp: r1_dense, grid: huge }
-          - { exp: r3_large_n, grid: gaps }
+          - { exp: r4_sparse, grid: full, fam: local_peaks }
+          - { exp: r4_sparse, grid: full, fam: spline }
           - { exp: r4_sparse, grid: gaps }
-          - { exp: r6_batched, grid: gaps }
     env:
       RELEASE: "0.4.0"
     steps:
@@ -48,11 +48,11 @@ jobs:
       - run: uv run --offline --no-sync -m bench.prepare
       - run: lscpu && free -m
       - shell: bash  # pipefail, so a failed run fails the job despite tee
-        run: uv run --no-sync python -m bench.experiments.${{ matrix.exp }} --grid ${{ matrix.grid }} --out out/${{ matrix.exp }} 2>&1 | tee out-${{ matrix.exp }}.txt
+        run: uv run --no-sync python -m bench.experiments.${{ matrix.exp }} --grid ${{ matrix.grid }} ${{ matrix.fam && format('--family {0}', matrix.fam) || '' }} --out out/${{ matrix.exp }} 2>&1 | tee out-${{ matrix.exp }}.txt
       - if: always()
         run: mv out-${{ matrix.exp }}.txt out/${{ matrix.exp }}/ || true
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ matrix.exp }}-${{ matrix.grid }}
+          name: ${{ matrix.exp }}-${{ matrix.grid }}${{ matrix.fam && format('-{0}', matrix.fam) || '' }}
           path: out/${{ matrix.exp }}

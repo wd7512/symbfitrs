@@ -24,9 +24,11 @@ for _k in (
     os.environ[_k] = "1"
 
 import argparse  # noqa: E402
+import contextlib  # noqa: E402
 import csv  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
+import signal  # noqa: E402
 import statistics  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
@@ -392,14 +394,17 @@ def run_one(case, solver, prefix=()):
         rss_mib="",
         setup_ms="",
     )
+    # own session, so a timeout kills the whole tree: killing only /usr/bin/time leaves a
+    # multi-GB worker behind, and at p = 5,200 those orphans exhausted the runner
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            cwd=ROOT, env=env, start_new_session=True)  # fmt: skip
     try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, cwd=ROOT, env=env, timeout=CAP_S + PARENT_GRACE_S
-        )
-        out, err = proc.stdout, proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        dec = lambda b: b.decode() if isinstance(b, bytes) else (b or "")  # noqa: E731
-        row.update(outcome="timeout", rss_mib=_parse_rss(dec(exc.stderr)))
+        out, err = proc.communicate(timeout=CAP_S + PARENT_GRACE_S)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        _, err = proc.communicate()
+        row.update(outcome="timeout", rss_mib=_parse_rss(err))
         print(f"{row['problem']} {solver} timeout (parent kill)", flush=True)
         return row, "parent timeout past cap+grace"
     row["rss_mib"] = _parse_rss(err)
