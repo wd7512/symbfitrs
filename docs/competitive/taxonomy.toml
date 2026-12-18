@@ -155,4 +155,28 @@ url = "https://github.com/wd7512/symbfitrs/actions/runs/50288391051"
 date = "2026-12-18"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, 4 vCPU"
-caveat = "R6 queue (500 synthetic/shapes fits, 25 models), one fit per fresh process, 100 ms budget, setup excluded, whole-process peak RSS; pooled throughput is in throughput.csv"
+caveat = "R6 queue (500 synthetic/shapes fits, 25 models), one fit per fresh process, 100 ms budget, setup excluded, whole-process peak RSS; pooled throughput is in throughput-full.csv; the gaps grid adds 512-point fits at p = 2-4 for n:p > 64"
+
+[[source]]
+id = "r1-0.4.0"
+kind = "sweep"
+cases = "evidence/r1-0.4.0/cases.csv.gz"
+cap_ms = 60000
+interface = "Python, derivatives from the compiled symbfitrs model"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50288391051"
+date = "2026-12-18"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R1 dense families (tanh_sin, rational, exp_mixture, coupled_tanh), noise-free, 3-5 seeds, one fit per fresh process, 60 s cap, setup excluded, whole-process peak RSS; small-p cases (suite r1_small) stand in for the small rows' memory"
+
+[[source]]
+id = "r3-0.4.0"
+kind = "sweep"
+cases = "evidence/r3-0.4.0/cases.csv.gz"
+cap_ms = 30000
+interface = { "*" = "Python, derivatives from the compiled symbfitrs model", torch_adam = "Python, autograd" }
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50306157865"
+date = "2026-12-18"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R3 exp_mixture and coupled_tanh at p = 4 and 32, n from 50 to 10^7, 3 seeds, absolute MSE targets 1e-8/1e-12, 30 s cap, one fit per fresh process, whole-process peak RSS"

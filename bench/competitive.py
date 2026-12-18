@@ -137,7 +137,9 @@ def compare(cell: pd.DataFrame, comp: pd.DataFrame, col: str, policy: dict, rng)
         time = int(bool(r >= band and out["ratio_lo"] > 1)) - int(
             bool(r <= 1 / band and out["ratio_hi"] < 1)
         )
-        out["status"] = status_of(succ, time)
+        # undecided with both solving some cases but too few to time: thin, not parity
+        thin = not succ and "time_ratio" not in out and t.both > 0
+        out["status"] = "unverified" if thin else status_of(succ, time)
     out["grade"] = "measured" if out["status"] != "unverified" else "thin"
     return out
 
