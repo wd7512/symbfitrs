@@ -32,14 +32,14 @@ DOMAINS = {
 SOURCE = "sweep-0.4.0"
 
 
-def split_cells(tax: dict, split: dict, source: str = SOURCE) -> pd.DataFrame:
+def split_cells(tax: dict, split: dict) -> pd.DataFrame:
     """Least-favourable strict-target status per (split row, p bin); ``split`` maps a row id to
     (label, match rules), replacing the taxonomy's rows."""
-    src = next(s for s in tax["source"] if s["id"] == source)
+    src = next(s for s in tax["source"] if s["id"] == SOURCE)
     rows = [dict(id=k, match=m) for k, (_, m) in split.items()]
     reg = pd.DataFrame(sweep_rows(tax | {"row": rows}, src))
     reg = reg[(reg.view == "runtime") & (reg.bin_kind == "p") & (reg.target == "strict")]
-    return least_favourable(reg.reindex(columns=[*reg.columns, "rss_ratio"]))  # sweep: no RSS
+    return least_favourable(reg).drop(columns=["rank", "d", "t", "m"])
 
 
 def table(cells: pd.DataFrame, tax: dict, split: dict, head: str = "Domain (suite)") -> str:
@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     tax = tomllib.loads((BASE / "taxonomy.toml").read_text())
     cells = split_cells(tax, DOMAINS)
     a.out.mkdir(parents=True, exist_ok=True)
-    cells.drop(columns=["rank", "d", "t", "m"]).to_csv(a.out / "cells.csv", index=False)
+    cells.to_csv(a.out / "cells.csv", index=False)
     md = table(cells, tax, DOMAINS)
     (a.out / "report.md").write_text(f"# R9 by domain ({SOURCE}, strict target)\n\n{md}\n")
     print(md)

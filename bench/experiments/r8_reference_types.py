@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     tax = tomllib.loads((BASE / "taxonomy.toml").read_text())
     cells = split_cells(tax, REFERENCES)
     a.out.mkdir(parents=True, exist_ok=True)
-    cells.drop(columns=["rank", "d", "t", "m"]).to_csv(a.out / "cells.csv", index=False)
+    cells.to_csv(a.out / "cells.csv", index=False)
     md = table(cells, tax, REFERENCES, head="Structured row, reference type")
     (a.out / "report.md").write_text(f"# R8 by reference type ({SOURCE}, strict target)\n\n{md}\n")
     print(md)

@@ -17,7 +17,8 @@ nobody has measured yet. The statuses come from versioned evidence
   solves at least as many cases as every alternative tested, and is faster on the cases both
   solve: 4.7–9.4× on large n, 7–49× against L-BFGS-B on the separable row (exp-mixture). Above p = 500
   only SciPy TRF keeps up, 2.3× slower at p 501–1,000; above p = 1,000 the others solve 0–40% of
-  cases against symbfitrs' 100%.
+  cases against symbfitrs' 100%. Pooled over p ≥ 250, symbfitrs is 8× faster than L-BFGS-B
+  there and solves 15 cases it misses: hard problems are where symbfitrs wins at large p.
 - **Batched (R6):** a 500-fit queue clears in 0.5–2.0 s with symbfitrs against 4.5–18 s for
   SciPy LM or Ceres in a process pool of the same size (1–4 workers). symbfitrs solves 495 of 500
   at the strict target; the others solve 363–413.
@@ -38,24 +39,19 @@ nobody has measured yet. The statuses come from versioned evidence
     cases against 0–27%. At p = 10,000 symbfitrs runs out of memory under a 12 GiB cap.
   - Memory: large dense and structured problems from p = 101 (0.28–0.81× the RSS of SARAH or
     L-BFGS-B), large observation counts (0.53–0.67× SARAH, which streams mini-batches), sparse
-    problems from p = 101.
-- **Where symbfitrs still wins at large p: hard problems.** On the exp-mixture family symbfitrs
-  is 8× faster than L-BFGS-B pooled over p ≥ 250 and solves 15 cases it misses; at p = 2,000 it
-  is the only solver to solve every case.
+    problems from p = 101. R1's memory cells use competitors' own NumPy derivatives; R3 and R5
+    still give competitors the compiled symbfitrs model, whose tape buffers are 40% of symbfitrs'
+    extra heap at p = 1,000 (R2), so those cells overstate any symbfitrs lead.
 - **Derivative code matters as much as the solver.** An earlier R1 run gave every competitor its
   derivatives from the compiled symbfitrs model. There L-BFGS-B was 2.6–15× slower than symbfitrs
   on large dense problems up to p = 1,000, because each of its many steps paid symbfitrs' per-call
-  cost from Python. With hand-written NumPy
-  derivatives it is the fastest solver above p ≈ 100, as the 0.3.4 pilot found. The map uses the
+  cost from Python. With hand-written NumPy derivatives it is the fastest solver above p ≈ 100, as the 0.3.4 pilot found. The map uses the
   NumPy run; the earlier one stays in the evidence as a solver-overhead control.
 - **Parameter recovery (R8):** wherever a solver reaches the strict MSE target on an identifiable
   family it recovers the true parameters (relative error ≤ 1e-4), so loss-based success and
   recovery agree. Exp-mixture parameters are not identifiable above p = 8 for any solver.
 - **New domains (R9):** the wins hold at p ≤ 32 on biology, electrical physics and chemistry (XPS)
   data. Soil retention is ◆ mixed: 85× faster than VarProPy but 91% against 99% success.
-- **Memory caveat:** R1's memory cells use competitors' own NumPy derivatives. R3 and R5 still give
-  competitors the compiled symbfitrs model, whose tape buffers are 40% of symbfitrs' extra heap
-  at p = 1,000 (R2), so those cells overstate any symbfitrs lead.
 - **Absolute weakness inside an advantage:** structured problems with 9–32 parameters. symbfitrs
   wins the comparison but reaches the strict target within 25 ms on only 45% of cases: Stringer
   56%, impedance 50%, XPS 8% (XPS fits are scored to 1 s in the README and mostly need more than
@@ -203,7 +199,7 @@ RSS measured by `/usr/bin/time` around one fresh process. It includes the interp
 data and compiled model, not just the solver's own allocation. The ratio band is the same
 1.2× as for time. In R3 and R5 every competitor's process also holds the compiled symbfitrs
 model it takes derivatives from, so those cells overstate any symbfitrs lead (see the memory
-caveat in [In two minutes](#in-two-minutes)). R1's competitors use their own NumPy derivatives.
+bullet in [In two minutes](#in-two-minutes)). R1's competitors use their own NumPy derivatives.
 
 
 <!-- generated:memory -->
@@ -342,8 +338,8 @@ Each entry says what covers it today. Full audit:
 
 Ranked by practical impact, size of the measured gap, how plausible a structural advantage is,
 cost, and confidence in the current evidence. **Measure first. Nothing here asks for solver
-code,** and each item must leave small-fit STC/LTC no slower. Effort: S is under a day of
-runner time and scripting, M a few days, L a week or more.
+code,** and each item must leave small-fit STC/LTC no slower. Effort as in
+[Start here](#start-here-where-to-contribute).
 
 | # | Question (falsifiable hypothesis) | Baseline | Minimum decisive experiment | Success criterion | Effort | Links |
 |---|---|---|---|---|---|---|
@@ -387,8 +383,9 @@ runner time and scripting, M a few days, L a week or more.
 2. Extract the cases:
    `uv run python -m bench.competitive extract <artifact>/results docs/competitive/evidence/sweep-<version>/cases.csv.gz`.
 3. Copy `docs/benchmark-manifest.json` beside the cases.
-4. Add a `[[source]]` entry in `taxonomy.toml`. Retire the source it replaces by removing its entry
-   and keeping its files, so links to old evidence still resolve.
+4. Add a `[[source]]` entry in `taxonomy.toml`. Retire the source it replaces with
+   `superseded_by = "<new id>"` on the old entry: it leaves the map but keeps its provenance and
+   files, so links to old evidence still resolve.
 5. Run `uv run python -m bench.competitive build`. It rewrites `register.csv`, `runtime-map.svg` and
    the generated blocks of this page. `build --check` fails when any of them is stale, and a unit
    test runs it.

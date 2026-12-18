@@ -433,7 +433,7 @@ def grid_cases(quick, grid="full"):
             dict(family=f, p=p, n=128 * p, seed=s) for f in fams for p in (50, 100) for s in seeds
         ]
         return small + tall
-    if grid == "seeds":  # p 1,000/2,000 have 5 cases per family; two more seed sets make 10+
+    if grid == "seeds":  # p 1,000/2,000: seeds 5-9 bring each bin to 10 cases per family
         return [
             dict(family=f, p=p, n=4 * p, seed=s)
             for f in FAMILIES
@@ -547,9 +547,13 @@ def run_one(case, solver, prefix=()):
     return row, res.get("error", "")
 
 
-def run_info(quick, grid="full", family=None, deriv="compiled"):
-    """The command and the cases this invocation ran (``--grid``/``--family`` select a slice)."""
-    cases = [c for c in grid_cases(quick, grid) if not family or c["family"] == family]
+def select(quick, grid="full", family=None):
+    """The cases one invocation runs: ``--family`` splits a grid across machines."""
+    return [c for c in grid_cases(quick, grid) if not family or c["family"] == family]
+
+
+def run_info(cases, quick, grid="full", family=None, deriv="compiled"):
+    """The command and the cases this invocation ran."""
     flags = " --quick" * quick + f" --grid {grid}" + f" --family {family}" * bool(family)
     return dict(
         command=f"uv run --no-sync python -m bench.experiments.r1_dense --out DIR{flags} --deriv {deriv}",
@@ -559,7 +563,7 @@ def run_info(quick, grid="full", family=None, deriv="compiled"):
     )  # fmt: skip
 
 
-def _meta(quick, rows, errors, wall_s, deriv_mode="compiled", grid="full", family=None):
+def _meta(quick, rows, errors, wall_s, cases, deriv_mode="compiled", grid="full", family=None):
     from importlib.metadata import version
 
     def ver(name):
@@ -580,7 +584,8 @@ def _meta(quick, rows, errors, wall_s, deriv_mode="compiled", grid="full", famil
         "compiled": "Python, symbfitrs-compiled derivatives (model.predict/model.jacobian)",
         "numpy": "Python, closed-form NumPy derivatives (numpy_fj); symbfitrs model not loaded",
     }[deriv_mode]
-    full_fits = len(grid_cases(False)) * len(SOLVERS)
+    full, ref = grid_cases(False), grid_cases(quick)
+    full_fits = len(full) * len(SOLVERS)
     est = wall_s * full_fits / max(1, len(rows)) if quick else wall_s
     method = (
         "count-scaled extrapolation of this run's wall time to the full grid "
@@ -643,13 +648,13 @@ def _meta(quick, rows, errors, wall_s, deriv_mode="compiled", grid="full", famil
         targets=dict(loose=LOOSE, strict=STRICT, kind="absolute MSE"),
         cap_per_fit_s=CAP_S,
         parent_timeout_s=CAP_S + PARENT_GRACE_S,
-        **run_info(quick, grid, family, deriv_mode),
-        grid=dict(  # the full grid, for reference; this_run is what ran
+        **run_info(cases, quick, grid, family, deriv_mode),
+        grid=dict(  # the default grid, for reference; this_run is what ran
             quick=quick,
-            families=FAMILIES[:2] if quick else FAMILIES,
-            p=[50] if quick else [50, 100, 250, 500, 1000, 2000],
-            n_over_p=[4] if quick else [4, 16, 64],
-            full_problems=len(grid_cases(False)),
+            families=[f for f in FAMILIES if any(c["family"] == f for c in ref)],
+            p=sorted({c["p"] for c in ref}),
+            n_over_p=sorted({c["n"] // c["p"] for c in ref}),
+            full_problems=len(full),
             full_fits=full_fits,
         ),
         family_notes=dict(
@@ -696,9 +701,8 @@ def main(argv=None):
         ap.error("--out is required (unless --child is given)")
     t0 = time.perf_counter()
     rows, errors = [], []
-    for case in grid_cases(a.quick, a.grid):
-        if a.family and case["family"] != a.family:  # --family splits a run across machines
-            continue
+    cases = select(a.quick, a.grid, a.family)
+    for case in cases:
         for solver in SOLVERS:
             row, err = run_one(dict(case, deriv=a.deriv), solver)
             rows.append(row)
@@ -713,7 +717,8 @@ def main(argv=None):
         w.writerows(rows)
     wall = time.perf_counter() - t0
     (a.out / "meta.json").write_text(
-        json.dumps(_meta(a.quick, rows, errors, wall, a.deriv, a.grid, a.family), indent=2) + "\n"
+        json.dumps(_meta(a.quick, rows, errors, wall, cases, a.deriv, a.grid, a.family), indent=2)
+        + "\n"
     )
     print(
         f"\n{'solver':<14} {'ran':>4} {'err':>4} {'tout':>4} {'unsup':>5} "
