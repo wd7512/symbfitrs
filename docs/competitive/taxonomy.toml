@@ -182,7 +182,7 @@ url = "https://github.com/wd7512/symbfitrs/actions/runs/50371879789"
 date = "2026-12-18"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, 4 vCPU"
-caveat = "R1 rerun with each competitor given hand-written NumPy residuals and Jacobians instead of the compiled symbfitrs model, so competitor time and memory exclude symbfitrs' tape; same cases, seeds, cap and process isolation as r1-0.4.0; symbfitrs fits from its own compiled model"
+caveat = "R1 rerun with each competitor given hand-written NumPy residuals and Jacobians instead of the compiled symbfitrs model, so competitor time and memory exclude symbfitrs' tape; same cases, cap and process isolation as r1-0.4.0, plus seeds 5-9 at p 1,000 and 2,000 (run 50397989848); symbfitrs fits from its own compiled model"
 
 [[source]]
 id = "r3-0.4.0"
