@@ -240,7 +240,8 @@ def matrix(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | N
             elif kind == "p" and (lo > rhi > 0 or (hi and hi < rlo)):
                 line.append(("n/a", ""))
             else:
-                line.append(("unverified", row["fills"][view]))
+                gap = row["fills"]["np" if kind == "np" else view]
+                line.append(("unverified", gap if isinstance(gap, str) else gap.get(b, gap["*"])))
         grid.append(line)
     return grid
 
@@ -254,7 +255,13 @@ def md_matrix(tax: dict, grid: list[list]) -> str:
     for line in grid[1:]:
         cells = [
             f"{SYMBOL[s]} {s}"
-            + (f"<br>→ {c}" if s == "unverified" else f"<br>vs {comps[c]['label']}" if c else "")
+            + (
+                f"<br>vs {comps[c]['label']}"
+                if s != "unverified" and c
+                else f"<br>→ {c}"
+                if c
+                else ""
+            )
             for s, c in line[1:]
         ]
         body += f"| {line[0]} | " + " | ".join(cells) + " |\n"

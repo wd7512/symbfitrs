@@ -20,11 +20,13 @@ np_bins = [[0, 4], [4, 16], [16, 64], [64, 0]]
 
 # Rows. `match` selects sweep cases by suite, optionally narrowed to dataset/model families.
 # `p_range` is where the row applies ([lo, 0] is open-ended): cells outside it are n/a, not gaps.
-# `fills` names the backlog experiment that would measure the row's unverified cells, per view.
+# `fills` names the backlog experiment that would measure the row's unverified cells: per view
+# (runtime by p, np, memory), either one experiment or a table by bin with "*" as the default.
+# A bin no planned experiment reaches gets no pointer.
 [[row]]
 id = "dense_small"
 p_range = [1, 32]  # p > 32 is the large dense row
-fills = { runtime = "R1", memory = "R5" }
+fills = { runtime = "R1", np = "R1", memory = "R5" }
 label = "Small dense nonlinear curve fitting"
 competitors = "Ceres, SciPy LM/TRF, GSL, MINPACK, iminuit, lmfit, Optimistix"
 match = [{ suite = "nist_strd" }, { suite = "mgh" }, { suite = "fitbenchmarking" }]
@@ -32,7 +34,7 @@ match = [{ suite = "nist_strd" }, { suite = "mgh" }, { suite = "fitbenchmarking"
 [[row]]
 id = "separable"
 p_range = [1, 0]
-fills = { runtime = "R1", memory = "R5" }
+fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Linear and separable nonlinear"
 competitors = "VarProPy, Rust varpro, Ceres, SciPy, BLAS/LAPACK least squares"
 match = [{ suite = "synthetic_scale", models = ["exp_mixture", "sin_mixture"] }]
@@ -40,7 +42,7 @@ match = [{ suite = "synthetic_scale", models = ["exp_mixture", "sin_mixture"] }]
 [[row]]
 id = "structured"
 p_range = [1, 0]
-fills = { runtime = "R1", memory = "R5" }
+fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Structured equations / specialised starts"
 competitors = "Ceres, multistart SciPy/LM, specialised methods"
 match = [
@@ -53,28 +55,28 @@ match = [
 [[row]]
 id = "large_dense"
 p_range = [33, 0]
-fills = { runtime = "R1", memory = "R5" }
+fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Large dense nonlinear"
 competitors = "L-BFGS(-B), Ceres dense/iterative, SciPy LM/TRF, Optimistix, SARAH, Adam"
 
 [[row]]
 id = "sparse"
 p_range = [33, 0]  # sparsity only pays with many parameters
-fills = { runtime = "R4", memory = "R4" }
+fills = { runtime = { "*" = "R4", ">5,000" = "" }, np = { "*" = "R4", "n:p > 64" = "" }, memory = { "*" = "R4", ">5,000" = "" } }
 label = "Sparse / local parameter dependencies"
 competitors = "Ceres sparse/iterative, SciPy TRF/LSMR, matrix-free methods"
 
 [[row]]
 id = "large_n"
 p_range = [1, 32]  # large n with large p is the large dense row
-fills = { runtime = "R3", memory = "R3" }
+fills = { runtime = "R3", np = "R3", memory = "R3" }
 label = "Large observation counts (n independent of p)"
 competitors = "L-BFGS, SARAH/SVRG, Adam, iterative least squares"
 
 [[row]]
 id = "batched"
 p_range = [1, 32]  # symbolic-regression candidates are small
-fills = { runtime = "R6", memory = "R6" }
+fills = { runtime = "R6", np = "R6", memory = "R6" }
 label = "Repeated fits / symbolic regression / batched throughput"
 competitors = "Ceres, SciPy, batched alternatives, PySR/SAGE-Fit ecosystem"
 

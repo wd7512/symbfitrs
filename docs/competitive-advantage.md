@@ -42,12 +42,12 @@ measures; none asks for solver code. Pick one, run it, and the map fills in:
 
 | Experiment | What it settles | Cells it fills | Effort |
 |---|---|---|---|
-| [R3](#research-backlog) Observation-count scaling | Is symbfitrs still ahead when n reaches 10⁷? | The large-n row | S |
+| [R3](#research-backlog) Observation-count scaling | Is symbfitrs still ahead when n reaches 10⁷? | The large-n row; separable and structured above n:p = 64 | S |
 | [R5](#research-backlog) Capped-RAM runs | The real memory ceiling, with OOM kills recorded | The memory map for the small rows, and the RAM-budget table | S |
 | [R2](#research-backlog) Memory attribution | Why symbfitrs needs 2.9× L-BFGS's memory at p = 1,000 | Explains a measured loss | S |
 | [R7](#research-backlog) Small dense p 9–32 | Why symbfitrs only ties MINPACK there | Turns a parity into a lead, or explains it | S |
 | [R8](#research-backlog) Reference types | Whether the structured wins are true recoveries | Splits the structured row (after PR #236) | S |
-| [R1](#research-backlog) Large dense, multi-seed | Whether the loss to L-BFGS is structural | Separable and structured above p = 100; large dense above p = 1,000 | M |
+| [R1](#research-backlog) Large dense, multi-seed | Whether the loss to L-BFGS is structural | Separable and structured from p = 101 to 5,000; large dense from 1,001 to 5,000; large dense at n:p 4–64 | M |
 | [R4](#research-backlog) Sparse fixtures | Whether a sparse class exists where symbfitrs could win | The sparse row | M |
 | [R6](#research-backlog) Batched throughput | Compile-once/fit-many against process pools | The batched row | M |
 | [R9](#research-backlog) New domains (#228) | Whether the wins hold outside today's suites | New cells in the existing rows | L |
@@ -69,16 +69,18 @@ Large-dense cells come from the pilot (MSE ≤ 1e-24, no cap).
 Reading a cell: **— n/a** means the row does not apply at that size (small dense stops at 32
 parameters, where large dense starts; sparse problems start at 33; large-n and batched rows cover
 the small models they are about). **? unverified → R*n*** means nobody has measured it yet, and
-names the [backlog experiment](#research-backlog) that would.
+names the [backlog experiment](#research-backlog) that would. A bare **? unverified** is a
+gap no planned experiment reaches yet (p above 5,000, or large dense and sparse problems with
+more than 64 observations per parameter).
 
 <!-- generated:runtime-strict -->
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
 | Small dense nonlinear curve fitting | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ● parity<br>vs MINPACK (Rust) | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Linear and separable nonlinear | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs VarProPy | ▲ advantage<br>vs MINPACK (Rust) | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 |
-| Structured equations / specialised starts | ▲ advantage<br>vs iminuit Migrad | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs Optimistix LM | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 |
-| Large dense nonlinear | — n/a | — n/a | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified<br>→ R1 | ? unverified<br>→ R1 |
-| Sparse / local parameter dependencies | — n/a | — n/a | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 |
+| Linear and separable nonlinear | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs VarProPy | ▲ advantage<br>vs MINPACK (Rust) | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
+| Structured equations / specialised starts | ▲ advantage<br>vs iminuit Migrad | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs Optimistix LM | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
+| Large dense nonlinear | — n/a | — n/a | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified<br>→ R1 | ? unverified |
+| Sparse / local parameter dependencies | — n/a | — n/a | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified |
 | Large observation counts (n independent of p) | ? unverified<br>→ R3 | ? unverified<br>→ R3 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 | Repeated fits / symbolic regression / batched throughput | ? unverified<br>→ R6 | ? unverified<br>→ R6 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 <!-- /generated -->
@@ -89,10 +91,10 @@ names the [backlog experiment](#research-backlog) that would.
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
 | Small dense nonlinear curve fitting | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ● parity<br>vs MINPACK (Rust) | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Linear and separable nonlinear | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs GSL LM (native) | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 |
-| Structured equations / specialised starts | ▲ advantage<br>vs iminuit Migrad | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ▲ advantage<br>vs GSL LM (native) | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 |
-| Large dense nonlinear | — n/a | — n/a | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified<br>→ R1 | ? unverified<br>→ R1 |
-| Sparse / local parameter dependencies | — n/a | — n/a | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 |
+| Linear and separable nonlinear | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs GSL LM (native) | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
+| Structured equations / specialised starts | ▲ advantage<br>vs iminuit Migrad | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ▲ advantage<br>vs GSL LM (native) | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
+| Large dense nonlinear | — n/a | — n/a | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified<br>→ R1 | ? unverified |
+| Sparse / local parameter dependencies | — n/a | — n/a | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified |
 | Large observation counts (n independent of p) | ? unverified<br>→ R3 | ? unverified<br>→ R3 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 | Repeated fits / symbolic regression / batched throughput | ? unverified<br>→ R6 | ? unverified<br>→ R6 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 <!-- /generated -->
@@ -104,10 +106,10 @@ names the [backlog experiment](#research-backlog) that would.
 | Problem / workload | n:p ≤ 4 | n:p 4–16 | n:p 16–64 | n:p > 64 |
 |---|---|---|---|---|
 | Small dense nonlinear curve fitting | ● parity<br>vs GSL LM (native) | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs MINPACK (Rust) |
-| Linear and separable nonlinear | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs varpro crate | ? unverified<br>→ R1 |
+| Linear and separable nonlinear | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs varpro crate | ? unverified<br>→ R3 |
 | Structured equations / specialised starts | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs Optimistix LM | ▲ advantage<br>vs GSL LM (native) |
-| Large dense nonlinear | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 |
-| Sparse / local parameter dependencies | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 |
+| Large dense nonlinear | ▼ disadvantage<br>vs SciPy L-BFGS-B | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
+| Sparse / local parameter dependencies | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified |
 | Large observation counts (n independent of p) | ? unverified<br>→ R3 | ? unverified<br>→ R3 | ? unverified<br>→ R3 | ? unverified<br>→ R3 |
 | Repeated fits / symbolic regression / batched throughput | ? unverified<br>→ R6 | ? unverified<br>→ R6 | ? unverified<br>→ R6 | ? unverified<br>→ R6 |
 <!-- /generated -->
@@ -152,10 +154,10 @@ data and compiled model, not just the solver's own allocation. The ratio band is
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
 | Small dense nonlinear curve fitting | ? unverified<br>→ R5 | ? unverified<br>→ R5 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Linear and separable nonlinear | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 |
-| Structured equations / specialised starts | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 |
-| Large dense nonlinear | — n/a | — n/a | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | ? unverified<br>→ R5 | ? unverified<br>→ R5 |
-| Sparse / local parameter dependencies | — n/a | — n/a | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 |
+| Linear and separable nonlinear | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified |
+| Structured equations / specialised starts | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified |
+| Large dense nonlinear | — n/a | — n/a | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | ? unverified<br>→ R5 | ? unverified |
+| Sparse / local parameter dependencies | — n/a | — n/a | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified<br>→ R4 | ? unverified |
 | Large observation counts (n independent of p) | ? unverified<br>→ R3 | ? unverified<br>→ R3 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 | Repeated fits / symbolic regression / batched throughput | ? unverified<br>→ R6 | ? unverified<br>→ R6 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 <!-- /generated -->
@@ -272,10 +274,10 @@ runner time and scripting, M a few days, L a week or more.
 
 | # | Question (falsifiable hypothesis) | Baseline | Minimum decisive experiment | Success criterion | Effort | Links |
 |---|---|---|---|---|---|---|
-| R1 | Is the large-dense loss to L-BFGS structural? H: at p ≥ 250, L-BFGS-B reaches MSE ≤ 1e-12 at least 5× faster than symbfitrs on at least 3 of 4 dense families, seeds pooled. | SciPy L-BFGS-B, SciPy LM/TRF, Ceres dense LM, SARAH | 4 dense families (tanh/sin, exp mixture, rational, coupled tanh) × p ∈ {50, 100, 250, 500, 1,000, 2,000} × 5 seeds, n = 4p. Gradients come from the **same symbolic expression** (no hand-vectorised advantage). Compile time recorded separately. | Confirmed if the 5× gap holds with intervals excluding 1 on ≥ 3 families. If refuted, mark the pilot cells obsolete. | M | The 0.3.4 pilot; #228 |
+| R1 | Is the large-dense loss to L-BFGS structural? H: at p ≥ 250, L-BFGS-B reaches MSE ≤ 1e-12 at least 5× faster than symbfitrs on at least 3 of 4 dense families, seeds pooled. | SciPy L-BFGS-B, SciPy LM/TRF, Ceres dense LM, SARAH | 4 dense families (tanh/sin, exp mixture, rational, coupled tanh) × p ∈ {50, 100, 250, 500, 1,000, 2,000} × 5 seeds, n = 4p, plus n = 16p and 64p up to p = 500 for the n:p view. Gradients come from the **same symbolic expression** (no hand-vectorised advantage). Compile time recorded separately. | Confirmed if the 5× gap holds with intervals excluding 1 on ≥ 3 families. If refuted, mark the pilot cells obsolete. | M | The 0.3.4 pilot; #228 |
 | R2 | Where do the ~213 MiB that symbfitrs uses beyond L-BFGS at p = 1,000 go? H: more than half of symbfitrs' incremental peak is dense m×p copies (Jacobian, VarPro basis, J′J) beyond the theoretical ~38 MiB. | Theoretical workspace: m·p·8 B (≈ 32 MB) + p²·8 B | Allocation profile (heaptrack or RSS sampling) of the pilot fit at p = 500 and 1,000, attributing peak bytes to call sites | A named list of buffers that explains ≥ 80% of the incremental peak. Then a follow-up issue with a measured target. | S | Memory map |
-| R3 | Does time scale linearly in n at fixed p? H: for p ∈ {4, 32}, symbfitrs' time to target grows ≤ 1.2× per doubling of n up to n = 10⁷, and its RSS stays within 2× of the data footprint. | SciPy LM/TRF, Ceres, L-BFGS, mini-batch Adam/SARAH | 2 families × n ∈ 10²…10⁷ (×10) × 3 seeds, at matched targets, with time and peak RSS | The large-n row gets measured statuses for p ≤ 32 | S | n:p view |
-| R4 | Is there a sparse/local-dependency class where symbolic sparsity wins? H: on block-structured problems (K independent local peaks, p = 50–5,000), Ceres sparse Cholesky beats symbfitrs' dense path by ≥ 10× from p ≥ 500. | Ceres SPARSE_NORMAL_CHOLESKY, SciPy TRF + `jac_sparsity`/LSMR | A sparse fixture generator (local peaks, piecewise spline coefficients), 3 seeds, at matched targets, with time and peak RSS | Sparse row measured. A ≥ 10× gap justifies designing a symbolic-sparsity route; otherwise it is a recorded non-goal. | M | BENCHMARK_GAPS §2.2 |
+| R3 | Does time scale linearly in n at fixed p? H: for p ∈ {4, 32}, symbfitrs' time to target grows ≤ 1.2× per doubling of n up to n = 10⁷, and its RSS stays within 2× of the data footprint. | SciPy LM/TRF, Ceres, L-BFGS, mini-batch Adam/SARAH | 2 families (an exp mixture, which is separable, and coupled tanh) × n ∈ 10²…10⁷ (×10) × 3 seeds, at matched targets, with time and peak RSS | The large-n row gets measured statuses for p ≤ 32 | S | n:p view |
+| R4 | Is there a sparse/local-dependency class where symbolic sparsity wins? H: on block-structured problems (K independent local peaks, p = 50–5,000), Ceres sparse Cholesky beats symbfitrs' dense path by ≥ 10× from p ≥ 500. | Ceres SPARSE_NORMAL_CHOLESKY, SciPy TRF + `jac_sparsity`/LSMR | A sparse fixture generator (local peaks, piecewise spline coefficients), n:p from 2 to 64, 3 seeds, at matched targets, with time and peak RSS | Sparse row measured. A ≥ 10× gap justifies designing a symbolic-sparsity route; otherwise it is a recorded non-goal. | M | BENCHMARK_GAPS §2.2 |
 | R5 | What is the real RAM ceiling? H: under a 256 MiB cgroup cap symbfitrs solves p ≤ 500 dense problems, while L-BFGS solves p = 1,000 (the largest tested). | As R1 | R1's grid under `systemd-run -p MemoryMax=` at each budget, plus one fresh-process peak-RSS run per sweep suite (small rows), recording OOM kill, cap exceeded, timeout and unsupported separately | RAM-budget table regenerated from capped runs; memory cells for the small rows measured | S | RAM-budget table |
 | R6 | Does compile-once/fit-many beat alternatives end to end? H: on the 1,123-fit queue, symbfitrs' Pool clears the queue ≥ 5× faster than Ceres or SciPy in a process pool of equal size, compile and setup included. | Ceres (C++ and pyceres) and SciPy in a `multiprocessing` pool; PySR's internal optimiser for symbolic-regression candidate ranking | The existing throughput job with competitors added, timing compile and setup both amortised and unamortised, and peak RSS, 1–5 workers | The batched row is measured. Fitter claims are kept apart from end-to-end symbolic-regression claims. | M | #278, #274 |
 | R7 | Why is p 9–32 small dense only level with MINPACK? H: MINPACK's 0.77× time ratio comes from a few problems with many cheap iterations, where symbfitrs' per-step overhead dominates. | MINPACK (Rust), GSL LM (native) | Per-problem time ratios from the existing sweep, then a trace of the slowest 3 problems | A named mechanism and a gate-sized speed PR, or a documented reason for the parity | S | Gate |
