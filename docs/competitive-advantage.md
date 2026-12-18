@@ -58,6 +58,8 @@ open a PR. The map's evidence is `needs-owner`, so the owner reviews the new sta
 
 ## Runtime and success map
 
+<img alt="Runtime and success at the strict target by problem structure and parameter count. Small dense: advantage at p 1–8, parity at 9–32, n/a above. Separable and structured: advantage at p 1–100, unverified above (R1). Large dense: disadvantage at p 33–1,000 in the one-seed pilot. Sparse (R4), large observation counts (R3) and batched throughput (R6) are unverified." src="competitive/runtime-map.svg">
+
 
 Each cell compares symbfitrs with every fixed competitor measured there and shows the **least
 favourable** result, so ▲ means "ahead of every alternative tested", not "ahead of the typical
@@ -302,7 +304,7 @@ runner time and scripting, M a few days, L a week or more.
 3. Copy `docs/benchmark-manifest.json` beside the cases.
 4. Add a `[[source]]` entry in `taxonomy.toml`. Retire the source it replaces by removing its entry
    and keeping its files, so links to old evidence still resolve.
-5. Run `uv run python -m bench.competitive build`. It rewrites `register.csv` and
+5. Run `uv run python -m bench.competitive build`. It rewrites `register.csv`, `runtime-map.svg` and
    the generated blocks of this page. `build --check` fails when any of them is stale, and a unit
    test runs it.
 6. Review every status that changed against the raw records before merging. A status change is a

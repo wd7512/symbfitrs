@@ -1,7 +1,7 @@
 """The competitive advantage map (#291): an evidence register and its views.
 
   uv run python -m bench.competitive extract RESULTS_DIR OUT.csv.gz   # from a sweep artifact
-  uv run python -m bench.competitive build            # register and generated doc blocks
+  uv run python -m bench.competitive build            # register, runtime map SVG, doc blocks
   uv run python -m bench.competitive build --check    # exit 1 if anything is stale
 
 ``extract`` keeps one line per (suite, problem, start, solver) from a ``benchmark-charts``
@@ -32,6 +32,14 @@ DOC = ROOT / "docs" / "competitive-advantage.md"
 ORDER = ["disadvantage", "mixed", "parity", "advantage"]  # least favourable first
 SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "n/a": "—",
           "unsupported": "✕", "unverified": "?"}  # fmt: skip
+FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b", "mixed": "#f4a582",
+        "unsupported": "#8073ac", "unverified": "#ffffff", "n/a": "#f2f2f2"}  # fmt: skip
+INK = {
+    "advantage": "#ffffff",
+    "disadvantage": "#ffffff",
+    "unsupported": "#ffffff",
+    "n/a": "#999999",
+}
 CASE_COLS = ["suite", "dataset", "model", "problem", "start", "p", "m", "solver", "outcome",
              "ttt_loose", "ttt_strict"]  # fmt: skip
 
@@ -268,6 +276,37 @@ def md_matrix(tax: dict, grid: list[list]) -> str:
     return head + body
 
 
+def svg_matrix(tax: dict, grid: list[list], title: str, note: str) -> str:
+    """The grid as coloured boxes; every status also carries its symbol and word."""
+    comps, cw, lw, rh = tax["competitors"], 112, 410, 46
+    w, h = lw + cw * len(grid[0]) + 10, 64 + rh * (len(grid) - 1) + 52
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
+           f'font-family="DejaVu Sans, sans-serif" font-size="11" role="img" aria-label="{esc(title)}">',
+           f'<rect width="{w}" height="{h}" fill="#ffffff"/>',
+           f'<text x="10" y="22" font-size="14" font-weight="bold" fill="#191919">{esc(title)}</text>']  # fmt: skip
+    for j, b in enumerate(grid[0]):
+        out.append(
+            f'<text x="{lw + cw * j + cw / 2}" y="52" text-anchor="middle" fill="#191919">p {esc(b)}</text>'
+        )
+    for i, line in enumerate(grid[1:]):
+        y = 60 + rh * i
+        out.append(f'<text x="10" y="{y + rh / 2 + 4}" fill="#191919">{esc(line[0])}</text>')
+        for j, (s, c) in enumerate(line[1:]):
+            x, ink = lw + cw * j, INK.get(s, "#191919")
+            sub = f"→ {c}" if s == "unverified" and c else f"vs {comps[c]['short']}" if c else ""
+            out += [f'<rect x="{x + 1}" y="{y + 1}" width="{cw - 2}" height="{rh - 2}" fill="{FILL[s]}" stroke="#999999"/>',
+                    f'<text x="{x + cw / 2}" y="{y + 19}" text-anchor="middle" fill="{ink}">{SYMBOL[s]} {s}</text>',
+                    f'<text x="{x + cw / 2}" y="{y + 34}" text-anchor="middle" font-size="9" fill="{ink}">{esc(sub)}</text>']  # fmt: skip
+    legend = "   ".join(f"{SYMBOL[s]} {s}" for s in SYMBOL)
+    out += [f'<text x="10" y="{h - 30}" fill="#666666">{legend}; → names the experiment that would measure a gap</text>',
+            f'<text x="10" y="{h - 12}" fill="#666666">{esc(note)}</text></svg>']  # fmt: skip
+    return "\n".join(out) + "\n"
+
+
+def esc(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
 def fmt(v, spec: str) -> str:
     return "–" if v is None or (isinstance(v, float) and math.isnan(v)) else format(v, spec)
 
@@ -367,8 +406,9 @@ def build(check: bool) -> int:
     reg = reg[lead + [c for c in reg.columns if c not in lead]]
     reg = reg.sort_values(lead[:6], kind="stable").reset_index(drop=True)
     cells = least_favourable(reg)
+    runtime = merged(tax, cells, "p", "strict")
     blocks = {
-        "runtime-strict": md_matrix(tax, merged(tax, cells, "p", "strict")),
+        "runtime-strict": md_matrix(tax, runtime),
         "runtime-loose": md_matrix(tax, merged(tax, cells, "p", "loose")),
         "runtime-np": md_matrix(tax, merged(tax, cells, "np", "strict")),
         "memory": md_matrix(tax, matrix(tax, cells, "memory", "p", None)),
@@ -376,7 +416,15 @@ def build(check: bool) -> int:
         "pareto": pareto_table(tax, *pilot),
         "ram-budget": ram_table(tax, *pilot),
     }
-    files = {"register.csv": reg.to_csv(index=False, float_format="%.6g", lineterminator="\n")}
+    files = {
+        "register.csv": reg.to_csv(index=False, float_format="%.6g", lineterminator="\n"),
+        "runtime-map.svg": svg_matrix(
+            tax,
+            runtime,
+            "symbfitrs against its least favourable competitor: strict target, 25 ms cap",
+            "Each cell is the least favourable measured comparison. Large dense cells are a one-seed pilot (0.3.4).",
+        ),
+    }
     doc = DOC.read_text()
     for name, text in blocks.items():
         pat = re.compile(rf"(<!-- generated:{name} -->\n).*?(<!-- /generated -->)", re.S)

@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1316" height="438" viewBox="0 0 1316 438" font-family="DejaVu Sans, sans-serif" font-size="11" role="img" aria-label="symbfitrs against its least favourable competitor: strict target, 25 ms cap">
+<rect width="1316" height="438" fill="#ffffff"/>
+<text x="10" y="22" font-size="14" font-weight="bold" fill="#191919">symbfitrs against its least favourable competitor: strict target, 25 ms cap</text>
+<text x="466.0" y="52" text-anchor="middle" fill="#191919">p 1–8</text>
+<text x="578.0" y="52" text-anchor="middle" fill="#191919">p 9–32</text>
+<text x="690.0" y="52" text-anchor="middle" fill="#191919">p 33–100</text>
+<text x="802.0" y="52" text-anchor="middle" fill="#191919">p 101–250</text>
+<text x="914.0" y="52" text-anchor="middle" fill="#191919">p 251–500</text>
+<text x="1026.0" y="52" text-anchor="middle" fill="#191919">p 501–1,000</text>
+<text x="1138.0" y="52" text-anchor="middle" fill="#191919">p 1,001–5,000</text>
+<text x="1250.0" y="52" text-anchor="middle" fill="#191919">p &gt;5,000</text>
+<text x="10" y="87.0" fill="#191919">Small dense nonlinear curve fitting</text>
+<rect x="411" y="61" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="466.0" y="79" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="466.0" y="94" text-anchor="middle" font-size="9" fill="#ffffff">vs Ceres C++</text>
+<rect x="523" y="61" width="110" height="44" fill="#d9d9d9" stroke="#999999"/>
+<text x="578.0" y="79" text-anchor="middle" fill="#191919">● parity</text>
+<text x="578.0" y="94" text-anchor="middle" font-size="9" fill="#191919">vs MINPACK</text>
+<rect x="635" y="61" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="690.0" y="79" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="690.0" y="94" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="747" y="61" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="802.0" y="79" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="802.0" y="94" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="859" y="61" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="914.0" y="79" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="914.0" y="94" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="971" y="61" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="1026.0" y="79" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="1026.0" y="94" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="1083" y="61" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="1138.0" y="79" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="1138.0" y="94" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="1195" y="61" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="1250.0" y="79" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="1250.0" y="94" text-anchor="middle" font-size="9" fill="#999999"></text>
+<text x="10" y="133.0" fill="#191919">Linear and separable nonlinear</text>
+<rect x="411" y="107" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="466.0" y="125" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="466.0" y="140" text-anchor="middle" font-size="9" fill="#ffffff">vs varpro crate</text>
+<rect x="523" y="107" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="578.0" y="125" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="578.0" y="140" text-anchor="middle" font-size="9" fill="#ffffff">vs VarProPy</text>
+<rect x="635" y="107" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="690.0" y="125" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="690.0" y="140" text-anchor="middle" font-size="9" fill="#ffffff">vs MINPACK</text>
+<rect x="747" y="107" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="802.0" y="125" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="802.0" y="140" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
+<rect x="859" y="107" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="914.0" y="125" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="914.0" y="140" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
+<rect x="971" y="107" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1026.0" y="125" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1026.0" y="140" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
+<rect x="1083" y="107" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1138.0" y="125" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1138.0" y="140" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
+<rect x="1195" y="107" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1250.0" y="125" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1250.0" y="140" text-anchor="middle" font-size="9" fill="#191919"></text>
+<text x="10" y="179.0" fill="#191919">Structured equations / specialised starts</text>
+<rect x="411" y="153" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="466.0" y="171" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="466.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs iminuit</text>
+<rect x="523" y="153" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="578.0" y="171" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="578.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs GSL (native)</text>
+<rect x="635" y="153" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="690.0" y="171" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="690.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs Optimistix</text>
+<rect x="747" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="802.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="802.0" y="186" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
+<rect x="859" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="914.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="914.0" y="186" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
+<rect x="971" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1026.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1026.0" y="186" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
+<rect x="1083" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1138.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1138.0" y="186" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
+<rect x="1195" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1250.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1250.0" y="186" text-anchor="middle" font-size="9" fill="#191919"></text>
+<text x="10" y="225.0" fill="#191919">Large dense nonlinear</text>
+<rect x="411" y="199" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="466.0" y="217" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="466.0" y="232" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="523" y="199" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="578.0" y="217" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="578.0" y="232" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="635" y="199" width="110" height="44" fill="#b2182b" stroke="#999999"/>
+<text x="690.0" y="217" text-anchor="middle" fill="#ffffff">▼ disadvantage</text>
+<text x="690.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs L-BFGS-B</text>
+<rect x="747" y="199" width="110" height="44" fill="#b2182b" stroke="#999999"/>
+<text x="802.0" y="217" text-anchor="middle" fill="#ffffff">▼ disadvantage</text>
+<text x="802.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs L-BFGS-B</text>
+<rect x="859" y="199" width="110" height="44" fill="#b2182b" stroke="#999999"/>
+<text x="914.0" y="217" text-anchor="middle" fill="#ffffff">▼ disadvantage</text>
+<text x="914.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs L-BFGS-B</text>
+<rect x="971" y="199" width="110" height="44" fill="#b2182b" stroke="#999999"/>
+<text x="1026.0" y="217" text-anchor="middle" fill="#ffffff">▼ disadvantage</text>
+<text x="1026.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs L-BFGS-B</text>
+<rect x="1083" y="199" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1138.0" y="217" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1138.0" y="232" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
+<rect x="1195" y="199" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1250.0" y="217" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1250.0" y="232" text-anchor="middle" font-size="9" fill="#191919"></text>
+<text x="10" y="271.0" fill="#191919">Sparse / local parameter dependencies</text>
+<rect x="411" y="245" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="466.0" y="263" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="466.0" y="278" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="523" y="245" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="578.0" y="263" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="578.0" y="278" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="635" y="245" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="690.0" y="263" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="690.0" y="278" text-anchor="middle" font-size="9" fill="#191919">→ R4</text>
+<rect x="747" y="245" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="802.0" y="263" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="802.0" y="278" text-anchor="middle" font-size="9" fill="#191919">→ R4</text>
+<rect x="859" y="245" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="914.0" y="263" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="914.0" y="278" text-anchor="middle" font-size="9" fill="#191919">→ R4</text>
+<rect x="971" y="245" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1026.0" y="263" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1026.0" y="278" text-anchor="middle" font-size="9" fill="#191919">→ R4</text>
+<rect x="1083" y="245" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1138.0" y="263" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1138.0" y="278" text-anchor="middle" font-size="9" fill="#191919">→ R4</text>
+<rect x="1195" y="245" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="1250.0" y="263" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="1250.0" y="278" text-anchor="middle" font-size="9" fill="#191919"></text>
+<text x="10" y="317.0" fill="#191919">Large observation counts (n independent of p)</text>
+<rect x="411" y="291" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="466.0" y="309" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="466.0" y="324" text-anchor="middle" font-size="9" fill="#191919">→ R3</text>
+<rect x="523" y="291" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="578.0" y="309" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="578.0" y="324" text-anchor="middle" font-size="9" fill="#191919">→ R3</text>
+<rect x="635" y="291" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="690.0" y="309" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="690.0" y="324" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="747" y="291" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="802.0" y="309" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="802.0" y="324" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="859" y="291" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="914.0" y="309" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="914.0" y="324" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="971" y="291" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="1026.0" y="309" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="1026.0" y="324" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="1083" y="291" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="1138.0" y="309" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="1138.0" y="324" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="1195" y="291" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="1250.0" y="309" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="1250.0" y="324" text-anchor="middle" font-size="9" fill="#999999"></text>
+<text x="10" y="363.0" fill="#191919">Repeated fits / symbolic regression / batched throughput</text>
+<rect x="411" y="337" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="466.0" y="355" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="466.0" y="370" text-anchor="middle" font-size="9" fill="#191919">→ R6</text>
+<rect x="523" y="337" width="110" height="44" fill="#ffffff" stroke="#999999"/>
+<text x="578.0" y="355" text-anchor="middle" fill="#191919">? unverified</text>
+<text x="578.0" y="370" text-anchor="middle" font-size="9" fill="#191919">→ R6</text>
+<rect x="635" y="337" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="690.0" y="355" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="690.0" y="370" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="747" y="337" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="802.0" y="355" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="802.0" y="370" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="859" y="337" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="914.0" y="355" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="914.0" y="370" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="971" y="337" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="1026.0" y="355" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="1026.0" y="370" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="1083" y="337" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="1138.0" y="355" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="1138.0" y="370" text-anchor="middle" font-size="9" fill="#999999"></text>
+<rect x="1195" y="337" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
+<text x="1250.0" y="355" text-anchor="middle" fill="#999999">— n/a</text>
+<text x="1250.0" y="370" text-anchor="middle" font-size="9" fill="#999999"></text>
+<text x="10" y="408" fill="#666666">▲ advantage   ● parity   ▼ disadvantage   ◆ mixed   — n/a   ✕ unsupported   ? unverified; → names the experiment that would measure a gap</text>
+<text x="10" y="426" fill="#666666">Each cell is the least favourable measured comparison. Large dense cells are a one-seed pilot (0.3.4).</text></svg>
