@@ -24,6 +24,7 @@ import argparse  # noqa: E402
 import csv
 import json
 import re
+import resource
 import statistics
 import subprocess
 import sys
@@ -33,6 +34,7 @@ from importlib.metadata import version as _ver  # noqa: E402
 
 import numpy as np  # noqa: E402
 
+CHILD_AS_BYTES = 12 << 30  # 4 vCPU / 16 GB runner: leave room for the parent and the OS
 SUITE, LOOSE, STRICT, CAP_S, GRACE_S = "r4_sparse", 1e-8, 1e-12, 60.0, 180.0
 DENSE_LIMIT = 4 * 1024**3
 P_GRID, RATIOS, SEEDS = [50, 100, 250, 500, 1000, 2000, 5000], [2, 4, 16, 64], [1, 2, 3]
@@ -297,6 +299,8 @@ def _ceres_problem(pyceres, pr, sparse):
 def _run_child(a):
     """One fit in this fresh process. Setup excluded from ttt; prints RESULT<tab>{json}."""
     hist, outcome, error, setup_ms, fit_s, t_setup = [], "ran", "", 0.0, 0.0, time.perf_counter()
+    # Cap the address space so an oversized case fails as MemoryError instead of the runner OOMing.
+    resource.setrlimit(resource.RLIMIT_AS, (CHILD_AS_BYTES, CHILD_AS_BYTES))
     try:
         if a.solver == "symbfitrs":
             import symbfitrs as sf
@@ -403,6 +407,30 @@ def _run_child(a):
             (time.perf_counter() - t_setup) * 1000,
         )
     return _finish(hist, outcome, error, setup_ms, fit_s)
+
+
+COLS = [
+    "suite",
+    "dataset",
+    "model",
+    "problem",
+    "start",
+    "p",
+    "m",
+    "solver",
+    "outcome",
+    "ttt_loose",
+    "ttt_strict",
+    "rss_mib",
+    "setup_ms",
+]
+
+
+def _write_cases(out, rows):
+    with open(os.path.join(out, "cases.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=COLS)
+        w.writeheader()
+        w.writerows(rows)
 
 
 def _spawn(cmd):
@@ -662,29 +690,12 @@ def main(argv=None):
                             setup_ms=setup,
                         )
                     )
+                    _write_cases(a.out, rows)  # after every fit, so a lost runner keeps its rows
                     print(
                         f"{problem} {solver}: {outcome} ttt_strict_ms={ttt_s} wall={wall:.2f}s",
                         flush=True,
                     )
-    cols = [
-        "suite",
-        "dataset",
-        "model",
-        "problem",
-        "start",
-        "p",
-        "m",
-        "solver",
-        "outcome",
-        "ttt_loose",
-        "ttt_strict",
-        "rss_mib",
-        "setup_ms",
-    ]
-    with open(os.path.join(a.out, "cases.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=cols)
-        w.writeheader()
-        w.writerows(rows)
+    _write_cases(a.out, rows)
     wall = time.perf_counter() - t_start
     est = _estimate(fits)
     with open(os.path.join(a.out, "meta.json"), "w") as f:

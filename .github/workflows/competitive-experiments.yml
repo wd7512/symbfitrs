@@ -24,13 +24,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Gap grids: cells the full grids (run 50288391051, R3 re-run 50306157865) leave unverified.
-        # Backup for the R1 full job in run 50288391051, split by family so each fits the 6 h limit.
+        # R4 re-runs: run 50319432225 lost its runner (out of memory) on these; children now cap RLIMIT_AS.
         include:
-          - { exp: r1_dense, grid: full, fam: tanh_sin }
-          - { exp: r1_dense, grid: full, fam: exp_mixture }
-          - { exp: r1_dense, grid: full, fam: rational }
-          - { exp: r1_dense, grid: full, fam: coupled_tanh }
+          - { exp: r4_sparse, grid: full, fam: spline }
+          - { exp: r4_sparse, grid: gaps }
     env:
       RELEASE: "0.4.0"
     steps:
