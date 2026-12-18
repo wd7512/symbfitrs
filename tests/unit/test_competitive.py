@@ -2,6 +2,7 @@
 
 import tomllib
 
+import numpy as np
 import pandas as pd
 
 from bench import competitive
@@ -51,3 +52,40 @@ def test_each_box_lists_every_measured_solver_and_the_worst_sets_it():
         ("scipy_lm", "advantage"),
     ]
     assert competitive.tally(per) == "1▼ 1● 1▲"
+
+
+def test_disjoint_solves_are_too_thin_for_parity():
+    policy = tomllib.loads((competitive.BASE / "taxonomy.toml").read_text())["policy"]
+    cases = pd.DataFrame(dict(suite="s", problem=range(12), start=0, outcome="ran"))
+    misses = [np.nan] * 6
+    hits = [1.0] * 6
+
+    def status(ours, theirs):
+        result = competitive.compare(
+            cases.assign(ttt=ours),
+            cases.assign(ttt=theirs),
+            "ttt",
+            policy,
+            np.random.default_rng(0),
+        )
+        return result["status"]
+
+    assert status(hits + misses, misses + hits) == "unverified"
+    assert status(misses * 2, [1.0, 1.0] + [np.nan] * 10) == "unverified"
+    assert status(misses * 2, misses * 2) == "parity"
+    assert status(hits * 2, misses * 2) == "advantage"
+
+
+def test_equal_pilot_results_share_the_pareto_front():
+    tax = {
+        "competitors": {"other": {"short": "Other", "label": "Other"}},
+        "policy": {"ram_budgets_mib": [128]},
+    }
+    records = [
+        dict(p=8, solver=solver, rss_mib=128, time_to_target_s={"strict": 0.0})
+        for solver in ("symbfitrs", "other")
+    ]
+    assert competitive.pareto_table(tax, records, "strict").count("| yes |") == 2
+    assert competitive.ram_table(tax, records, "strict").count("p = 8") == 2
+    records[1]["rss_mib"] = 127
+    assert "no (Other)" in competitive.pareto_table(tax, records, "strict")

@@ -42,6 +42,7 @@ INK = {
     "unsupported": "#ffffff",
     "n/a": "#999999",
 }
+CASE_KEY = ["suite", "problem", "start"]
 CASE_COLS = ["suite", "dataset", "model", "problem", "start", "p", "m", "solver", "outcome",
              "ttt_loose", "ttt_strict"]  # fmt: skip
 
@@ -103,7 +104,7 @@ def status_of(succ: int, time: int) -> str:
 
 def compare(cell: pd.DataFrame, comp: pd.DataFrame, col: str, policy: dict, rng) -> dict:
     """symbfitrs (``cell``) against one competitor on the same cases, within the cap."""
-    m = cell.merge(comp, on=["suite", "problem", "start"], how="left", suffixes=("", "_c"))
+    m = cell.merge(comp, on=CASE_KEY, how="left", suffixes=("", "_c"))
     if m.outcome_c.isna().all():
         return {}
     missing = m.outcome_c.isna()  # no record (e.g. watchdog): counted as not solved
@@ -131,16 +132,10 @@ def compare(cell: pd.DataFrame, comp: pd.DataFrame, col: str, policy: dict, rng)
     elif out["problems"] < policy["min_problems"]:
         out["status"] = "unverified"
     else:
-        dp, band, mpp = out["delta_pp"], policy["time_band"], policy["success_margin_pp"]
-        succ = int(bool(dp >= mpp and out["delta_lo"] > 0)) - int(
-            bool(dp <= -mpp and out["delta_hi"] < 0)
-        )
-        r = out.get("time_ratio", 1.0)
-        time = int(bool(r >= band and out["ratio_lo"] > 1)) - int(
-            bool(r <= 1 / band and out["ratio_hi"] < 1)
-        )
-        # undecided with both solving some cases but too few to time: thin, not parity
-        thin = not succ and "time_ratio" not in out and t.both > 0
+        succ = direction(out, "delta_pp", "delta", 0, policy["success_margin_pp"])
+        time = direction(out, "time_ratio", "ratio", 1, policy["time_band"])
+        # Zero overlap can mean disjoint solves. Only two complete failures tie by default.
+        thin = not succ and "time_ratio" not in out and (t.s_sup + t.c > 0)
         out["status"] = "unverified" if thin else status_of(succ, time)
     out["grade"] = "measured" if out["status"] != "unverified" else "thin"
     return out
@@ -148,9 +143,7 @@ def compare(cell: pd.DataFrame, comp: pd.DataFrame, col: str, policy: dict, rng)
 
 def mem_compare(cell: pd.DataFrame, comp: pd.DataFrame, policy: dict, rng) -> dict:
     """Peak RSS: geometric mean of competitor / symbfitrs over cases both measured."""
-    m = cell.merge(comp, on=["suite", "problem", "start"], suffixes=("", "_c")).dropna(
-        subset=["rss_mib", "rss_mib_c"]
-    )
+    m = cell.merge(comp, on=CASE_KEY, suffixes=("", "_c")).dropna(subset=["rss_mib", "rss_mib_c"])
     if m.empty:
         return {}
     g = m.assign(logr=np.log(m.rss_mib_c / m.rss_mib), n=1).groupby("problem")[["logr", "n"]].sum()
@@ -159,15 +152,24 @@ def mem_compare(cell: pd.DataFrame, comp: pd.DataFrame, policy: dict, rng) -> di
     out = dict(problems=len(g), cases=int(g.n.sum()), rss_ratio=r,
                rss_symbfitrs_mib=m.rss_mib.median(), rss_competitor_mib=m.rss_mib_c.median(),
                **ci("rss_ratio", np.exp((w @ g.logr.to_numpy()) / (w @ g.n.to_numpy()))))  # fmt: skip
-    band = policy["time_band"]
     if out["problems"] < policy["min_problems"]:
         out |= dict(status="unverified", grade="thin")
     else:
-        mem = int(r >= band and out["rss_ratio_lo"] > 1) - int(
-            r <= 1 / band and out["rss_ratio_hi"] < 1
-        )
+        mem = direction(out, "rss_ratio", "rss_ratio", 1, policy["time_band"])
         out |= dict(status=status_of(0, mem), grade="measured")
     return out
+
+
+def direction(out: dict, key: str, interval: str, neutral: int, margin: float) -> int:
+    """Require both a material difference and an interval excluding the null."""
+    if key not in out:
+        return 0
+    lower = 1 / margin if neutral else -margin
+    if out[key] >= margin and out[f"{interval}_lo"] > neutral:
+        return 1
+    if out[key] <= lower and out[f"{interval}_hi"] < neutral:
+        return -1
+    return 0
 
 
 def ci(name: str, samples: np.ndarray) -> dict:
@@ -186,37 +188,30 @@ def sweep_rows(tax: dict, src: dict) -> list[dict]:
     pol = pol | {"cap_ms": src.get("cap_ms", pol["cap_ms"])}  # experiments run to their own cap
     iface = src.get("interface", {})  # per competitor, "*" default; absent: the usual interface
     iface = iface if isinstance(iface, dict) else {"*": iface}
-    out = []
+    by_solver = {key: group for key, group in cases.groupby(["row", "solver"], sort=False)}
+    views = [("p", "loose"), ("p", "strict"), ("np", "strict")]
     if "rss_mib" in cases:
-        for (row, b), cell in mine.groupby(["row", "p_bin"], sort=True):
+        views.insert(0, ("p", ""))
+    out = []
+    for kind, target in views:
+        view = "runtime" if target else "memory"
+        col = f"ttt_{target}" if target else "rss_mib"
+        fields = [*CASE_KEY, "outcome", col] if target else [*CASE_KEY, col]
+        for (row, b), cell in mine.groupby(["row", f"{kind}_bin"], sort=True):
             rng = np.random.default_rng(0)
             for c in comps:
-                other = cases[cases.solver.eq(c) & cases.row.eq(row)]
-                res = mem_compare(cell, other[["suite", "problem", "start", "rss_mib"]], pol, rng)
+                other = by_solver.get((row, c))
+                if other is None:
+                    continue
+                if target:
+                    res = compare(cell, other[fields], col, pol, rng)
+                else:
+                    res = mem_compare(cell, other[fields], pol, rng)
                 if res:
-                    out.append(dict(view="memory", row=row, bin_kind="p", bin=b, target="",
-                                    competitor=c, **res, **meta(src),
-                                    **pick(iface, c)))  # fmt: skip
-    for kind in ("p", "np"):
-        for target in ("loose", "strict") if kind == "p" else ("strict",):
-            col = f"ttt_{target}"
-            for (row, b), cell in mine.groupby(["row", f"{kind}_bin"], sort=True):
-                rng = np.random.default_rng(0)
-                for c in comps:
-                    other = cases[cases.solver.eq(c) & cases.row.eq(row)]
-                    res = compare(
-                        cell, other[["suite", "problem", "start", "outcome", col]], col, pol, rng
-                    )
-                    if res:
-                        out.append(dict(view="runtime", row=row, bin_kind=kind, bin=b, target=target,
-                                        competitor=c, **res, **meta(src),
-                                        **pick(iface, c)))  # fmt: skip
+                    interface = iface.get(c, iface.get("*", comps[c]["interface"]))
+                    out.append(dict(view=view, row=row, bin_kind=kind, bin=b, target=target,
+                                    competitor=c, interface=interface, **res, **meta(src)))  # fmt: skip
     return out
-
-
-def pick(iface: dict, c: str) -> dict:
-    v = iface.get(c, iface.get("*"))
-    return {"interface": v} if v else {}
 
 
 def meta(src: dict) -> dict:
@@ -394,7 +389,7 @@ def evidence_table(tax: dict, reg: pd.DataFrame) -> str:
     body = ""
     for _, r in sel.sort_values("k").iterrows():
         ss, sc = r.get("success_symbfitrs_supported"), r.get("success_competitor_supported")
-        succ = f"{fmt(ss, '.0%')} vs {fmt(sc, '.0%')}" if ss == ss and ss is not None else "–"
+        succ = f"{fmt(ss, '.0%')} vs {fmt(sc, '.0%')}" if pd.notna(ss) else "–"
         body += (f"| {rows[r.row]} | {r.bin} | {comps[r.competitor]['label']} ({r.interface}) | "
                  f"{SYMBOL[r.status]} {r.status} ({r.grade}) | {r.problems} / {r.cases} | {succ} | "
                  f"{fmt(r.get('delta_pp'), '+.1f')} [{fmt(r.get('delta_lo'), '+.1f')}, {fmt(r.get('delta_hi'), '+.1f')}] | "
@@ -405,24 +400,25 @@ def evidence_table(tax: dict, reg: pd.DataFrame) -> str:
 
 def pareto_table(tax: dict, recs: list[dict], target: str) -> str:
     out = f"| p | Solver | Time to MSE ≤ {target} | Peak RSS | Pareto-optimal |\n|---|---|---|---|---|\n"
-    for r in sorted(recs, key=lambda r: (r["p"], r["time_to_target_s"][target] or math.inf)):
+
+    def name(solver):
+        return solver if solver == "symbfitrs" else tax["competitors"][solver]["short"]
+
+    def elapsed(record):
+        value = record["time_to_target_s"][target]
+        return math.inf if value is None else value
+
+    for r in sorted(recs, key=lambda r: (r["p"], elapsed(r))):
         t, m = r["time_to_target_s"][target], r["rss_mib"]
-        rivals = [
-            q for q in recs if q["p"] == r["p"] and q is not r and q["time_to_target_s"][target]
-        ]
         by = [
-            q["solver"]
-            for q in rivals
-            if t and q["time_to_target_s"][target] <= t and q["rss_mib"] <= m
+            name(q["solver"])
+            for q in recs
+            if q["p"] == r["p"]
+            and elapsed(q) <= elapsed(r)
+            and q["rss_mib"] <= m
+            and (elapsed(q) < elapsed(r) or q["rss_mib"] < m)
         ]
-        name = lambda x: x if x == "symbfitrs" else tax["competitors"][x]["short"]  # noqa: E731
-        verdict = (
-            "not reached"
-            if t is None
-            else "yes"
-            if not by
-            else "no (" + ", ".join(map(name, by)) + ")"
-        )
+        verdict = "not reached" if t is None else "yes" if not by else "no (" + ", ".join(by) + ")"
         out += (
             f"| {r['p']:,} | {name(r['solver'])} | {fmt(t, '.3g')} s | {m:.0f} MiB | {verdict} |\n"
         )
@@ -440,7 +436,9 @@ def ram_table(tax: dict, recs: list[dict], target: str) -> str:
             ok = [
                 r["p"]
                 for r in recs
-                if r["solver"] == s and r["rss_mib"] <= mib and r["time_to_target_s"][target]
+                if r["solver"] == s
+                and r["rss_mib"] <= mib
+                and r["time_to_target_s"][target] is not None
             ]
             hi = max(ok, default=None)
             best.append(
@@ -462,9 +460,6 @@ def build(check: bool) -> int:
             pilot = (read_pilot(BASE / src["log"]), src["target"])
             rows += pilot_rows(tax, src, pilot[0])
     reg = pd.DataFrame(rows)
-    # a source may override a competitor's usual interface (the pilot's analytic derivatives)
-    default = reg.competitor.map(lambda c: tax["competitors"][c]["interface"])
-    reg["interface"] = reg["interface"].fillna(default) if "interface" in reg else default
     lead = [
         "view",
         "row",

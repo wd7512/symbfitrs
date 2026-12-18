@@ -78,19 +78,19 @@ open a PR. The map's evidence is `needs-owner`, so the owner reviews the new sta
 
 Each cell compares symbfitrs with every fixed competitor measured there and shows the **least
 favourable** result, so ▲ means "ahead of every alternative tested", not "ahead of the typical
-one". Main view: each suite's strict target, success within a 25 ms cap, one thread, setup
-excluded. The 25 ms cap is common to every suite. The README scores some suites to 100 ms or
-1 s, and those later solves count as unsolved here, for symbfitrs and competitors alike.
-Large-dense cells come from R1 with competitors' own NumPy derivatives (60 s cap per fit). The
-small squares in each box show every solver compared there, one square each, coloured by its own
+one". The main view uses each suite's strict target and excludes setup. Both solvers get the
+same time limit per fit within each source. The release sweep uses 25 ms, so solves after
+25 ms count as failures here even when the README allows 100 ms or 1 s. R6 uses 100 ms,
+R3 uses 30 s, and R1 and R4 use 60 s. R1 gives competitors their own NumPy derivatives.
+
+The small squares in each box show every solver compared there, one square each, coloured by its own
 status; the box's text names the least favourable one and how many were compared.
 
 Reading a cell: **— n/a** means the row does not apply at that size (small dense stops at 32
 parameters, where large dense starts; sparse problems start at 33; large-n and batched rows cover
-the small models they are about). **? unverified → R*n*** means nobody has measured it yet, and
-names the [backlog experiment](#research-backlog) that would. A bare **? unverified** is a
-gap no planned experiment reaches yet (p above 5,000, or large dense and sparse problems with
-more than 64 observations per parameter).
+the small models they are about). **? unverified** means the available evidence is missing or too
+thin to decide. An arrow points to the planned experiment. The register retains individual
+unverified comparisons, which the map excludes from solver counts and verdicts.
 
 <!-- generated:runtime-strict -->
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
@@ -111,7 +111,7 @@ more than 64 observations per parameter).
 |---|---|---|---|---|---|---|---|---|
 | Small dense nonlinear curve fitting | ▲ advantage<br>worst of 15: Ceres via pyceres<br>15▲ | ● parity<br>worst of 15: MINPACK (Rust)<br>2● 11▲ 2✕ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 | Linear and separable nonlinear | ▲ advantage<br>worst of 14: varpro crate<br>14▲ | ▲ advantage<br>worst of 14: GSL LM (native)<br>14▲ | ▲ advantage<br>worst of 15: Ceres via pyceres<br>15▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: SciPy L-BFGS-B<br>5▲ | ▼ disadvantage<br>worst of 4: SciPy L-BFGS-B<br>1▼ 3▲ | ● parity<br>worst of 4: SciPy L-BFGS-B<br>1● 3▲ | ● parity<br>worst of 5: Ceres via pyceres<br>5● |
-| Structured equations / specialised starts | ▲ advantage<br>worst of 13: iminuit Migrad<br>13▲ | ▲ advantage<br>worst of 13: Ceres C++ autodiff, tight tol.<br>13▲ | ▼ disadvantage<br>worst of 15: SciPy L-BFGS-B<br>1▼ 1● 11▲ 2✕ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 1● 3▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 1● 3▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 4▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 2● 2▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 4● |
+| Structured equations / specialised starts | ▲ advantage<br>worst of 13: iminuit Migrad<br>13▲ | ▲ advantage<br>worst of 13: Ceres C++ autodiff, tight tol.<br>13▲ | ▼ disadvantage<br>worst of 15: SciPy L-BFGS-B<br>1▼ 1● 11▲ 2✕ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 1● 3▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 1● 3▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 4▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 2● 2▲ | ▼ disadvantage<br>worst of 4: SciPy L-BFGS-B<br>1▼ 3● |
 | Large dense nonlinear | — n/a | — n/a | ● parity<br>worst of 5: SciPy L-BFGS-B<br>1● 4▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 2● 2▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>3▼ 2▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>2▼ 1● 2▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>2▼ 1◆ 2▲ | ▼ disadvantage<br>worst of 5: SciPy L-BFGS-B<br>1▼ 4● |
 | Sparse / local parameter dependencies | — n/a | — n/a | ● parity<br>worst of 4: Ceres via pyceres<br>1● 3▲ | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>2▼ 2▲ | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>3▼ 1● | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>3▼ 1▲ | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>3▼ 1● | ▼ disadvantage<br>worst of 4: Ceres via pyceres, sparse normal Cholesky<br>2▼ 2● |
 | Large observation counts (n independent of p) | ▲ advantage<br>worst of 6: Ceres via pyceres<br>6▲ | ◆ mixed<br>worst of 6: PyTorch Adam<br>1◆ 5▲ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
@@ -143,6 +143,8 @@ symbfitrs minus the competitor, in percentage points. The time ratio is the comp
 over symbfitrs' (above 1 means symbfitrs is faster), as a geometric mean over the cases both
 solve. Intervals are 95% bootstraps over problems. The register has every competitor, both
 targets, unconditional success, unsupported and missing shares, and the caveats.
+The rows marked *pilot* show the earlier 0.3.4 results at MSE ≤ 1e-24 separately.
+The runtime map uses those results only where a sweep verdict is unavailable.
 
 <!-- generated:evidence -->
 | Row | p | Least favourable competitor | Status | Problems / cases | Success, symbfitrs vs competitor (supported) | Δ points [95% CI] | Time ratio [95% CI] | Source |
@@ -212,9 +214,9 @@ bullet in [In two minutes](#in-two-minutes)). R1's competitors use their own Num
 
 ### Speed and memory together
 
-At matched accuracy (MSE ≤ 1e-24, same start). A solver is Pareto-optimal when no other solver
-is both at least as fast and at least as small; otherwise the table names the solvers that dominate
-it. symbfitrs is dominated by L-BFGS-B at every tested size.
+In the 0.3.4 pilot, solvers start from the same point and aim for MSE ≤ 1e-24.
+A solver dominates another when it reaches the target at least as fast, uses at most as much
+memory and improves strictly on at least one measure. Ties can share the Pareto front. symbfitrs is dominated by L-BFGS-B at every tested size.
 
 <!-- generated:pareto -->
 | p | Solver | Time to MSE ≤ 1e-24 | Peak RSS | Pareto-optimal |
@@ -287,7 +289,7 @@ of memory.
 | ◆ mixed | One metric favours symbfitrs and the other favours the competitor, for example more solves but slower. |
 | ● parity | Neither success nor time separates the two, with at least 10 cases both solved so time could have; or neither solver reaches the target within the cap. |
 | ✕ unsupported | The competitor cannot express at least 50% of the cases (VarPro packages need a separable form; PyTorch cannot take some expressions). This is recorded separately from failing. |
-| ? unverified | Fewer than 3 problems, no evidence, or success undecided while both solve fewer than 10 common cases (too few to time). |
+| ? unverified | Fewer than 3 problems, no evidence, or success undecided with at least one solve but fewer than 10 shared solves. |
 
 - **Grades:** *measured* cells meet the rules above. *Pilot* cells are one seed of one family, so
   the status comes from the point estimate with no interval. Treat them as a hypothesis with a
