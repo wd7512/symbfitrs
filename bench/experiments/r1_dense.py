@@ -63,6 +63,7 @@ COLS = [
     "ttt_strict",
     "rss_mib",
     "setup_ms",
+    "param_err",
 ]
 # Fallback RSS wrapper, used only where /usr/bin/time is missing: run the child
 # and report its own ru_maxrss in the same "peak_rss_kib=N" stderr format.
@@ -141,6 +142,29 @@ def numpy_fj(family, cols, p):
     else:
         raise ValueError(f"unknown family {family!r}")
     return f, jac
+
+
+def param_error(family, theta, truth):
+    """Relative parameter error ||theta - truth||_inf / ||truth||_inf under the family's
+    symmetries: exp-mixture terms are permutable (compared sorted by rate) and the rational
+    family is even in v (both signs tried). None when there is no final point."""
+    if theta is None or not np.all(np.isfinite(theta)):
+        return None
+    th, tr = np.asarray(theta, float), np.asarray(truth, float)
+    if family == "exp_mixture":
+        k = len(tr) // 2
+
+        def order(v):
+            ix = np.argsort(v[k : 2 * k])
+            return np.r_[v[:k][ix], v[k : 2 * k][ix], v[2 * k :]]
+
+        th, tr = order(th), order(tr)
+    cands = [th]
+    if family == "rational":
+        h = len(tr) // 2
+        cands.append(np.r_[th[:h], -th[h:]])
+    scale = max(float(np.max(np.abs(tr))), 1e-300)
+    return min(float(np.max(np.abs(c - tr))) / scale for c in cands)
 
 
 def build_case(family, p, n, seed, deriv="compiled"):
@@ -280,6 +304,7 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
     try:
         if spec["solver"] == "symbfitrs":
             res = model.fit_with_history(case["xarg"], y, p0=theta0, budget_ms=CAP_S * 1000.0)
+            theta = np.asarray(res.params, float)
             elapsed_ms = (time.perf_counter() - origin) * 1000.0
             ht = np.asarray(res.history_ms, float) / 1000.0
             hl = np.asarray(res.history_loss, float)
@@ -392,6 +417,7 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
                 ttt_loose=_ttt(hist, LOOSE),
                 ttt_strict=_ttt(hist, STRICT),
                 best_mse=best,
+                param_err=param_error(case["family"], theta, case["truth"]),
             )
         ),
         flush=True,
@@ -467,6 +493,7 @@ def run_one(case, solver, prefix=()):
         ttt_loose="",
         ttt_strict="",
         rss_mib="",
+        param_err="",
         setup_ms="",
     )
     # own session, so a timeout kills the whole tree: killing only /usr/bin/time leaves a
@@ -502,6 +529,7 @@ def run_one(case, solver, prefix=()):
         ttt_loose=fmt(res["ttt_loose"]),
         ttt_strict=fmt(res["ttt_strict"]),
         setup_ms=f"{res['setup_ms']:.3f}",
+        param_err="" if res.get("param_err") is None else f"{res['param_err']:.3e}",
     )
     print(
         f"{row['problem']} {solver} {row['outcome']} loose={row['ttt_loose'] or '-'} "

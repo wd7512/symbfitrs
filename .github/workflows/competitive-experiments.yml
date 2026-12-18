@@ -25,7 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         # R1 again with closed-form NumPy derivatives for every baseline (--deriv numpy), so
-        # their time and RSS no longer include the compiled symbfitrs model.
+        # their time and RSS no longer include the compiled symbfitrs model; rows now also
+        # record each fit's parameter error against the known truth (R8's recovery half).
         include:
           - { exp: r1_dense, grid: full, fam: tanh_sin, deriv: numpy }
           - { exp: r1_dense, grid: full, fam: exp_mixture, deriv: numpy }

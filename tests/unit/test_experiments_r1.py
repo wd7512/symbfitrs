@@ -21,6 +21,7 @@ def test_output_columns_are_the_contract():
         "ttt_strict",
         "rss_mib",
         "setup_ms",
+        "param_err",
     ]
     assert r1.SUITE == "r1_dense"
     assert r1.LOOSE == 1e-8 and r1.STRICT == 1e-12 and r1.CAP_S == 60.0
@@ -84,3 +85,17 @@ def test_numpy_derivatives_match_the_compiled_model():
         np.testing.assert_allclose(n["f"](rows, th), c["f"](rows, th), atol=1e-13)
         np.testing.assert_allclose(n["jac"](rows, th), c["jac"](rows, th), atol=1e-13)
         np.testing.assert_allclose(n["y"], c["y"], atol=1e-13)
+
+
+def test_param_error_respects_family_symmetries():
+    import numpy as np
+
+    from bench.experiments.r1_dense import param_error
+
+    truth = np.array([1.0, 2.0, 0.5, 3.0, 0.1])  # exp_mixture k=2: a, b, c
+    swapped = np.array([2.0, 1.0, 3.0, 0.5, 0.1])  # terms permuted
+    assert param_error("exp_mixture", swapped, truth) == 0.0
+    u_v = np.array([1.0, -2.0, 0.5, 4.0])
+    assert param_error("rational", np.r_[u_v[:2], -u_v[2:]], u_v) == 0.0
+    assert param_error("tanh_sin", -u_v, u_v) == 2.0  # no symmetry: |-v - v| = 2|v|
+    assert param_error("coupled_tanh", None, u_v) is None
