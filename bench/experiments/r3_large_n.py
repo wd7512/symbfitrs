@@ -43,6 +43,9 @@ QUICK_P, QUICK_N, QUICK_SEEDS = [4], [10**2, 10**3, 10**4], [0]
 CAP_FULL_MS, CAP_QUICK_MS = 30_000, 10_000
 TARGET_LOOSE, TARGET_STRICT = 1e-8, 1e-12  # absolute MSE (noise-free; reference loss 0)
 HIT_GRACE_MS, PARENT_GRACE_S, JAC_SKIP_BYTES = 500.0, 5.0, 4 * 1024**3
+# Per-worker address-space cap: a fit that would exhaust the 16 GB runner raises MemoryError
+# (recorded as an error row) instead of starving the machine, which lost the first full run.
+WORKER_AS_BYTES = 10 * 1024**3
 COLUMNS = [
     "suite",
     "dataset",
@@ -170,6 +173,7 @@ def _write_json(path, outcome, setup_ms, elapsed_ms, hist, final, msg, resource)
 def worker(a):
     import resource
 
+    resource.setrlimit(resource.RLIMIT_AS, (WORKER_AS_BYTES, WORKER_AS_BYTES))
     import numpy as np
 
     t0 = time.perf_counter()

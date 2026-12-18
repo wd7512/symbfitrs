@@ -23,6 +23,10 @@ For p in {4, 32}, symbfitrs' time-to-target grows ≤1.2× per doubling of n up 
   meta.json `skipped_combinations`) when that Jacobian exceeds 4 GiB. On this grid the largest
   is 32×10⁷×8 B = 2.56 GiB, so **nothing is skipped** (verified in the unit test).
 
+- Memory guard: each worker runs under a 10 GiB address-space limit (`RLIMIT_AS`), so a fit
+  too large for the machine is recorded as an `error` row with a MemoryError message instead of
+  starving the host (the first hosted full run lost its runner this way).
+
 ## How to run
 ```
 uv run --no-sync python -m bench.experiments.r3_large_n --out DIR            # full, ~1.5 h estimated

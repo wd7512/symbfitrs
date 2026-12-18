@@ -12,9 +12,10 @@ on:
 permissions:
   contents: read
 
+# One group per commit, so a re-run of one experiment never cancels runs still in flight.
 concurrency:
-  group: competitive-experiments
-  cancel-in-progress: true
+  group: competitive-experiments-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   run:
@@ -23,7 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        exp: [r1_dense, r2_memory, r3_large_n, r4_sparse, r5_ram_cap, r6_batched, r7_dense_mid]
+        # Re-run list: R3 only (the first run lost its runner); the rest finished in run 50288391051.
+        exp: [r3_large_n]
     env:
       RELEASE: "0.4.0"
     steps:
