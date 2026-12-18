@@ -79,7 +79,9 @@ favourable** result, so ▲ means "ahead of every alternative tested", not "ahea
 one". Main view: each suite's strict target, success within a 25 ms cap, one thread, setup
 excluded. The 25 ms cap is common to every suite. The README scores some suites to 100 ms or
 1 s, and those later solves count as unsolved here, for symbfitrs and competitors alike.
-Large-dense cells come from the pilot (MSE ≤ 1e-24, no cap).
+Large-dense cells come from R1 (60 s cap per fit). The
+small squares in each box show every solver compared there, one square each, coloured by its own
+status; the box's text names the least favourable one and how many were compared.
 
 Reading a cell: **— n/a** means the row does not apply at that size (small dense stops at 32
 parameters, where large dense starts; sparse problems start at 33; large-n and batched rows cover
@@ -91,13 +93,13 @@ more than 64 observations per parameter).
 <!-- generated:runtime-strict -->
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
-| Small dense nonlinear curve fitting | ▲ advantage<br>vs Ceres via pyceres | ● parity<br>vs MINPACK (Rust) | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Linear and separable nonlinear | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs VarProPy | ▲ advantage<br>vs SciPy trf | ▲ advantage<br>vs SciPy trf | ▲ advantage<br>vs SciPy trf | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ● parity<br>vs Ceres via pyceres |
-| Structured equations / specialised starts | ▲ advantage<br>vs iminuit Migrad | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) | ● parity<br>vs Ceres via pyceres |
-| Large dense nonlinear | — n/a | — n/a | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ● parity<br>vs Ceres via pyceres | ▼ disadvantage<br>vs Ceres via pyceres | ● parity<br>vs Ceres via pyceres |
-| Sparse / local parameter dependencies | — n/a | — n/a | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | ▼ disadvantage<br>vs SciPy trf with LSMR and Jacobian sparsity | ▼ disadvantage<br>vs Ceres via pyceres, sparse normal Cholesky | ▼ disadvantage<br>vs Ceres via pyceres, sparse normal Cholesky | ▼ disadvantage<br>vs Ceres via pyceres, sparse normal Cholesky |
-| Large observation counts (n independent of p) | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy trf | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Small dense nonlinear curve fitting | ▲ advantage<br>worst of 15: Ceres via pyceres<br>15▲ | ● parity<br>worst of 15: MINPACK (Rust)<br>2● 11▲ 2✕ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Linear and separable nonlinear | ▲ advantage<br>worst of 14: varpro crate<br>14▲ | ▲ advantage<br>worst of 14: VarProPy<br>14▲ | ▲ advantage<br>worst of 15: SciPy trf<br>15▲ | ▲ advantage<br>worst of 5: SciPy trf<br>5▲ | ▲ advantage<br>worst of 5: SciPy trf<br>5▲ | ▲ advantage<br>worst of 4: Ceres via pyceres<br>4▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ● parity<br>worst of 5: Ceres via pyceres<br>5● |
+| Structured equations / specialised starts | ▲ advantage<br>worst of 13: iminuit Migrad<br>13▲ | ▲ advantage<br>worst of 13: GSL LM (native)<br>13▲ | ▲ advantage<br>worst of 15: Ceres via pyceres<br>13▲ 2✕ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 1: SARAH (NumPy)<br>1▲ | ▲ advantage<br>worst of 2: SARAH (NumPy)<br>2▲ | ● parity<br>worst of 5: Ceres via pyceres<br>5● |
+| Large dense nonlinear | — n/a | — n/a | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ● parity<br>worst of 5: Ceres via pyceres<br>1● 4▲ | ▼ disadvantage<br>worst of 3: Ceres via pyceres<br>2▼ 1▲ | ● parity<br>worst of 5: Ceres via pyceres<br>5● |
+| Sparse / local parameter dependencies | — n/a | — n/a | ▲ advantage<br>worst of 4: SciPy lm<br>4▲ | ▲ advantage<br>worst of 4: SciPy lm<br>4▲ | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>3▼ 1▲ | ▼ disadvantage<br>worst of 4: Ceres via pyceres, sparse normal Cholesky<br>3▼ 1● | ▼ disadvantage<br>worst of 3: Ceres via pyceres, sparse normal Cholesky<br>3▼ | ▼ disadvantage<br>worst of 4: Ceres via pyceres, sparse normal Cholesky<br>2▼ 2● |
+| Large observation counts (n independent of p) | ▲ advantage<br>worst of 6: SciPy lm<br>6▲ | ▲ advantage<br>worst of 6: SciPy trf<br>6▲ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>worst of 2: SciPy lm<br>2▲ | ▲ advantage<br>worst of 2: SciPy lm<br>2▲ | ▲ advantage<br>worst of 2: SciPy lm<br>2▲ | — n/a | — n/a | — n/a | — n/a | — n/a |
 <!-- /generated -->
 
 <details><summary>Loose-target view</summary>
@@ -105,13 +107,13 @@ more than 64 observations per parameter).
 <!-- generated:runtime-loose -->
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
-| Small dense nonlinear curve fitting | ▲ advantage<br>vs Ceres via pyceres | ● parity<br>vs MINPACK (Rust) | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Linear and separable nonlinear | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs GSL LM (native) | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs SciPy trf | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy trf | ● parity<br>vs Ceres via pyceres |
-| Structured equations / specialised starts | ▲ advantage<br>vs iminuit Migrad | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) | ● parity<br>vs Ceres via pyceres |
-| Large dense nonlinear | — n/a | — n/a | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ● parity<br>vs Ceres via pyceres | ▼ disadvantage<br>vs Ceres via pyceres | ● parity<br>vs Ceres via pyceres |
-| Sparse / local parameter dependencies | — n/a | — n/a | ● parity<br>vs Ceres via pyceres | ▼ disadvantage<br>vs SciPy trf with LSMR and Jacobian sparsity | ▼ disadvantage<br>vs SciPy trf with LSMR and Jacobian sparsity | ▼ disadvantage<br>vs SciPy trf with LSMR and Jacobian sparsity | ▼ disadvantage<br>vs SciPy trf with LSMR and Jacobian sparsity | ▼ disadvantage<br>vs Ceres via pyceres, sparse normal Cholesky |
-| Large observation counts (n independent of p) | ▲ advantage<br>vs Ceres via pyceres | ◆ mixed<br>vs PyTorch Adam | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs Ceres via pyceres | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Small dense nonlinear curve fitting | ▲ advantage<br>worst of 15: Ceres via pyceres<br>15▲ | ● parity<br>worst of 15: MINPACK (Rust)<br>2● 11▲ 2✕ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Linear and separable nonlinear | ▲ advantage<br>worst of 14: varpro crate<br>14▲ | ▲ advantage<br>worst of 14: GSL LM (native)<br>14▲ | ▲ advantage<br>worst of 15: Ceres via pyceres<br>15▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: SciPy trf<br>5▲ | ▲ advantage<br>worst of 2: SciPy lm<br>2▲ | ▲ advantage<br>worst of 5: SciPy trf<br>5▲ | ● parity<br>worst of 5: Ceres via pyceres<br>5● |
+| Structured equations / specialised starts | ▲ advantage<br>worst of 13: iminuit Migrad<br>13▲ | ▲ advantage<br>worst of 13: Ceres C++ autodiff, tight tol.<br>13▲ | ▲ advantage<br>worst of 15: Ceres via pyceres<br>13▲ 2✕ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 1: SARAH (NumPy)<br>1▲ | ▲ advantage<br>worst of 1: SARAH (NumPy)<br>1▲ | ● parity<br>worst of 5: Ceres via pyceres<br>5● |
+| Large dense nonlinear | — n/a | — n/a | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ● parity<br>worst of 4: Ceres via pyceres<br>1● 3▲ | ▼ disadvantage<br>worst of 5: Ceres via pyceres<br>2▼ 3▲ | ● parity<br>worst of 5: Ceres via pyceres<br>5● |
+| Sparse / local parameter dependencies | — n/a | — n/a | ● parity<br>worst of 4: Ceres via pyceres<br>1● 3▲ | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>2▼ 2▲ | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>3▼ 1● | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>3▼ 1▲ | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>3▼ 1● | ▼ disadvantage<br>worst of 4: Ceres via pyceres, sparse normal Cholesky<br>2▼ 2● |
+| Large observation counts (n independent of p) | ▲ advantage<br>worst of 6: Ceres via pyceres<br>6▲ | ◆ mixed<br>worst of 6: PyTorch Adam<br>1◆ 5▲ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>worst of 2: SciPy lm<br>2▲ | ▲ advantage<br>worst of 2: SciPy lm<br>2▲ | ▲ advantage<br>worst of 2: Ceres via pyceres<br>2▲ | — n/a | — n/a | — n/a | — n/a | — n/a |
 <!-- /generated -->
 </details>
 
@@ -120,13 +122,13 @@ more than 64 observations per parameter).
 <!-- generated:runtime-np -->
 | Problem / workload | n:p ≤ 4 | n:p 4–16 | n:p 16–64 | n:p > 64 |
 |---|---|---|---|---|
-| Small dense nonlinear curve fitting | ● parity<br>vs GSL LM (native) | ▲ advantage<br>vs Ceres C++ autodiff, tight tol. | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs MINPACK (Rust) |
-| Linear and separable nonlinear | ▲ advantage<br>vs SciPy trf | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs SARAH (NumPy) |
-| Structured equations / specialised starts | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs varpro crate | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs GSL LM (native) |
-| Large dense nonlinear | ◆ mixed<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres |
-| Sparse / local parameter dependencies | ▼ disadvantage<br>vs Ceres via pyceres, sparse normal Cholesky | ▼ disadvantage<br>vs Ceres via pyceres, sparse normal Cholesky | ▼ disadvantage<br>vs SciPy trf with LSMR and Jacobian sparsity | ● parity<br>vs SciPy trf with LSMR and Jacobian sparsity |
-| Large observation counts (n independent of p) | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs SciPy lm |
-| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs SciPy lm | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres |
+| Small dense nonlinear curve fitting | ● parity<br>worst of 15: GSL LM (native)<br>2● 11▲ 2✕ | ▲ advantage<br>worst of 13: Ceres C++ autodiff, tight tol.<br>13▲ | ▲ advantage<br>worst of 13: varpro crate<br>13▲ | ▲ advantage<br>worst of 13: MINPACK (Rust)<br>13▲ |
+| Linear and separable nonlinear | ▲ advantage<br>worst of 15: SciPy trf<br>15▲ | ▲ advantage<br>worst of 15: varpro crate<br>15▲ | ▲ advantage<br>worst of 15: varpro crate<br>15▲ | ▲ advantage<br>worst of 1: SARAH (NumPy)<br>1▲ |
+| Structured equations / specialised starts | ▲ advantage<br>worst of 15: Ceres via pyceres<br>13▲ 2✕ | ▲ advantage<br>worst of 15: varpro crate<br>15▲ | ▲ advantage<br>worst of 15: Ceres via pyceres<br>15▲ | ▲ advantage<br>worst of 13: GSL LM (native)<br>13▲ |
+| Large dense nonlinear | ◆ mixed<br>worst of 5: Ceres via pyceres<br>2◆ 3▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ |
+| Sparse / local parameter dependencies | ▼ disadvantage<br>worst of 4: Ceres via pyceres, sparse normal Cholesky<br>1▼ 1◆ 2● | ▼ disadvantage<br>worst of 4: Ceres via pyceres, sparse normal Cholesky<br>2▼ 1● 1▲ | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>2▼ 1◆ 1▲ | ● parity<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>1● 3▲ |
+| Large observation counts (n independent of p) | ▲ advantage<br>worst of 6: SciPy lm<br>6▲ | ▲ advantage<br>worst of 5: SciPy lm<br>5▲ | ▲ advantage<br>worst of 5: Ceres via pyceres<br>5▲ | ▲ advantage<br>worst of 6: SciPy lm<br>6▲ |
+| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>worst of 2: SciPy lm<br>2▲ | ▲ advantage<br>worst of 2: SciPy lm<br>2▲ | ▲ advantage<br>worst of 2: Ceres via pyceres<br>2▲ | ▲ advantage<br>worst of 2: Ceres via pyceres<br>2▲ |
 <!-- /generated -->
 </details>
 
@@ -197,13 +199,13 @@ caveat in [In two minutes](#in-two-minutes)).
 <!-- generated:memory -->
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
-| Small dense nonlinear curve fitting | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Linear and separable nonlinear | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) |
-| Structured equations / specialised starts | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ● parity<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) |
-| Large dense nonlinear | — n/a | — n/a | ● parity<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) | ▲ advantage<br>vs SARAH (NumPy) | ▲ advantage<br>vs SciPy lm |
-| Sparse / local parameter dependencies | — n/a | — n/a | ● parity<br>vs Ceres via pyceres | ▼ disadvantage<br>vs Ceres via pyceres, sparse normal Cholesky | ▼ disadvantage<br>vs Ceres via pyceres, sparse normal Cholesky | ▼ disadvantage<br>vs Ceres via pyceres, sparse normal Cholesky | ▼ disadvantage<br>vs SciPy trf with LSMR and Jacobian sparsity | ▼ disadvantage<br>vs SciPy trf with LSMR and Jacobian sparsity |
-| Large observation counts (n independent of p) | ▼ disadvantage<br>vs SARAH (NumPy) | ▼ disadvantage<br>vs SARAH (NumPy) | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | ▲ advantage<br>vs Ceres via pyceres | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Small dense nonlinear curve fitting | ● parity<br>worst of 5: SARAH (NumPy)<br>2● 3▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>2● 3▲ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Linear and separable nonlinear | ● parity<br>worst of 5: SARAH (NumPy)<br>2● 3▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>2● 3▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>1● 4▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>1● 4▲ | ▲ advantage<br>worst of 5: SARAH (NumPy)<br>5▲ | ▲ advantage<br>worst of 5: SARAH (NumPy)<br>5▲ | ▲ advantage<br>worst of 5: SARAH (NumPy)<br>5▲ | ▲ advantage<br>worst of 5: SARAH (NumPy)<br>5▲ |
+| Structured equations / specialised starts | ● parity<br>worst of 5: SARAH (NumPy)<br>2● 3▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>2● 3▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>1● 4▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>1● 4▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>2● 3▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>2● 3▲ | ▼ disadvantage<br>worst of 5: SARAH (NumPy)<br>1▼ 1● 3▲ | ▼ disadvantage<br>worst of 5: SARAH (NumPy)<br>3▼ 2● |
+| Large dense nonlinear | — n/a | — n/a | ● parity<br>worst of 5: SARAH (NumPy)<br>3● 2▲ | ● parity<br>worst of 5: SARAH (NumPy)<br>3● 2▲ | ▼ disadvantage<br>worst of 5: SARAH (NumPy)<br>2▼ 1● 2▲ | ▼ disadvantage<br>worst of 5: SARAH (NumPy)<br>3▼ 2▲ | ▲ advantage<br>worst of 5: SARAH (NumPy)<br>5▲ | ▲ advantage<br>worst of 5: SciPy lm<br>5▲ |
+| Sparse / local parameter dependencies | — n/a | — n/a | ● parity<br>worst of 4: Ceres via pyceres<br>2● 2▲ | ▼ disadvantage<br>worst of 4: Ceres via pyceres, sparse normal Cholesky<br>1▼ 2● 1▲ | ▼ disadvantage<br>worst of 4: Ceres via pyceres, sparse normal Cholesky<br>3▼ 1● | ▼ disadvantage<br>worst of 4: Ceres via pyceres, sparse normal Cholesky<br>3▼ 1● | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>2▼ 2● | ▼ disadvantage<br>worst of 4: SciPy trf with LSMR and Jacobian sparsity<br>2▼ 1● 1▲ |
+| Large observation counts (n independent of p) | ▼ disadvantage<br>worst of 6: SARAH (NumPy)<br>1▼ 1● 4▲ | ▼ disadvantage<br>worst of 6: SARAH (NumPy)<br>1▼ 5▲ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Repeated fits / symbolic regression / batched throughput | ▲ advantage<br>worst of 2: Ceres via pyceres<br>2▲ | ▲ advantage<br>worst of 2: Ceres via pyceres<br>2▲ | ▲ advantage<br>worst of 2: Ceres via pyceres<br>2▲ | — n/a | — n/a | — n/a | — n/a | — n/a |
 <!-- /generated -->
 
 ### Speed and memory together

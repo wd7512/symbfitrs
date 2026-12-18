@@ -21,6 +21,7 @@ import math
 import re
 import sys
 import tomllib
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -263,12 +264,13 @@ def pilot_rows(tax: dict, src: dict, recs: list[dict]) -> list[dict]:
     return out
 
 
-def least_favourable(reg: pd.DataFrame) -> pd.DataFrame:
-    """One status per cell: the worst measured comparison (unsupported/unverified rank last)."""
+def least_favourable(reg: pd.DataFrame, per_competitor: bool = False) -> pd.DataFrame:
+    """One status per cell (or per cell and competitor): the worst measured comparison
+    (unsupported/unverified rank last)."""
     rank = {s: i for i, s in enumerate(ORDER)} | {"unsupported": 4, "unverified": 5}
     r = reg.assign(rank=reg.status.map(rank), d=reg.get("delta_pp", 0).fillna(0),
                    t=reg.get("time_ratio", 1).fillna(1), m=reg.get("rss_ratio", 1).fillna(1))  # fmt: skip
-    keys = ["view", "row", "bin_kind", "bin", "target"]
+    keys = ["view", "row", "bin_kind", "bin", "target"] + ["competitor"] * per_competitor
     return (
         r.sort_values(keys + ["rank", "d", "t", "m", "competitor"])
         .groupby(keys, sort=False)
@@ -277,24 +279,34 @@ def least_favourable(reg: pd.DataFrame) -> pd.DataFrame:
 
 
 def matrix(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | None) -> list[list]:
-    """Rows x bins of (status, competitor). A cell with no evidence is n/a outside the row's
-    p range, else unverified with the backlog experiment that would measure it."""
+    """Rows x bins of (status, competitor, per-solver statuses). A cell with no evidence is n/a
+    outside the row's p range, else unverified with the backlog experiment that would measure it.
+    ``cells`` holds one row per cell and competitor; the first after sorting sets the verdict."""
     bins = tax["policy"]["p_bins" if kind == "p" else "np_bins"]
     sel = cells[(cells.view == view) & (cells.bin_kind == kind)]
     if target:
         sel = sel[sel.target == target]
+    sel = sel.sort_values(["rank", "d", "t", "m", "competitor"]).drop_duplicates(
+        ["row", "bin", "competitor"]
+    )
+    order = list(tax["competitors"])
     grid = [[bin_label(lo, hi, kind) for lo, hi in bins]]
     for row in tax["row"]:
         line, (rlo, rhi) = [row["label"]], row["p_range"]
         for (lo, hi), b in zip(bins, grid[0], strict=True):
-            hit = sel[(sel.row == row["id"]) & (sel.bin == b)]
+            hit = sel[(sel.row == row["id"]) & (sel.bin == b) & sel.status.ne("unverified")]
             if not hit.empty:
-                line.append((hit.status.iat[0], hit.competitor.iat[0]))
+                per = sorted(
+                    zip(hit.competitor, hit.status, strict=True), key=lambda x: order.index(x[0])
+                )
+                line.append((hit.status.iat[0], hit.competitor.iat[0], per))
             elif kind == "p" and (lo > rhi > 0 or (hi and hi < rlo)):
-                line.append(("n/a", ""))
+                line.append(("n/a", "", []))
             else:
                 gap = row["fills"]["np" if kind == "np" else view]
-                line.append(("unverified", gap if isinstance(gap, str) else gap.get(b, gap["*"])))
+                line.append(
+                    ("unverified", gap if isinstance(gap, str) else gap.get(b, gap["*"]), [])
+                )
         grid.append(line)
     return grid
 
@@ -309,21 +321,28 @@ def md_matrix(tax: dict, grid: list[list]) -> str:
         cells = [
             f"{SYMBOL[s]} {s}"
             + (
-                f"<br>vs {comps[c]['label']}"
-                if s != "unverified" and c
+                f"<br>worst of {len(per)}: {comps[c]['label']}<br>{tally(per)}"
+                if per
                 else f"<br>→ {c}"
                 if c
                 else ""
             )
-            for s, c in line[1:]
+            for s, c, per in line[1:]
         ]
         body += f"| {line[0]} | " + " | ".join(cells) + " |\n"
     return head + body
 
 
+def tally(per: list) -> str:
+    """Per-solver statuses as counts, least favourable first: '1▼ 2● 12▲'."""
+    n = Counter(s for _, s in per)
+    return " ".join(f"{n[s]}{SYMBOL[s]}" for s in [*ORDER, "unsupported", "unverified"] if n[s])
+
+
 def svg_matrix(tax: dict, grid: list[list], title: str, note: str) -> str:
-    """The grid as coloured boxes; every status also carries its symbol and word."""
-    comps, cw, lw, rh = tax["competitors"], 112, 410, 46
+    """The grid as coloured boxes; every status also carries its symbol and word. A strip of
+    small squares under the verdict holds one square per solver compared, in taxonomy order."""
+    comps, cw, lw, rh, sq = tax["competitors"], 128, 410, 56, 8
     w, h = lw + cw * len(grid[0]) + 10, 64 + rh * (len(grid) - 1) + 52
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
            f'font-family="DejaVu Sans, sans-serif" font-size="11" role="img" aria-label="{esc(title)}">',
@@ -336,14 +355,20 @@ def svg_matrix(tax: dict, grid: list[list], title: str, note: str) -> str:
     for i, line in enumerate(grid[1:]):
         y = 60 + rh * i
         out.append(f'<text x="10" y="{y + rh / 2 + 4}" fill="#191919">{esc(line[0])}</text>')
-        for j, (s, c) in enumerate(line[1:]):
+        for j, (s, c, per) in enumerate(line[1:]):
             x, ink = lw + cw * j, INK.get(s, "#191919")
-            sub = f"→ {c}" if s == "unverified" and c else f"vs {comps[c]['short']}" if c else ""
+            sub = f"worst of {len(per)}: {comps[c]['short']}" if per else f"→ {c}" if c else ""
             out += [f'<rect x="{x + 1}" y="{y + 1}" width="{cw - 2}" height="{rh - 2}" fill="{FILL[s]}" stroke="#999999"/>',
-                    f'<text x="{x + cw / 2}" y="{y + 19}" text-anchor="middle" fill="{ink}">{SYMBOL[s]} {s}</text>',
-                    f'<text x="{x + cw / 2}" y="{y + 34}" text-anchor="middle" font-size="9" fill="{ink}">{esc(sub)}</text>']  # fmt: skip
+                    f'<text x="{x + cw / 2}" y="{y + 17}" text-anchor="middle" fill="{ink}">{SYMBOL[s]} {s}</text>',
+                    f'<text x="{x + cw / 2}" y="{y + 30}" text-anchor="middle" font-size="9" fill="{ink}">{esc(sub)}</text>']  # fmt: skip
+            x0 = x + (cw - sq * len(per)) / 2  # on a white tray, so a square's colour reads true
+            out += [
+                f'<rect x="{x0 - 1}" y="{y + 36}" width="{sq * len(per) + 2}" height="{sq + 2}" fill="#ffffff"/>'
+            ] * bool(per)
+            out += [f'<rect x="{x0 + sq * k}" y="{y + 37}" width="{sq - 1}" height="{sq}" fill="{FILL[t]}">'
+                    f'<title>{esc(comps[k2]["label"])}: {t}</title></rect>' for k, (k2, t) in enumerate(per)]  # fmt: skip
     legend = "   ".join(f"{SYMBOL[s]} {s}" for s in SYMBOL)
-    out += [f'<text x="10" y="{h - 30}" fill="#666666">{legend}; → names the experiment that would measure a gap</text>',
+    out += [f'<text x="10" y="{h - 30}" fill="#666666">{legend}; small squares: one per solver compared, worst sets the box; → names the experiment for a gap</text>',
             f'<text x="10" y="{h - 12}" fill="#666666">{esc(note)}</text></svg>']  # fmt: skip
     return "\n".join(out) + "\n"
 
@@ -450,7 +475,7 @@ def build(check: bool) -> int:
     ]
     reg = reg[lead + [c for c in reg.columns if c not in lead]]
     reg = reg.sort_values(lead[:6], kind="stable").reset_index(drop=True)
-    cells = least_favourable(reg)
+    cells = least_favourable(reg, per_competitor=True)
     runtime = merged(tax, cells, "p", "strict")
     blocks = {
         "runtime-strict": md_matrix(tax, runtime),
@@ -467,7 +492,7 @@ def build(check: bool) -> int:
             tax,
             runtime,
             "symbfitrs against its least favourable competitor: strict target, each source's cap",
-            "Each cell is the least favourable measured comparison. Large dense cells are a one-seed pilot (0.3.4).",
+            "Each box is symbfitrs against every solver measured there; the least favourable one sets its colour.",
         ),
     }
     doc = DOC.read_text()
