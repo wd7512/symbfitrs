@@ -37,7 +37,10 @@ p_range = [1, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Linear and separable nonlinear"
 competitors = "VarProPy, Rust varpro, Ceres, SciPy, BLAS/LAPACK least squares"
-match = [{ suite = "synthetic_scale", models = ["exp_mixture", "sin_mixture"] }]
+match = [
+  { suite = "synthetic_scale", models = ["exp_mixture", "sin_mixture"] },
+  { suite = "r1_dense", models = ["exp_mixture"] },
+]
 
 [[row]]
 id = "structured"
@@ -50,6 +53,7 @@ match = [
   { suite = "synthetic_scale", dataset = "shapes" },
   { suite = "stringer2019_gratings" }, { suite = "xps_spectra" }, { suite = "soil_retention" },
   { suite = "impedance" }, { suite = "ecoli_growth" },
+  { suite = "r1_dense", models = ["coupled_tanh"] },
 ]
 
 [[row]]
@@ -58,6 +62,7 @@ p_range = [33, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Large dense nonlinear"
 competitors = "L-BFGS(-B), Ceres dense/iterative, SciPy LM/TRF, Optimistix, SARAH, Adam"
+match = [{ suite = "r1_dense", models = ["tanh_sin", "rational"] }]
 
 [[row]]
 id = "sparse"
@@ -65,6 +70,7 @@ p_range = [33, 0]  # sparsity only pays with many parameters
 fills = { runtime = { "*" = "R4", ">5,000" = "" }, np = { "*" = "R4", "n:p > 64" = "" }, memory = { "*" = "R4", ">5,000" = "" } }
 label = "Sparse / local parameter dependencies"
 competitors = "Ceres sparse/iterative, SciPy TRF/LSMR, matrix-free methods"
+match = [{ suite = "r4_sparse" }]
 
 [[row]]
 id = "large_n"
@@ -72,6 +78,7 @@ p_range = [1, 32]  # large n with large p is the large dense row
 fills = { runtime = "R3", np = "R3", memory = "R3" }
 label = "Large observation counts (n independent of p)"
 competitors = "L-BFGS, SARAH/SVRG, Adam, iterative least squares"
+match = [{ suite = "r3_large_n" }]
 
 [[row]]
 id = "batched"
@@ -98,6 +105,8 @@ varpropy = { short = "VarProPy", label = "VarProPy", interface = "Python, finite
 torch_adam = { short = "PyTorch Adam", label = "PyTorch Adam", interface = "Python, autograd" }
 scipy_l_bfgs = { short = "L-BFGS-B", label = "SciPy L-BFGS-B", interface = "Python, hand-vectorised gradient" }
 sarah = { short = "SARAH", label = "SARAH (NumPy)", interface = "Python, hand-vectorised gradient" }
+ceres_sparse = { short = "pyceres sparse", label = "Ceres via pyceres, sparse normal Cholesky", interface = "Python, exact derivatives" }
+scipy_trf_sparse = { short = "SciPy trf sparse", label = "SciPy trf with LSMR and Jacobian sparsity", interface = "Python, exact derivatives" }
 
 # Errors meaning "this solver cannot express the problem", not "the fit failed".
 [unsupported]

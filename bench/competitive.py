@@ -142,6 +142,30 @@ def compare(cell: pd.DataFrame, comp: pd.DataFrame, col: str, policy: dict, rng)
     return out
 
 
+def mem_compare(cell: pd.DataFrame, comp: pd.DataFrame, policy: dict, rng) -> dict:
+    """Peak RSS: geometric mean of competitor / symbfitrs over cases both measured."""
+    m = cell.merge(comp, on=["suite", "problem", "start"], suffixes=("", "_c")).dropna(
+        subset=["rss_mib", "rss_mib_c"]
+    )
+    if m.empty:
+        return {}
+    g = m.assign(logr=np.log(m.rss_mib_c / m.rss_mib), n=1).groupby("problem")[["logr", "n"]].sum()
+    w = rng.multinomial(len(g), np.full(len(g), 1 / len(g)), size=policy["bootstrap"])
+    r = math.exp(g.logr.sum() / g.n.sum())
+    out = dict(problems=len(g), cases=int(g.n.sum()), rss_ratio=r,
+               rss_symbfitrs_mib=m.rss_mib.median(), rss_competitor_mib=m.rss_mib_c.median(),
+               **ci("rss_ratio", np.exp((w @ g.logr.to_numpy()) / (w @ g.n.to_numpy()))))  # fmt: skip
+    band = policy["time_band"]
+    if out["problems"] < policy["min_problems"]:
+        out |= dict(status="unverified", grade="thin")
+    else:
+        mem = int(r >= band and out["rss_ratio_lo"] > 1) - int(
+            r <= 1 / band and out["rss_ratio_hi"] < 1
+        )
+        out |= dict(status=status_of(0, mem), grade="measured")
+    return out
+
+
 def ci(name: str, samples: np.ndarray) -> dict:
     lo, hi = np.nanpercentile(samples, [2.5, 97.5])
     return {f"{name}_lo": float(lo), f"{name}_hi": float(hi)}
@@ -155,7 +179,20 @@ def sweep_rows(tax: dict, src: dict) -> list[dict]:
     cases["p_bin"] = bin_of(cases.p, pol["p_bins"])
     cases["np_bin"] = bin_of(cases.m / cases.p, pol["np_bins"], "np")
     mine = cases[cases.solver.eq("symbfitrs")]
+    pol = pol | {"cap_ms": src.get("cap_ms", pol["cap_ms"])}  # experiments run to their own cap
+    iface = src.get("interface", {})  # per competitor, "*" default; absent: the usual interface
+    iface = iface if isinstance(iface, dict) else {"*": iface}
     out = []
+    if "rss_mib" in cases:
+        for (row, b), cell in mine.groupby(["row", "p_bin"], sort=True):
+            rng = np.random.default_rng(0)
+            for c in comps:
+                other = cases[cases.solver.eq(c) & cases.row.eq(row)]
+                res = mem_compare(cell, other[["suite", "problem", "start", "rss_mib"]], pol, rng)
+                if res:
+                    out.append(dict(view="memory", row=row, bin_kind="p", bin=b, target="",
+                                    competitor=c, **res, **meta(src),
+                                    **pick(iface, c)))  # fmt: skip
     for kind in ("p", "np"):
         for target in ("loose", "strict") if kind == "p" else ("strict",):
             col = f"ttt_{target}"
@@ -168,8 +205,14 @@ def sweep_rows(tax: dict, src: dict) -> list[dict]:
                     )
                     if res:
                         out.append(dict(view="runtime", row=row, bin_kind=kind, bin=b, target=target,
-                                        competitor=c, **res, **meta(src)))  # fmt: skip
+                                        competitor=c, **res, **meta(src),
+                                        **pick(iface, c)))  # fmt: skip
     return out
+
+
+def pick(iface: dict, c: str) -> dict:
+    v = iface.get(c, iface.get("*"))
+    return {"interface": v} if v else {}
 
 
 def meta(src: dict) -> dict:
@@ -421,7 +464,7 @@ def build(check: bool) -> int:
         "runtime-map.svg": svg_matrix(
             tax,
             runtime,
-            "symbfitrs against its least favourable competitor: strict target, 25 ms cap",
+            "symbfitrs against its least favourable competitor: strict target, each source's cap",
             "Each cell is the least favourable measured comparison. Large dense cells are a one-seed pilot (0.3.4).",
         ),
     }
