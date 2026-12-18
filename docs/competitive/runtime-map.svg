@@ -56,9 +56,9 @@
 <rect x="1083" y="107" width="110" height="44" fill="#ffffff" stroke="#999999"/>
 <text x="1138.0" y="125" text-anchor="middle" fill="#191919">? unverified</text>
 <text x="1138.0" y="140" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
-<rect x="1195" y="107" width="110" height="44" fill="#ffffff" stroke="#999999"/>
-<text x="1250.0" y="125" text-anchor="middle" fill="#191919">? unverified</text>
-<text x="1250.0" y="140" text-anchor="middle" font-size="9" fill="#191919"></text>
+<rect x="1195" y="107" width="110" height="44" fill="#d9d9d9" stroke="#999999"/>
+<text x="1250.0" y="125" text-anchor="middle" fill="#191919">● parity</text>
+<text x="1250.0" y="140" text-anchor="middle" font-size="9" fill="#191919">vs pyceres</text>
 <text x="10" y="179.0" fill="#191919">Structured equations / specialised starts</text>
 <rect x="411" y="153" width="110" height="44" fill="#2166ac" stroke="#999999"/>
 <text x="466.0" y="171" text-anchor="middle" fill="#ffffff">▲ advantage</text>
@@ -68,22 +68,22 @@
 <text x="578.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs GSL (native)</text>
 <rect x="635" y="153" width="110" height="44" fill="#2166ac" stroke="#999999"/>
 <text x="690.0" y="171" text-anchor="middle" fill="#ffffff">▲ advantage</text>
-<text x="690.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs Optimistix</text>
-<rect x="747" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
-<text x="802.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
-<text x="802.0" y="186" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
-<rect x="859" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
-<text x="914.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
-<text x="914.0" y="186" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
-<rect x="971" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
-<text x="1026.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
-<text x="1026.0" y="186" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
-<rect x="1083" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
-<text x="1138.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
-<text x="1138.0" y="186" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
-<rect x="1195" y="153" width="110" height="44" fill="#ffffff" stroke="#999999"/>
-<text x="1250.0" y="171" text-anchor="middle" fill="#191919">? unverified</text>
-<text x="1250.0" y="186" text-anchor="middle" font-size="9" fill="#191919"></text>
+<text x="690.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs pyceres</text>
+<rect x="747" y="153" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="802.0" y="171" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="802.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs pyceres</text>
+<rect x="859" y="153" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="914.0" y="171" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="914.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs pyceres</text>
+<rect x="971" y="153" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="1026.0" y="171" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="1026.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs SARAH</text>
+<rect x="1083" y="153" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="1138.0" y="171" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="1138.0" y="186" text-anchor="middle" font-size="9" fill="#ffffff">vs SARAH</text>
+<rect x="1195" y="153" width="110" height="44" fill="#d9d9d9" stroke="#999999"/>
+<text x="1250.0" y="171" text-anchor="middle" fill="#191919">● parity</text>
+<text x="1250.0" y="186" text-anchor="middle" font-size="9" fill="#191919">vs pyceres</text>
 <text x="10" y="225.0" fill="#191919">Large dense nonlinear</text>
 <rect x="411" y="199" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
 <text x="466.0" y="217" text-anchor="middle" fill="#999999">— n/a</text>
@@ -94,21 +94,21 @@
 <rect x="635" y="199" width="110" height="44" fill="#2166ac" stroke="#999999"/>
 <text x="690.0" y="217" text-anchor="middle" fill="#ffffff">▲ advantage</text>
 <text x="690.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs pyceres</text>
-<rect x="747" y="199" width="110" height="44" fill="#b2182b" stroke="#999999"/>
-<text x="802.0" y="217" text-anchor="middle" fill="#ffffff">▼ disadvantage</text>
-<text x="802.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs L-BFGS-B</text>
-<rect x="859" y="199" width="110" height="44" fill="#b2182b" stroke="#999999"/>
-<text x="914.0" y="217" text-anchor="middle" fill="#ffffff">▼ disadvantage</text>
-<text x="914.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs L-BFGS-B</text>
-<rect x="971" y="199" width="110" height="44" fill="#b2182b" stroke="#999999"/>
-<text x="1026.0" y="217" text-anchor="middle" fill="#ffffff">▼ disadvantage</text>
-<text x="1026.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs L-BFGS-B</text>
-<rect x="1083" y="199" width="110" height="44" fill="#ffffff" stroke="#999999"/>
-<text x="1138.0" y="217" text-anchor="middle" fill="#191919">? unverified</text>
-<text x="1138.0" y="232" text-anchor="middle" font-size="9" fill="#191919">→ R1</text>
-<rect x="1195" y="199" width="110" height="44" fill="#ffffff" stroke="#999999"/>
-<text x="1250.0" y="217" text-anchor="middle" fill="#191919">? unverified</text>
-<text x="1250.0" y="232" text-anchor="middle" font-size="9" fill="#191919"></text>
+<rect x="747" y="199" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="802.0" y="217" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="802.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs pyceres</text>
+<rect x="859" y="199" width="110" height="44" fill="#2166ac" stroke="#999999"/>
+<text x="914.0" y="217" text-anchor="middle" fill="#ffffff">▲ advantage</text>
+<text x="914.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs pyceres</text>
+<rect x="971" y="199" width="110" height="44" fill="#d9d9d9" stroke="#999999"/>
+<text x="1026.0" y="217" text-anchor="middle" fill="#191919">● parity</text>
+<text x="1026.0" y="232" text-anchor="middle" font-size="9" fill="#191919">vs pyceres</text>
+<rect x="1083" y="199" width="110" height="44" fill="#b2182b" stroke="#999999"/>
+<text x="1138.0" y="217" text-anchor="middle" fill="#ffffff">▼ disadvantage</text>
+<text x="1138.0" y="232" text-anchor="middle" font-size="9" fill="#ffffff">vs pyceres</text>
+<rect x="1195" y="199" width="110" height="44" fill="#d9d9d9" stroke="#999999"/>
+<text x="1250.0" y="217" text-anchor="middle" fill="#191919">● parity</text>
+<text x="1250.0" y="232" text-anchor="middle" font-size="9" fill="#191919">vs pyceres</text>
 <text x="10" y="271.0" fill="#191919">Sparse / local parameter dependencies</text>
 <rect x="411" y="245" width="110" height="44" fill="#f2f2f2" stroke="#999999"/>
 <text x="466.0" y="263" text-anchor="middle" fill="#999999">— n/a</text>

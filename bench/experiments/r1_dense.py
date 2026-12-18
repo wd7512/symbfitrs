@@ -361,6 +361,17 @@ def _parse_rss(text):
     return f"{int(m.group(1)) / 1024.0:.2f}" if m else ""
 
 
+def _group_peak_mib(pgid):
+    """Largest VmHWM in a process group, read before a kill takes /usr/bin/time's report with it."""
+    peak = 0
+    for d in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError, ValueError, IndexError):
+            if int((d / "stat").read_text().rsplit(")", 1)[1].split()[2]) == pgid:
+                hwm = re.search(r"VmHWM:\s+(\d+)", (d / "status").read_text())
+                peak = max(peak, int(hwm.group(1)) if hwm else 0)
+    return f"{peak / 1024.0:.2f}" if peak else ""
+
+
 def run_one(case, solver, prefix=()):
     """One fresh-process fit; ``prefix`` wraps the command (R5 uses it for a RAM cap)."""
     spec = dict(case, solver=solver)
@@ -401,10 +412,11 @@ def run_one(case, solver, prefix=()):
     try:
         out, err = proc.communicate(timeout=CAP_S + PARENT_GRACE_S)
     except subprocess.TimeoutExpired:
+        peak = _group_peak_mib(proc.pid)
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)
         _, err = proc.communicate()
-        row.update(outcome="timeout", rss_mib=_parse_rss(err))
+        row.update(outcome="timeout", rss_mib=_parse_rss(err) or peak)
         print(f"{row['problem']} {solver} timeout (parent kill)", flush=True)
         return row, "parent timeout past cap+grace"
     row["rss_mib"] = _parse_rss(err)

@@ -24,10 +24,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # R4 re-runs: run 50319432225 lost its runner (out of memory) on these; children now cap RLIMIT_AS.
+        # R1 huge re-run: timed-out fits now record peak RSS (read from /proc before the kill).
         include:
-          - { exp: r4_sparse, grid: full, fam: spline }
-          - { exp: r4_sparse, grid: gaps }
+          - { exp: r1_dense, grid: huge }
     env:
       RELEASE: "0.4.0"
     steps:
