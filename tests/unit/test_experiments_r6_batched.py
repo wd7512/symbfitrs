@@ -1,6 +1,7 @@
 """Smoke-level checks for bench.experiments.r6_batched (no queue timing)."""
 
 import numpy as np
+import pytest
 
 from bench.experiments.r6_batched import _build_queue, _fit_single, _ttt
 
@@ -19,12 +20,21 @@ def _spec():
     }
 
 
-def test_fit_single_all_solvers_reach_target():
-    for solver in ("symbfitrs", "scipy_lm", "ceres_lm"):
-        r = _fit_single(solver, _spec())
-        assert r["outcome"] == "ran", (solver, r)
-        assert r["loss_norm"] is not None and r["loss_norm"] <= 1e-10
-        assert _ttt(r["hist_t_ms"], r["hist_loss_norm"], 1e-6) is not None
+def _reaches_target(solver):
+    r = _fit_single(solver, _spec())
+    assert r["outcome"] == "ran", (solver, r)
+    assert r["loss_norm"] is not None and r["loss_norm"] <= 1e-10
+    assert _ttt(r["hist_t_ms"], r["hist_loss_norm"], 1e-6) is not None
+
+
+def test_fit_single_reaches_target():
+    for solver in ("symbfitrs", "scipy_lm"):
+        _reaches_target(solver)
+
+
+def test_fit_single_ceres_reaches_target():
+    pytest.importorskip("pyceres")  # optional baseline, as in tests/integration/test_baselines.py
+    _reaches_target("ceres_lm")
 
 
 def test_bad_expression_is_unsupported():
