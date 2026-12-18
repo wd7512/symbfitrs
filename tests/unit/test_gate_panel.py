@@ -1,12 +1,12 @@
-"""Gate v2 panel: the selection rule and the pinned panel-v3 membership."""
+"""Gate v2 panel: the selection rule and the pinned panel-v5 membership."""
 
 import json
 from pathlib import Path
 
 import pytest
 
-from bench.gate import panel
-from bench.gate.workload import COMPACT_SHA256, build_compact_workload
+from bench.gate import panel, worker
+from bench.gate.workload import COMPACT_V5_SHA256, build_compact_v5_workload
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTERNAL = ROOT / "data" / "external"
@@ -17,9 +17,13 @@ requires_data = pytest.mark.skipif(
             EXTERNAL / "nist" / "Misra1a.dat",
             EXTERNAL / "fitbenchmarking" / "examples" / "benchmark_problems",
             EXTERNAL / "stringer2019" / "gratings.npz",
+            EXTERNAL / "soil_retention" / "RetMeas.csv",
+            EXTERNAL / "ecoli_growth" / "growth.npz",
+            EXTERNAL / "xps_spectra" / "manifest.json",
+            EXTERNAL / "pstr_investment" / "panel.csv",
         )
     ),
-    reason="the Tier 3 builder needs data/external; uv run -m bench.prepare",
+    reason="run bench.prepare and bench.fetch_pstr to restore all panel inputs",
 )
 
 
@@ -91,23 +95,52 @@ def test_whole_groups_are_not_capped():
 
 def test_panel_file_is_pinned():
     spec = panel.load()
-    assert spec["version"] == 3
-    assert spec["source"]["tier3_canonical_sha256"] == COMPACT_SHA256
+    assert spec["version"] == 5
+    assert spec["source"]["tier3_canonical_sha256"] == COMPACT_V5_SHA256
     for key in ("stc", "panel"):
         assert len({panel.stratum(i) for i in spec[key] if i.startswith("shapes/")}) == 10
     assert set(spec["stc"]) <= set(spec["panel"])
     assert set(spec["frontier_stc"]) <= set(spec["frontier"])
     assert not set(spec["panel"]) & set(spec["frontier"])
     assert set(spec["repeats"]) == set(spec["panel"])
-    # Panel v3's only addition over v2: the weighted reproducer, in panel and stc.
+    # Weighted reproducer admitted from corrected-build evidence (see panel.py).
     assert "weighted/linear-cancellation" in spec["panel"]
     assert "weighted/linear-cancellation" in spec["stc"]
+    # Panel v5 retains the v4 timed membership verbatim; only the frontier grew.
+    v4 = json.loads(panel.PANEL_V4_FILE.read_text())
+    for key in ("panel", "stc", "repeats"):
+        assert spec[key] == v4[key]
+    piecewise = [i for i in spec["frontier"] if i.startswith("piecewise/")]
+    assert piecewise == spec["source"]["frontier_addition"]["cases"]
+    assert len(piecewise) == 12
+
+
+def test_worker_records_a_compile_failure_as_unsolved():
+    row = {
+        "id": "piecewise/broken",
+        "expr": "nosuchfn(x) + a",
+        "variables": ("x",),
+        "names": ["a"],
+        "x": [0.0, 1.0],
+        "y": [1.0, 2.0],
+        "p0": [1.0],
+        "weights": None,
+        "truth": [1.0],
+        "target_loss": 1e-10,
+        "param_tol": 1e-5,
+        "minimum_norm": None,
+        "budget_ms": 25.0,
+    }
+    record = worker.record(row, worker.Cases([row]).fit(0, 25.0))
+    assert record["status"] == "failure"
+    assert record["loss"] is None and record["finite_params"] is False
+    assert not panel.solved(row, record)
 
 
 def test_edited_panel_file_is_rejected(tmp_path):
     spec = json.loads(panel.PANEL_FILE.read_text())
     spec["panel"] = spec["panel"][1:]
-    edited = tmp_path / "panel-v3.json"
+    edited = tmp_path / "panel-v5.json"
     edited.write_text(json.dumps(spec))
     with pytest.raises(ValueError, match="new panel version"):
         panel.load(edited)
@@ -115,8 +148,58 @@ def test_edited_panel_file_is_rejected(tmp_path):
 
 @requires_data
 def test_panel_resolves_to_its_pinned_cases():
-    workload = build_compact_workload()
-    for stage, sizes in (("stc", (119, 21)), ("ltc", (1066, 201))):
+    workload = build_compact_v5_workload()
+    for stage, sizes in (("stc", (117, 24)), ("ltc", (1016, 239))):
         cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])
+
+
+def test_stc_signature_uses_pinned_subset():
+    spec = panel.load()
+    assert panel.stc_ids() == set(spec["stc"] + spec["frontier_stc"])
+    assert panel.stc_ids() <= set(spec["panel"] + spec["frontier"])
+
+
+def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):
+    """Isolate serialization from fitting and the external evidence files."""
+    spec = panel.load()
+    source = spec["source"]
+    piecewise = source["frontier_addition"]["cases"]
+    cases = [_case(cid) for cid in spec["panel"] + spec["frontier"] if cid not in piecewise] + [
+        _case(cid) for cid in piecewise
+    ]
+    evidence = tmp_path / "ev.json"
+    evidence.write_text(
+        json.dumps(
+            {
+                "builds": {
+                    "candidate": {"runs": [[_record(cid) for cid in piecewise]] * 3},
+                    "base": {
+                        "runs": [[_record(cid, status="failure", loss=1.0) for cid in piecewise]]
+                        * 3
+                    },
+                }
+            }
+        )
+    )
+    pinned = panel.PANEL_FILE.read_text()
+    output = tmp_path / "panel.json"
+    monkeypatch.setattr(panel, "PANEL_FILE", output)
+    monkeypatch.setattr(panel, "build_compact_v5_workload", lambda: cases)
+    panel.main(["build", str(evidence), "--source", source["build"]])
+    generated = json.loads(output.read_text())
+    for key in ("evidence_sha256", "tier3_canonical_sha256"):
+        generated["source"][key] = source[key]
+    addition = generated["source"]["frontier_addition"]
+    pinned_addition = source["frontier_addition"]
+    addition["evidence_sha256"] = pinned_addition["evidence_sha256"]
+    addition["slowest_ms"] = pinned_addition["slowest_ms"]
+    assert json.dumps(generated, indent=1) + "\n" == pinned
+
+
+def test_v4_repeat_reduction_preserves_short_measurements_and_reproducers():
+    counts = {f"synthetic/test/{n}": n for n in (1, 2, 5, 6, 12, 200)}
+    counts.update({"reproducer/a": 200, "weighted/linear-cancellation": 200})
+    assert list(panel.v4_repeats(counts).values()) == [1, 2, 5, 5, 10, 167, 200, 200]
+    assert counts["synthetic/test/200"] == 200

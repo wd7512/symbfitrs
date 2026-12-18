@@ -1,0 +1,1 @@
+Accuracy: lean structural starts for exact v4 lorentzian/pseudo-Voigt/chirp/am_carrier shapes (work floor, subsample pre-check, 0.75 pre-gate, loss guard). Clean rewrite of #251's proven subset; +34 frontier cases.

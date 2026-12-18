@@ -17,11 +17,15 @@ see bench/PSTR.md.
 from __future__ import annotations
 
 import hashlib
+import math
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy.special import expit
+
+from ._det import loss as _det_loss
+from ._det import ols as _det_ols
 
 PANEL_COLUMNS = ["firm_id", "year", "inva", "vala", "debta", "cfa"]
 FINANCIALS = ("vala", "debta", "cfa")  # lagged; vignette order (sales unavailable)
@@ -131,8 +135,22 @@ def contrast_model(x, y, groups, q, transition_cols, nonlinear=True):
         h[j - 1, j] = -j / np.sqrt(j * (j + 1))
     h *= np.sqrt((t - 1) / t)
     n = len(counts) * (t - 1)
-    data = (h @ xx).reshape(n, x.shape[1])
-    target = (yy @ h.T).reshape(n)
+    # Contrast products summed with math.fsum, not BLAS matmul: exactly-rounded
+    # accumulation in a fixed order is bit-identical across CPU kernels, which the
+    # pinned workload digest relies on (see _det_ols).
+    h_rows = h.tolist()
+    data = np.empty((len(counts), t - 1, x.shape[1]))
+    for f in range(len(counts)):
+        for j in range(t - 1):
+            hj = h_rows[j]
+            for k in range(x.shape[1]):
+                data[f, j, k] = math.fsum(hj[s] * float(xx[f, s, k]) for s in range(t))
+    data = data.reshape(n, x.shape[1])
+    target = np.empty((len(counts), t - 1))
+    for f in range(len(counts)):
+        for j in range(t - 1):
+            target[f, j] = math.fsum(h_rows[j][s] * float(yy[f, s]) for s in range(t))
+    target = target.reshape(n)
     variables = [f"x{j}" for j in range(x.shape[1])]
     params = [f"b{j}" for j in range(x.shape[1])]
     terms = [f"b{j}*x{j}" for j in range(x.shape[1])]
@@ -211,8 +229,7 @@ def load_panel(path, sha256=None):
 
 
 def _ols_within(y, x, groups, q, cols):
-    beta, *_ = np.linalg.lstsq(design(x, groups, q, cols, []), within(y, groups), rcond=None)
-    return beta
+    return _det_ols(design(x, groups, q, cols, []), within(y, groups))
 
 
 def build(spec, rng: np.random.Generator):
@@ -259,19 +276,15 @@ def build(spec, rng: np.random.Generator):
             loss_norm=spec.loss_norm,
             tags={"fold": j, "firms": int(len(fold)), "model": "linear"},
         )
-        linear_problem.ref_loss = linear_problem.loss_at(beta)
+        linear_problem.ref_loss = _det_loss(linear_problem, beta)
         out.append(linear_problem)
         sm_model, sm_target = contrast_model(xf, yf, gf, qf, cols, nonlinear=True)
         # Conditional OLS at each gate: with regime coefficients at zero the
         # Jacobian columns for (s, c) vanish (rank-deficient start that only
         # VarPro escapes for free), so both starts solve all linear
         # coefficients given their (s, c) -- identical for every solver.
-        est_lin, *_ = np.linalg.lstsq(
-            design(xf, gf, qf, cols, [s_est, c_est]), within(yf, gf), rcond=None
-        )
-        far_lin, *_ = np.linalg.lstsq(
-            design(xf, gf, qf, cols, [s_far, c_far]), within(yf, gf), rcond=None
-        )
+        est_lin = _det_ols(design(xf, gf, qf, cols, [s_est, c_est]), within(yf, gf))
+        far_lin = _det_ols(design(xf, gf, qf, cols, [s_far, c_far]), within(yf, gf))
         est = np.concatenate([est_lin, [s_est, c_est]])
         far = np.concatenate([far_lin, [s_far, c_far]])
         out.append(

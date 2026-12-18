@@ -1,0 +1,14 @@
+# Compact gate pool: 8 folds x 2 models x 2 starts = 32 cases (the pilot default).
+# Fetched-only: panel.csv is built locally by bench.fetch_pstr from the SHA-256-pinned
+# archive and is never bundled (no licence stated; see bench/PSTR.md).
+name = "pstr_investment"
+seed = 42
+budgets_ms = [1, 5, 10, 25, 100]
+worker_deadline_s = 900
+watchdog_s = 1000
+
+[[datasets]]
+kind = "pstr_investment"
+path = "data/external/pstr_investment/panel.csv"
+sha256 = "5deb5b77eabe41f62746045cf4eefb11ff4252869b4d6f1d99c0b5a3a72bda42"
+n_folds = 8

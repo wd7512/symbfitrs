@@ -1,0 +1,10 @@
+name = "impedance"
+seed = 42
+budgets_ms = [1, 5, 10, 25, 100, 500, 1000]
+worker_deadline_s = 900
+watchdog_s = 1000
+
+[[datasets]]
+kind = "impedance"
+path = "bench/fixtures/impedance"
+relaxation_counts = [1, 2, 4, 6, 8, 10]

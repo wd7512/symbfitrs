@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use nalgebra::DMatrix;
 
-use crate::expr::Compiled;
-use crate::tape::{Bound, Program};
+use crate::driver::Data;
+use crate::expr::{bin_f, un_f, Compiled};
+use crate::tape::{Bound, Op, Program};
 
 #[inline]
 fn weighted_difference(a: f64, b: f64, w: f64) -> f64 {
@@ -39,6 +40,82 @@ impl Tape {
         self.1.get_or_insert_with(|| {
             Bound::new(self.0.clone(), x, m, p).expect("validated compiled model")
         })
+    }
+}
+
+/// An opt-in reparameterisation of one parameter: the solver works in the
+/// optimised variable `z`, the model always sees the physical `θ = phys(z)`.
+/// Starts and results stay physical; `opt_of` is the inverse used for starts
+/// and bounds, and returns `None` outside the open domain.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Transform {
+    /// θ = exp(z) ∈ (0, ∞): for positive parameters spanning orders of magnitude.
+    Log,
+    /// θ = lo + (hi − lo)·σ(z) ∈ (lo, hi): a parameter confined to a finite interval.
+    Logit(f64, f64),
+}
+
+impl Transform {
+    /// Physical θ at optimised z (may overflow to ∞ for `Log`; the solver then
+    /// rejects the trial as non-finite). Compute the logit distance from the
+    /// nearer endpoint to avoid overflow and preserve small representable tails.
+    pub(crate) fn phys(&self, z: f64) -> f64 {
+        match self {
+            Transform::Log => z.exp(),
+            Transform::Logit(lo, hi) => {
+                let e = (-z.abs()).exp();
+                let tail = (hi - lo) * e / (1.0 + e);
+                if z < 0.0 {
+                    lo + tail
+                } else {
+                    hi - tail
+                }
+            }
+        }
+    }
+
+    /// dθ/dz at z, for the chain rule on Jacobian columns.
+    pub(crate) fn deriv(&self, z: f64) -> f64 {
+        let t = self.phys(z);
+        match self {
+            Transform::Log => t,
+            // Ratio first: (t-lo)*(hi-t) overflows for spans above ~1e154
+            // although the derivative itself is finite (see tests below).
+            Transform::Logit(lo, hi) => ((t - lo) / (hi - lo)) * (hi - t),
+        }
+    }
+
+    /// Optimised z for a physical θ, or `None` if θ is outside the open domain.
+    pub(crate) fn opt_of(&self, theta: f64) -> Option<f64> {
+        match self {
+            Transform::Log => (theta > 0.0 && theta.is_finite()).then(|| theta.ln()),
+            Transform::Logit(lo, hi) => {
+                (*lo < theta && theta < *hi).then(|| (theta - lo).ln() - (hi - theta).ln())
+            }
+        }
+    }
+
+    /// Map physical bounds to optimised bounds: a side at or beyond the domain
+    /// edge becomes ∓∞ (log's ≤ 0 lower bound is unreachable anyway); bounds
+    /// disjoint from the domain are an error.
+    pub(crate) fn z_bounds(&self, lo: f64, hi: f64) -> Result<(f64, f64), &'static str> {
+        let (a, b) = match self {
+            Transform::Log => (0.0, f64::INFINITY),
+            Transform::Logit(dlo, dhi) => (*dlo, *dhi),
+        };
+        // The span must also be finite: hi-lo = ∞ would make phys/deriv
+        // overflow (midpoint derivative span/4 is then unrepresentable).
+        let bad_logit = matches!(self, Transform::Logit(..))
+            && !(a.is_finite() && b.is_finite() && a < b && (b - a).is_finite());
+        if bad_logit || lo.is_nan() || hi.is_nan() || lo > hi || hi <= a || lo >= b {
+            return Err("bounds do not meet the transform's domain");
+        }
+        // Disjoint intervals were rejected above, so only an outer
+        // endpoint can fail the inverse mapping.
+        Ok((
+            self.opt_of(lo).unwrap_or(f64::NEG_INFINITY),
+            self.opt_of(hi).unwrap_or(f64::INFINITY),
+        ))
     }
 }
 
@@ -111,6 +188,11 @@ impl Problem {
         let f = self.f.get(&self.x, self.m, self.p);
         f.eval(theta);
         f.output_into(0, out);
+        self.weighted_sse(out)
+    }
+
+    /// Σ r² for predictions in `out`, in place converted to weighted residuals.
+    fn weighted_sse(&self, out: &mut [f64]) -> f64 {
         let mut sse = 0.0;
         if let (Some(w), Some(y)) = (&self.w, &self.raw_y) {
             for ((o, y), w) in out.iter_mut().zip(y).zip(w) {
@@ -124,6 +206,22 @@ impl Problem {
             }
         }
         sse
+    }
+
+    /// Loss if the expression ran in float32 on this data; see [`eval_f32`].
+    fn loss_f32(&mut self, theta: &[f64]) -> f64 {
+        let mut pred = eval_f32(&self.f.0, &self.x, theta, self.m);
+        self.loss(self.weighted_sse(&mut pred))
+    }
+
+    fn weight_columns(&self, s: &mut [f64]) {
+        if let Some(w) = &self.w {
+            for chunk in s.chunks_mut(self.m) {
+                for (v, wi) in chunk.iter_mut().zip(w) {
+                    *v *= wi;
+                }
+            }
+        }
     }
 
     pub fn derivative_tape(&mut self) -> &mut Bound {
@@ -140,13 +238,7 @@ impl Problem {
             let col = &mut s[j * m..(j + 1) * m];
             fj.output_into(1 + j, col);
         }
-        if let Some(w) = &self.w {
-            for j in 0..self.p {
-                for (v, wi) in s[j * m..(j + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
-        }
+        self.weight_columns(s);
     }
 
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
@@ -163,13 +255,7 @@ impl Problem {
             let register = if nonlinear_only { c } else { j + 1 };
             tape.output_into(register, &mut s[c * m..(c + 1) * m]);
         }
-        if let Some(w) = &self.w {
-            for c in 0..self.nonlin.len() {
-                for (v, wi) in s[c * m..(c + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
-        }
+        self.weight_columns(s);
     }
 
     /// Weighted target `w (y − c)` and basis `w Φ` at θ (α ignored).
@@ -194,11 +280,7 @@ impl Problem {
             for ((v, yi), wi) in target.iter_mut().zip(y).zip(w) {
                 *v = weighted_difference(*yi, *v, *wi);
             }
-            for k in 0..self.lin.len() {
-                for (v, wi) in s[k * m..(k + 1) * m].iter_mut().zip(w) {
-                    *v *= wi;
-                }
-            }
+            self.weight_columns(s);
         } else {
             for (v, y) in target.iter_mut().zip(&self.y_eff) {
                 *v = y - *v;
@@ -208,6 +290,86 @@ impl Problem {
 
     pub fn loss(&self, sse: f64) -> f64 {
         sse * self.inv_scale
+    }
+
+    /// First data column (for single-variable start estimators).
+    pub(crate) fn column0(&self) -> Option<&[f64]> {
+        self.x.first().map(Vec::as_slice)
+    }
+}
+
+/// Evaluate output 0 of `prog` with every register in float32, returned promoted to float64. Data,
+/// parameters and constants are cast to float32 on entry and each op's
+/// result is rounded to float32 before the next op, with scalars broadcast
+/// exactly as in [`Bound::eval`]; casts of out-of-range values give
+/// infinity, which then propagates per IEEE arithmetic. Ops are evaluated
+/// in float64 on the float32 operands and rounded back: for `+ - * /` and
+/// sqrt that is bit-identical to float32 arithmetic (the float64 product /
+/// sum / quotient of float32 operands needs no second rounding), and for
+/// transcendentals it is within 1 ulp of a native float32 libm. This is a
+/// plain per-register interpreter (no slot reuse); rescoring is opt-in and
+/// per candidate, never on the solver's hot path.
+fn eval_f32(prog: &Program, vars: &[Vec<f64>], theta: &[f64], m: usize) -> Vec<f64> {
+    let at = |v: &[f32], i: usize| v[if v.len() == 1 { 0 } else { i }];
+    let mut rs: Vec<Vec<f32>> = Vec::with_capacity(prog.ops.len());
+    for op in &prog.ops {
+        let values = match *op {
+            Op::Const(c) => vec![c as f32],
+            Op::Var(j) => vars[j as usize].iter().map(|&v| v as f32).collect(),
+            Op::Param(j) => vec![theta[j as usize] as f32],
+            Op::Un(u, a) => rs[a as usize]
+                .iter()
+                .map(|&x| un_f(u, x as f64) as f32)
+                .collect(),
+            Op::PowI(a, n) => rs[a as usize]
+                .iter()
+                .map(|&x| (x as f64).powi(n) as f32)
+                .collect(),
+            Op::Bin(b, a, c) => {
+                let (x, y) = (&rs[a as usize], &rs[c as usize]);
+                let w = x.len().max(y.len());
+                (0..w)
+                    .map(|i| bin_f(b, at(x, i) as f64, at(y, i) as f64) as f32)
+                    .collect()
+            }
+            Op::Select(c, a, b) => {
+                let (cond, yes, no) = (&rs[c as usize], &rs[a as usize], &rs[b as usize]);
+                let w = cond.len().max(yes.len()).max(no.len());
+                (0..w)
+                    .map(|i| match at(cond, i) {
+                        v if v.is_nan() => v,
+                        v if v != 0.0 => at(yes, i),
+                        _ => at(no, i),
+                    })
+                    .collect()
+            }
+        };
+        rs.push(values);
+    }
+    match rs[prog.outputs[0][0] as usize].as_slice() {
+        [x] => vec![f64::from(*x); m],
+        v => v.iter().map(|&x| f64::from(x)).collect(),
+    }
+}
+
+impl Compiled {
+    /// Both losses of every candidate on one dataset, in candidate order:
+    /// `(float64 loss, float32 loss)` as in `Problem::loss_f32`. Rank by
+    /// the float32 loss (non-finite last) to select for float32 deployment
+    /// while retaining the float64 loss for comparison. `data.p0` is unused.
+    pub fn rescore(&self, data: Data, candidates: &[Vec<f64>]) -> Result<Vec<(f64, f64)>, String> {
+        let p = self.params.len();
+        if let Some(c) = candidates.iter().find(|c| c.len() != p) {
+            return Err(format!("candidate length {} != {} parameters", c.len(), p));
+        }
+        let mut prob = Problem::new(self, data.x, data.y, data.w)?;
+        let mut buf = vec![0.0; prob.m];
+        let mut scores = Vec::with_capacity(candidates.len());
+        for theta in candidates {
+            let sse = prob.residual(theta, &mut buf);
+            scores.push((prob.loss(sse), prob.loss_f32(theta)));
+        }
+        Ok(scores)
     }
 }
 
@@ -233,6 +395,66 @@ mod tests {
     }
 
     #[test]
+    fn float32_rescoring_reverses_a_cancellation_ranking() {
+        // y = 1 + x. Candidate 0 reaches it by cancelling 1e8-scale terms
+        // that differ by 1: exact in float64, lost when a and b are cast to
+        // float32 (spacing 8 there). Candidate 1 is well conditioned but
+        // slightly off in float64, and stays slightly off in float32.
+        let model = compile("a - b + c*x", &["x".into()], None).unwrap();
+        let (x, y) = (vec![0.0, 1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0, 4.0]);
+        let cands = vec![
+            vec![100_000_001.0, 100_000_000.0, 1.0],
+            vec![1.0, 0.0, 1.001],
+            vec![1e39, 1e39, 1.0],
+        ];
+        let data = |x: Vec<f64>, y: Vec<f64>| Data {
+            x: vec![x],
+            y,
+            ..Default::default()
+        };
+        let s = model.rescore(data(x.clone(), y.clone()), &cands).unwrap();
+        // Independent float32 reference, op by op, scored in float64.
+        let reference = |t: &[f64]| {
+            let (a, b, c) = (t[0] as f32, t[1] as f32, t[2] as f32);
+            let sse: f64 = x
+                .iter()
+                .zip(&y)
+                .map(|(&xi, &yi)| {
+                    let r = f64::from(a - b + c * xi as f32) - yi;
+                    r * r
+                })
+                .sum();
+            sse / x.len() as f64
+        };
+        assert_eq!(s[0].0, 0.0);
+        assert_eq!(s[0].1, reference(&cands[0]));
+        assert_eq!(s[0].1, 1.0); // cast of the final float64 prediction would give 0
+        assert!(s[1].0 > 0.0 && (s[1].1 - reference(&cands[1])).abs() < 1e-12);
+        assert!(
+            s[0].0 < s[1].0 && s[1].1 < s[0].1,
+            "rankings reverse: {s:?}"
+        );
+        assert!(s[2].1.is_nan(), "float32 overflow (inf - inf): {s:?}");
+        // Well-conditioned control: both rankings agree, at the reference values.
+        let control = [vec![2.0, 1.0, 1.0], vec![1.0, 0.0, 1.001]];
+        let s = model.rescore(data(x.clone(), y.clone()), &control).unwrap();
+        assert_eq!(s[0], (0.0, 0.0));
+        assert!(s[0].0 < s[1].0 && s[0].1 < s[1].1, "{s:?}");
+        assert!((s[1].1 - reference(&control[1])).abs() < 1e-12);
+        assert!(model
+            .rescore(data(vec![0.0], vec![0.0]), &[vec![1.0, 2.0]])
+            .is_err());
+        let sel = compile("where(x > a, b, c)", &["x".into()], None).unwrap();
+        let s = sel
+            .rescore(
+                data(vec![0.0, 1.0, 2.0], vec![20.0, 10.0, 10.0]),
+                &[vec![0.5, 10.0, 20.0]],
+            )
+            .unwrap();
+        assert_eq!(s, vec![(0.0, 0.0)]);
+    }
+
+    #[test]
     fn weighted_projection_subtracts_offset_before_scaling() {
         let model = compile("a*x + 1e16*exp(b)", &["x".into()], None).unwrap();
         let mut prob =
@@ -241,5 +463,70 @@ mod tests {
         let mut phi = DMatrix::zeros(1, 1);
         prob.separable_target(&[0.0, 0.0], &mut target, &mut phi);
         assert_eq!(target, [-0.2]);
+    }
+
+    #[test]
+    fn transform_roundtrips_and_derivatives_match_finite_differences() {
+        for (t, theta, z) in [
+            (Transform::Log, 3.7, 1.3),
+            (Transform::Logit(-2.0, 5.0), 1.1, 0.4),
+            (Transform::Logit(0.0, 1.0), 0.25, -1.1),
+        ] {
+            assert!((t.phys(t.opt_of(theta).unwrap()) - theta).abs() < 1e-12);
+            assert!((t.opt_of(t.phys(z)).unwrap() - z).abs() < 1e-12);
+            let h = 1e-6;
+            let fd = (t.phys(z + h) - t.phys(z - h)) / (2.0 * h);
+            assert!((t.deriv(z) - fd).abs() < 1e-6 * fd.abs().max(1.0), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn transform_domains_and_bounds_are_handled() {
+        assert_eq!(Transform::Log.opt_of(0.0), None);
+        assert_eq!(Transform::Log.opt_of(-1.0), None);
+        assert_eq!(Transform::Log.opt_of(f64::NAN), None);
+        assert_eq!(Transform::Logit(0.0, 1.0).opt_of(0.0), None);
+        assert_eq!(Transform::Logit(0.0, 1.0).opt_of(1.0), None);
+        assert!(Transform::Logit(1.0, 1.0)
+            .z_bounds(f64::NEG_INFINITY, f64::INFINITY)
+            .is_err());
+        assert!(Transform::Logit(0.0, f64::INFINITY)
+            .z_bounds(0.0, 1.0)
+            .is_err());
+        // A log bound at or below zero is unreachable: no lower bound in z.
+        assert_eq!(
+            Transform::Log.z_bounds(-3.0, f64::INFINITY),
+            Ok((f64::NEG_INFINITY, f64::INFINITY))
+        );
+        assert_eq!(
+            Transform::Log.z_bounds(2.0, 8.0),
+            Ok((2.0f64.ln(), 8.0f64.ln()))
+        );
+        assert!(Transform::Log.z_bounds(f64::NEG_INFINITY, 0.0).is_err());
+        // Logit endpoints map to unbounded z; disjoint bounds are rejected.
+        assert_eq!(
+            Transform::Logit(0.0, 1.0).z_bounds(0.0, 1.0),
+            Ok((f64::NEG_INFINITY, f64::INFINITY))
+        );
+        assert!(Transform::Logit(0.0, 1.0).z_bounds(2.0, 3.0).is_err());
+        assert!(Transform::Logit(0.0, 1.0).z_bounds(0.5, 0.5).is_ok());
+        // A span that overflows f64 is rejected (phys/deriv would overflow);
+        // a merely huge finite span is accepted with a finite derivative.
+        assert!(Transform::Logit(-1e308, 1e308)
+            .z_bounds(f64::NEG_INFINITY, f64::INFINITY)
+            .is_err());
+        let wide = Transform::Logit(0.0, 1e200);
+        assert!(wide.z_bounds(f64::NEG_INFINITY, f64::INFINITY).is_ok());
+        assert_eq!(Transform::Logit(-1e200, 1e200).deriv(0.0), 5e199);
+        let z = wide.opt_of(1e199).unwrap();
+        let d = wide.deriv(z);
+        assert!(d.is_finite() && (d - 9e198).abs() < 1e-12 * 9e198, "{d}");
+        // Vector helpers: an invalid transformed start fails the whole vector.
+        let spec = [None, Some(Transform::Log)];
+        assert_eq!(
+            crate::tracker::to_opt_vec(&spec, &[1.0, 2.0]),
+            Some(vec![1.0, 2.0f64.ln()])
+        );
+        assert_eq!(crate::tracker::to_opt_vec(&spec, &[1.0, 0.0]), None);
     }
 }

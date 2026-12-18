@@ -184,3 +184,29 @@ def test_every_case_alternates_abba_and_baab_between_passes(monkeypatch):
     logs = [timing.one_pass("A", "B", timed, k)["cases"] for k in (0, 1)]
     for case in logs[0]:
         assert logs[0][case] + logs[1][case] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(
+    "experiment,quality,timing",
+    [
+        ("", "portable", "native"),
+        ("native", "native", "native"),
+        ("portable-timing", "portable", "portable"),
+    ],
+)
+def test_stage_inputs_preserve_measurement_environments(monkeypatch, experiment, quality, timing):
+    monkeypatch.setattr(run, "stage_cases", lambda stage: {"timed": ["native", stage]})
+    monkeypatch.setattr(run, "portable_stage_cases", lambda stage: {"timed": ["portable", stage]})
+    cases, timed = run.stage_inputs("ltc", run.Experiment.parse(experiment))
+    assert cases["timed"] == [quality, "ltc"]
+    assert timed == [timing, "ltc"]
+
+
+def test_portable_pin_error_stops_timing(monkeypatch):
+    def invalid(stage):
+        raise ValueError("panel digest mismatch")
+
+    monkeypatch.setattr(run, "stage_cases", lambda stage: {"timed": []})
+    monkeypatch.setattr(run, "portable_stage_cases", invalid)
+    with pytest.raises(ValueError, match="digest mismatch"):
+        run.stage_inputs("stc", run.Experiment())

@@ -20,13 +20,13 @@ struct Bounds {
 }
 
 impl Bounds {
-    fn new(n: usize, lower: &Option<Vec<f64>>, upper: &Option<Vec<f64>>) -> Option<Bounds> {
+    fn new(n: usize, lower: &Option<Vec<f64>>, upper: &Option<Vec<f64>>) -> Bounds {
         let fill =
             |b: &Option<Vec<f64>>, v| DVector::from_vec(b.clone().unwrap_or_else(|| vec![v; n]));
-        (lower.is_some() || upper.is_some()).then(|| Bounds {
+        Bounds {
             lo: fill(lower, f64::NEG_INFINITY),
             hi: fill(upper, f64::INFINITY),
-        })
+        }
     }
 
     /// Variables not held by an active bound, and the gradient (cosine) test over them.
@@ -74,6 +74,7 @@ pub enum Status {
     Converged,
     Stalled,
     Deadline,
+    Limit(&'static str),
     Failure(String),
 }
 
@@ -83,6 +84,7 @@ impl Status {
             Status::Converged => "converged",
             Status::Stalled => "stalled",
             Status::Deadline => "deadline",
+            Status::Limit(limit) => limit,
             Status::Failure(_) => "failure",
         }
     }

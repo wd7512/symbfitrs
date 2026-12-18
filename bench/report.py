@@ -5,7 +5,7 @@ import json
 import pandas as pd
 
 from .reference import LEVELS, TITLES
-from .scoring import ranking_scores, rates, score, sensitivity
+from .scoring import ranking_scores, rates, score, sensitivity, success_table
 
 
 def load_records(path):
@@ -35,7 +35,7 @@ def coverage(group):
     return f"{group.problem.nunique()} problems · {(group.outcome == 'completed').sum()}/{len(group)} capped fits completed"
 
 
-def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
+def build_report(records, out_dir, run_info=None, plot=True):
     meta, fits, tail = load_records(records)
     budgets = meta["config"]["budgets_ms"]
     df = score(meta, fits)
@@ -65,6 +65,7 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
                     "reference_status",
                     "ref",
                     "improved",
+                    "improvement",
                 ]
             ].to_dict("records")
         ],
@@ -75,7 +76,8 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
     df.to_csv(out_dir / "checkpoints.csv", index=False)
     for key in ("dataset", "p", "model"):
         rates(df, ["dataset", key] if key == "model" else [key]).to_csv(out_dir / f"by_{key}.csv")
-    rates(df).to_csv(out_dir / "success.csv")
+    success = success_table(df)
+    success.to_csv(out_dir / "success.csv")
     sensitivity(df).to_csv(out_dir / "sensitivity.csv")
     per = df.groupby(["objective", "solver", "problem", "budget_ms"])
     multi = per[list(LEVELS)].any()
@@ -89,12 +91,13 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
     lines.extend(
         [
             "Independent capped fits at each budget. Equal weight per problem after averaging scheduled starts. Smallest pass is the median smallest successful cap per start, in ms. It does not measure a first hit within one trajectory.",
+            "Each cell shows all scheduled / supported success. Only explicit unsupported calls leave the second denominator. See success.csv for counts at every cap.",
             "Targets use max(atol, rtol × |reference|) per coordinate or loss. See manifest.json for effective tolerances, scales and sources.",
             "",
         ]
     )
     for obj, group in df.groupby("objective", sort=False):
-        table = rates(group).droplevel("objective")
+        table = success.loc[obj]
         final = group[group.budget_ms == cap]
         composition = ", ".join(
             f"{k} ({v})" for k, v in group.groupby("dataset").problem.nunique().items()
@@ -111,6 +114,7 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
         if obj == "competitive":
             lines.extend(
                 [
+                    f"Smaller caps beat the final-cap reference on {group.improved.sum()} calls. Largest absolute improvement: {group.improvement.max():.6g}. See checkpoints.csv for individual differences.",
                     f"Unavailable references: {group.loc[group.ref.isna(), 'problem'].nunique()} problems. Reasons by problem: {group.drop_duplicates('problem').reference_status.value_counts().to_dict()}",
                     "",
                 ]
@@ -127,7 +131,11 @@ def build_report(records, out_dir, run_info=None, t_invocation=None, plot=True):
                 ]
             )
             for solver, g in group.groupby("solver"):
-                cells = [f"{table.loc[(solver, b), level]:.1%}" for b in budgets]
+                cells = []
+                for b in budgets:
+                    row = table.loc[solver, b]
+                    conditional = f"{row[f'supported_{level}']:.1%}" if row.supported else "—"
+                    cells.append(f"{row[level]:.1%} / {conditional}")
                 hit = g[g[level]].groupby(["problem", "start"]).budget_ms.min()
                 g = g[g.budget_ms == cap]
                 median = f"{hit.median():g} ({len(hit)}/{len(g)})" if len(hit) else "— (0)"

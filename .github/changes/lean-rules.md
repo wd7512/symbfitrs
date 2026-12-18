@@ -1,0 +1,1 @@
+Docs: add a "Keep it lean" section to CONTRIBUTING.md — one proven gain per PR, delete zero-gain code instead of hiding it behind flags, no wholesale explore-branch ports, line budgets are ceilings not targets, report lines per gained case / per %M.

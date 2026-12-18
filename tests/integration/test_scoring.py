@@ -6,7 +6,7 @@ import pytest
 from bench.fitter.run import merge_records
 from bench.manifest import plan
 from bench.reference import Policy, Target
-from bench.scoring import parameter_error, rates, score
+from bench.scoring import parameter_error, rates, score, success_table
 from bench.suites.synthetic import make_problem
 
 
@@ -188,3 +188,53 @@ def test_no_cross_experiment_merge(tmp_path):
     part.write_text(json.dumps(dict(experiment(p), type="meta")))
     with pytest.raises(ValueError, match="incompatible"):
         merge_records(experiment(p), [(part, ["a"])], tmp_path / "out")
+
+
+def test_smaller_cap_beats_frozen_final_reference():
+    p = problem()
+    p.objective, p.symmetry = "competitive", "identity"
+    p.generating_params = p.ref_loss = None
+    rows = score(
+        experiment(p),
+        [
+            fit(p, budget=1, best_loss=0.25),
+            fit(p, start="far", budget=1, best_loss=0.01, elapsed_ms=2),
+            fit(p, best_loss=0.75),
+            fit(p, start="far", best_loss=1),
+        ],
+    )
+    assert (rows.ref == 0.75).all()
+    assert rows.improved.sum() == 1
+    assert rows.improvement.tolist() == [0.5, 0, 0, 0]
+    assert rows.strict.tolist() == [True, True, False, False]
+
+
+def test_supported_rates_keep_timeouts_and_late_calls():
+    a, b = problem(32), problem(34)
+    meta = experiment(a, b, solvers=("a", "b"))
+    meta["skips"] = {"b": {a.pid: "unsupported", b.pid: "unsupported"}}
+    rows = score(
+        meta,
+        [
+            fit(a, best_loss=0),
+            fit(a, start="far", status="unsupported"),
+            fit(b, status="timeout"),
+            fit(b, start="far", elapsed_ms=6),
+        ],
+    )
+    table = success_table(rows)
+    row = table.loc["fixed", "a", 5]
+    assert (row.scheduled, row.supported, row.deadline, row.late) == (4, 3, 1, 1)
+    assert row.strict == 0.25 and row.supported_strict == 0.5
+    assert np.isnan(table.loc[("fixed", "b", 5), "supported_strict"])
+
+
+def test_release_and_smoke_configs_share_roster_and_caps():
+    from bench.config import CONFIG_DIR, SUITES, benchmark_config
+    from bench.experiment import load_config
+    from bench.figure import comparison
+
+    release = [benchmark_config(s) for s in SUITES if s != "sagefit_spb"]
+    smoke = (CONFIG_DIR / "smoke").glob("*.toml")
+    for paths, grid in [(release, [1, 10]), (smoke, [5, 25])]:
+        assert comparison([load_config(p) for p in paths], "combined").budgets_ms == grid

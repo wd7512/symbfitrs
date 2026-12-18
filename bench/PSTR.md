@@ -1,4 +1,4 @@
-# Corporate investment panel smooth-transition regression (observational pilot)
+# Corporate investment panel smooth-transition regression (observational data)
 
 Historical **observational** economic panel data, not a controlled experiment
 (labelled as such per #228). Source: Hansen (1999), *Threshold effects in
@@ -9,13 +9,8 @@ pstar.dat investment data. **Rights caveat:** the archive states no data
 licence, so no permissive reuse right is claimed and nothing is redistributed
 by this repository — `uv run python -m bench.fetch_pstr` downloads the pinned
 archive to the caller's machine and converts `invest.txt` locally into
-`data/external/pstr_investment/panel.csv` (gitignored). Treat this pilot like
-the noncommercial Stringer suite: opt-in, fetched, never bundled. The authors
-provide the data for replication, but that is not a permissive licence:
-written permission will be sought before this suite is promoted into any
-publicly distributed benchmark, and until then the implementation is retained
-as a segregated research pilot only. The PSTR R-package (GPL) Hansen99 dataset
-is *not* used.
+`data/external/pstr_investment/panel.csv` (gitignored). Written permission for redistribution
+is pending. The PSTR R-package (GPL) Hansen99 dataset is not used.
 
 ## Panel construction (deterministic, in the loader)
 
@@ -59,6 +54,14 @@ fixed OLS reference), while the eight smooth problems are *competitive
 optimisation* against a best-found reference -- validation tables report
 the two groups separately and never pooled. Run
 `uv run python -m bench run pstr_investment --no-plot` and `--fitter` after
-fetching; see PR #233 for validation tables. No solver, gate, smoke or chart
-changes; the PSTR paper's two-threshold sharp specification of Hansen (1999)
-is not reproduced.
+fetching. See PR #233 for validation tables.
+
+## Panel v4
+
+The 16 linear fits qualify for timing. The 16 smooth fits remain in the
+full pre-release workload only. Smoke, charts, the PR gate and pre-release
+fetch the archive on the runner. The loader verifies the SHA-256 digest of
+the converted CSV. A network failure or digest mismatch stops the job.
+Smoke and chart artifacts exclude exported problem files, including
+the transformed inputs in `problems.json`. Keep these files local pending
+permission to distribute the prepared dataset.

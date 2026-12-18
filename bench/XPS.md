@@ -79,5 +79,4 @@ inside start detection). Validation: fetcher + loader counts above, then
 `uv run python -m bench run xps_spectra --no-plot` and `--fitter --no-plot`
 at the merged head (see PR #231 for tables). Budgets [1, 10, 100, 500, 1000] ms
 keep short checkpoints for the 5–18 parameter models while giving the
-26–34 parameter pseudo-Voigt models an empirically used upper rung; no
-gate, smoke, chart or production-solver changes.
+26–34 parameter pseudo-Voigt models an empirically used upper rung. Panel v4 uses the compact configuration.

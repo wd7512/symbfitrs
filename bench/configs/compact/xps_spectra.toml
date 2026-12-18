@@ -1,0 +1,13 @@
+# Compact gate pool: 7 spectra x 6 peak counts x 3 families x 2 starts = 252 cases
+# (the pilot default; max_spectra=7 keeps every core region represented).
+name = "xps_spectra"
+seed = 42
+budgets_ms = [1, 10, 100, 500, 1000]
+worker_deadline_s = 900
+watchdog_s = 1000
+
+[[datasets]]
+kind = "xps_spectra"
+path = "data/external/xps_spectra/manifest.json"
+peak_counts = [1, 2, 3, 4, 6, 8]
+max_spectra = 7

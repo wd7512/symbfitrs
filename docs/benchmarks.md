@@ -96,7 +96,8 @@ decrease with time. Markers use a logarithmic time axis.
 of their budget grids before fitting. The five bundled release suites share
 1, 5, 10 and 25 ms. Each suite starts from its configured seed. The comparison
 requires a common roster and writes the combined specification to `comparison.json`.
-Optional datasets can join the same command after preparation.
+The ten-suite hosted comparison adds soil, E. coli, XPS, PSTR and impedance.
+Its shared grid is 1 and 10 ms. The smoke configs use 5 and 25 ms.
 
 ### Fixed and competitive losses
 
@@ -115,6 +116,19 @@ problem. A missing smaller cap only fails that attempt. If no final call qualifi
 R is unavailable. The distribution uses positive excess divided by
 `max(abs(R), 1e-12 * loss_scale)`. Improvements and ties appear at zero.
 Missing mass includes unsuccessful terminations and unavailable references.
+
+An independent shorter run can beat the final-cap best. It passes without
+changing R or the scores of other fits. The summary counts these calls and
+gives the largest difference. For each eligible improvement, `improvement` in
+the manifest and checkpoints is R minus loss in that problem's loss units.
+Other calls record zero. R only describes the final cap.
+
+`success.csv` reports scheduled and supported counts, deadlines (including
+timeouts), late returns and both success rates by objective, solver and cap.
+The charts use all scheduled calls. The conditional rate removes only explicit
+unsupported calls before averaging starts and then problems. Problems without
+supported starts drop out of that rate. An empty denominator is shown as a dash.
+Missing attempts, deadlines and late returns still count as failures.
 
 ### Declaring precision
 

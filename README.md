@@ -52,33 +52,56 @@ in Python. In Rust, set `FitOptions::record_history`. History records elapsed
 times and strictly improving losses. History is empty by default. Accepted steps and nonfinite
 evaluation counts are available in either mode.
 
+Use `Model.validate_output_bounds(grid, result, lower=..., upper=...)` to check the fitted curve
+on a separate grid against scalar or pointwise output limits; `mode="reject"` raises `ValueError`
+(carrying the `BoundsReport`) instead of returning it. Only the supplied grid points are checked,
+so a spike between points can be missed: a feasible report does not guarantee the curve stays
+inside the limits off-grid, and a finer grid is needed where the curve bends sharply.
+
 ## Benchmarks
 
-The [benchmark reports](docs/benchmarks.md) answer three separate questions.
+symbfitrs 0.4.0 as installed from PyPI. Share of fits reaching each suite's loose (top) and strict (bottom) target against time per fit, one thread per fit:
 
-- **Parameter recovery** — did the fit recover every identifiable generating parameter?
-- **Fixed reference** — did the fit reach an independently established loss?
-- **Competitive optimisation** — did the fit match this experiment’s best observed loss?
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-dark.png"><img alt="Share of fits reaching the target against time per fit, one panel per suite at a loose and a strict target. symbfitrs leads every suite at 1 ms: 100% / 100% on NIST against 91% / 87% for native Ceres with autodiff, and 99% / 99% on the synthetic suite against 64% / 59%; PyTorch Adam reaches almost no targets in the time shown" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-light.png"></picture>
 
-Each chart shows loose and strict accuracy. Scheduled starts count even when fits fail.
-The reports show the fraction of starts passing for each problem, averaged equally over problems.
-A best-found loss can change with the solver roster and budget. It carries no certification.
+Parallel fits (1 to 5 at once) are charted in [docs/benchmarks-parallel.md](docs/benchmarks-parallel.md).
 
-### Reproduce
+Speed-up in clearing a queue of 1,123 fits, 100 ms budget per fit. The runner exposed 4 vCPUs
+as 2 physical cores with 2 threads each, recorded in the same sweep: scaling is near-linear to 2
+workers, and the third to fifth workers share cores through SMT.
 
-The [compact configs](bench/configs/compact)
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-dark.png"><img alt="Speed-up in clearing a queue of 1,123 fits on a runner with 2 physical cores and 4 hardware threads, with 1 to 5 workers: 1.99x with 2 workers, 2.38x with 3, 2.73x with 4 and 2.94x with 5; wall time 9.1 s with one worker, 3.1 s with five" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-light.png"></picture>
+
+### Method for the published charts
+
+- **Suites:** NIST StRD, Moré–Garbow–Hillstrom, FitBenchmarking, Stringer 2019, synthetic up to 99 parameters; SAGE-Fit when fetched.
+- **Baselines at their best setting:** Ceres in C++ with automatic differentiation on the same compiled expressions, tolerances tightened to 1e-15 (its defaults stop at a relative change of 1e-6); iminuit with `tol=1e-6`; SciPy, GSL, lmfit and Optimistix at their defaults.
+- **Line styles:** solid is native with exact derivatives; dashed is driven from Python with finite-difference Jacobians, except PyTorch, which uses autograd.
+- **PyTorch Adam:** the usual defaults (lr 1e-3), with autograd on the same SymPy expressions.
+- **Timing:** setup (compiling, building Ceres's problem, PyTorch's first step) is not timed for any solver.
+- **Queue throughput:** 1,123 fits at a 100 ms budget per fit; every fit that settles on its own gives the same loss at every worker count.
+- **Version:** symbfitrs 0.4.0, the PyPI wheel; the native Ceres and GSL baselines are built against the 0.4.0 source, since they evaluate models with its expression tapes.
+- **Machine:** one sweep on a GitHub-hosted `ubuntu-24.04` runner (AMD EPYC 9V45, 4 vCPUs on 2 physical cores with 2 threads each; single-thread runs pinned to one logical CPU) by `.github/workflows/benchmark-charts.yml`, recorded in `docs/benchmark-manifest.json` with the libraries' versions. Hosted runners vary in CPU, so absolute times move between sweeps; the comparison between solvers in one sweep is what the charts show.
+
+More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/baselines.py`.
+
+### Independent capped comparisons
+
+The [current reports](docs/benchmarks.md) score parameter recovery, fixed reference
+loss and experiment best-found loss separately. Each solver starts afresh at each
+cap. The published 0.4.0 charts above used the earlier timing protocol.
+
+The current [compact configs](bench/configs/compact)
 sample 50 Stringer cells across all ten equations (500 fits). The synthetic comparison
 uses ten curves per family and size, each with near and far starts. It retains the three
 scalable families through p=99 and adds [ten shapes](bench/suites/shapes.py) covering peaks,
-growth, kinetics, modulated signals and three-variable models. That gives 500 synthetic starts
-and 1,226 starts across five suites per solver and cap. The parallel runs omit MGH, leaving a 1,123-start queue.
+growth, kinetics, modulated signals and three-variable models. That gives 500 synthetic fits
+and 1,226 fits across five suites. The parallel runs omit MGH, leaving a 1,123-fit queue.
 Regenerate both baseline and fitter records together.
 For the earlier sample sizes pass an explicit path such as
-`bench/configs/synthetic_scale.toml`. The [gate panel](bench/panel/panel-v3.json) selects from 2,769 pinned
-pre-release cases. STC times 119 cases and checks 21 additional frontier cases. LTC
-times 1,066 and checks 201 more. Both time all ten new shapes.
+`bench/configs/synthetic_scale.toml`. The [calibrated gate](docs/calibration/panel-v5.md) runs separately.
 
-The separate `bench run synthetic_scale --fitter` command also writes `results/synthetic_scale_rust/scale.jsonl`.
+The synthetic `--fitter` run also writes `results/synthetic_scale_rust/scale.jsonl`.
 This separate package-only diagnostic fits one near start for coupled tanh and exponential
 mixtures at p=128, 256, 512 and 999 with 4p observations. It logs compilation and fit times,
 steps and initial and final raw mean squared errors. Solver budgets are 250, 500, 1500 and 5000 ms respectively.
@@ -86,8 +109,8 @@ A deadline can overrun during dense algebra. The watchdog allows 8, 8, 12 and 20
 setup (eight runs, 96 seconds of timeout allowance). A `watchdog` row means the process
 timed out. These rows are excluded from pooled scores, parallel runs and the gate.
 
-Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). The [benchmark inputs](bench/fixtures/README.md) ship with the Git checkout.
-Once the dependencies are installed, preparation works offline. The Stringer
+Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). The [benchmark inputs](bench/fixtures/README.md) for the published charts ship with the Git checkout.
+The commands below reproduce the previous suite list offline after installation. The Stringer
 fixture is for noncommercial use only (CC BY-NC 4.0).
 
 ```bash
@@ -96,10 +119,17 @@ uv run --offline --no-sync -m bench.prepare
 uv run python -m bench.figure nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings
 ```
 
+See `results/comparison/` for the manifest, summary, per-start results, tolerance
+sensitivity and four charts per objective.
+
 The optional SAGE-Fit experiment is separate. Running `uv run -m bench.fetch_sagefit`
 clones external Python code that the experiment executes. Only use trusted sources.
 
-The comparison runs each solver afresh at every shared cap. It writes a manifest, summary, per-start results, tolerance sensitivity and four charts per objective under `results/comparison/`. The hosted [chart workflow](.github/workflows/benchmark-charts.yml) packages those files for review.
+The next release chart sweep also includes soil retention, E. coli growth, XPS,
+corporate investment and impedance. For the expanded sweep or the calibrated gate, run
+`uv run --no-sync python -m bench.fetch_pstr` after `bench.prepare`.
+This verifies and converts the [Hansen replication archive](bench/PSTR.md) locally.
+The source and converted panel stay outside the repository.
 
 For iterating on the fitter itself, `python -m bench.jobqueue` is a local queue of quick
 `quick-micro` / `quick-package` runs: one worker executes timing jobs one at a time, so

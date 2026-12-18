@@ -42,6 +42,16 @@ STATUSES = {"converged", "stalled", "deadline", "failure"}
 # weighted/linear-cancellation.
 WORKLOAD_SHA256 = "da7f0dda8afc24267e00f0cf6f36dce9b4ef6a0feaf4b3012d42666ba7128a57"
 COMPACT_SHA256 = "b7ae027ae40328549406041e4bce4da91718375db642f37efaeba44ea1caa892"
+# Panel-v4 candidate workload (experiment branch): the compact pool plus compact pools
+# for the promoted empirical suites (soil, E. coli, XPS, physics/impedance in-tree
+# fixtures; PSTR fetched-only — the pinned archive is downloaded and converted in-job
+# by bench.fetch_pstr, SHA-256 fail-closed, never bundled, pending redistribution
+# permission; see bench/PSTR.md). Pinned separately; the v3 builder above is untouched
+# until/unless a panel-v4 activation is approved.
+COMPACT_V4_SHA256 = "421b919cee82c6e4ff0eb923cf0108395e271f16159b1c96ace025c84349f7e0"
+# Panel-v5 workload: the v4 compact rows verbatim plus the deterministic
+# piecewise frontier cases above. The v4 builder and pin stay intact for history.
+COMPACT_V5_SHA256 = "eb2353aa4440dd373ef7dfeb09d820e0206cd324a51750bf34ffaa52b388195b"
 
 
 @dataclass
@@ -239,7 +249,72 @@ def _weighted_reproducers():
     )
 
 
-def _cases(*, compact=False):
+def _piecewise_cases():
+    """Deterministic piecewise-expression cases (panel v5, #264).
+
+    Builds predating ordered comparisons / ``where`` / ``clip`` cannot compile
+    these expressions at all, so they enter the panel as frontier cases: never
+    solved by the last release, solved by the build that adds the syntax. Starts
+    stay close to the truth as in ``_synthetic`` (the asymmetric widths start
+    equal, the symmetric start the syntax exists for); data is noiseless.
+    """
+    rng = np.random.default_rng(264_001)
+    sizes = (64, 128, 256, 512)
+    for k in range(4):
+        size = sizes[k]
+        x = np.linspace(-2.0, 2.0, size)
+        a, c, wl, wr, p = (
+            rng.uniform(1.5, 3.5),
+            rng.uniform(-0.4, 0.4),
+            rng.uniform(0.3, 0.6),
+            rng.uniform(0.7, 1.1),
+            rng.uniform(1.8, 2.6),
+        )
+        d = (x - c + np.pi) % (2 * np.pi) - np.pi
+        width = np.where(d >= 0, wr, wl)
+        mid = 0.5 * (wl + wr)
+        yield Case(
+            f"piecewise/asym_gaussian/{k:04}",
+            "a*exp(-0.5*(abs(wrap(x-c))/where(wrap(x-c)>=0,wr,wl))**p)",
+            x.tolist(),
+            (a * np.exp(-0.5 * (np.abs(d) / width) ** p)).tolist(),
+            [0.9 * a, c - 0.08, mid, mid, 2.0],
+            1e-16,
+            25.0,
+            truth=[a, c, wr, wl, p],
+        )
+    for k in range(4):
+        size = sizes[k]
+        x = np.linspace(-1.0, 2.0, size)
+        a, b = rng.uniform(0.5, 1.5), rng.uniform(-1.0, 1.0)
+        d = b + rng.uniform(0.8, 1.5)
+        yield Case(
+            f"piecewise/segmented_linear/{k:04}",
+            "where(x>=0.4,a*x+b,a*x+d)",
+            x.tolist(),
+            np.where(x >= 0.4, a * x + b, a * x + d).tolist(),
+            [0.9 * a, b + 0.1, 0.9 * d],
+            1e-16,
+            25.0,
+            truth=[a, b, d],
+        )
+    for k in range(4):
+        size = sizes[k]
+        x = np.linspace(0.0, 3.0, size)
+        a, b, c = rng.uniform(1.0, 3.0), rng.uniform(0.5, 1.5), rng.uniform(-0.5, 0.5)
+        yield Case(
+            f"piecewise/clipped_exp/{k:04}",
+            "a*exp(-b*clip(x,0,1))+c",
+            x.tolist(),
+            (a * np.exp(-b * np.clip(x, 0, 1)) + c).tolist(),
+            [0.9 * a, 1.1 * b, c + 0.05],
+            1e-16,
+            25.0,
+            truth=[a, b, c],
+        )
+
+
+def _cases(*, compact=False, empirical_compact=False):
     cases, _ = _synthetic_panel(SYNTHETIC_CASES)
     cases.extend(_reproducers())
     cases.extend(_weighted_reproducers())
@@ -248,6 +323,15 @@ def _cases(*, compact=False):
     for suite in ("synthetic_scale", "fitbenchmarking", "stringer2019_gratings"):
         directory = CONFIG_DIR / "compact" if compact and suite != "fitbenchmarking" else CONFIG_DIR
         cases.extend(_suite(suite, 25.0, directory))
+    if empirical_compact:
+        for suite in (
+            "soil_retention",
+            "ecoli_growth",
+            "xps_spectra",
+            "pstr_investment",
+            "impedance",
+        ):
+            cases.extend(_suite(suite, 25.0, CONFIG_DIR / "compact"))
     return cases
 
 
@@ -288,6 +372,27 @@ def build_compact_workload() -> list[dict]:
         raise ValueError("duplicate compact workload case id")
     if canonical(rows) != COMPACT_SHA256:
         raise ValueError("the compact workload changed: verify its inputs before re-pinning")
+    return rows
+
+
+def build_compact_v4_workload() -> list[dict]:
+    """Panel-v4 candidate workload: compact pool plus promoted empirical compact pools."""
+    rows = [asdict(case) for case in _cases(compact=True, empirical_compact=True)]
+    if len({r["id"] for r in rows}) != len(rows):
+        raise ValueError("duplicate compact v4 workload case id")
+    if canonical(rows) != COMPACT_V4_SHA256:
+        raise ValueError("the compact v4 workload changed: verify its inputs before re-pinning")
+    return rows
+
+
+def build_compact_v5_workload() -> list[dict]:
+    """Panel-v5 workload: v4 compact rows plus the piecewise frontier cases."""
+    rows = build_compact_v4_workload()
+    rows.extend(asdict(case) for case in _piecewise_cases())
+    if len({r["id"] for r in rows}) != len(rows):
+        raise ValueError("duplicate compact v5 workload case id")
+    if canonical(rows) != COMPACT_V5_SHA256:
+        raise ValueError("the compact v5 workload changed: verify its inputs before re-pinning")
     return rows
 
 

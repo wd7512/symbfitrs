@@ -1,0 +1,1 @@
+Release 0.3.3: version and changelog. Ships the weighted-residual precision fix (#191); the benchmark gate panel update to v4 (five empirical suites) is on dev but bench/ is not part of the installed package.

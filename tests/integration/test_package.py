@@ -1,5 +1,6 @@
 """The installed package: compile, fit and Pool.fit_many."""
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -191,12 +192,118 @@ def test_extended_functions_support_fitting_and_declared_pi():
     assert pi["pi"] == pytest.approx(3.0)
 
 
+def test_mod_is_euclidean_and_rejects_invalid_or_fitted_periods():
+    m = sf.compile("a + b*mod(x, 360)")
+    x = np.array([-370.0, -360.0, -10.0, 0.0, 360.0, 720.0])
+    np.testing.assert_allclose(
+        m.predict(x, [5.0, 2.0]), [705.0, 5.0, 705.0, 5.0, 5.0, 5.0], atol=1e-9
+    )
+    xs = np.array([-10.0, 10.0, 369.5])  # away from the discontinuities at multiples of 360
+    np.testing.assert_allclose(m.jacobian(xs, [5.0, 2.0]), np.c_[np.ones(3), [350, 10, 9.5]])
+    eps = 1e-9
+    np.testing.assert_allclose(
+        m.predict(np.array([360 - eps, 360 + eps]), [0.0, 1.0]), [360 - eps, eps], atol=1e-7
+    )
+    for bad in (
+        "mod(x, 0)",
+        "mod(x, -360)",
+        "mod(x, p)",
+        "mod(x, 360, 1)",
+        "mod(x)",
+        "mod(x, 1e999)",
+    ):
+        with pytest.raises(ValueError):
+            sf.compile(bad)
+
+
+def _euclidean(x, period):
+    r = math.fmod(x, period)
+    if r < 0.0:
+        r += period
+    return 0.0 if r >= period or r == 0.0 else r
+
+
+@pytest.mark.parametrize(
+    ("x", "period", "expected"),
+    [
+        (1e20, 3.0, 1.0),
+        (-1e20, 3.0, 2.0),
+        (-1e-17, 360.0, 0.0),
+        (-1e-300, 3.0, 0.0),
+        (-360.0, 360.0, 0.0),
+        (-370.0, 360.0, 350.0),
+        (1e20, 1e-300, 6.999974332962256e-301),
+        (1e300, 1e-300, 4.891554850853602e-301),
+        (-1e20, 1e-300, 3.000025667037744e-301),
+        (1e-320, 1e300, 1e-320),
+        (-1e-320, 3.0, 0.0),
+    ],
+)
+def test_mod_exact_remainders_match_fmod(x, period, expected):
+    assert _euclidean(x, period) == expected
+    m = sf.compile(f"a + mod(x, {period!r})")
+    got = m.predict(np.array([x]), [0.0])[0]
+    assert got == expected, (x, period, got, expected)
+
+
+def test_mod_is_always_in_range_even_with_tiny_periods():
+    values = [
+        -1e300,
+        -1e20,
+        -720.0,
+        -360.0,
+        -370.0,
+        -1e-300,
+        -0.0,
+        0.0,
+        1e-300,
+        1.0,
+        math.nextafter(360.0, 0.0),
+        math.nextafter(360.0, math.inf),
+        360.0,
+        720.0,
+        1e20,
+        1e300,
+    ]
+    x = np.asarray(values)
+    for period in (3.0, 360.0, 1e-300, 1e-320, 1e300):
+        m = sf.compile(f"a + mod(x, {period!r})")
+        got = m.predict(x, [0.0])
+        assert np.all((got >= 0.0) & (got < period)), (period, got)
+
+
+def test_mod_nonfinite_inputs_and_constant_folding():
+    m = sf.compile("a + mod(x, 3)")
+    got = m.predict(np.array([np.nan, np.inf, -np.inf]), [0.0])
+    assert np.all(np.isnan(got))
+    folded_inf = sf.compile("a + mod(1e999, 3)")
+    assert np.isnan(folded_inf.predict(np.array([0.0]), [0.0])[0])
+    for x, period in [
+        (1e20, 3.0),
+        (-1e20, 3.0),
+        (-1e-300, 3.0),
+        (1e20, 1e-300),
+        (1e300, 1e-300),
+    ]:
+        folded = sf.compile(f"a + b*mod({x!r}, {period!r})")
+        runtime = sf.compile(f"a + b*mod(x, {period!r})")
+        theta = [2.5, -3.0]
+        np.testing.assert_array_equal(runtime.predict([x], theta), folded.predict([0.0], theta))
+        np.testing.assert_array_equal(runtime.jacobian([x], theta), folded.jacobian([0.0], theta))
+
+
+def test_mod_phase_offset_is_fitted_nonlinearly():
+    x = np.linspace(0, 720, 145)
+    # Solving c as linear (it has constant derivative) gave a=4.83, c=-4.83 even from the truth.
+    r = sf.compile("a + mod(x - c, 360)").fit(x, 5 + np.mod(x - 20, 360), p0=[5.0, 20.0])
+    assert r["a"] == pytest.approx(5.0) and r["c"] == pytest.approx(20.0)
+
+
 def _exp_problem():
     x = np.linspace(0, 5, 60)
     return x, 2.0 * np.exp(-0.7 * x) + 0.3
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_trace_is_opt_in_and_starts_at_the_start():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -210,7 +317,6 @@ def test_trace_is_opt_in_and_starts_at_the_start():
     np.testing.assert_allclose(r.trace[-1], r.params)  # accepted updates only improve the loss
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -218,7 +324,7 @@ def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     assert full.steps > 3
     for k in (0, 1, 3):
         r = m.fit(x, y, p0=[1, 1, 0], trace=True, max_steps=k)
-        assert (r.status, r.steps, len(r.trace)) == ("max_steps", k, k + 1)
+        assert (r.status, r.steps, len(r.trace)) == ("max_iterations", k, k + 1)
         np.testing.assert_array_equal(r.trace, full.trace[: k + 1])
         np.testing.assert_array_equal(r.params, r.trace[-1])
     # a cap beyond convergence changes nothing
@@ -226,7 +332,6 @@ def test_max_steps_caps_accepted_updates_and_is_a_trace_prefix():
     assert r.status == full.status and r.steps == full.steps
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_trace_follows_names_order_on_the_fallback_and_linear_paths():
     x, y = _exp_problem()
     lin = sf.compile("a*x + c").fit(x, 3 * x + 1, trace=True)  # fully linear: one solve
@@ -235,7 +340,6 @@ def test_trace_follows_names_order_on_the_fallback_and_linear_paths():
     assert full.trace.shape[1] == 2 and full.steps <= 2
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_deadline_keeps_the_trace_so_far():
     x, y = _exp_problem()
     r = sf.compile("a*exp(-b*x) + c").fit(x, y, p0=[1, 1, 0], budget_ms=0.0, trace=True)
@@ -243,7 +347,6 @@ def test_deadline_keeps_the_trace_so_far():
     assert len(r.trace) in (0, r.steps + 1)  # nothing evaluated, or the steps taken so far
 
 
-@pytest.mark.skip(reason="Re-entry in #14")
 def test_fit_many_trace_matches_fit():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -251,7 +354,7 @@ def test_fit_many_trace_matches_fit():
     pooled = sf.Pool(threads=2).fit_many(jobs, progress=False, trace=True, max_steps=4)
     for (_, xx, yy, p0), got in zip(jobs, pooled, strict=True):
         want = m.fit(xx, yy, p0=p0, trace=True, max_steps=4)
-        assert got.status == want.status == "max_steps" and got.steps == 4
+        assert got.status == want.status == "max_iterations" and got.steps == 4
         np.testing.assert_array_equal(got.trace, want.trace)
     assert sf.Pool(threads=1).fit_many(jobs, progress=False)[0].trace is None
 
@@ -302,7 +405,6 @@ def test_fit_many_takes_bounds_by_name():
         sf.Pool(threads=1).fit_many(jobs, bounds={"aa": (0, None)}, progress=False)
 
 
-@pytest.mark.skip(reason="Re-entry in #11 (several starts)")
 def test_bounds_apply_to_every_start_and_reject_empty_boxes():
     x, y = _exp_problem()
     m = sf.compile("a*exp(-b*x) + c")
@@ -313,7 +415,6 @@ def test_bounds_apply_to_every_start_and_reject_empty_boxes():
         m.fit(x, y, bounds={"b": (np.inf, np.inf)})
 
 
-@pytest.mark.skip(reason="Re-entry in #11")
 def test_several_starts_keep_the_best():
     m = sf.compile("a*sin(c*x)")
     x = np.arange(200) * 0.05
@@ -328,7 +429,6 @@ def test_several_starts_keep_the_best():
         m.fit(x, y, p0=np.ones((1, 2, 2)))
 
 
-@pytest.mark.skip(reason="Re-entry in #11")
 def test_fit_many_takes_several_starts():
     m = sf.compile("a*sin(c*x)")
     x = np.arange(200) * 0.05
@@ -471,10 +571,10 @@ def test_declared_parameter_may_share_a_function_name():
 
 def test_a_malformed_start_fails_only_its_own_job():
     m = sf.compile("a*x + b")
-    with pytest.raises(TypeError):
-        m.fit(X, Y, p0=[[1, 2], [3, 4]])
+    with pytest.raises(ValueError):
+        m.fit(X, Y, p0=np.ones((1, 2, 2)))
     bad, good = sf.Pool(threads=2).fit_many(
-        [(m, X, X, [[1, 2], [3, 4]]), (m, X, X, [1.0, 1.0])], progress=False
+        [(m, X, X, np.ones((1, 2, 2))), (m, X, X, [1.0, 1.0])], progress=False
     )
     assert bad.status == "error" and good.status == "converged"
 

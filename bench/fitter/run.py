@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..topology import cpu_topology
 from ..watchdog import merge_shards, run_worker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -217,9 +218,7 @@ def bench_package(
     deadline = max(budgets)
     meta = dict(doc["meta"])
     if "roster" not in meta:
-        from uuid import uuid4
-
-        meta["run_id"] = uuid4().hex
+        meta["roster"] = list(runs)
     meta["config"] = {**meta.get("config", {}), "solvers": list(runs), "budgets_ms": list(budgets)}
     meta.update(
         type="meta",
@@ -237,6 +236,7 @@ def bench_package(
         thread_env={solver: f"Pool(threads={n})" for solver, n in runs.items()},
         python=platform.python_version(),
         numpy=np.__version__,
+        cpu_topology=cpu_topology(),
         machine=platform.machine(),
         wall_s={},
     )
@@ -379,7 +379,7 @@ def merge_records(plan, parts, out):
             fh.write(json.dumps(r) + "\n")
 
 
-def run(cfg, out_dir: Path, config_path: Path, plot: bool, t_invocation: float, jobs: int = 1):
+def run(cfg, out_dir: Path, config_path: Path, plot: bool, jobs: int = 1):
     import hashlib
 
     from ..report import build_report
@@ -396,6 +396,7 @@ def run(cfg, out_dir: Path, config_path: Path, plot: bool, t_invocation: float, 
     plan["package"] = local_package()[1]
     plan["native_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
     plan["jobs"] = jobs
+    plan["cpu_topology"] = cpu_topology()
     plan["n_jobs"] = (
         len(cfg.budgets_ms)
         * len(plan["roster"])
@@ -425,4 +426,4 @@ def run(cfg, out_dir: Path, config_path: Path, plot: bool, t_invocation: float, 
             print(f"{solver} worker failed: {exc}", file=sys.stderr)
     final = out_dir / "records.jsonl"
     merge_records(plan, parts, final)
-    build_report(final, out_dir, run_info=None, t_invocation=t_invocation, plot=plot)
+    build_report(final, out_dir, plot=plot)

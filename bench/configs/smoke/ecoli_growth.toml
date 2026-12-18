@@ -1,0 +1,10 @@
+name = "smoke_ecoli_growth"
+solvers = ["scipy_trf", "scipy_lm", "scipy_dogbox", "optx_gauss_newton", "optx_lm", "optx_indirect_lm", "optx_dogleg", "ceres_lm", "varpropy", "iminuit_migrad", "iminuit_tight", "lmfit_leastsq", "gsl_lm", "torch_adam"]
+budgets_ms = [5, 25]
+worker_deadline_s = 600
+watchdog_s = 700
+
+[[datasets]]
+kind = "ecoli_growth"
+path = "data/external/ecoli_growth/growth.npz"
+max_conditions = 3

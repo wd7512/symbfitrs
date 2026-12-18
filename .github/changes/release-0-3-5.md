@@ -1,0 +1,1 @@
+Release 0.3.5: version and changelog. Ships piecewise expressions — ordered comparisons, `where(condition, a, b)` and `clip` (#265, measured on the panel v5 gate: LTC S +12, M 1.0061) — following the panel-v5 frontier cases (#266). No API breaks; the expression grammar is extended additively. The benchmark rests on dev (bench/ is not shipped).

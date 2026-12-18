@@ -1,9 +1,12 @@
 //! Per-fit bookkeeping shared by every solver: the cooperative deadline, best-so-far
 //! parameters (timestamped, no late credit at checkpoints), evaluation counters and the
-//! compressed loss history (first value + every strict improvement).
+//! compressed loss history (first value + every strict improvement). The physical →
+//! optimised mapping for transformed parameters (starts and bounds) also lives here:
+//! it is per-fit setup shared by every solver entry point.
 
 use std::time::Instant;
 
+use crate::problem::Transform;
 use crate::solvers::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +25,11 @@ pub struct Tracker {
     /// `sampled_check` calls still to skip before the clock is sampled again.
     checks_to_skip: u32,
     pub(crate) inv_scale: f64,
+    /// Caps on accepted steps and residual evaluations; `None` leaves a counter uncapped.
+    /// Counting is the counters' own: the initial evaluation, every rejected trial and every
+    /// non-finite trial each spend one evaluation, while only accepted steps spend an iteration.
+    pub max_iterations: Option<usize>,
+    pub max_nfev: Option<usize>,
     pub best_loss: f64,
     pub best_theta: Option<Vec<f64>>,
     pub hist_t_ms: Vec<f64>,
@@ -29,7 +37,13 @@ pub struct Tracker {
     pub nfev: usize,
     pub steps: usize,
     pub record_history: bool,
+    /// Accepted iterates when tracing is on: the start first, then every accepted step,
+    /// in parameter order. `None` (the default) keeps tracing out of every evaluation.
+    pub trace: Option<Vec<Vec<f64>>>,
     pub n_nonfinite: usize,
+    /// Which stopping criterion converged the fit: `ftol`, `xtol`, `gtol`, `exact` or
+    /// `linear`; `""` until a fit converges.
+    pub reason: &'static str,
 }
 
 impl Tracker {
@@ -40,6 +54,8 @@ impl Tracker {
             check_every: None,
             checks_to_skip: 0,
             inv_scale,
+            max_iterations: None,
+            max_nfev: None,
             best_loss: f64::INFINITY,
             best_theta: None,
             hist_t_ms: Vec::new(),
@@ -47,7 +63,9 @@ impl Tracker {
             nfev: 0,
             steps: 0,
             record_history: true,
+            trace: None,
             n_nonfinite: 0,
+            reason: "",
         }
     }
 
@@ -107,6 +125,10 @@ impl Tracker {
     }
 
     /// Record a trial with full parameters `theta` and residual sum of squares `sse`.
+    /// Only an improving trial reaches the branch below, which inside the LM loop is
+    /// exactly an accepted step (a rejected trial scores at or above the best so far),
+    /// so tracing the improvement traces the accepted iterates: the start first, then
+    /// one row per accepted step, with no per-step work in the solver loop.
     pub fn record(&mut self, theta: &[f64], sse: f64) -> f64 {
         let loss = sse * self.inv_scale;
         if !loss.is_finite() {
@@ -117,6 +139,9 @@ impl Tracker {
             if self.record_history {
                 self.hist_t_ms.push(self.elapsed_ns() as f64 / 1e6);
                 self.hist_loss.push(loss);
+            }
+            if let Some(trace) = self.trace.as_mut() {
+                trace.push(theta.to_vec());
             }
             self.best_loss = loss;
             match &mut self.best_theta {
@@ -135,6 +160,52 @@ impl Tracker {
             Status::Failure("non-finite Jacobian".into())
         }
     }
+
+    /// Record why the fit converged and return the convergent status.
+    pub fn converged(&mut self, reason: &'static str) -> Status {
+        self.reason = reason;
+        Status::Converged
+    }
+}
+
+/// Physical bounds → optimised bounds, one pair per parameter (identity
+/// entries unchanged, missing sides ±∞); `None` if a transformed parameter's
+/// bounds are infeasible. Missing sides come back as ±∞; the caller decides
+/// whether an all-unbounded result means no bounds at all.
+pub(crate) fn to_opt_bounds(
+    spec: &[Option<Transform>],
+    lower: &Option<Vec<f64>>,
+    upper: &Option<Vec<f64>>,
+) -> Option<(Vec<f64>, Vec<f64>)> {
+    let mut lo_vec = Vec::with_capacity(spec.len());
+    let mut hi_vec = Vec::with_capacity(spec.len());
+    for (i, s) in spec.iter().enumerate() {
+        let l = lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
+        let h = upper.as_ref().map_or(f64::INFINITY, |b| b[i]);
+        let (l, h) = s.map_or(Some((l, h)), |t| t.z_bounds(l, h).ok())?;
+        lo_vec.push(l);
+        hi_vec.push(h);
+    }
+    Some((lo_vec, hi_vec))
+}
+
+/// Reject a trial outside the open domain before it reaches the best-so-far record.
+pub(crate) fn valid_trial(cols: &[Option<Transform>], theta: &[f64]) -> bool {
+    cols.iter().zip(theta).all(|(t, &v)| match t {
+        None => true,
+        Some(Transform::Log) => v > 0.0 && v.is_finite(),
+        Some(Transform::Logit(lo, hi)) => *lo < v && v < *hi,
+    })
+}
+
+/// Physical starts → optimised starts, per parameter; `None` if any transformed
+/// start lies outside its domain. Identity entries pass through unchanged.
+pub(crate) fn to_opt_vec(spec: &[Option<Transform>], theta: &[f64]) -> Option<Vec<f64>> {
+    theta
+        .iter()
+        .zip(spec)
+        .map(|(&t, s)| s.map_or(Some(t), |x| x.opt_of(t)))
+        .collect()
 }
 
 /// Sampling interval for a problem of `m` residuals and `p` parameters. The work

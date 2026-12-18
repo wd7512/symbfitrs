@@ -17,6 +17,11 @@ SUITES = [
     "sagefit_spb",
     "synthetic_scale",
     "stringer2019_gratings",
+    "soil_retention",
+    "ecoli_growth",
+    "xps_spectra",
+    "pstr_investment",
+    "impedance",
 ]
 
 SEED = 42

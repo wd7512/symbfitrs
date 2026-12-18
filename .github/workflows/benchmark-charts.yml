@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      SUITES: nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings
+      SUITES: nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings soil_retention ecoli_growth xps_spectra pstr_investment impedance
       THREAD_SUITES: nist_strd fitbenchmarking synthetic_scale stringer2019_gratings
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -71,6 +71,12 @@ jobs:
         run: uv run --no-sync python -c "from matplotlib import font_manager as f; print(f.findfont('Inter', fallback_to_default=False))"
       - name: Prepare bundled datasets
         run: uv run --offline --no-sync -m bench.prepare
+      - name: Fetch PSTR pilot data (fetched-only, SHA-256 pinned, never bundled)
+        run: uv run --no-sync python -m bench.fetch_pstr
+      - name: Record benchmark CPU topology
+        run: |
+          lscpu
+          lscpu -e=CPU,CORE,SOCKET,ONLINE
       - name: Suites, one core (native and through the package)
         run: |
           taskset -c 0 uv run --no-sync python -m bench.figure $SUITES
@@ -90,6 +96,8 @@ jobs:
           uv run --no-sync python - <<'EOF'
           import json, os, platform, subprocess
           from importlib.metadata import PackageNotFoundError, version
+
+          from bench.topology import cpu_topology
 
           def run(*cmd):
               try:
@@ -118,6 +126,7 @@ jobs:
               "symbfitrs_version": pkg("symbfitrs"),
               "cpu": cpu,
               "n_cpus": str(os.cpu_count()),
+              "cpu_topology": cpu_topology(),
               "pinning": "suites and --fitter runs: taskset -c 0; thread/throughput runs: unpinned",
               "python": platform.python_version(),
               "rustc": run("rustc", "--version"),
@@ -136,7 +145,9 @@ jobs:
         with:
           name: benchmark-charts
           path: |
-            docs/benchmark-*.png
+            docs/benchmark-throughput-*.png
             docs/benchmark-manifest.json
             results/
+            !results/pstr_investment*/**
+            !results/**/problems*.json
           if-no-files-found: warn

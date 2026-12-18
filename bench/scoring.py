@@ -183,7 +183,8 @@ def score(meta, fits):
             row["reference_status"] = reference_status
             loss = row["best_loss"]
             valid = row["outcome"] == "completed"
-            row["improved"] = target.objective == "fixed" and valid and loss < ref
+            row["improved"] = valid and ref is not None and loss < ref
+            row["improvement"] = ref - loss if row["improved"] else 0.0
             for level, tol in tolerances.items():
                 ratio = error = math.inf
                 if valid and target.truth:
@@ -215,6 +216,23 @@ def rates(df, by=()):
     keys = ["objective", "solver", "budget_ms", *by]
     per = df.groupby([*keys, "problem"])[list(LEVELS)].mean()
     return per.groupby(level=keys).mean()
+
+
+def success_table(df):
+    """Exclude only explicit unsupported calls from the conditional rates."""
+    supported = df.outcome != "unsupported"
+    conditional = rates(df[supported]).add_prefix("supported_")
+    counts = (
+        df.assign(supported=supported, deadline=df.outcome == "deadline", late=df.outcome == "late")
+        .groupby(["objective", "solver", "budget_ms"])
+        .agg(
+            scheduled=("start", "size"),
+            supported=("supported", "sum"),
+            deadline=("deadline", "sum"),
+            late=("late", "sum"),
+        )
+    )
+    return rates(df).join(conditional).join(counts)
 
 
 def sensitivity(df):

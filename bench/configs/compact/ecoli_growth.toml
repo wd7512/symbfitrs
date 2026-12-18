@@ -1,0 +1,11 @@
+# Compact gate pool: 20 conditions x 2 models x 2 starts = 80 cases (the pilot default).
+name = "ecoli_growth"
+seed = 42
+budgets_ms = [1, 5, 10, 25, 100]
+worker_deadline_s = 900
+watchdog_s = 1000
+
+[[datasets]]
+kind = "ecoli_growth"
+path = "data/external/ecoli_growth/growth.npz"
+max_conditions = 20

@@ -1,0 +1,1 @@
+Bundle the soil retention, E. coli growth and XPS spectra data as verified offline fixtures (prepare + smoke rung of the benchmark promotion ladder) ahead of the panel v4 evaluation. PSTR remains fetched-only and unbundled pending redistribution permission.

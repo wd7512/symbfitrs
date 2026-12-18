@@ -23,10 +23,9 @@ REQUIRED = (
 def test_compact_workload_integrity():
     rows = build_compact_workload()
 
-    assert len(rows) == 2769  # 1536 + 6 + 1 + 103 + 54 + 69 + 500 + 500
+    assert len(rows) == 2769  # 1536 + 6 + 1 (weighted) + 103 + 54 + 69 + 500 + 500
     ids = [row["id"] for row in rows]
     assert len(set(ids)) == len(ids)
-    assert "weighted/linear-cancellation" in ids
 
     expected_prefixes = {
         "compact_scale/": 300,

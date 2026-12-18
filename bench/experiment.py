@@ -147,6 +147,22 @@ class PstrDataset(_Strict):
     loss_norm: Literal["mean_square", "variance", "sum_of_squares", "mse"] = "mse"
 
 
+class ImpedanceDataset(_Strict):
+    """Measured impedance spectra: fixed and free relaxation times."""
+
+    kind: Literal["impedance"]
+    name: str = "impedance"
+    path: Path
+    relaxation_counts: list[int] = Field(default_factory=lambda: [1, 2, 4, 6, 8, 10])
+
+    @field_validator("relaxation_counts")
+    @classmethod
+    def _valid_relaxations(cls, v):
+        if not v or len(set(v)) != len(v) or any(k < 1 or k > 10 for k in v):
+            raise ValueError("relaxation_counts must be distinct integers in [1, 10]")
+        return v
+
+
 Dataset = Annotated[
     SyntheticDataset
     | ShapesDataset
@@ -158,7 +174,8 @@ Dataset = Annotated[
     | SoilRetentionDataset
     | EcoliGrowthDataset
     | PstrDataset
-    | XpsDataset,
+    | XpsDataset
+    | ImpedanceDataset,
     Field(discriminator="kind"),
 ]
 PATH_DATASETS = (
@@ -170,6 +187,7 @@ PATH_DATASETS = (
     EcoliGrowthDataset,
     PstrDataset,
     XpsDataset,
+    ImpedanceDataset,
 )
 
 

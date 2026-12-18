@@ -1,0 +1,13 @@
+# Compact gate pool: 40 sampled curves x 2 models x 2 starts = 160 cases.
+name = "soil_retention"
+seed = 42
+budgets_ms = [1, 5, 10, 25, 100]
+worker_deadline_s = 900
+watchdog_s = 1000
+
+[[datasets]]
+kind = "soil_retention"
+path = "data/external/soil_retention/RetMeas.csv"
+max_samples = 40
+wp4_weight = 10.0
+sha256 = "f1a9e6a577c6f9705ae25353ce002b3026ab4b10a3eaf038ef2fce0ffc2efa06"

@@ -11,12 +11,9 @@ from __future__ import annotations
 
 import argparse
 import sys
-import time
 from pathlib import Path
 
 from .config import CONFIG_DIR, benchmark_config
-
-T_INVOCATION = time.perf_counter()
 
 
 def resolve_config(name: str) -> Path:
@@ -55,35 +52,28 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"config error in {path}:\n{exc}")
 
     plot = not args.no_plot
+    out = args.out or Path("results") / (cfg.name + ("_rust" if args.fitter else ""))
+    records = out / "records.jsonl"
     if args.cmd == "equations":
         from .report import equation_report
 
-        out = args.out or Path("results") / (cfg.name + ("_rust" if args.fitter else ""))
-        equation_report(out / "records.jsonl", out)
+        equation_report(records, out)
         return
-    if args.fitter:
+    if args.cmd == "run" and args.fitter:
         from .fitter.run import run
-        from .report import build_report
 
-        out = args.out or Path("results") / f"{cfg.name}_rust"
-        if args.cmd == "run":
-            run(cfg, out, path, plot, T_INVOCATION, args.jobs)
-            if cfg.scale_probe:
-                from . import scale
+        run(cfg, out, path, plot, args.jobs)
+        if cfg.scale_probe:
+            from . import scale
 
-                scale.run(out / "scale.jsonl", cfg.seed)
-        else:
-            records = out / "records.jsonl"
-            build_report(records, out, run_info=None, t_invocation=T_INVOCATION, plot=plot)
+            scale.run(out / "scale.jsonl", cfg.seed)
         return
 
-    out = args.out or Path("results") / cfg.name
-    out.mkdir(parents=True, exist_ok=True)
-    records = out / "records.jsonl"
     run_info = None
     if args.cmd == "run":
         from .watchdog import run_worker  # numpy is loaded only in the worker
 
+        out.mkdir(parents=True, exist_ok=True)
         outcome = run_worker(path, records, cfg.watchdog_s, args.jobs)
         run_info = {
             "worker_wall_s": outcome.wall_s,
@@ -95,4 +85,4 @@ def main(argv: list[str] | None = None) -> None:
 
     from .report import build_report  # heavy imports (pandas) after the timed run
 
-    build_report(records, out, run_info=run_info, t_invocation=T_INVOCATION, plot=plot)
+    build_report(records, out, run_info=run_info, plot=plot)

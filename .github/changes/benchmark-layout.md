@@ -1,0 +1,1 @@
+Docs: main benchmark chart laid out as a 5-column, two-block grid (5 x 4) so it is square with larger panels; the parallel-fit chart moves to docs/benchmarks-parallel.md while the queue-throughput speed-up stays in the README.
