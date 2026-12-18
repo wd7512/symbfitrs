@@ -6,10 +6,6 @@ nobody has measured yet. The statuses come from versioned evidence
 ([`competitive/taxonomy.toml`](competitive/taxonomy.toml)). They are regenerated, not hand-edited
 (see [Updating the map](#updating-the-map)). Tracked in #291.
 
-> **Draft — awaiting owner review.** The taxonomy, the parity policy (1.2× time band, 5-point
-> success margin) and the research priorities below are proposals. Until they are approved, no
-> status here is a published competitive claim.
-
 ## In two minutes
 
 - **Ahead (measured, 0.4.0):** small dense p ≤ 8; separable problems from p = 1 to 5,000;
