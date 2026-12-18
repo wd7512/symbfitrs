@@ -2,7 +2,7 @@
   "experiment_id": "R1",
   "suite": "r1_dense",
   "hypothesis": "At p>=250, L-BFGS-B reaches MSE<=1e-12 at least 5x faster than symbfitrs on at least 3 of 4 dense families, seeds pooled.",
-  "command": "uv run --no-sync python -m bench.experiments.r1_dense --out DIR",
+  "command": "uv run --no-sync python -m bench.experiments.r1_dense --out DIR --grid huge --deriv numpy",
   "targets": {
     "loose": 1e-08,
     "strict": 1e-12,
@@ -13,9 +13,7 @@
   "seeds": [
     0,
     1,
-    2,
-    3,
-    4
+    2
   ],
   "grid": {
     "quick": false,
@@ -461,5 +459,21 @@
       "message": "fit cap exceeded"
     }
   ],
-  "notes": "Data generated noise-free from a random truth per (family,p,n,seed); y=model.predict(truth). Timing starts at the fit call; setup excluded and recorded per row (compile + data + solver imports). Threads pinned to 1."
+  "notes": "Data generated noise-free from a random truth per (family,p,n,seed); y=model.predict(truth). Timing starts at the fit call; setup excluded and recorded per row (compile + data + solver imports). Threads pinned to 1.",
+  "this_run": {
+    "grid": "huge",
+    "family": null,
+    "deriv": "numpy",
+    "cases": 12,
+    "p": [
+      5200
+    ],
+    "families": [
+      "coupled_tanh",
+      "exp_mixture",
+      "rational",
+      "tanh_sin"
+    ]
+  },
+  "meta_note": "command, seeds and this_run filled in after the run from its --grid/--family (the script then recorded the full-grid defaults)"
 }

@@ -547,7 +547,19 @@ def run_one(case, solver, prefix=()):
     return row, res.get("error", "")
 
 
-def _meta(quick, rows, errors, wall_s, deriv_mode="compiled"):
+def run_info(quick, grid="full", family=None, deriv="compiled"):
+    """The command and the cases this invocation ran (``--grid``/``--family`` select a slice)."""
+    cases = [c for c in grid_cases(quick, grid) if not family or c["family"] == family]
+    flags = " --quick" * quick + f" --grid {grid}" + f" --family {family}" * bool(family)
+    return dict(
+        command=f"uv run --no-sync python -m bench.experiments.r1_dense --out DIR{flags} --deriv {deriv}",
+        seeds=sorted({c["seed"] for c in cases}),
+        this_run=dict(grid=grid, family=family, deriv=deriv, cases=len(cases),
+                      p=sorted({c["p"] for c in cases}), families=sorted({c["family"] for c in cases})),
+    )  # fmt: skip
+
+
+def _meta(quick, rows, errors, wall_s, deriv_mode="compiled", grid="full", family=None):
     from importlib.metadata import version
 
     def ver(name):
@@ -628,13 +640,11 @@ def _meta(quick, rows, errors, wall_s, deriv_mode="compiled"):
         suite=SUITE,
         hypothesis="At p>=250, L-BFGS-B reaches MSE<=1e-12 at least 5x faster than "
         "symbfitrs on at least 3 of 4 dense families, seeds pooled.",
-        command="uv run --no-sync python -m bench.experiments.r1_dense --out DIR"
-        + (" --quick" if quick else ""),
         targets=dict(loose=LOOSE, strict=STRICT, kind="absolute MSE"),
         cap_per_fit_s=CAP_S,
         parent_timeout_s=CAP_S + PARENT_GRACE_S,
-        seeds=[0] if quick else list(range(5)),
-        grid=dict(
+        **run_info(quick, grid, family, deriv_mode),
+        grid=dict(  # the full grid, for reference; this_run is what ran
             quick=quick,
             families=FAMILIES[:2] if quick else FAMILIES,
             p=[50] if quick else [50, 100, 250, 500, 1000, 2000],
@@ -703,7 +713,7 @@ def main(argv=None):
         w.writerows(rows)
     wall = time.perf_counter() - t0
     (a.out / "meta.json").write_text(
-        json.dumps(_meta(a.quick, rows, errors, wall, a.deriv), indent=2) + "\n"
+        json.dumps(_meta(a.quick, rows, errors, wall, a.deriv, a.grid, a.family), indent=2) + "\n"
     )
     print(
         f"\n{'solver':<14} {'ran':>4} {'err':>4} {'tout':>4} {'unsup':>5} "
