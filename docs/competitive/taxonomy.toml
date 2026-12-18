@@ -1,5 +1,5 @@
 # Competitive advantage map: taxonomy, evidence sources and status policy (#291).
-# `uv run python -m bench.competitive build` regenerates register.csv, the SVGs and the
+# `uv run python -m bench.competitive build` regenerates register.csv and the
 # generated blocks of docs/competitive-advantage.md from this file and evidence/.
 # Every threshold below is a PROPOSAL awaiting owner review; changing one changes statuses.
 
@@ -19,20 +19,28 @@ p_bins = [[1, 8], [9, 32], [33, 100], [101, 250], [251, 500], [501, 1000], [1001
 np_bins = [[0, 4], [4, 16], [16, 64], [64, 0]]
 
 # Rows. `match` selects sweep cases by suite, optionally narrowed to dataset/model families.
+# `p_range` is where the row applies ([lo, 0] is open-ended): cells outside it are n/a, not gaps.
+# `fills` names the backlog experiment that would measure the row's unverified cells, per view.
 [[row]]
 id = "dense_small"
+p_range = [1, 32]  # p > 32 is the large dense row
+fills = { runtime = "R1", memory = "R5" }
 label = "Small dense nonlinear curve fitting"
 competitors = "Ceres, SciPy LM/TRF, GSL, MINPACK, iminuit, lmfit, Optimistix"
 match = [{ suite = "nist_strd" }, { suite = "mgh" }, { suite = "fitbenchmarking" }]
 
 [[row]]
 id = "separable"
+p_range = [1, 0]
+fills = { runtime = "R1", memory = "R5" }
 label = "Linear and separable nonlinear"
 competitors = "VarProPy, Rust varpro, Ceres, SciPy, BLAS/LAPACK least squares"
 match = [{ suite = "synthetic_scale", models = ["exp_mixture", "sin_mixture"] }]
 
 [[row]]
 id = "structured"
+p_range = [1, 0]
+fills = { runtime = "R1", memory = "R5" }
 label = "Structured equations / specialised starts"
 competitors = "Ceres, multistart SciPy/LM, specialised methods"
 match = [
@@ -44,21 +52,29 @@ match = [
 
 [[row]]
 id = "large_dense"
+p_range = [33, 0]
+fills = { runtime = "R1", memory = "R5" }
 label = "Large dense nonlinear"
 competitors = "L-BFGS(-B), Ceres dense/iterative, SciPy LM/TRF, Optimistix, SARAH, Adam"
 
 [[row]]
 id = "sparse"
+p_range = [33, 0]  # sparsity only pays with many parameters
+fills = { runtime = "R4", memory = "R4" }
 label = "Sparse / local parameter dependencies"
 competitors = "Ceres sparse/iterative, SciPy TRF/LSMR, matrix-free methods"
 
 [[row]]
 id = "large_n"
+p_range = [1, 32]  # large n with large p is the large dense row
+fills = { runtime = "R3", memory = "R3" }
 label = "Large observation counts (n independent of p)"
 competitors = "L-BFGS, SARAH/SVRG, Adam, iterative least squares"
 
 [[row]]
 id = "batched"
+p_range = [1, 32]  # symbolic-regression candidates are small
+fills = { runtime = "R6", memory = "R6" }
 label = "Repeated fits / symbolic regression / batched throughput"
 competitors = "Ceres, SciPy, batched alternatives, PySR/SAGE-Fit ecosystem"
 

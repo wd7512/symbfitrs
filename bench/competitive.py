@@ -1,7 +1,7 @@
 """The competitive advantage map (#291): an evidence register and its views.
 
   uv run python -m bench.competitive extract RESULTS_DIR OUT.csv.gz   # from a sweep artifact
-  uv run python -m bench.competitive build            # register, SVGs, generated doc blocks
+  uv run python -m bench.competitive build            # register and generated doc blocks
   uv run python -m bench.competitive build --check    # exit 1 if anything is stale
 
 ``extract`` keeps one line per (suite, problem, start, solver) from a ``benchmark-charts``
@@ -30,11 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "docs" / "competitive"
 DOC = ROOT / "docs" / "competitive-advantage.md"
 ORDER = ["disadvantage", "mixed", "parity", "advantage"]  # least favourable first
-SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆",
+SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "n/a": "—",
           "unsupported": "✕", "unverified": "?"}  # fmt: skip
-FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b",
-        "mixed": "#f4a582", "unsupported": "#8073ac", "unverified": "#ffffff"}  # fmt: skip
-INK = {"advantage": "#ffffff", "disadvantage": "#ffffff", "unsupported": "#ffffff"}
 CASE_COLS = ["suite", "dataset", "model", "problem", "start", "p", "m", "solver", "outcome",
              "ttt_loose", "ttt_strict"]  # fmt: skip
 
@@ -190,7 +187,8 @@ def pilot_rows(tax: dict, src: dict, recs: list[dict]) -> list[dict]:
         at = {r["solver"]: r for r in recs if r["p"] == p}
         s = at.pop("symbfitrs")
         ts = s["time_to_target_s"][src["target"]]
-        b = bin_of(pd.Series([p]), pol["p_bins"])[0]
+        bins = {"p": bin_of(pd.Series([p]), pol["p_bins"])[0],
+                "np": bin_of(pd.Series([s["n"] / p]), pol["np_bins"], "np")[0]}  # fmt: skip
         for c, r in sorted(at.items()):
             tc = r["time_to_target_s"][src["target"]]
             succ = (ts is not None) - (tc is not None)
@@ -198,15 +196,17 @@ def pilot_rows(tax: dict, src: dict, recs: list[dict]) -> list[dict]:
             band = pol["time_band"]
             time = 0 if ratio is None else (ratio >= band) - (ratio <= 1 / band)
             rss = r["rss_mib"] / s["rss_mib"]
-            common = dict(row=src["row"], bin_kind="p", bin=b, target=src["target"], competitor=c,
-                          interface=src["interface"], problems=1, cases=1, grade="pilot", p=p,
-                          **meta(src))  # fmt: skip
             status = "unverified" if ts is None and tc is None else status_of(succ, time)
-            out.append(common | dict(view="runtime", status=status, time_ratio=ratio,
-                                     seconds_symbfitrs=ts, seconds_competitor=tc))  # fmt: skip
             mem = (rss >= band) - (rss <= 1 / band)
-            out.append(common | dict(view="memory", status=status_of(0, mem), rss_ratio=rss,
-                                     rss_symbfitrs_mib=s["rss_mib"], rss_competitor_mib=r["rss_mib"]))  # fmt: skip
+            for kind, b in bins.items():
+                common = dict(row=src["row"], bin_kind=kind, bin=b, target=src["target"], competitor=c,
+                              interface=src["interface"], problems=1, cases=1, grade="pilot", p=p,
+                              **meta(src))  # fmt: skip
+                out.append(common | dict(view="runtime", status=status, time_ratio=ratio,
+                                         seconds_symbfitrs=ts, seconds_competitor=tc))  # fmt: skip
+                if kind == "p":
+                    out.append(common | dict(view="memory", status=status_of(0, mem), rss_ratio=rss,
+                                             rss_symbfitrs_mib=s["rss_mib"], rss_competitor_mib=r["rss_mib"]))  # fmt: skip
     return out
 
 
@@ -224,21 +224,25 @@ def least_favourable(reg: pd.DataFrame) -> pd.DataFrame:
 
 
 def matrix(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | None) -> list[list]:
+    """Rows x bins of (status, competitor). A cell with no evidence is n/a outside the row's
+    p range, else unverified with the backlog experiment that would measure it."""
     bins = tax["policy"]["p_bins" if kind == "p" else "np_bins"]
-    labels = [bin_label(lo, hi, kind) for lo, hi in bins]
     sel = cells[(cells.view == view) & (cells.bin_kind == kind)]
     if target:
         sel = sel[sel.target == target]
-    grid = []
+    grid = [[bin_label(lo, hi, kind) for lo, hi in bins]]
     for row in tax["row"]:
-        line = [row["label"]]
-        for b in labels:
+        line, (rlo, rhi) = [row["label"]], row["p_range"]
+        for (lo, hi), b in zip(bins, grid[0], strict=True):
             hit = sel[(sel.row == row["id"]) & (sel.bin == b)]
-            line.append(
-                ("unverified", "") if hit.empty else (hit.status.iat[0], hit.competitor.iat[0])
-            )
+            if not hit.empty:
+                line.append((hit.status.iat[0], hit.competitor.iat[0]))
+            elif kind == "p" and (lo > rhi > 0 or (hi and hi < rlo)):
+                line.append(("n/a", ""))
+            else:
+                line.append(("unverified", row["fills"][view]))
         grid.append(line)
-    return [labels] + grid
+    return grid
 
 
 def md_matrix(tax: dict, grid: list[list]) -> str:
@@ -249,95 +253,12 @@ def md_matrix(tax: dict, grid: list[list]) -> str:
     body = ""
     for line in grid[1:]:
         cells = [
-            f"{SYMBOL[s]} {s}" + (f"<br>vs {comps[c]['label']}" if c else "") for s, c in line[1:]
+            f"{SYMBOL[s]} {s}"
+            + (f"<br>→ {c}" if s == "unverified" else f"<br>vs {comps[c]['label']}" if c else "")
+            for s, c in line[1:]
         ]
         body += f"| {line[0]} | " + " | ".join(cells) + " |\n"
     return head + body
-
-
-def svg_matrix(tax: dict, grid: list[list], title: str) -> str:
-    comps, cw, lw, rh = tax["competitors"], 118, 360, 46
-    w, h = lw + cw * len(grid[0]) + 10, 70 + rh * (len(grid) - 1) + 40
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
-           f'font-family="DejaVu Sans, sans-serif" font-size="11" role="img" aria-label="{esc(title)}">',
-           f'<rect width="{w}" height="{h}" fill="#ffffff"/>',
-           f'<text x="10" y="22" font-size="14" font-weight="bold" fill="#191919">{esc(title)}</text>']  # fmt: skip
-    for j, b in enumerate(grid[0]):
-        out.append(
-            f'<text x="{lw + cw * j + cw / 2}" y="56" text-anchor="middle" fill="#191919">{esc(b)}</text>'
-        )
-    for i, line in enumerate(grid[1:]):
-        y = 64 + rh * i
-        out.append(f'<text x="10" y="{y + rh / 2 + 4}" fill="#191919">{esc(line[0])}</text>')
-        for j, (s, c) in enumerate(line[1:]):
-            x, ink = lw + cw * j, INK.get(s, "#191919")
-            out.append(
-                f'<rect x="{x + 1}" y="{y + 1}" width="{cw - 2}" height="{rh - 2}" fill="{FILL[s]}" stroke="#999999"/>'
-            )
-            out.append(
-                f'<text x="{x + cw / 2}" y="{y + 19}" text-anchor="middle" fill="{ink}">{SYMBOL[s]} {s}</text>'
-            )
-            if c:
-                out.append(f'<text x="{x + cw / 2}" y="{y + 34}" text-anchor="middle" font-size="9" fill="{ink}">'
-                           f'vs {esc(comps[c]["short"])}</text>')  # fmt: skip
-    legend = "   ".join(f"{SYMBOL[s]} {s}" for s in SYMBOL)
-    out.append(
-        f'<text x="10" y="{h - 14}" fill="#666666">{legend}; each cell shows the least favourable '
-        "measured comparison</text></svg>"
-    )
-    return "\n".join(out) + "\n"
-
-
-def svg_pareto(recs: list[dict], target: str, comps: dict) -> str:
-    ps = sorted({r["p"] for r in recs})
-    pw, ph, w, h = 230, 200, 230 * len(ps) + 100, 290
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
-           'font-family="DejaVu Sans, sans-serif" font-size="10" role="img" aria-label="Time to MSE '
-           f'{target} against peak RSS per solver, one panel per parameter count">',
-           f'<rect width="{w}" height="{h}" fill="#ffffff"/>',
-           f'<text x="10" y="18" font-size="13" font-weight="bold" fill="#191919">Large dense pilot: time to '
-           f'MSE ≤ {target} (log, x) against peak RSS (y); filled = Pareto-optimal</text>']  # fmt: skip
-    for k, p in enumerate(ps):
-        pts = [(r["solver"], r["time_to_target_s"][target], r["rss_mib"]) for r in recs
-               if r["p"] == p and r["time_to_target_s"][target]]  # fmt: skip
-        x0, y0 = 50 + k * pw, 40
-        ts, ms = [math.log10(t) for _, t, _ in pts], [m for *_, m in pts]
-        tl, th, ml, mh = min(ts) - 0.3, max(ts) + 0.3, 0, max(ms) * 1.15
-        out.append(
-            f'<rect x="{x0}" y="{y0}" width="{pw - 40}" height="{ph}" fill="none" stroke="#999999"/>'
-        )
-        out.append(
-            f'<text x="{x0 + (pw - 40) / 2}" y="{y0 - 6}" text-anchor="middle" fill="#191919">p = {p}, n = {4 * p}</text>'
-        )
-        for d in range(math.ceil(tl), math.floor(th) + 1):
-            x = x0 + (pw - 40) * (d - tl) / (th - tl)
-            out.append(
-                f'<line x1="{x:.1f}" y1="{y0 + ph}" x2="{x:.1f}" y2="{y0 + ph + 4}" stroke="#999999"/>'
-            )
-            out.append(
-                f'<text x="{x:.1f}" y="{y0 + ph + 16}" text-anchor="middle" fill="#666666">{10.0**d:g} s</text>'
-            )
-        out.append(
-            f'<text x="{x0 - 4}" y="{y0 + 10}" text-anchor="end" fill="#666666">{mh:.0f}</text>'
-        )
-        out.append(
-            f'<text x="{x0 - 4}" y="{y0 + ph}" text-anchor="end" fill="#666666">0 MiB</text>'
-        )
-        for i, (name, t, m) in enumerate(sorted(pts, key=lambda q: q[1])):
-            dominated = any(t2 <= t and m2 <= m and (t2, m2) != (t, m) for _, t2, m2 in pts)
-            x = x0 + (pw - 40) * (math.log10(t) - tl) / (th - tl)
-            y = y0 + ph - ph * (m - ml) / (mh - ml)
-            fill = "#ffffff" if dominated else ("#2166ac" if name == "symbfitrs" else "#191919")
-            out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="{fill}" stroke="#191919"/>')
-            label = "symbfitrs" if name == "symbfitrs" else comps[name]["short"]
-            out.append(
-                f'<text x="{x + 6:.1f}" y="{y - 6 + 18 * (i % 2):.1f}" fill="#191919">{esc(label)}</text>'
-            )
-    return "\n".join(out) + "\n</svg>\n"
-
-
-def esc(s: str) -> str:
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
 def fmt(v, spec: str) -> str:
@@ -363,6 +284,32 @@ def evidence_table(tax: dict, reg: pd.DataFrame) -> str:
                  f"{fmt(r.get('time_ratio'), '.2f')}× [{fmt(r.get('ratio_lo'), '.2f')}, {fmt(r.get('ratio_hi'), '.2f')}] | "
                  f"[{r.source}]({r.url}) |\n")  # fmt: skip
     return head + body
+
+
+def pareto_table(tax: dict, recs: list[dict], target: str) -> str:
+    out = f"| p | Solver | Time to MSE ≤ {target} | Peak RSS | Pareto-optimal |\n|---|---|---|---|---|\n"
+    for r in sorted(recs, key=lambda r: (r["p"], r["time_to_target_s"][target] or math.inf)):
+        t, m = r["time_to_target_s"][target], r["rss_mib"]
+        rivals = [
+            q for q in recs if q["p"] == r["p"] and q is not r and q["time_to_target_s"][target]
+        ]
+        by = [
+            q["solver"]
+            for q in rivals
+            if t and q["time_to_target_s"][target] <= t and q["rss_mib"] <= m
+        ]
+        name = lambda x: x if x == "symbfitrs" else tax["competitors"][x]["short"]  # noqa: E731
+        verdict = (
+            "not reached"
+            if t is None
+            else "yes"
+            if not by
+            else "no (" + ", ".join(map(name, by)) + ")"
+        )
+        out += (
+            f"| {r['p']:,} | {name(r['solver'])} | {fmt(t, '.3g')} s | {m:.0f} MiB | {verdict} |\n"
+        )
+    return out
 
 
 def ram_table(tax: dict, recs: list[dict], target: str) -> str:
@@ -413,21 +360,16 @@ def build(check: bool) -> int:
     reg = reg[lead + [c for c in reg.columns if c not in lead]]
     reg = reg.sort_values(lead[:6], kind="stable").reset_index(drop=True)
     cells = least_favourable(reg)
-    runtime, memory = merged(tax, cells, "strict"), matrix(tax, cells, "memory", "p", None)
     blocks = {
-        "runtime-strict": md_matrix(tax, runtime),
-        "runtime-loose": md_matrix(tax, matrix(tax, cells, "runtime", "p", "loose")),
-        "runtime-np": md_matrix(tax, matrix(tax, cells, "runtime", "np", "strict")),
-        "memory": md_matrix(tax, memory),
+        "runtime-strict": md_matrix(tax, merged(tax, cells, "p", "strict")),
+        "runtime-loose": md_matrix(tax, merged(tax, cells, "p", "loose")),
+        "runtime-np": md_matrix(tax, merged(tax, cells, "np", "strict")),
+        "memory": md_matrix(tax, matrix(tax, cells, "memory", "p", None)),
         "evidence": evidence_table(tax, reg),
+        "pareto": pareto_table(tax, *pilot),
         "ram-budget": ram_table(tax, *pilot),
-    }  # fmt: skip
-    files = {
-        "register.csv": reg.to_csv(index=False, float_format="%.6g", lineterminator="\n"),
-        "runtime-map.svg": svg_matrix(tax, runtime, "Runtime and success at the strict target, by parameter count"),
-        "memory-map.svg": svg_matrix(tax, memory, "Peak memory (whole process), by parameter count"),
-        "pareto.svg": svg_pareto(pilot[0], pilot[1], tax["competitors"]),
-    }  # fmt: skip
+    }
+    files = {"register.csv": reg.to_csv(index=False, float_format="%.6g", lineterminator="\n")}
     doc = DOC.read_text()
     for name, text in blocks.items():
         pat = re.compile(rf"(<!-- generated:{name} -->\n).*?(<!-- /generated -->)", re.S)
@@ -446,10 +388,10 @@ def build(check: bool) -> int:
     return 0
 
 
-def merged(tax: dict, cells: pd.DataFrame, target: str) -> list[list]:
-    """The main runtime view: measured sweep cells at their strict target, plus pilot cells."""
-    grid = matrix(tax, cells, "runtime", "p", target)
-    pilot = matrix(tax, cells[cells.grade.eq("pilot")], "runtime", "p", None)
+def merged(tax: dict, cells: pd.DataFrame, kind: str, target: str) -> list[list]:
+    """A runtime view: measured sweep cells at one target, plus the pilot's cells."""
+    grid = matrix(tax, cells, "runtime", kind, target)
+    pilot = matrix(tax, cells[cells.grade.eq("pilot")], "runtime", kind, None)
     for line, extra in zip(grid[1:], pilot[1:], strict=True):
         for j, cell in enumerate(extra[1:], 1):
             if line[j][0] == "unverified" and cell[0] != "unverified":
