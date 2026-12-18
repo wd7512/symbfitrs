@@ -25,12 +25,12 @@ jobs:
       fail-fast: false
       matrix:
         # Gap grids: cells the full grids (run 50288391051, R3 re-run 50306157865) leave unverified.
-        # Re-runs after fixes: R4 (crashed on a timed-out fit), R1 huge (orphaned workers).
+        # Backup for the R1 full job in run 50288391051, split by family so each fits the 6 h limit.
         include:
-          - { exp: r1_dense, grid: huge }
-          - { exp: r4_sparse, grid: full, fam: local_peaks }
-          - { exp: r4_sparse, grid: full, fam: spline }
-          - { exp: r4_sparse, grid: gaps }
+          - { exp: r1_dense, grid: full, fam: tanh_sin }
+          - { exp: r1_dense, grid: full, fam: exp_mixture }
+          - { exp: r1_dense, grid: full, fam: rational }
+          - { exp: r1_dense, grid: full, fam: coupled_tanh }
     env:
       RELEASE: "0.4.0"
     steps:

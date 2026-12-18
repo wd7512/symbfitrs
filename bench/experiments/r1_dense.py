@@ -561,6 +561,7 @@ def main(argv=None):
     ap.add_argument("--out", type=Path)
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--grid", choices=["full", "gaps", "huge"], default="full")
+    ap.add_argument("--family", choices=FAMILIES)
     ap.add_argument("--child", metavar="JSON")  # internal: one fresh-process fit
     a = ap.parse_args(argv)
     if a.child:
@@ -571,6 +572,8 @@ def main(argv=None):
     t0 = time.perf_counter()
     rows, errors = [], []
     for case in grid_cases(a.quick, a.grid):
+        if a.family and case["family"] != a.family:  # --family splits a run across machines
+            continue
         for solver in SOLVERS:
             row, err = run_one(case, solver)
             rows.append(row)
