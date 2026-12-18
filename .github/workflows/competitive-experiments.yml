@@ -24,9 +24,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # R1 huge re-run: timed-out fits now record peak RSS (read from /proc before the kill).
+        # R1 again with closed-form NumPy derivatives for every baseline (--deriv numpy), so
+        # their time and RSS no longer include the compiled symbfitrs model.
         include:
-          - { exp: r1_dense, grid: huge }
+          - { exp: r1_dense, grid: full, fam: tanh_sin, deriv: numpy }
+          - { exp: r1_dense, grid: full, fam: exp_mixture, deriv: numpy }
+          - { exp: r1_dense, grid: full, fam: rational, deriv: numpy }
+          - { exp: r1_dense, grid: full, fam: coupled_tanh, deriv: numpy }
+          - { exp: r1_dense, grid: gaps, deriv: numpy }
+          - { exp: r1_dense, grid: huge, deriv: numpy }
     env:
       RELEASE: "0.4.0"
     steps:
@@ -44,11 +50,11 @@ jobs:
       - run: uv run --offline --no-sync -m bench.prepare
       - run: lscpu && free -m
       - shell: bash  # pipefail, so a failed run fails the job despite tee
-        run: uv run --no-sync python -m bench.experiments.${{ matrix.exp }} --grid ${{ matrix.grid }} ${{ matrix.fam && format('--family {0}', matrix.fam) || '' }} --out out/${{ matrix.exp }} 2>&1 | tee out-${{ matrix.exp }}.txt
+        run: uv run --no-sync python -m bench.experiments.${{ matrix.exp }} --grid ${{ matrix.grid }} ${{ matrix.fam && format('--family {0}', matrix.fam) || '' }} ${{ matrix.deriv && format('--deriv {0}', matrix.deriv) || '' }} --out out/${{ matrix.exp }} 2>&1 | tee out-${{ matrix.exp }}.txt
       - if: always()
         run: mv out-${{ matrix.exp }}.txt out/${{ matrix.exp }}/ || true
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ matrix.exp }}-${{ matrix.grid }}${{ matrix.fam && format('-{0}', matrix.fam) || '' }}
+          name: ${{ matrix.exp }}${{ matrix.deriv && format('_{0}', matrix.deriv) || '' }}-${{ matrix.grid }}${{ matrix.fam && format('-{0}', matrix.fam) || '' }}
           path: out/${{ matrix.exp }}

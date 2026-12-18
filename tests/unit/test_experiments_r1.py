@@ -70,3 +70,17 @@ def test_ttt_helper():
     assert r1._ttt(hist, 1e-12) == 30.0
     assert r1._ttt(hist, 1e-14) is None
     assert r1._ttt([], 1e-8) is None
+
+
+def test_numpy_derivatives_match_the_compiled_model():
+    import numpy as np
+
+    from bench.experiments.r1_dense import FAMILIES, build_case
+
+    for fam in FAMILIES:
+        c, n = build_case(fam, 6, 24, 0), build_case(fam, 6, 24, 0, "numpy")
+        assert n["model"] is None
+        rows, th = np.arange(0, 24, 5), c["theta0"]
+        np.testing.assert_allclose(n["f"](rows, th), c["f"](rows, th), atol=1e-13)
+        np.testing.assert_allclose(n["jac"](rows, th), c["jac"](rows, th), atol=1e-13)
+        np.testing.assert_allclose(n["y"], c["y"], atol=1e-13)

@@ -4,10 +4,12 @@ Four dense families x p in {50,100,250,500,1000,2000} (n=4p, plus 16p/64p for
 p<=500) x 5 seeds, six solvers, absolute-MSE targets loose 1e-8 / strict 1e-12,
 60 s cap per fit. Every baseline gets residuals and derivatives from the *same*
 compiled symbfitrs model (model.predict / model.jacobian), so no baseline gets
-a hand-vectorised advantage. Each fit runs in a fresh subprocess under
+a hand-vectorised advantage. With --deriv numpy the baselines instead use closed-form
+NumPy residuals and Jacobians (`numpy_fj`) and never load the symbfitrs model, so their
+time and RSS are their own (the 0.3.4 pilot's setup). Each fit runs in a fresh subprocess under
 /usr/bin/time for peak RSS (child ru_maxrss fallback where that binary absent).
 
-  uv run --no-sync python -m bench.experiments.r1_dense --out DIR [--quick]
+  uv run --no-sync python -m bench.experiments.r1_dense --out DIR [--quick] [--deriv numpy]
 """
 
 from __future__ import annotations
@@ -84,7 +86,64 @@ def balanced(terms):
     return "(" + balanced(terms[:h]) + "+" + balanced(terms[h:]) + ")"
 
 
-def build_case(family, p, n, seed):
+def _rows(cols, rows):
+    sub = [c[rows] for c in cols]
+    return sub[0] if len(sub) == 1 else sub
+
+
+def numpy_fj(family, cols, p):
+    """Closed-form NumPy residual model and Jacobian for one family: f(rows, th), J(rows, th).
+
+    Mirrors the expressions built in `build_case` (same parameter order)."""
+    if family in ("tanh_sin", "rational"):
+        A = np.column_stack(cols)
+    if family == "tanh_sin":
+
+        def f(rows, th):
+            z = A[rows] @ th
+            return np.tanh(z) + 0.1 * np.sin(z)
+
+        def jac(rows, th):
+            z = A[rows] @ th
+            return (1.0 - np.tanh(z) ** 2 + 0.1 * np.cos(z))[:, None] * A[rows]
+
+    elif family == "rational":
+        h = p // 2
+
+        def f(rows, th):
+            return (A[rows] @ th[:h]) / (1.0 + (A[rows] @ th[h:]) ** 2)
+
+        def jac(rows, th):
+            z1, z2 = A[rows] @ th[:h], A[rows] @ th[h:]
+            d = 1.0 + z2 * z2
+            return np.hstack([A[rows] / d[:, None], (-2.0 * z1 * z2 / (d * d))[:, None] * A[rows]])
+
+    elif family == "exp_mixture":
+        x, k, odd = cols[0], p // 2, p % 2
+
+        def f(rows, th):
+            return np.exp(-np.outer(x[rows], th[k : 2 * k])) @ th[:k] + (th[-1] if odd else 0.0)
+
+        def jac(rows, th):
+            e = np.exp(-np.outer(x[rows], th[k : 2 * k]))
+            parts = [e, -th[:k] * x[rows][:, None] * e]
+            return np.hstack(parts + ([np.ones((len(e), 1))] if odd else []))
+
+    elif family == "coupled_tanh":
+        C, s = np.cos(np.outer(cols[0], np.arange(p) * np.pi)), float(f"{np.sqrt(p):.17g}")
+
+        def f(rows, th):
+            return np.tanh(C[rows] @ th / s)
+
+        def jac(rows, th):
+            return ((1.0 - np.tanh(C[rows] @ th / s) ** 2) / s)[:, None] * C[rows]
+
+    else:
+        raise ValueError(f"unknown family {family!r}")
+    return f, jac
+
+
+def build_case(family, p, n, seed, deriv="compiled"):
     """Deterministic noise-free case: compiled model, data cols, y, truth, start.
 
     y is model.predict(truth), so the reference MSE is exactly zero for every
@@ -136,9 +195,15 @@ def build_case(family, p, n, seed):
         expr, start = f"tanh(({z})/{np.sqrt(p):.17g})", "near"
     else:
         raise ValueError(f"unknown family {family!r}")
-    model = sf.compile(expr, variables=variables, params=params)
     xarg = cols[0] if len(cols) == 1 else cols
-    y = np.asarray(model.predict(xarg, truth), dtype=float)
+    if deriv == "numpy":  # the symbfitrs model is never compiled in this process
+        model, (fn, jn) = None, numpy_fj(family, cols, p)
+        y = fn(slice(None), truth)
+    else:
+        model = sf.compile(expr, variables=variables, params=params)
+        y = np.asarray(model.predict(xarg, truth), dtype=float)
+        fn = lambda rows, th: np.asarray(model.predict(_rows(cols, rows), th), float)  # noqa: E731
+        jn = lambda rows, th: np.asarray(model.jacobian(_rows(cols, rows), th), float)  # noqa: E731
     if not np.all(np.isfinite(y)):
         raise RuntimeError(f"non-finite fixture for {family} p={p}")
     return dict(
@@ -147,6 +212,8 @@ def build_case(family, p, n, seed):
         n=n,
         seed=seed,
         model=model,
+        f=fn,
+        jac=jn,
         cols=cols,
         xarg=xarg,
         y=y,
@@ -171,13 +238,10 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
     import resource  # a case too big for the machine raises MemoryError instead of starving it
 
     resource.setrlimit(resource.RLIMIT_AS, (CHILD_AS_BYTES, CHILD_AS_BYTES))
-    case = build_case(spec["family"], spec["p"], spec["n"], spec["seed"])
-    model, cols, y, theta0 = case["model"], case["cols"], case["y"], case["theta0"]
+    deriv = "compiled" if spec["solver"] == "symbfitrs" else spec.get("deriv", "compiled")
+    case = build_case(spec["family"], spec["p"], spec["n"], spec["seed"], deriv)
+    model, y, theta0, fwd, jfwd = case["model"], case["y"], case["theta0"], case["f"], case["jac"]
     p, n = case["p"], case["n"]
-
-    def xsub(rows):
-        sub = [c[rows] for c in cols]
-        return sub[0] if len(sub) == 1 else sub
 
     # Solver imports are setup, not fit time: import before the timing origin
     # (and inside setup_ms) so scipy/pyceres baselines are not charged ~100 ms
@@ -204,13 +268,13 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
 
     def resid(theta, rows=slice(None)):
         check()
-        r = np.asarray(model.predict(xsub(rows), theta), float) - y[rows]
+        r = fwd(rows, theta) - y[rows]
         record(float(np.mean(r * r)))
         return r
 
     def jac(theta, rows=slice(None)):
         check()
-        return np.asarray(model.jacobian(xsub(rows), theta), float)
+        return jfwd(rows, theta)
 
     outcome, error, theta = "ran", "", None
     try:
@@ -259,13 +323,13 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
 
                 def Evaluate(self, parameters, residuals, jacobians):  # noqa: N802
                     th = np.array(parameters[0], dtype=float)
-                    r = np.asarray(model.predict(case["xarg"], th), float) - y
+                    r = fwd(slice(None), th) - y
                     if not np.all(np.isfinite(r)):
                         return False
                     record(float(np.mean(r * r)))
                     residuals[:] = r
                     if jacobians is not None and len(jacobians) and jacobians[0] is not None:
-                        jac_arr = np.asarray(model.jacobian(case["xarg"], th), float)
+                        jac_arr = jfwd(slice(None), th)
                         jacobians[0][:] = jac_arr.ravel()
                     return True
 
@@ -284,8 +348,8 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
         elif spec["solver"] == "sarah":  # pilot port: lr=0.05p, batch 128, seed 42, 2000 epochs
 
             def grad(th, rows):
-                r = np.asarray(model.predict(xsub(rows), th), float) - y[rows]
-                return np.asarray(model.jacobian(xsub(rows), th), float).T @ r / len(r)
+                r = fwd(rows, th) - y[rows]
+                return jfwd(rows, th).T @ r / len(r)
 
             rng_s = np.random.default_rng(42)
             batch, lr, theta = 128, 0.05 * p, theta0.copy()
@@ -302,7 +366,7 @@ def run_child(spec):  # noqa: C901 - one branch per solver, by design
                         old, theta = theta, theta - lr * v
                         if not (np.all(np.isfinite(v)) and np.all(np.isfinite(theta))):
                             break
-                    pred = np.asarray(model.predict(case["xarg"], theta), float)
+                    pred = fwd(slice(None), theta)
                     mse = float(np.mean((pred - y) ** 2))
                     record(mse)
                     if not np.isfinite(mse) or mse <= STRICT:
@@ -448,7 +512,7 @@ def run_one(case, solver, prefix=()):
     return row, res.get("error", "")
 
 
-def _meta(quick, rows, errors, wall_s):
+def _meta(quick, rows, errors, wall_s, deriv_mode="compiled"):
     from importlib.metadata import version
 
     def ver(name):
@@ -465,7 +529,10 @@ def _meta(quick, rows, errors, wall_s):
         }
     except Exception:
         cpu = {}
-    deriv = "Python, symbfitrs-compiled derivatives (model.predict/model.jacobian)"
+    deriv = {
+        "compiled": "Python, symbfitrs-compiled derivatives (model.predict/model.jacobian)",
+        "numpy": "Python, closed-form NumPy derivatives (numpy_fj); symbfitrs model not loaded",
+    }[deriv_mode]
     full_fits = len(grid_cases(False)) * len(SOLVERS)
     est = wall_s * full_fits / max(1, len(rows)) if quick else wall_s
     method = (
@@ -574,6 +641,7 @@ def main(argv=None):
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--grid", choices=["full", "gaps", "huge"], default="full")
     ap.add_argument("--family", choices=FAMILIES)
+    ap.add_argument("--deriv", choices=["compiled", "numpy"], default="compiled")
     ap.add_argument("--child", metavar="JSON")  # internal: one fresh-process fit
     a = ap.parse_args(argv)
     if a.child:
@@ -587,7 +655,7 @@ def main(argv=None):
         if a.family and case["family"] != a.family:  # --family splits a run across machines
             continue
         for solver in SOLVERS:
-            row, err = run_one(case, solver)
+            row, err = run_one(dict(case, deriv=a.deriv), solver)
             rows.append(row)
             if err and row["outcome"] in ("error", "timeout", "unsupported"):
                 errors.append(
@@ -600,7 +668,7 @@ def main(argv=None):
         w.writerows(rows)
     wall = time.perf_counter() - t0
     (a.out / "meta.json").write_text(
-        json.dumps(_meta(a.quick, rows, errors, wall), indent=2) + "\n"
+        json.dumps(_meta(a.quick, rows, errors, wall, a.deriv), indent=2) + "\n"
     )
     print(
         f"\n{'solver':<14} {'ran':>4} {'err':>4} {'tout':>4} {'unsup':>5} "
