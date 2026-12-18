@@ -280,7 +280,7 @@ of memory.
 
 ## What the statuses mean
 
-| Status | Rule (proposed, `[policy]` in `taxonomy.toml`) |
+| Status | Rule (`[policy]` in `taxonomy.toml`) |
 |---|---|
 | ▲ advantage | Success is ≥ 5 points higher with a 95% interval above 0, or success is undecided (the difference is under 5 points or its interval spans 0) and the time ratio is ≥ 1.2× with its interval above 1. No metric favours the competitor. |
 | ▼ disadvantage | The mirror image of advantage. |

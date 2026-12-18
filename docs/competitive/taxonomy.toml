@@ -1,7 +1,7 @@
 # Competitive advantage map: taxonomy, evidence sources and status policy (#291).
 # `uv run python -m bench.competitive build` regenerates register.csv and the
 # generated blocks of docs/competitive-advantage.md from this file and evidence/.
-# Every threshold below is a PROPOSAL awaiting owner review; changing one changes statuses.
+# Every threshold below is owner-approved (#291); changing one changes statuses, so it needs owner review.
 
 [policy]
 time_band = 1.2                # parity band on time-to-common-target ratios (and peak RSS)
