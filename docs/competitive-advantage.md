@@ -91,7 +91,8 @@ Large-dense cells come from the pilot (MSE ≤ 1e-24, no cap).
 ### Evidence behind each measured cell
 
 The least favourable competitor for each cell, at the strict target. Success counts all cases
-the competitor can express (supported cases), and unsolved cases count as failures. Δ is
+the competitor can express (supported cases). Unsolved cases and cases with no competitor record
+(a watchdog kill; `missing_share` in the register, at most 11%) count as failures. Δ is
 symbfitrs minus the competitor, in percentage points. The time ratio is the competitor's time
 over symbfitrs' (above 1 means symbfitrs is faster), as a geometric mean over the cases both
 solve. Intervals are 95% bootstraps over problems. The register has every competitor, both
@@ -169,7 +170,7 @@ same picture: 327 MiB for symbfitrs at p = 1,000 against 114 MiB for L-BFGS and 
 
 | Status | Rule (proposed, `[policy]` in `taxonomy.toml`) |
 |---|---|
-| ▲ advantage | Success is ≥ 5 points higher with a 95% interval above 0, or success is tied and the time ratio is ≥ 1.2× with its interval above 1. No metric favours the competitor. |
+| ▲ advantage | Success is ≥ 5 points higher with a 95% interval above 0, or success is undecided (the difference is under 5 points or its interval spans 0) and the time ratio is ≥ 1.2× with its interval above 1. No metric favours the competitor. |
 | ▼ disadvantage | The mirror image of advantage. |
 | ◆ mixed | One metric favours symbfitrs and the other favours the competitor, for example more solves but slower. |
 | ● parity | Neither success nor time separates the two. |
@@ -183,8 +184,9 @@ same picture: 327 MiB for symbfitrs at p = 1,000 against 114 MiB for L-BFGS and 
   README chart's best settings plus the native crates), so the least-favourable rule cannot be
   gamed by searching variants.
 - **Comparing like with like:**
-  - Python baselines use finite-difference Jacobians, so their time ratios include Python and
-    finite-difference overhead. The native rows (Ceres C++, MINPACK, GSL, varpro) are the fair
+  - The Python sweep baselines use finite-difference Jacobians (PyTorch Adam uses autograd), so
+    their time ratios include Python and Jacobian overhead. The pilot's L-BFGS-B and SARAH use
+    hand-vectorised gradients written for that one equation. The native rows (Ceres C++, MINPACK, GSL, varpro) are the fair
     algorithmic comparison.
   - Time is time to a common target, never final runtime alone.
   - References follow each suite's type (certified, known zero, or best found; see #235 /
@@ -205,7 +207,7 @@ Each entry says what covers it today. Full audit:
 | Near, far and adversarial starts | Synthetic near/far, NIST start1/start2, MGH x0/10x0/100x0 | Pooled into each row; a per-start view is a backlog item |
 | Local minima, permutation symmetry, identifiability | Mixtures (permutable), Stringer | Loss-based success only; parameter recovery needs #236 |
 | Non-finite evaluations, saturation | Soil retention, E. coli growth, tanh families | Pooled |
-| Weighted residuals | None (0 weighted problems) | Gap |
+| Weighted residuals | Impedance and soil retention fit weighted residuals; FitBenchmarking has error columns but runs without them | Pooled, not separated |
 | Bounds, transforms; linear blocks whose bounds disable VarPro | None in the benchmark | Gap |
 | Dense vs sparse Jacobians | Dense only | Gap (R4) |
 | Expression depth and size | Shallow (depth ~2–3) | Gap |

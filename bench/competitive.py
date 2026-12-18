@@ -49,7 +49,7 @@ def extract(results: Path, out: Path, patterns: list[str]) -> None:
         err = d["error"].fillna("").astype(str)
         unsup = err.str.contains("|".join(map(re.escape, patterns)))
         d["outcome"] = np.where(unsup, "unsupported", np.where(err != "", "error", "ran"))
-        d["ttt_loose"], d["ttt_strict"] = d[f"ttt_{targets[0]}"], d[f"ttt_{targets[1]}"]
+        d["ttt_loose"], d["ttt_strict"] = d[f"ttt_{targets[0]}"], d[f"ttt_{targets[-1]}"]
         d["suite"] = csv.parent.name.removesuffix("_rust")
         frames.append(d[CASE_COLS])
     cases = pd.concat(frames).sort_values(["suite", "problem", "start", "solver"])
@@ -201,7 +201,8 @@ def pilot_rows(tax: dict, src: dict) -> list[dict]:
             rss = r["rss_mib"] / s["rss_mib"]
             common = dict(row=src["row"], bin_kind="p", bin=b, target=src["target"], competitor=c,
                           problems=1, cases=1, grade="pilot", p=p, **meta(src))  # fmt: skip
-            out.append(common | dict(view="runtime", status=status_of(succ, time), time_ratio=ratio,
+            status = "unverified" if ts is None and tc is None else status_of(succ, time)
+            out.append(common | dict(view="runtime", status=status, time_ratio=ratio,
                                      seconds_symbfitrs=ts, seconds_competitor=tc))  # fmt: skip
             mem = (rss >= band) - (rss <= 1 / band)
             out.append(common | dict(view="memory", status=status_of(0, mem), rss_ratio=rss,
