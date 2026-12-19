@@ -33,7 +33,9 @@ def select(reg, args):
     if args.against:
         rows = rows[rows.competitor == args.against]
     if rows.empty:
-        raise SystemExit("No such comparison. See 'uv run python -m bench.competitive list' for IDs.")
+        raise SystemExit(
+            "No such comparison. See 'uv run python -m bench.competitive list' for IDs."
+        )
     return rows
 
 
