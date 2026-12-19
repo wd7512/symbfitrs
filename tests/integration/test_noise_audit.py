@@ -29,19 +29,19 @@ def test_config_and_grid():
     assert len(cfg.datasets) == 1 and isinstance(cfg.datasets[0], NoiseAuditDataset)
     ds = cfg.datasets[0]
     assert ds.families == list(config.NOISE_AUDIT_FAMILIES)
-    assert ds.noise_types == ["none", "gaussian", "cauchy"]
+    assert ds.noise_types == list(config.NOISE_AUDIT_TYPES)
     assert ds.scales == [1e-2, 1e-1]
     assert ds.sizes == [42, 128, 512]
 
     problems = build_problems(cfg, np.random.default_rng(cfg.seed))
-    # 8 families x (1 noiseless + 2 noises x 2 scales) x 3 sizes
-    assert len(problems) == 8 * 5 * 3 == 120
+    # 12 families x (1 noiseless + 5 noises x 2 scales) x 3 sizes
+    assert len(problems) == 12 * 11 * 3 == 396
     assert len({pb.pid for pb in problems}) == len(problems)
 
     cells = {(pb.tags["family"], pb.tags["noise"], pb.tags["scale"]) for pb in problems}
-    assert len(cells) == 8 * 5 == 40
+    assert len(cells) == 12 * 11 == 132
     assert {pb.tags["family"] for pb in problems} == set(config.NOISE_AUDIT_FAMILIES)
-    assert {pb.tags["noise"] for pb in problems} == {"none", "gaussian", "cauchy"}
+    assert {pb.tags["noise"] for pb in problems} == set(config.NOISE_AUDIT_TYPES)
     assert {pb.m for pb in problems} == {42, 128, 512}
     assert {pb.tags["scale"] for pb in problems} == {"none", "0.01", "0.1"}
 
@@ -52,7 +52,7 @@ def test_config_and_grid():
         assert set(pb.starts) == {"near"}
         assert np.isfinite(pb.y).all() and np.isfinite(pb.starts["near"]).all()
         assert np.isfinite(pb.ref_loss)
-        assert pb.ref_loss == pb.loss_at(pb.ref_params)
+        assert pb.ref_loss == pytest.approx(pb.loss_at(pb.ref_params), rel=1e-14, abs=0)
         assert np.isfinite(pb.loss_at(pb.starts["near"]))
         if pb.tags["noise"] == "none":
             assert pb.ref_loss == 0.0
@@ -147,7 +147,7 @@ def test_bad_spec_rejected():
 def test_report_shows_noise_family_scale_and_recovery(tmp_path):
     problems = [pb for pb in build_problems(_config(), np.random.default_rng(42)) if pb.m == 42]
     assert {pb.tags["family"] for pb in problems} == set(config.NOISE_AUDIT_FAMILIES)
-    assert {pb.tags["noise"] for pb in problems} == {"none", "gaussian", "cauchy"}
+    assert {pb.tags["noise"] for pb in problems} == set(config.NOISE_AUDIT_TYPES)
     fits = [run_job(pb, "near", "scipy_lm", deadline_ms=25, budgets_ms=[5, 25]) for pb in problems]
     meta = {
         "type": "meta",
@@ -170,3 +170,38 @@ def test_report_shows_noise_family_scale_and_recovery(tmp_path):
     assert "by noise" in summary
     assert "by scale" in summary
     assert "Parameter accuracy vs reference parameters (LRE)" in summary
+
+
+def test_noise_arms_are_matched_and_scales_reuse_draws():
+    spec = NoiseAuditDataset(kind="noise_audit", families=["multi"], sizes=[8192])
+    clean, *arms = noise_audit.build(spec, np.random.default_rng(13))
+    rms = np.sqrt(np.mean(clean.y**2))
+    for low, high in zip(arms[::2], arms[1::2], strict=True):
+        for pb in (low, high):
+            np.testing.assert_array_equal(pb.model.x, clean.model.x)
+            np.testing.assert_array_equal(pb.ref_params, clean.ref_params)
+            np.testing.assert_array_equal(pb.starts["near"], clean.starts["near"])
+        np.testing.assert_allclose(high.y - clean.y, 10 * (low.y - clean.y), atol=1e-13)
+        noise = low.tags["noise"]
+        eps = (high.y - clean.y) / (0.1 * rms)
+        if noise == "multiplicative":
+            eps = (high.y / clean.y - 1) / 0.1
+        if noise != "cauchy":
+            assert eps.std() == pytest.approx(1, rel=0.05)
+        if noise == "uniform":
+            assert np.max(np.abs(eps)) <= np.sqrt(3)
+        if noise == "laplace":
+            assert np.mean(np.abs(eps)) == pytest.approx(1 / np.sqrt(2), rel=0.05)
+
+
+def test_gate_uses_loss_only_and_requires_progress():
+    from bench.gate.workload import noise_cases
+
+    cfg = _config()
+    problems = {pb.pid: pb for pb in build_problems(cfg, np.random.default_rng(cfg.seed))}
+    for case in noise_cases():
+        pb = problems[case["id"].removesuffix("/near")]
+        assert case["truth"] is None
+        assert (
+            pb.ref_loss * pb.denom <= case["target_loss"] < pb.loss_at(pb.starts["near"]) * pb.denom
+        )

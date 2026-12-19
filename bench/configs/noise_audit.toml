@@ -1,6 +1,4 @@
-# Noise-robustness audit: 8 gate equation families x {none, gaussian, cauchy} x 2 scales.
-# Reference = loss at the known generating parameters on the noisy data (ref_mode = "given"),
-# so reports cover both loss-to-reference and parameter recovery (LRE). See bench/NOISE_AUDIT.md.
+# Paired synthetic grid. See bench/NOISE_AUDIT.md.
 name = "noise_audit"
 seed = 42
 budgets_ms = [1, 5, 10, 25]
@@ -10,8 +8,3 @@ watchdog_s = 1000
 
 [[datasets]]
 kind = "noise_audit"
-families = ["linear", "exp", "gaussian", "rational", "damped", "sigmoid", "power", "multi"]
-noise_types = ["none", "gaussian", "cauchy"]
-scales = [1e-2, 1e-1]
-sizes = [42, 128, 512]
-n_curves = 1

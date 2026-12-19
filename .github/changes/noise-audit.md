@@ -1,1 +1,1 @@
-Add an opt-in noise-robustness audit crossing the gate's eight synthetic equation families with Gaussian and Cauchy noise at two relative scales.
+Add paired noisy synthetic curves to the standard benchmark and panel v6. Cover twelve equation families, five noise laws and clean controls.

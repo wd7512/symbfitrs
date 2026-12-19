@@ -44,6 +44,7 @@ MAIN = {
 SUITE_TITLES = {
     "nist_strd": "NIST StRD", "mgh": "Moré–Garbow–Hillstrom", "fitbenchmarking": "FitBenchmarking",
     "sagefit_spb": "SAGE-Fit SPB", "synthetic_scale": "Synthetic, 2–99 params",
+    "noise_audit": "Synthetic, noisy",
     "stringer2019_gratings": "Stringer 2019",
     "soil_retention": "Soil water retention", "ecoli_growth": "E. coli growth",
     "xps_spectra": "XPS spectra", "pstr_investment": "Corporate investment",
@@ -174,12 +175,10 @@ def target_label(suite: str, k: int) -> str:
 def draw_panels(panels: dict, path: Path, theme: dict) -> None:
     """``panels[suite] = (grid, [curves at the loose target, curves at the strict target])``.
 
-    Suites are laid out in blocks of five columns, each block two rows deep
-    (loose above strict), so ten suites give a 5 x 4 grid instead of one long
-    row of ten columns.
+    Use two blocks for the standard sweep, with loose targets above strict.
     """
     suites = list(panels)
-    ncol = min(5, len(suites))
+    ncol = min(6 if len(suites) > 10 else 5, len(suites))
     ngroup = -(-len(suites) // ncol)
     fig = plt.figure(figsize=(3.4 * ncol, 6.2 * ngroup))
     gs = fig.add_gridspec(2 * ngroup, ncol)

@@ -16,6 +16,7 @@ SUITES = [
     "fitbenchmarking",
     "sagefit_spb",
     "synthetic_scale",
+    "noise_audit",
     "stringer2019_gratings",
     "soil_retention",
     "ecoli_growth",
@@ -42,8 +43,12 @@ NOISE_AUDIT_FAMILIES = (
     "sigmoid",
     "power",
     "multi",
+    "logarithmic",
+    "lorentzian",
+    "biexponential",
+    "periodic",
 )
-NOISE_AUDIT_TYPES = ("none", "gaussian", "cauchy")
+NOISE_AUDIT_TYPES = ("none", "gaussian", "cauchy", "uniform", "laplace", "multiplicative")
 NOISE_AUDIT_SCALES = (1e-2, 1e-1)
 NOISE_AUDIT_SIZES = (42, 128, 512)
 

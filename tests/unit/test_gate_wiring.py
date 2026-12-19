@@ -183,7 +183,7 @@ def test_prerelease_reuses_native_workload_and_isolates_quality(monkeypatch):
     calls = {
         "portable_stage_cases": Mock(return_value=portable),
         "quality_run": Mock(return_value=({"lost": []}, {})),
-        "build_compact_v5_workload": Mock(return_value=native),
+        "build_compact_v6_workload": Mock(return_value=native),
         "stage_cases": Mock(return_value={"timed": native}),
         "timing_run": Mock(return_value={"m": {"high": 1.0}}),
         "batch": Mock(return_value={}),
@@ -196,7 +196,7 @@ def test_prerelease_reuses_native_workload_and_isolates_quality(monkeypatch):
     calls["quality_run"].assert_called_once_with(
         "a", "b", portable["timed"], [], pre.stc_ids(), pre.PORTABLE_ENV
     )
-    calls["build_compact_v5_workload"].assert_called_once_with()
+    calls["build_compact_v6_workload"].assert_called_once_with()
     calls["stage_cases"].assert_called_once_with("ltc", native)
     for name in ("timing_run", "batch", "full_workload"):
         assert calls[name].call_args.args[2] is native

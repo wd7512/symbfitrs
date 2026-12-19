@@ -37,6 +37,9 @@ the new cases only (solved within ``COMFORT`` in every candidate run, compile
 failure in every base run; see ``source.addition`` in the panel file and
 ``docs/calibration/panel-v5.md``). The timed panel and STC subset are
 unchanged, so no recalibration is needed.
+
+Panel v6 stores only the additions to v5. Both files and both resolved
+blocks are independently pinned. The ledger identifies their ordered pair.
 """
 
 import argparse
@@ -48,14 +51,18 @@ from pathlib import Path
 
 from .quality import FINISHED, solved
 from .workload import (
+    NOISE_SHA256,
     build_compact_v4_workload,
     build_compact_v5_workload,
+    build_compact_v6_workload,
     build_compact_workload,
     canonical,
+    noise_cases,
 )
 
 PANEL_DIR = Path(__file__).resolve().parents[1] / "panel"
-PANEL_FILE = PANEL_DIR / "panel-v5.json"
+PANEL_FILE = PANEL_DIR / "panel-v6.json"
+PANEL_V5_FILE = PANEL_DIR / "panel-v5.json"
 PANEL_V4_FILE = PANEL_DIR / "panel-v4.json"
 COMFORT = 0.25
 WHOLE_GROUPS = ("mgh", "nist", "fitbenchmarking", "reproducer")
@@ -88,12 +95,14 @@ REPEAT_REDUCTION_DIVISOR = 6
 # Pinned digests of the resolved case lists (workload.canonical). A change to any of
 # them means a new panel version, approved by the owner. (Panel-v5 values; the v4
 # file digest is kept so the v5 builder can verify the membership it retains.)
-PANEL_SHA256 = "82d28333a6bfa30782f0cf9e280fea1b38af3ce3f970a1af42a5750c3b1561a6"
-STC_SHA256 = "317f7e77c8088ab78d467faf4c8821d2bbb183e325730d1a693f166b7dac721a"
+PANEL_V5_SHA256 = "82d28333a6bfa30782f0cf9e280fea1b38af3ce3f970a1af42a5750c3b1561a6"
+STC_V5_SHA256 = "317f7e77c8088ab78d467faf4c8821d2bbb183e325730d1a693f166b7dac721a"
 FRONTIER_SHA256 = "594cae5c7557b88ad58192f592d59f184f8307198716ee3a7821904767023370"
 # The file itself (membership, STC frontier and repeats).
-PANEL_FILE_SHA256 = "7514d81ee18ae54d497160a696137135d7c7822fc228f9217062b036295b5dda"
+PANEL_V5_FILE_SHA256 = "7514d81ee18ae54d497160a696137135d7c7822fc228f9217062b036295b5dda"
 PANEL_V4_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa"
+PANEL_FILE_SHA256 = "e24824fa48029a84dcf7c1ef64fb2508cc41e24cb498faca3f4ccce459bac5dd"
+PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256])
 
 
 def stratum(case_id: str) -> str:
@@ -225,15 +234,26 @@ def with_piecewise_frontier(chosen, cases):
     return chosen
 
 
-def load(path: Path = PANEL_FILE, pinned: bool = True) -> dict:
+def _read(path, digest):
     content = path.read_bytes()
-    if pinned and hashlib.sha256(content).hexdigest() != PANEL_FILE_SHA256:
+    if digest and hashlib.sha256(content).hexdigest() != digest:
         raise ValueError(f"{path.name} changed: a new panel version is required")
     return json.loads(content)
 
 
+def load(path: Path = PANEL_FILE, pinned: bool = True) -> dict:
+    spec = _read(PANEL_V5_FILE, PANEL_V5_FILE_SHA256)
+    addition = _read(path, PANEL_FILE_SHA256 if pinned else None)
+    spec["version"] = addition["version"]
+    spec["source"] = addition["source"]
+    spec["panel"].extend(addition["repeats"])
+    spec["stc"].extend(addition["stc"])
+    spec["repeats"].update(addition["repeats"])
+    return spec
+
+
 def resolve(ids: list[str], workload: list[dict] | None = None) -> list[dict]:
-    by_id = {case["id"]: case for case in (workload or build_compact_v5_workload())}
+    by_id = {case["id"]: case for case in (workload or build_compact_v6_workload())}
     missing = [cid for cid in ids if cid not in by_id]
     if missing:
         raise ValueError(f"panel ids missing from the workload: {missing[:5]}")
@@ -252,12 +272,16 @@ def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
     Returns ``timed`` (panel cases, with ``repeats``) and ``frontier``.
     """
     spec = load()
-    workload = workload or build_compact_v5_workload()
-    pins = {"panel": PANEL_SHA256, "stc": STC_SHA256, "frontier": FRONTIER_SHA256}
+    workload = workload or build_compact_v6_workload()
+    pins = {"panel": PANEL_V5_SHA256, "stc": STC_V5_SHA256, "frontier": FRONTIER_SHA256}
     resolved = {name: resolve(spec[name], workload) for name in pins}
     for name, pin in pins.items():
-        if canonical(resolved[name]) != pin:
+        base = [c for c in resolved[name] if not c["id"].startswith("noise_audit/")]
+        if canonical(base) != pin:
             raise ValueError(f"panel-v5 {name} cases changed: a new panel version is required")
+    noise = [c for c in resolved["panel"] if c["id"].startswith("noise_audit/")]
+    if canonical(noise) != NOISE_SHA256:
+        raise ValueError("panel-v6 noise cases changed: a new panel version is required")
     timed = resolved["stc" if stage == "stc" else "panel"]
     frontier = resolve(spec["frontier_stc"], workload) if stage == "stc" else resolved["frontier"]
     repeats = spec["repeats"]
@@ -275,8 +299,10 @@ def _evidence(args):
         "compact": build_compact_workload,
         "v4": build_compact_v4_workload,
         "v5": build_compact_v5_workload,
+        "v6": build_compact_v6_workload,
+        "noise": noise_cases,
     }
-    cases = builders[getattr(args, "workload", "v5")]()
+    cases = builders[getattr(args, "workload", "v6")]()
     path = write_cases(cases, args.out.with_suffix(".cases.json"))
     runs = []
     with worker(args.python, path) as proc:
@@ -291,6 +317,31 @@ def v4_repeats(repeats):
     return {
         cid: n if cid.split("/")[0] in PANEL_STC_ALL else n - n // REPEAT_REDUCTION_DIVISOR
         for cid, n in repeats.items()
+    }
+
+
+def build_noise(evidence: Path, source: str):
+    """Reproduce the v6 additions without fetching the unchanged v5 inputs."""
+    content = evidence.read_bytes()
+    doc = json.loads(content)
+    runs = doc["runs"]
+    if doc["mult"] != 1 or len(runs) < 3:
+        raise ValueError("need at least three runs at the normal budget")
+    cases = noise_cases()
+    chosen = select(cases, runs)
+    if chosen["panel"] != [case["id"] for case in cases]:
+        raise ValueError("all noise additions must be comfortable solves")
+    return {
+        "version": 6,
+        "source": {
+            "base": PANEL_V5_FILE_SHA256,
+            "noise": NOISE_SHA256,
+            "build": source,
+            "runs": len(runs),
+            "evidence_sha256": hashlib.sha256(content).hexdigest(),
+        },
+        "stc": chosen["stc"],
+        "repeats": v4_repeats(chosen["repeats"]),
     }
 
 
@@ -365,11 +416,11 @@ def _build(args):
         },
         **chosen,
     }
-    PANEL_FILE.write_text(json.dumps(spec, indent=1) + "\n")
+    PANEL_V5_FILE.write_text(json.dumps(spec, indent=1) + "\n")
     by_id = {case["id"]: case for case in cases}
     for name in ("panel", "stc", "frontier"):
         print(name, len(chosen[name]), canonical([by_id[c] for c in chosen[name]]))
-    print("panel_file", hashlib.sha256(PANEL_FILE.read_bytes()).hexdigest())
+    print("panel_file", hashlib.sha256(PANEL_V5_FILE.read_bytes()).hexdigest())
 
 
 def main(argv=None):
@@ -378,16 +429,23 @@ def main(argv=None):
     ev = sub.add_parser("evidence", help="record quality runs of one installed build")
     ev.add_argument("--python", required=True, help="the build's venv interpreter")
     ev.add_argument("--runs", type=int, default=3)
-    ev.add_argument("--workload", choices=("compact", "v4", "v5"), default="v5")
+    ev.add_argument("--workload", choices=("compact", "v4", "v5", "v6", "noise"), default="v6")
     ev.add_argument("--mult", type=float, default=1.0, help="deadline multiple of the budget")
     ev.add_argument("--out", type=Path, required=True)
     bd = sub.add_parser("build", help="write panel-v5.json from piecewise evidence files")
     bd.add_argument("evidence", type=Path, nargs="+")
     bd.add_argument("--source", required=True, help="the build the evidence came from")
+    noise = sub.add_parser("build-noise", help="write panel-v6.json from noise evidence")
+    noise.add_argument("evidence", type=Path)
+    noise.add_argument("--source", required=True)
     cs = sub.add_parser("cases", help="write one stage's resolved cases as JSON")
     cs.add_argument("--stage", choices=("stc", "ltc"), required=True)
     cs.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.action == "build-noise":
+        spec = build_noise(args.evidence, args.source)
+        PANEL_FILE.write_text(json.dumps(spec, indent=1) + "\n")
+        return
     if args.action == "cases":
         args.out.write_text(json.dumps(stage_cases(args.stage), allow_nan=False))
         return
