@@ -16,10 +16,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .experiments import CASE_COLS as BASE_COLS
+
 COLUMNS = ["problem", "dataset", "model", "p", "m", "solver", "start", "budget_ms", "objective",
            "outcome", "elapsed_ms", "loose", "strict"]  # fmt: skip
-CASE_COLS = ["suite", "dataset", "model", "objective", "problem", "start", "p", "m", "solver",
-             "outcome", "ttt_loose", "ttt_strict"]  # fmt: skip
+# The register's case columns, with the #236 objective after the model.
+CASE_COLS = [*BASE_COLS[:3], "objective", *BASE_COLS[3:]]
 # A scored outcome as the map counts it: unsupported leaves the denominator, a crash or an
 # invalid answer is an error, and every other call (deadline, late, missing) simply did not pass.
 OUTCOME = {"unsupported": "unsupported", "failure": "error", "invalid parameters": "error",

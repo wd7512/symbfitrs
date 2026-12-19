@@ -188,20 +188,6 @@ WEIGHTED_ADDITION = {
 }
 
 
-def with_weighted_reproducer(chosen):
-    """Admit the weighted reproducer to panel+STC (panel-v3/v4 addition)."""
-    if WEIGHTED_REPRODUCER in chosen["panel"]:
-        return chosen
-    chosen = deepcopy(chosen)
-    if WEIGHTED_REPRODUCER in chosen["frontier"]:
-        chosen["frontier"].remove(WEIGHTED_REPRODUCER)
-        chosen["frontier_stc"] = chosen["frontier"][::STC_STEP]
-    chosen["panel"].append(WEIGHTED_REPRODUCER)
-    chosen["stc"].append(WEIGHTED_REPRODUCER)
-    chosen["repeats"][WEIGHTED_REPRODUCER] = WEIGHTED_ADDITION["repeats"]
-    return chosen
-
-
 PIECEWISE_PREFIX = "piecewise/"
 # #264 evidence for the piecewise frontier addition (panel v5): the candidate
 # build (#265) solves every piecewise case in every run within COMFORT; the

@@ -1,4 +1,12 @@
-"""Resource measurement shared by the isolated experiment workers."""
+"""Shared by the isolated experiment workers: the evidence columns and resource measurement.
+
+Kept free of heavy imports, because measured child processes import this module.
+"""
+
+CASE_COLS = ["suite", "dataset", "model", "problem", "start", "p", "m", "solver", "outcome",
+             "ttt_loose", "ttt_strict"]  # fmt: skip
+# Experiments also record resources per case.
+EXPERIMENT_COLS = [*CASE_COLS, "rss_mib", "setup_ms"]
 
 
 def peak_rss_kib():

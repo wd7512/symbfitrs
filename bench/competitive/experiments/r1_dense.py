@@ -40,6 +40,7 @@ from pathlib import Path  # noqa: E402
 import numpy as np  # noqa: E402
 
 import symbfitrs as sf  # noqa: E402
+from bench.competitive.experiments import EXPERIMENT_COLS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 SUITE = "r1_dense"
@@ -49,22 +50,7 @@ PARENT_GRACE_S = 60.0  # parent kill window past the fit cap: setup + flush time
 LOOSE, STRICT = 1e-8, 1e-12
 FAMILIES = ["tanh_sin", "exp_mixture", "rational", "coupled_tanh"]
 SOLVERS = ["symbfitrs", "scipy_l_bfgs", "scipy_lm", "scipy_trf", "ceres_lm", "sarah"]
-COLS = [
-    "suite",
-    "dataset",
-    "model",
-    "problem",
-    "start",
-    "p",
-    "m",
-    "solver",
-    "outcome",
-    "ttt_loose",
-    "ttt_strict",
-    "rss_mib",
-    "setup_ms",
-    "param_err",
-]
+COLS = [*EXPERIMENT_COLS, "param_err"]
 # Fallback RSS wrapper, used only where /usr/bin/time is missing: run the child
 # and report its own peak RSS in the same "peak_rss_kib=N" stderr format.
 _WRAP = (
