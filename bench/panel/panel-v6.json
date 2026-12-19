@@ -9,17 +9,11 @@
  },
  "stc": [
   "noise_audit/linear/gaussian/0.01/n42/0/near",
-  "noise_audit/exp/cauchy/0.01/n512/0/near",
   "noise_audit/gaussian/uniform/0.01/n512/0/near",
-  "noise_audit/rational/laplace/0.1/n42/0/near",
   "noise_audit/damped/multiplicative/0.01/n128/0/near",
-  "noise_audit/sigmoid/gaussian/0.1/n512/0/near",
   "noise_audit/power/cauchy/0.01/n128/0/near",
-  "noise_audit/multi/uniform/0.1/n512/0/near",
   "noise_audit/logarithmic/laplace/0.1/n512/0/near",
-  "noise_audit/lorentzian/multiplicative/0.1/n42/0/near",
-  "noise_audit/biexponential/gaussian/0.01/n512/0/near",
-  "noise_audit/periodic/cauchy/0.01/n128/0/near"
+  "noise_audit/biexponential/gaussian/0.01/n512/0/near"
  ],
  "repeats": {
   "noise_audit/linear/gaussian/0.01/n42/0/near": 25,

@@ -101,7 +101,7 @@ FRONTIER_SHA256 = "594cae5c7557b88ad58192f592d59f184f8307198716ee3a7821904767023
 # The file itself (membership, STC frontier and repeats).
 PANEL_V5_FILE_SHA256 = "7514d81ee18ae54d497160a696137135d7c7822fc228f9217062b036295b5dda"
 PANEL_V4_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa"
-PANEL_FILE_SHA256 = "e24824fa48029a84dcf7c1ef64fb2508cc41e24cb498faca3f4ccce459bac5dd"
+PANEL_FILE_SHA256 = "33016b44d71bdbc327f02cf437edc5360ba166846a6a1544f86604bd24f1c787"
 PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256])
 
 
@@ -328,7 +328,8 @@ def build_noise(evidence: Path, source: str):
     if doc["mult"] != 1 or len(runs) < 3:
         raise ValueError("need at least three runs at the normal budget")
     cases = noise_cases()
-    chosen = select(cases, runs)
+    # Five cases per family would double the usual STC sampling fraction.
+    chosen = select(cases, runs, stc_suite_global=("noise_audit",))
     if chosen["panel"] != [case["id"] for case in cases]:
         raise ValueError("all noise additions must be comfortable solves")
     return {

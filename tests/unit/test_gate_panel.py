@@ -127,10 +127,12 @@ def test_noise_addition_reproduces_from_release_evidence():
     spec = panel.load()
     generated = panel.build_noise(evidence, spec["source"]["build"])
     assert json.dumps(generated, indent=1) + "\n" == panel.PANEL_FILE.read_text()
-    for key, count in (("panel", 60), ("stc", 12)):
+    for key, count in (("panel", 60), ("stc", 6)):
         ids = [cid.split("/") for cid in spec[key] if cid.startswith("noise_audit/")]
         assert len(ids) == count
-        assert len({cid[1] for cid in ids}) == 12
+        assert len({cid[1] for cid in ids}) == min(count, 12)
+        assert {cid[3] for cid in ids} == {"0.01", "0.1"}
+        assert {cid[4] for cid in ids} == {"n42", "n128", "n512"}
         assert len({cid[2] for cid in ids}) == 5
         assert len({(cid[1], cid[2]) for cid in ids}) == count
 
@@ -169,7 +171,7 @@ def test_edited_panel_file_is_rejected(tmp_path):
 @requires_data
 def test_panel_resolves_to_its_pinned_cases():
     workload = build_compact_v6_workload()
-    for stage, sizes in (("stc", (129, 24)), ("ltc", (1076, 239))):
+    for stage, sizes in (("stc", (123, 24)), ("ltc", (1076, 239))):
         cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])

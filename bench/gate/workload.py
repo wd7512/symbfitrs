@@ -410,7 +410,7 @@ def noise_cases():
     rows = []
     laws = NOISE_AUDIT_TYPES[1:]
     for i, family in enumerate(NOISE_AUDIT_FAMILIES):
-        # STC takes the first case per family. Rotate that slot across laws.
+        # Rotate the first law so a stride of ten covers all five laws.
         for offset in range(len(laws)):
             j = (i + offset) % len(laws)
             noise = laws[j]
