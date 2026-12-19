@@ -29,11 +29,27 @@ For clean signal f, RMS R and relative scale s, add the following perturbation.
 
 ## Reading results
 
-The given reference is normalized loss at the generating parameters on the
-observed data. A lower loss counts as success. A finite noisy sample generally
-moves the least-squares optimum away from the generator. Read parameter
-recovery (LRE) alongside loss, especially for Cauchy outliers and exchangeable
-decay terms where swapping both terms preserves the curve.
+Each clean control is scored as [recovery](../docs/benchmarks.md#recovery) of its
+generator. A noisy sample moves the least-squares optimum away from the generator,
+by roughly σ(JᵀJ)^(-1/2): about 1/√n with the noise width σ. The generator is therefore
+not the right target. Even its loss gets looser as noise grows, since it exceeds the
+optimum's by about σ²p/n on average.
+
+Each noisy case is instead scored as recovery of the sample's own least-squares optimum.
+A deterministic Levenberg–Marquardt polish finds it, starting from the generator.
+A fit that reaches it has done all least squares can do with that sample. The
+optimum is kept only when the polish reaches a stationary point and passes the same
+conditioning check as the synthetic mixtures. Otherwise the case falls back to best
+found, because no stable optimum exists to recover. At the standard settings 30 of
+360 noisy cases fall back, 19 of them Cauchy. Losses below the optimum cannot occur
+near it, so the scorer never rewards fitting noise beyond it.
+
+Cauchy noise has infinite variance, so least squares gains nothing from more data.
+Its cases are reported but not gated. The report adds a non-gating
+`noise_diagnostics.csv` at the final cap. For each fit it gives the worst error against
+the generating parameters, the RMS distance to the clean curve relative to the
+signal, and whether the fit beat the stored optimum, which can only happen in
+another basin.
 
 Run either path locally with the standard settings.
 

@@ -63,6 +63,13 @@ def parameter_error(theta, target, atol, rtol):
         x[2] = abs(x[2])
         if x[3] < 0:
             x[[0, 3]] *= -1
+    elif symmetry == "phase":  # a*sin(b*x + c) + d
+        if x[1] < 0:
+            x[:3] *= -1
+        if x[0] < 0:
+            x[0] *= -1
+            x[2] += np.pi
+        x[2] = truth[2] + math.remainder(x[2] - truth[2], 2 * np.pi)
     elif symmetry == "chirp":
         if x[1] < 0:
             x *= -1

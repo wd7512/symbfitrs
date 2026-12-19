@@ -1,38 +1,38 @@
 # Panel v6 candidate for owner review
 
 Keep every v5 case, repeat count and frontier assignment. Add one timed
-[noisy fit](../../bench/NOISE_AUDIT.md) for each family and law. Each of
-the twelve new strata contributes five LTC cases. Take every tenth case
-suite-wide for STC, as each family alone is smaller than the stride. The
-six cases cover all five laws, three sizes and both scales. Cycle sizes and scales
-among starts that need improvement to reach the reference. The gate checks
-finished, finite fits against generator MSE with the existing suite slack.
-Parameter recovery remains a report metric for these noisy fits.
+[noisy fit](../../bench/NOISE_AUDIT.md) for each family and gated noise law:
+Gaussian, uniform, Laplace and multiplicative. Cauchy is reported by the audit
+but not gated, because least squares has no stable optimum under infinite
+variance. Each of the twelve new strata contributes four LTC cases. Take every
+tenth case suite-wide for STC, as each family alone is smaller than the stride.
+The family law order rotates so the five STC cases cover all four laws and both
+scales. Cycle sizes and scales among starts that need improvement to reach the
+reference.
+
+The gate scores a noisy case like any recovery case. The fit must reach the
+sample's least-squares optimum loss within the suite slack. It must also match
+that optimum's parameters to 1e-4, up to the family's exchange, sign and phase
+symmetries. Only cases whose optimum converged and passed the conditioning screen
+are eligible.
 
 | Stage | v5 timed | v6 timed | Frontier in both |
 |---|---:|---:|---:|
-| STC | 117 | 123 | 24 |
-| LTC | 1,016 | 1,076 | 239 |
+| STC | 117 | 122 | 24 |
+| LTC | 1,016 | 1,064 | 239 |
 
-The pre-release workload adds the same 60 cases. The v6 file stores only
+The pre-release workload adds the same 48 cases. The v6 file stores only
 the ordered additions and repeats. The v5 file, resolved v5 blocks and new
 block have independent pins. The ledger key hashes the ordered pair of
 timed block digests. Compare results only within a version.
 
 ## Local evidence
 
-On a Linux x86-64 Xeon Platinum 8573C, the published 0.4.0 wheel solved all
-60 cases in [three runs](panel-v6-evidence.json). Slowest fit 1.75 ms,
-below 6.25 ms (25% of 25 ms). Native and portable generation agreed on the
-digest. Portable A/A quality gave 60 solves on each side and equal signatures.
-
-Ten fixed A/A passes **on the initial additions alone**, including worker startup,
-gave the following screening measurements.
-
-| Stage | Median seconds/pass | M | SD of log M |
-|---|---:|---:|---:|
-| STC | 0.256 | 1.0042 | 0.01038 |
-| LTC | 0.855 | 0.9992 | 0.00704 |
+On a Linux x86-64 container, the published 0.4.0 wheel solved all 48 cases in
+[three runs](panel-v6-evidence.json). The slowest fit took 1.28 ms, below
+6.25 ms (25% of 25 ms). The largest parameter error against the stored optimum
+was 2.4e-6. The A/A screening below predates the switch to optimum recovery and
+the removal of Cauchy. Rerun it before approval.
 
 ## Hosted screening
 
@@ -44,6 +44,9 @@ replay. The shift also appeared on the original cases. Halving the added
 STC sample restores the standard one-in-ten fraction without cutting LTC
 coverage. Keep policy fixed and check the final hosted comparison in PR
 #299 before approval. The PR gate itself uses v5 from the base branch.
+
+The hosted figures above were measured on the earlier 60-case addition. Repeat
+the hosted comparison for the 48-case addition before approval.
 
 ## Reproduction
 

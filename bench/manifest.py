@@ -8,16 +8,21 @@ from uuid import uuid4
 import numpy as np
 
 
+def data_digest(pb):
+    """Abscissas, observations, weights and starts: what a rebuilt problem must reproduce."""
+    digest = hashlib.sha256()
+    for vector in (getattr(pb.model, "x", None), pb.y, pb.weights, *pb.starts.values()):
+        if vector is not None:
+            digest.update(np.asarray(vector, dtype="<f8").tobytes())
+    return digest.hexdigest()
+
+
 def schedule(problems):
     rows = []
     for pb in problems:
         if not pb.starts:
             raise ValueError(f"{pb.pid}: no starts")
-        digest = hashlib.sha256()
-        for vector in (getattr(pb.model, "x", None), pb.y, pb.weights, *pb.starts.values()):
-            if vector is not None:
-                digest.update(np.asarray(vector, dtype="<f8").tobytes())
-        rows.append({**pb.metadata(), "starts": list(pb.starts), "data_sha256": digest.hexdigest()})
+        rows.append({**pb.metadata(), "starts": list(pb.starts), "data_sha256": data_digest(pb)})
     if not rows or len({r["problem"] for r in rows}) != len(rows):
         raise ValueError("require nonempty schedule with unique problems")
     return rows
