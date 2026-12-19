@@ -41,6 +41,35 @@ The [opportunities for improvement](docs/competitive-advantage.md#opportunities-
 are examples. Choose a question that matters to your workload. Publishing a measurement
 doesn't commit anyone to changing the solver or the gate panel.
 
+## Pick a target
+
+Most PRs take one of two paths. Both start from the current baseline: the
+[benchmark reports](docs/benchmarks.md) and the [competitive map](docs/competitive/methodology.md).
+Both score each problem against one of three objectives: parameter recovery, a fixed
+reference loss, or the best loss found.
+
+**Make fitting faster.** Profile one of the panel's slower families or a frontier case and
+change the solver. Open the PR with `Gate: speed`. It passes only if no panel case is lost
+and the full panel is at least 1% faster across three runners. Run `uv run gate` first, and
+report the cost in lines as described under [Keep it lean](#keep-it-lean).
+
+**Take a box on the competitive map.** Boxes marked ▼ disadvantage, ◆ mixed, ◌ no strong
+rival or ? unverified are open questions. How you answer one depends on the box:
+
+1. **Reproduce it.** Run `uv run python -m bench.competitive list`, then rerun the box against
+   its deciding competitor with `run <row> <bin> --against <id>`. See
+   [Rerun a box](docs/competitive/methodology.md#rerun-a-box).
+2. **A solver change** (▼ or ◆) is a normal gate PR, usually `Gate: speed` or
+   `Gate: accuracy`. The gate judges the change. The map moves at the next release sweep,
+   never in the solver PR.
+3. **New evidence** (◌ or ?) means running a strong competitor where none was run, or
+   covering a size that has no data. Add an experiment or suite under `bench/`, outside the
+   package, and run it hosted. Commit its cases under `docs/competitive/evidence/` as a
+   `[[source]]` in `taxonomy.toml`, then `python -m bench.competitive build`. A competitor
+   counts as strong only if the row lists it and it gets exact derivatives.
+4. **A changed verdict is a claim change** and needs the owner, whichever way it moves.
+   Report the losses as plainly as the wins.
+
 ## What the gate measures
 
 What a fit's `status` and `success` promise, and what counts as solved: [`docs/definitions.md`](docs/definitions.md).
