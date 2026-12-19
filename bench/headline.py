@@ -138,7 +138,7 @@ def draw(panels: dict, rows, path: Path, mode: str) -> None:
                      color=theme["text"])  # fmt: skip
         if ax in axes[-1] or ax is flat[len(panels) - 1] or ax in axes[-2]:
             ax.set_xlabel("ms per fit (log)", color=theme["muted"], fontsize=8)
-    for ax in flat[len(panels):]:
+    for ax in flat[len(panels) :]:
         ax.set_axis_off()
     handles, labels = flat[0].get_legend_handles_labels()
     order = [labels.index(label) for _, label, _ in rows if label in labels]
