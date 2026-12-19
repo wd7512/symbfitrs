@@ -15,6 +15,14 @@ Two fits at once lose almost nothing (at most 0.4 points), since the runner has 
 fits share cores through SMT, and the fifth oversubscribes the vCPUs. The time limits are
 per fit in wall-clock time, so a shared core leaves each fit less compute before its limit.
 
+## Queue throughput
+
+Speed-up in clearing a queue of 1,123 fits, 100 ms budget per fit. The runner exposed 4 vCPUs
+as 2 physical cores with 2 threads each, recorded in the same sweep: scaling is near-linear to 2
+workers, and the third to fifth workers share cores through SMT.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-dark.png"><img alt="Speed-up in clearing a queue of 1,123 fits on a runner with 2 physical cores and 4 hardware threads, with 1 to 5 workers: 2.00x with 2 workers, 2.36x with 3, 2.78x with 4 and 2.97x with 5; wall time 13.2 s with one worker, 4.4 s with five" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-light.png"></picture>
+
 ## Method
 
 - **Parallel chart:** rerun through the package on the four single-expression suites (NIST,

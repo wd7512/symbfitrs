@@ -208,3 +208,81 @@ Wall-clock variation and solver availability affect replication.
   original ceiling. For finite nonnegative ceilings the comparison is identical.
   Finished-fit, finite-parameter, equivalent-truth and minimum-norm checks remain
   in place. Panel hashes, timing and SPRT policy are unchanged.
+
+## Published charts
+
+The README charts are drawn by `python -m bench.headline` from one hosted sweep, one chart per
+objective. Recovery and fixed loss have a finish line fixed before any solver runs, so they are
+curves: the share of problems each solver brings to the strict target by each time per fit.
+Best found has no such line (its reference is the lowest loss any solver reached, so a share
+"reaching" it moves with whoever else is in the field), so it is drawn head to head: on the
+same problem and start at 10 ms, how often symbfitrs finds the lower loss, a tie within the
+problem's strict tolerance, or the higher one. A start either solver cannot express is left
+out of that pair.
+
+### Method
+
+- **Problems:** 1,565 problems and 2,196 scheduled starts from NIST StRD, Moré–Garbow–Hillstrom,
+  FitBenchmarking, Stringer 2019, the compact synthetic grid and ten shapes, the paired
+  [noise audit](../bench/NOISE_AUDIT.md), and the measured soil retention, E. coli growth, XPS,
+  corporate investment and impedance data. SAGE-Fit is left out (its data is code the
+  benchmark executes).
+- **Protocol:** every solver is called afresh at each cap (1 and 10 ms). A recovery or fixed-loss curve is read
+  from the 10 ms call: a fit counts from the moment that call returned at the target. At
+  1 ms this matches the separate 1 ms call to within 0.3 points for every solver. Each
+  problem has exactly one objective and counts once, averaged over its starts. Strict means
+  a relative tolerance of 1e-6 on parameters or loss (1e-8 on FitBenchmarking, 1e-10 on NIST's
+  certified loss). See
+  [What counts as success](#what-counts-as-success) for the tolerances, references and symmetries.
+- **Baselines:** the [competitive map's fixed list](competitive/taxonomy.toml), one setting
+  per library. Ceres C++ uses automatic differentiation on the same compiled expressions with
+  tolerances tightened to 1e-15. iminuit uses `tol=1e-6`. SciPy, GSL, lmfit and Optimistix run
+  at their defaults. The native rows (Ceres C++, MINPACK, GSL, varpro) use exact derivatives.
+  The Python rows use finite differences, except PyTorch Adam (autograd, lr 1e-3).
+- **Timing:** setup (compiling, building Ceres's problem, PyTorch's first step) is not timed
+  for any solver.
+- **Queue throughput:** 1,123 fits at a 100 ms budget per fit. Every fit that settles on its
+  own gives the same loss at every worker count.
+- **Version:** symbfitrs 0.4.0, the PyPI wheel. The native Ceres and GSL baselines are built
+  against the 0.4.0 source, since they evaluate models with its expression tapes.
+- **Machine:** one sweep on a GitHub-hosted `ubuntu-24.04` runner (AMD EPYC 7763, 4 vCPUs on
+  2 physical cores with 2 threads each; single-thread runs pinned to one logical CPU) by
+  `.github/workflows/benchmark-charts.yml`, recorded in `docs/benchmark-manifest.json` with the
+  libraries' versions. Hosted runners vary in CPU, so absolute times move between sweeps. The
+  comparison between solvers within one sweep is what the charts show.
+
+Each run also writes per-objective charts, `success.csv`, `checkpoints.csv` and a summary to
+`results/comparison/`. The [calibrated gate](calibration/panel-v6.md) runs separately.
+
+The synthetic `--fitter` run also writes `results/synthetic_scale_rust/scale.jsonl`.
+This separate package-only diagnostic fits one near start for coupled tanh and exponential
+mixtures at p=128, 256, 512 and 999 with 4p observations. It logs compilation and fit times,
+steps and initial and final raw mean squared errors. Solver budgets are 250, 500, 1500 and 5000 ms respectively.
+A deadline can overrun during dense algebra. The watchdog allows 8, 8, 12 and 20 seconds including
+setup (eight runs, 96 seconds of timeout allowance). A `watchdog` row means the process
+timed out. These rows are excluded from pooled scores, parallel runs and the gate.
+
+### Reproduce
+
+Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). The [benchmark inputs](../bench/fixtures/README.md)
+ship with the Git checkout, except the corporate investment panel, which is fetched and
+verified locally (`bench.fetch_pstr`; see [bench/PSTR.md](../bench/PSTR.md)). The Stringer
+fixture is for noncommercial use only (CC BY-NC 4.0).
+
+```bash
+uv sync --locked
+uv run --offline --no-sync -m bench.prepare
+uv run --no-sync python -m bench.fetch_pstr
+uv run python -m bench.figure nist_strd mgh fitbenchmarking synthetic_scale noise_audit stringer2019_gratings soil_retention ecoli_growth xps_spectra pstr_investment impedance
+uv run python -m bench.headline
+```
+
+Dispatching `.github/workflows/benchmark-charts.yml` reruns the whole sweep, including the
+parallel and queue runs, on a hosted runner.
+
+The optional SAGE-Fit experiment is separate. Running `uv run -m bench.fetch_sagefit`
+clones external Python code that the experiment executes. Only use trusted sources.
+
+For iterating on the fitter itself, `python -m bench.jobqueue` is a local queue of quick
+`quick-micro` / `quick-package` runs: one worker executes timing jobs one at a time, so
+parallel ideas cannot confound each other. See [docs/queue.md](queue.md).
