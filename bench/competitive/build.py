@@ -62,6 +62,7 @@ def build(check: bool) -> int:
         "interface",
         "status",
         "grade",
+        "strong",
     ]
     reg = reg[lead + [c for c in reg.columns if c not in lead]]
     reg = reg.sort_values(lead[:6], kind="stable").reset_index(drop=True)
@@ -90,7 +91,7 @@ def build(check: bool) -> int:
             tax,
             runtime,
             "symbfitrs performance by parameter count · strict target",
-            "Worst and Best name the competitors symbfitrs fares worst and best against. The worst comparison sets the box colour.",
+            "The least favourable strong competitor (declared per row, exact derivatives) or any competitor that beats symbfitrs sets the colour.",
         ),
     }
     if check:

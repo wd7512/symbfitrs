@@ -18,6 +18,9 @@ p_bins = [[1, 8], [9, 32], [33, 100], [101, 250], [251, 500], [501, 1000], [1001
 # Observations per parameter, for the n:p view.
 np_bins = [[0, 4], [4, 16], [16, 64], [64, 0]]
 
+# Rows. `strong` names, in advance, the state of the art for the workload: only those
+# competitors, run with exact derivatives (any interface but finite differences), decide a box.
+# A box with only weak comparisons shows "no strong competitor" until one is measured.
 # Rows. `match` selects sweep cases by suite, optionally narrowed to dataset/model families.
 # `p_range` is where the row applies ([lo, 0] is open-ended): cells outside it are n/a, not gaps.
 # `fills` names the backlog experiment that would measure the row's unverified cells: per view
@@ -25,6 +28,7 @@ np_bins = [[0, 4], [4, 16], [16, 64], [64, 0]]
 # A bin no planned experiment reaches gets no pointer.
 [[row]]
 id = "dense_small"
+strong = ["ceres_rs_tight", "minpack_rs", "gslrs_lm"]  # native LM, exact derivatives
 p_range = [1, 32]  # p > 32 is the large dense row
 fills = { runtime = "R1", np = "R1", memory = "R5" }
 label = "Small dense nonlinear curve fitting"
@@ -36,6 +40,7 @@ match = [
 
 [[row]]
 id = "separable"
+strong = ["varpro_rs", "varpropy", "ceres_rs_tight", "minpack_rs", "gslrs_lm"]  # variable projection first
 p_range = [1, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Linear and separable nonlinear"
@@ -48,6 +53,7 @@ match = [
 
 [[row]]
 id = "structured"
+strong = ["ceres_rs_tight", "minpack_rs", "gslrs_lm", "scipy_l_bfgs"]
 p_range = [1, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Structured equations / specialised starts"
@@ -63,6 +69,7 @@ match = [
 
 [[row]]
 id = "large_dense"
+strong = ["scipy_l_bfgs", "ceres_rs_tight", "minpack_rs", "ceres_lm", "scipy_trf", "scipy_lm"]
 p_range = [33, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Large dense nonlinear"
@@ -71,6 +78,7 @@ match = [{ suite = "r1_dense", models = ["tanh_sin", "rational"] }]
 
 [[row]]
 id = "sparse"
+strong = ["ceres_sparse", "scipy_trf_sparse"]  # sparse linear algebra
 p_range = [33, 0]  # sparsity only pays with many parameters
 fills = { runtime = { "*" = "R4", ">5,000" = "" }, np = { "*" = "R4", "n:p > 64" = "" }, memory = { "*" = "R4", ">5,000" = "" } }
 label = "Sparse / local parameter dependencies"
@@ -79,6 +87,7 @@ match = [{ suite = "r4_sparse" }]
 
 [[row]]
 id = "large_n"
+strong = ["ceres_rs_tight", "minpack_rs", "ceres_lm", "scipy_lm", "scipy_trf", "scipy_l_bfgs"]
 p_range = [1, 32]  # large n with large p is the large dense row
 fills = { runtime = "R3", np = "R3", memory = "R3" }
 label = "Large observation counts (n independent of p)"
@@ -87,6 +96,7 @@ match = [{ suite = "r3_large_n" }]
 
 [[row]]
 id = "batched"
+strong = ["ceres_rs_tight", "minpack_rs", "optx_lm", "ceres_lm", "scipy_lm"]  # a batched run, exact derivatives
 p_range = [1, 100]  # symbolic-regression candidates are small; R6 runs p ≤ 99
 fills = { runtime = "R6", np = "R6", memory = "R6" }
 label = "Repeated fits / symbolic regression / batched throughput"

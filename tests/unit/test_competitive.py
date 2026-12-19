@@ -47,7 +47,7 @@ def test_each_box_lists_every_measured_solver_and_the_worst_sets_it():
     )
     status, worst, per = sparse[1 + grid[0].index("251–500")]
     assert (status, worst) == ("disadvantage", "ceres_sparse")
-    assert sorted(per) == [
+    assert sorted(c[:2] for c in per) == [
         ("ceres_lm", "parity"),
         ("ceres_sparse", "disadvantage"),
         ("scipy_lm", "advantage"),
@@ -92,15 +92,52 @@ def test_equal_pilot_results_share_the_pareto_front():
     assert "no (Other)" in render.pareto_table(tax, records, "strict")
 
 
-def test_chart_names_both_extremes_excluding_unsupported():
+def _box(comparisons):
+    """The strict 101–250 large-dense box from (competitor, status, strong) triples."""
     tax = tomllib.loads((register.BASE / "taxonomy.toml").read_text())
-    per = [("scipy_l_bfgs", "disadvantage"), ("scipy_lm", "advantage"), ("varpropy", "unsupported")]
-    grid = [["101–250"], ["Large dense", ("disadvantage", "scipy_l_bfgs", per)]]
-    svg = render.svg_matrix(tax, grid, "test", "test")
-    assert "Worst: L-BFGS-B" in svg
-    assert "Best: SciPy lm" in svg
-    assert "Best: VarProPy" not in svg
-    assert render.extremes(per[-1:]) == (None, None)
+    reg = pd.DataFrame(
+        dict(view="runtime", row="large_dense", bin_kind="p", bin="101–250", target="strict",
+             grade="sweep", competitor=c, status=s, strong=strong, delta_pp=0.0, time_ratio=1.0)
+        for c, s, strong in comparisons
+    )  # fmt: skip
+    grid = render.matrix(tax, register.least_favourable(reg, True), "runtime", "p", "strict")
+    line = next(line for line in grid[1:] if line[0] == "Large dense nonlinear")
+    return tax, line[1 + grid[0].index("101–250")]
+
+
+def test_a_weak_win_cannot_decide_a_box():
+    tax, (status, _, per) = _box([("torch_adam", "advantage", False)])
+    assert status == "weak_field"
+    assert render.captions(tax["competitors"], per) == ["Worst: PyTorch Adam"]
+
+
+def test_the_strong_competitor_decides_and_a_weak_loss_still_counts():
+    _, (status, decider, _) = _box(
+        [("scipy_l_bfgs", "parity", True), ("torch_adam", "advantage", False)]
+    )
+    assert (status, decider) == ("parity", "scipy_l_bfgs")
+    tax, (status, decider, per) = _box(
+        [("scipy_l_bfgs", "advantage", True), ("sarah", "disadvantage", False)]
+    )
+    assert (status, decider) == ("disadvantage", "sarah")
+    assert render.captions(tax["competitors"], per) == ["vs SARAH"]
+
+
+def test_chart_outlines_strong_competitors_and_drops_best():
+    tax, box = _box([("scipy_l_bfgs", "disadvantage", True), ("varpropy", "unsupported", False)])
+    svg = render.svg_matrix(tax, [["101–250"], ["Large dense", box]], "test", "test")
+    assert "vs L-BFGS-B" in svg and "Best:" not in svg
+    assert svg.count('stroke="#191919"') == 1
+
+
+def test_strength_needs_the_row_list_and_exact_derivatives():
+    from bench.competitive.competitors import home_row, is_strong
+
+    tax = tomllib.loads((register.BASE / "taxonomy.toml").read_text())
+    assert is_strong(tax, "dense_small", "minpack_rs", "native, exact derivatives")
+    assert not is_strong(tax, "dense_small", "torch_adam", "Python, autograd")
+    assert not is_strong(tax, "batched", "scipy_lm", "Python, finite differences")
+    assert home_row(tax, [{"suite": "synthetic_scale", "models": ["coupled_tanh"]}]) == "structured"
 
 
 def test_estimate_selects_only_requested_cases(capsys):

@@ -8,12 +8,13 @@ from collections import Counter
 
 import pandas as pd
 
-from .register import ORDER, RANK, bin_label, least_favourable
+from .register import ORDER, RANK, bin_label, least_favourable, verdicts
 
 SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "n/a": "—",
-          "unsupported": "✕", "unverified": "?"}  # fmt: skip
+          "unsupported": "✕", "unverified": "?", "weak_field": "◌"}  # fmt: skip
+WORD = {"weak_field": "no strong competitor"}
 FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b", "mixed": "#f4a582",
-        "unsupported": "#8073ac", "unverified": "#ffffff", "n/a": "#f2f2f2"}  # fmt: skip
+        "unsupported": "#8073ac", "unverified": "#ffffff", "n/a": "#f2f2f2", "weak_field": "#fff7d6"}  # fmt: skip
 INK = {
     "advantage": "#ffffff",
     "disadvantage": "#ffffff",
@@ -31,7 +32,7 @@ def matrix(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | N
     if target:
         sel = sel[sel.target == target]
     else:  # cells of several targets interleave: keep each competitor's worst across them
-        sel = sel.sort_values(["rank", "d", "t", "m", "competitor"]).drop_duplicates(
+        sel = sel.sort_values(["w", "rank", "d", "t", "m", "competitor"]).drop_duplicates(
             ["row", "bin", "competitor"]
         )
     grid = [[bin_label(lo, hi, kind) for lo, hi in bins]]
@@ -40,8 +41,9 @@ def matrix(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | N
         for (lo, hi), b in zip(bins, grid[0], strict=True):
             hit = sel[(sel.row == row["id"]) & (sel.bin == b) & sel.status.ne("unverified")]
             if not hit.empty:
-                per = list(zip(hit.competitor, hit.status, strict=True))
-                line.append((hit.status.iat[0], hit.competitor.iat[0], per))
+                per = list(zip(hit.competitor, hit.status, hit.strong.astype(bool), hit.decisive, strict=True))  # fmt: skip
+                verdict = hit.status.iat[0] if per[0][3] else "weak_field"
+                line.append((verdict, hit.competitor.iat[0], per))
             elif kind == "p" and (lo > rhi > 0 or (hi and hi < rlo)):
                 line.append(("n/a", "", []))
             else:
@@ -53,9 +55,22 @@ def matrix(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | N
     return grid
 
 
-def extremes(per):
-    ranked = [c for c, status in per if status in ORDER]
-    return (ranked[0], ranked[-1]) if ranked else (None, None)
+def named(per):
+    """(competitor deciding the box, least favourable competitor overall); either may be None.
+    ``per`` lists decisive comparisons first, each group least favourable first."""
+    decider = next((c for c, status, _, decisive in per if decisive and status in ORDER), None)
+    ranked = sorted((RANK[status], k) for k, (_, status, *_) in enumerate(per) if status in ORDER)
+    worst = per[ranked[0][1]][0] if ranked else None
+    return decider, worst
+
+
+def captions(comps: dict, per: list) -> list[str]:
+    """Under the verdict: the deciding competitor, then a less favourable one if any."""
+    decider, worst = named(per)
+    out = [f"vs {comps[decider]['short']}"] if decider else []
+    if worst and worst != decider:
+        out.append(f"Worst: {comps[worst]['short']}")
+    return out
 
 
 def box_id(label):
@@ -78,11 +93,9 @@ def md_matrix(tax: dict, grid: list[list], flags="") -> str:
     for row, line in zip(tax["row"], grid[1:], strict=True):
         cells = []
         for label, (s, c, per) in zip(grid[0], line[1:], strict=True):
-            cell = f"{SYMBOL[s]} {s}"
+            cell = f"{SYMBOL[s]} {WORD.get(s, s)}"
             if per:
-                worst, best = extremes(per)
-                if worst:
-                    cell += f"<br>Worst: {comps[worst]['short']}<br>Best: {comps[best]['short']}"
+                cell += "".join(f"<br>{text}" for text in captions(comps, per))
                 args = f"{row['id']} {box_id(label)}{flags}"
                 cell += f'<br>{tally(per)}<br>[Run](#rerun-a-box "uv run python -m bench.competitive run {args}") `{args}`'
             elif c:
@@ -94,7 +107,7 @@ def md_matrix(tax: dict, grid: list[list], flags="") -> str:
 
 def tally(per: list) -> str:
     """Per-solver statuses as counts, least favourable first: '1▼ 2● 12▲'."""
-    n = Counter(s for _, s in per)
+    n = Counter(s for _, s, *_ in per)
     return " ".join(f"{n[s]}{SYMBOL[s]}" for s in RANK if n[s])
 
 
@@ -129,18 +142,18 @@ def svg_matrix(tax: dict, grid: list[list], title: str, note: str) -> str:
                     f'<text x="{x + cw / 2}" y="{y + offset}" text-anchor="middle" font-weight="{weight}" fill="{ink}">{esc(text)}</text>'
                 )
 
-            label(21 if per else 46, f"{SYMBOL[s]} {s}", "bold")
-            worst, best = extremes(per)
-            if worst:
-                label(39, "Worst: " + comps[worst]["short"])
-                label(55, "Best: " + comps[best]["short"])
+            label(21 if per else 46, f"{SYMBOL[s]} {WORD.get(s, s)}", "bold")
+            for k, text in enumerate(captions(comps, per)):
+                label(39 + 16 * k, text)
             x0 = x + (cw - sq * len(per)) / 2  # on a white tray, so a square's colour reads true
             if per:
                 out.append(f'<rect x="{x0 - 1}" y="{y + 63}" width="{sq * len(per) + 2}" height="{sq + 2}" fill="#ffffff"/>')  # fmt: skip
-            out += [f'<rect x="{x0 + sq * k}" y="{y + 64}" width="{sq - 1}" height="{sq}" fill="{FILL[t]}">'
-                    f'<title>{esc(comps[comp]["label"])}: {t}</title></rect>' for k, (comp, t) in enumerate(per)]  # fmt: skip
-    legend = "   ".join(f"{SYMBOL[s]} {s}" for s in SYMBOL)
-    out += [f'<text x="10" y="{h - 30}" fill="#666666">{legend}; One square per competitor, worst to best. Unsupported solvers appear last.</text>',
+            out += [f'<rect x="{x0 + sq * k}" y="{y + 64}" width="{sq - 1}" height="{sq}" fill="{FILL[t]}"'
+                    + (' stroke="#191919" stroke-width="1.5"' if strong else "")
+                    + f'><title>{esc(comps[comp]["label"])}{" (strong)" if strong else ""}: {t}</title></rect>'
+                    for k, (comp, t, strong, _) in enumerate(per)]  # fmt: skip
+    legend = "   ".join(f"{SYMBOL[s]} {WORD.get(s, s)}" for s in SYMBOL)
+    out += [f'<text x="10" y="{h - 30}" fill="#666666">{legend}. One square per competitor: outlined strong ones first, each group worst to best.</text>',
             f'<text x="10" y="{h - 12}" fill="#666666">{esc(note)}</text></svg>']  # fmt: skip
     return "\n".join(out) + "\n"
 
@@ -159,15 +172,17 @@ def evidence_table(tax: dict, reg: pd.DataFrame) -> str:
     order = {r["id"]: i for i, r in enumerate(tax["row"])} | {
         bin_label(lo, hi): 100 + i for i, (lo, hi) in enumerate(tax["policy"]["p_bins"])
     }
-    sel = least_favourable(sel).assign(k=lambda d: d.row.map(order) * 1000 + d.bin.map(order))
-    head = ("| Row | p | Least favourable competitor | Status | Problems / cases | Success, symbfitrs vs "
+    sel = verdicts(least_favourable(sel)).assign(
+        k=lambda d: d.row.map(order) * 1000 + d.bin.map(order)
+    )
+    head = ("| Row | p | Deciding competitor | Status | Problems / cases | Success, symbfitrs vs "
             "competitor (supported) | Δ points [95% CI] | Time ratio [95% CI] | Source |\n|---|---|---|---|---|---|---|---|---|\n")  # fmt: skip
     body = ""
     for _, r in sel.sort_values("k").iterrows():
         ss, sc = r.get("success_symbfitrs_supported"), r.get("success_competitor_supported")
         succ = f"{fmt(ss, '.0%')} vs {fmt(sc, '.0%')}" if pd.notna(ss) else "–"
         body += (f"| {rows[r.row]} | {r.bin} | {comps[r.competitor]['label']} ({r.interface}) | "
-                 f"{SYMBOL[r.status]} {r.status} ({r.grade}) | {r.problems} / {r.cases} | {succ} | "
+                 f"{SYMBOL[r.status]} {WORD.get(r.status, r.status)} ({r.grade}) | {r.problems} / {r.cases} | {succ} | "
                  f"{fmt(r.get('delta_pp'), '+.1f')} [{fmt(r.get('delta_lo'), '+.1f')}, {fmt(r.get('delta_hi'), '+.1f')}] | "
                  f"{fmt(r.get('time_ratio'), '.2f')}× [{fmt(r.get('ratio_lo'), '.2f')}, {fmt(r.get('ratio_hi'), '.2f')}] | "
                  f"[{r.source}]({r.url}) |\n")  # fmt: skip
@@ -226,7 +241,7 @@ def ram_table(tax: dict, recs: list[dict], target: str) -> str:
 
 def split_table(cells: pd.DataFrame, tax: dict, split: dict, head: str = "Domain (suite)") -> str:
     comps = tax["competitors"]
-    out = [f"| {head} | p bin | Status | Least favourable competitor | Problems / cases "
+    out = [f"| {head} | p bin | Status | Deciding competitor | Problems / cases "
            "| Success | Time ratio |", "|---|---|---|---|---|---|---|"]  # fmt: skip
     order = {bin_label(lo, hi): i for i, (lo, hi) in enumerate(tax["policy"]["p_bins"])}
     for _, c in cells.sort_values(
@@ -237,7 +252,7 @@ def split_table(cells: pd.DataFrame, tax: dict, split: dict, head: str = "Domain
             if pd.isna(c.get("time_ratio"))
             else f"{c.time_ratio:.2f}× [{c.ratio_lo:.2f}, {c.ratio_hi:.2f}]"
         )
-        out.append(f"| {split[c.row][0]} | {c.bin} | {c.status} | {comps[c.competitor]['label']} "
+        out.append(f"| {split[c.row][0]} | {c.bin} | {WORD.get(c.status, c.status)} | {comps[c.competitor]['label']} "
                    f"| {c.problems} / {c.cases} | {c.success_symbfitrs:.0%} vs "
                    f"{c.success_competitor:.0%} | {t} |")  # fmt: skip
     return "\n".join(out)

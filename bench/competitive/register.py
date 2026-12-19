@@ -19,6 +19,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .competitors import home_row, is_strong
+
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / "docs" / "competitive"
 DOC = ROOT / "docs" / "competitive-advantage.md"
@@ -173,10 +175,14 @@ def ci(name: str, samples: np.ndarray) -> dict:
     return {f"{name}_lo": float(lo), f"{name}_hi": float(hi)}
 
 
-def sweep_rows(tax: dict, src: dict) -> list[dict]:
+def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dict]:
+    """Every comparison in one evidence source. ``rows`` replaces the taxonomy's rows (split
+    tables); each may name the ``home`` taxonomy row whose strong competitors it inherits."""
     pol, comps = tax["policy"], tax["competitors"]
+    rows = rows or tax["row"]
+    home = {r["id"]: r.get("home", r["id"]) for r in rows}
     cases = pd.read_csv(BASE / src["cases"], keep_default_na=True)
-    cases["row"] = row_of(cases, tax["row"])
+    cases["row"] = row_of(cases, rows)
     cases = cases[cases.row.notna()]
     cases["p_bin"] = bin_of(cases.p, pol["p_bins"])
     cases["np_bin"] = bin_of(cases.m / cases.p, pol["np_bins"], "np")
@@ -205,8 +211,10 @@ def sweep_rows(tax: dict, src: dict) -> list[dict]:
                     res = mem_compare(cell, other[fields], pol, rng)
                 if res:
                     interface = iface.get(c, iface.get("*", comps[c]["interface"]))
+                    strong = is_strong(tax, home[row], c, interface)
                     out.append(dict(view=view, row=row, bin_kind=kind, bin=b, target=target,
-                                    competitor=c, interface=interface, **res, **meta(src)))  # fmt: skip
+                                    competitor=c, interface=interface, strong=strong, **res,
+                                    **meta(src)))  # fmt: skip
     return out
 
 
@@ -247,6 +255,7 @@ def pilot_rows(tax: dict, src: dict, recs: list[dict]) -> list[dict]:
             for kind, b in bins.items():
                 common = dict(row=src["row"], bin_kind=kind, bin=b, target=src["target"], competitor=c,
                               interface=src["interface"], problems=1, cases=1, grade="pilot", p=p,
+                              strong=is_strong(tax, src["row"], c, src["interface"]),
                               **meta(src))  # fmt: skip
                 out.append(common | dict(view="runtime", status=status, time_ratio=ratio,
                                          seconds_symbfitrs=ts, seconds_competitor=tc))  # fmt: skip
@@ -257,14 +266,19 @@ def pilot_rows(tax: dict, src: dict, recs: list[dict]) -> list[dict]:
 
 
 def least_favourable(reg: pd.DataFrame, per_competitor: bool = False) -> pd.DataFrame:
-    """One status per cell (or per cell and competitor, worst first within each cell): the worst
-    measured comparison (unsupported/unverified rank last). A missing metric column ranks neutral."""
+    """One status per cell (or per cell and competitor, worst first within each cell): decisive
+    comparisons first, the rest after (unsupported/unverified rank last within each). Strong
+    comparisons are decisive; a weak one is decisive only when symbfitrs does not win it, since
+    a handicapped competitor that wins is still evidence. A missing metric column ranks neutral."""
     col = lambda c, neutral: reg[c].fillna(neutral) if c in reg else neutral  # noqa: E731
     r = reg.assign(rank=reg.status.map(RANK), d=col("delta_pp", 0), t=col("time_ratio", 1),
                    m=col("rss_ratio", 1))  # fmt: skip
+    r["strong"] = r["strong"].fillna(True).astype(bool) if "strong" in r else True
+    r["decisive"] = r.status.isin(["disadvantage", "mixed"]) | r.strong
+    r["w"] = ~r.decisive
     keys = ["view", "row", "bin_kind", "bin", "target"]
     return (
-        r.sort_values(keys + ["rank", "d", "t", "m", "competitor"])
+        r.sort_values(keys + ["w", "rank", "d", "t", "m", "competitor"])
         .groupby(keys + ["competitor"] * per_competitor, sort=False)
         .head(1)
     )
@@ -285,7 +299,12 @@ def split_cells(tax: dict, split: dict) -> pd.DataFrame:
     """Least-favourable strict-target status per (split row, p bin); ``split`` maps a row id to
     (label, match rules), replacing the taxonomy's rows."""
     src = release_sweep(tax)
-    rows = [dict(id=k, match=m) for k, (_, m) in split.items()]
-    reg = pd.DataFrame(sweep_rows(tax | {"row": rows}, src))
+    rows = [dict(id=k, match=m, home=home_row(tax, m)) for k, (_, m) in split.items()]
+    reg = pd.DataFrame(sweep_rows(tax, src, rows))
     reg = reg[(reg.view == "runtime") & (reg.bin_kind == "p") & (reg.target == "strict")]
-    return least_favourable(reg).drop(columns=["rank", "d", "t", "m"])
+    return verdicts(least_favourable(reg)).drop(columns=["rank", "d", "t", "m", "w"])
+
+
+def verdicts(top: pd.DataFrame) -> pd.DataFrame:
+    """A cell's verdict is its least favourable decisive comparison; with none, ``weak_field``."""
+    return top.assign(status=top.status.where(top.decisive, "weak_field"))

@@ -14,28 +14,29 @@ with your own data.
 | Your workload | What the 0.4.0 experiments found | What to check on your data |
 |---|---|---|
 | Many small nonlinear fits | At 1–8 parameters, symbfitrs led every compared solver on the small dense row. At 9–32 it was level with native MINPACK. | Include setup time if you only fit a model once. |
-| A queue of related fits | A 500-fit queue took 0.5–2.0 s and reached the strict target 495 times. SciPy LM and Ceres took 4.5–18 s and reached it 363–413 times with matching worker counts. | Try reusing the compiled model and time the whole queue, including preparation. |
-| A sum of exponentials with unknown amplitudes and rates | On mixtures with at least 250 parameters, symbfitrs was 8× faster than L-BFGS-B on shared solves and solved 15 cases it missed. | Check whether you need the individual rates. Several parameter sets can produce almost the same curve. |
+| A queue of related fits | A 500-fit queue took 0.5–2.0 s and reached the strict target 495 times. SciPy LM and Ceres took 4.5–18 s and reached it 363–413 times with matching worker counts, but both used finite differences, so no strong competitor has been measured on this row yet. | Try reusing the compiled model and time the whole queue, including preparation. |
+| A sum of exponentials with unknown amplitudes and rates | Up to 100 parameters, symbfitrs led the variable projection and native LM solvers. Above 100, it was 8× faster than L-BFGS-B, but variable projection has not been measured there, so those boxes have no strong competitor yet. | Check whether you need the individual rates. Several parameter sets can produce almost the same curve. |
 | Many observations, few parameters | With 4 or 32 parameters and up to ten million observations, symbfitrs led on time. At ten million, it used 2.7 GB against 4.5 GB for the other LM solvers and 0.3 GB for SARAH. | Measure peak memory alongside time if you have a tight RAM budget. |
 
 ## Measured applications
 
-Each row compares symbfitrs with the competitor that gave it the least favourable
-result for that parameter count (`p`). **Success** lists symbfitrs first, then the
+Each row compares symbfitrs with the deciding competitor for that parameter count
+(`p`): the least favourable of the strong competitors declared for the workload, or any
+competitor that beats symbfitrs. **Success** lists symbfitrs first, then the
 competitor, at the strict target within 25 ms. **Time ratio** divides competitor time
 by symbfitrs time on shared solves. Larger than 1 favours symbfitrs. Brackets give the
 95% interval. A dash means too few shared solves to compare speed.
 
 <!-- generated:applications -->
-| Application | p bin | Status | Least favourable competitor | Problems / cases | Success | Time ratio |
+| Application | p bin | Status | Deciding competitor | Problems / cases | Success | Time ratio |
 |---|---|---|---|---|---|---|
-| Biology (E. coli growth) | 1–8 | advantage | iminuit Migrad | 40 / 80 | 98% vs 100% | 49.61× [46.57, 52.75] |
+| Biology (E. coli growth) | 1–8 | advantage | MINPACK (Rust) | 40 / 80 | 98% vs 88% | 1.68× [1.58, 1.79] |
 | Electrical physics (measured impedance) | 1–8 | advantage | MINPACK (Rust) | 13 / 26 | 100% vs 100% | 3.15× [2.54, 3.88] |
 | Electrical physics (measured impedance) | 9–32 | advantage | MINPACK (Rust) | 12 / 24 | 50% vs 50% | 5.13× [3.65, 9.98] |
 | Soil physics (Hohenbrink retention) | 1–8 | mixed | VarProPy | 80 / 160 | 91% vs 99% | 84.75× [74.40, 95.99] |
 | Chemistry (XPS spectra) | 1–8 | advantage | GSL LM (native) | 35 / 70 | 59% vs 60% | 3.76× [3.38, 4.14] |
-| Chemistry (XPS spectra) | 9–32 | advantage | GSL LM (Python) | 84 / 168 | 8% vs 3% | – |
-| Chemistry (XPS spectra) | 33–100 | parity | Ceres via pyceres | 7 / 14 | 0% vs 0% | – |
+| Chemistry (XPS spectra) | 9–32 | unverified | Ceres C++ autodiff, tight tol. | 84 / 168 | 8% vs 7% | – |
+| Chemistry (XPS spectra) | 33–100 | parity | Ceres C++ autodiff, tight tol. | 7 / 14 | 0% vs 0% | – |
 <!-- /generated -->
 
 Read the success rates first. For soil retention, symbfitrs was about 85× faster on
@@ -45,11 +46,15 @@ describe the tested datasets, starts and time limits.
 
 ## Runtime and success map
 
-<img alt="Runtime and success at the strict target by problem structure and parameter count. Small dense: advantage at p 1–8, parity at 9–32. Separable: advantage from p 1 to 5,000, parity above. Structured: advantage at p 1–32, disadvantage from 33. Large dense: parity at p 33–100, disadvantage from 101. Sparse: advantage at p 33–250, disadvantage from 251. Large observation counts and batched throughput: advantage at every measured size." src="competitive/runtime-map.svg">
+<img alt="Runtime and success at the strict target by problem structure and parameter count. Small dense: advantage at p 1–8, parity at 9–32. Separable: advantage from p 1 to 100, no strong competitor above. Structured: advantage at p 1–32, disadvantage from 33. Large dense: parity at p 33–100, disadvantage from 101. Sparse: advantage at p 33–250, disadvantage from 251. Large observation counts: advantage at every measured size. Batched throughput: no strong competitor." src="competitive/runtime-map.svg">
 
-**Worst** names the competitor symbfitrs fares worst against. That comparison sets
-the box colour. **Best** names the one it fares best against. Each square represents
-one competitor. The horizontal axis counts fitted parameters.
+Each workload declares its **strong** competitors in advance: the state of the art for
+that problem, run with exact derivatives. The least favourable strong comparison sets the
+box colour and is named under the verdict. A weaker competitor can still decide a box by
+beating symbfitrs, but never by losing to it, so ◌ marks boxes where only weak competitors
+were measured. **Worst** names a less favourable comparison when there is one. Each square
+represents one competitor, with strong ones outlined. The horizontal axis counts fitted
+parameters.
 
 **Try your build.** From the repository root, run
 `uv run python -m bench.competitive run large_dense 101-250 --against scipy_l_bfgs --quick`
