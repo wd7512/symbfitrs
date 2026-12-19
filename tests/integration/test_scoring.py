@@ -70,6 +70,30 @@ def test_one_assignment_keeps_roles_and_offset(family):
     assert (error([-2, 1, -4, 3, 0]) == 0) == (family == "sin_mixture")
 
 
+def test_phase_symmetry_aligns_sine_images():
+    a, b, c, d = 1.2, 8.0, 0.4, 0.7
+    t = Target(
+        objective="recovery",
+        source="generator",
+        truth=(a, b, c, d),
+        scale=(1.0,) * 4,
+        symmetry="phase",
+        policy=Policy(),
+    )
+    x = np.linspace(0, 2, 50)
+    for image in (
+        (a, b, c + 2 * np.pi, d),
+        (-a, b, c + np.pi, d),
+        (-a, -b, -c, d),
+        (a, -b, np.pi - c, d),
+    ):
+        np.testing.assert_allclose(
+            image[0] * np.sin(image[1] * x + image[2]) + d, a * np.sin(b * x + c) + d
+        )
+        assert parameter_error(image, t, **t.effective()["strict"]) < 1
+    assert parameter_error((a, b, c + np.pi, d), t, **t.effective()["strict"]) > 1
+
+
 def test_noisy_recovery_can_regress_and_has_no_oracle():
     p = problem()
     p.y += 0.01

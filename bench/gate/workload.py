@@ -14,7 +14,7 @@ from itertools import cycle, permutations
 
 import numpy as np
 
-from bench.config import CONFIG_DIR
+from bench.config import CONFIG_DIR, NOISE_AUDIT_FAMILIES, NOISE_AUDIT_TYPES
 from bench.experiment import load_config
 from bench.fitter.export import symbolic_form
 from bench.metrics import reaches
@@ -173,6 +173,7 @@ def _exchanged_truth(model, truth):
         "Gauss1": ((2, 3, 4), (5, 6, 7)),
         "Gauss2": ((2, 3, 4), (5, 6, 7)),
         "Gauss3": ((2, 3, 4), (5, 6, 7)),
+        "biexponential": ((0, 2), (1, 3)),  # noise audit: (a, b) and (c, d) terms
     }.get(model)
     if groups is None or truth is None:
         return []
@@ -185,6 +186,26 @@ def _exchanged_truth(model, truth):
             values[list(dest)] = truth[list(source)]
         alternatives.append(values.tolist())
     return alternatives
+
+
+def _mirrored_truth(model, truth):
+    """Sign and phase images of the noise-audit generators that give the same curve."""
+    if truth is None:
+        return []
+    a, b, c, d = (truth.tolist() + [0.0] * 4)[:4]
+    tau = 2 * math.pi
+    images = {
+        "multi": [[a, b, -c, -d]],  # c*tanh(k*z) is even in (c, k)
+        "periodic": [  # a*sin(b*x + c) + d
+            [a, b, c + tau, d],
+            [a, b, c - tau, d],
+            [-a, b, c + math.pi, d],
+            [-a, b, c - math.pi, d],
+            [-a, -b, -c, d],
+            [a, -b, math.pi - c, d],
+        ],
+    }
+    return images.get(model, [])
 
 
 def _suite(name, budget_ms, config_dir=CONFIG_DIR):
@@ -208,6 +229,10 @@ def _suite(name, budget_ms, config_dir=CONFIG_DIR):
                 slack = 1e-7 * max(initial_loss - reference, 1e-9)
             else:
                 slack = 1e-8 * max(abs(reference), 1e-8)
+            # A noisy start can already sit at the sample's optimum: nothing to fit.
+            noisy = name == "noise_audit" and pb.tags["noise"] != "none"
+            if noisy and initial_loss <= reference + slack:
+                continue
             yield Case(
                 f"{pb.pid}/{start}",
                 expr,
@@ -221,7 +246,8 @@ def _suite(name, budget_ms, config_dir=CONFIG_DIR):
                 weights=pb.weights.tolist() if pb.weights is not None else None,
                 truth=truth.tolist() if truth is not None else None,
                 param_tol=1e-4,
-                equivalent_truth=_exchanged_truth(pb.model_name, truth),
+                equivalent_truth=_exchanged_truth(pb.model_name, truth)
+                + _mirrored_truth(pb.model_name, truth),
             )
 
 
@@ -394,6 +420,39 @@ def build_compact_v5_workload() -> list[dict]:
     if canonical(rows) != COMPACT_V5_SHA256:
         raise ValueError("the compact v5 workload changed: verify its inputs before re-pinning")
     return rows
+
+
+GATED_NOISE = tuple(law for law in NOISE_AUDIT_TYPES[1:] if law != "cauchy")
+NOISE_SHA256 = "0b93068e9ae5f986a52784586f254c9bc34da45317b9c46c60b737b8fab224e6"
+
+
+def noise_cases():
+    """One recovery case per family and gated noise law, rotating size and scale.
+
+    Cauchy is reported by the audit but not gated: least squares has no stable optimum to
+    recover under infinite-variance noise. Cases whose noisy optimum failed the recovery
+    screen (no ``truth``) are left out for the same reason.
+    """
+    groups = {}
+    for case in _suite("noise_audit", 25.0):
+        _, family, noise, *_ = case.id.split("/")
+        if noise in GATED_NOISE and case.truth is not None:
+            groups.setdefault((family, noise), []).append(case)
+    rows = []
+    for i, family in enumerate(NOISE_AUDIT_FAMILIES):
+        # Rotate each family's law order so the STC stride (every tenth case) meets all four.
+        for offset in range(len(GATED_NOISE)):
+            j = (offset + i + 2 * (i // 2)) % len(GATED_NOISE)
+            group = groups[family, GATED_NOISE[j]]
+            rows.append(asdict(group[(i + j) % len(group)]))
+    if canonical(rows) != NOISE_SHA256:
+        raise ValueError("the panel-v6 noise workload changed")
+    return rows
+
+
+def build_compact_v6_workload():
+    """Independently pinned v5 and noise blocks, in that order."""
+    return build_compact_v5_workload() + noise_cases()
 
 
 def valid(record):

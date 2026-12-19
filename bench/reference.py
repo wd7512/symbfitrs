@@ -48,6 +48,7 @@ class Target(BaseModel):
         "ridge",
         "interaction",
         "hill",
+        "phase",
     ] = "identity"
     scale: tuple[float, ...]
     policy: Policy
@@ -74,6 +75,7 @@ class Target(BaseModel):
                 "chirp": (4,),
                 "carrier": (4,),
                 "interaction": (4,),
+                "phase": (4,),
             }
             if self.symmetry in dims and len(self.truth) not in dims[self.symmetry]:
                 raise ValueError("wrong parameter count for symmetry")

@@ -37,6 +37,18 @@ class ShapesDataset(_Strict):
     n_curves: int = Field(default=1, ge=1)
 
 
+class NoiseAuditDataset(_Strict):
+    """Synthetic noise-robustness audit: gate equation families x noise types x scales."""
+
+    kind: Literal["noise_audit"]
+    name: str = "noise_audit"
+    families: list[str] = list(defaults.NOISE_AUDIT_FAMILIES)
+    noise_types: list[str] = list(defaults.NOISE_AUDIT_TYPES)
+    scales: list[float] = list(defaults.NOISE_AUDIT_SCALES)
+    sizes: list[int] = list(defaults.NOISE_AUDIT_SIZES)
+    n_curves: int = Field(default=1, ge=1)
+
+
 class NistDataset(_Strict):
     """NIST StRD nonlinear regression (.dat files with certified values)."""
 
@@ -166,6 +178,7 @@ class ImpedanceDataset(_Strict):
 Dataset = Annotated[
     SyntheticDataset
     | ShapesDataset
+    | NoiseAuditDataset
     | NistDataset
     | MghDataset
     | SageFitDataset

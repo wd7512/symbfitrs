@@ -26,7 +26,7 @@ from .panel import stage_cases, stc_ids, stratum
 from .policy import POLICY
 from .run import PORTABLE_ENV, portable_stage_cases, quality_run, timing_run
 from .workers import ask, worker, write_cases
-from .workload import build_compact_v5_workload
+from .workload import build_compact_v6_workload
 from .workload import solved as case_solved
 
 PRE = POLICY["prerelease"]
@@ -111,7 +111,7 @@ def evidence(args, log=print) -> dict:
     )
     summary["quality"] = q
     # One pinned native workload for all three measurements. Keep quality portable.
-    native = build_compact_v5_workload()
+    native = build_compact_v6_workload()
     timing = timing_run(
         args.base_python,
         args.cand_python,

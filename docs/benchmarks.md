@@ -25,6 +25,8 @@ objective. Read each row of the following inventory independently.
 | FitBenchmarking | Competitive. The supported Mantid parser reads starting values and optionally errors, without an independent optimum for this implementation. The scanner lists unsupported functions, ties, constraints and multi-dataset files outside the built set |
 | SAGE-Fit candidate equations | Competitive on the selected split. Paper NMSE is a descriptive tag. Unexportable equations remain scheduled for every solver |
 | Stringer tuning curves, soil retention, E. coli growth, XPS spectra | Competitive per measured curve and model. Peak, growth and retention estimates initialise fits |
+| [Noise audit](../bench/NOISE_AUDIT.md), clean controls | Recovery of the generator |
+| Noise audit, noisy samples | Recovery of the sample's least-squares optimum nearest the generator, when it converges and passes the conditioning check below. Otherwise competitive. Error against the generator and the clean curve is reported, not scored |
 
 The compact synthetic config builds 185 recovery and 65 fixed problems. The bundled
 FitBenchmarking selection builds 69 competitive problems and compact Stringer builds
@@ -46,7 +48,10 @@ models. Hill exponent reversal exchanges asymptotes. Ridge admits simultaneous
 amplitude and argument reversal. Chirp uses positive leading frequency and amplitude,
 with phase modulo 2π. The carrier admits cosine reflection and simultaneous sine
 frequency and amplitude reversal. The sine term of interaction admits the same
-paired reversal. Remaining parameter roles are distinct. These are model-domain
+paired reversal, as does the odd tanh term of the noise audit's multivariate family.
+The noise audit's periodic family `a sin(bx + c) + d` admits sign reversals of the
+amplitude and of the frequency with the matching phase, and phase modulo 2π.
+Remaining parameter roles are distinct. These are model-domain
 assumptions, without a claim of global identifiability for arbitrary samples.
 
 ### Conditioning check

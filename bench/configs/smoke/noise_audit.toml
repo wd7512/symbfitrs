@@ -1,0 +1,11 @@
+name = "smoke_noise_audit"
+solvers = ["scipy_trf", "scipy_lm", "scipy_dogbox", "optx_gauss_newton", "optx_lm", "optx_indirect_lm", "optx_dogleg", "ceres_lm", "varpropy", "iminuit_migrad", "iminuit_tight", "lmfit_leastsq", "gsl_lm", "torch_adam"]
+budgets_ms = [5, 25]
+worker_deadline_s = 300
+watchdog_s = 400
+
+[[datasets]]
+kind = "noise_audit"
+families = ["multi", "logarithmic", "lorentzian", "biexponential", "periodic"]
+sizes = [42]
+scales = [0.01]

@@ -4,6 +4,8 @@ import json
 
 import pandas as pd
 
+from .noise_diagnostics import diagnostics as noise_diagnostics
+from .noise_diagnostics import summary as noise_summary
 from .reference import LEVELS, TITLES
 from .scoring import ranking_scores, rates, score, sensitivity, success_table
 
@@ -154,6 +156,10 @@ def build_report(records, out_dir, run_info=None, plot=True):
             from .plotting import charts
 
             charts(group, out_dir, budgets, bool(issues))
+    noise = noise_diagnostics(meta, fits)
+    if noise is not None:
+        noise.to_csv(out_dir / "noise_diagnostics.csv", index=False)
+        lines.extend(noise_summary(noise))
     df[["nfev", "fev_ms", "n_nonfinite", "elapsed_ms", "job_wall_ms"]] = df[
         ["nfev", "fev_ms", "n_nonfinite", "elapsed_ms", "job_wall_ms"]
     ].apply(pd.to_numeric)
