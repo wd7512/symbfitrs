@@ -6,17 +6,12 @@ each suite is already scored against in the release sweep: a known zero loss (no
 synthetic) or the best loss found by any solver (measured data). Parameter recovery, the other
 half of R8, needs the recovery reports of PR #236 and is not measured here.
 
-    uv run python -m bench.experiments.r8_reference_types [--out docs/competitive/evidence/r8-0.4.0]
+    uv run python -m bench.experiments.r8_reference_types [--out DIR]
 """
 
 from __future__ import annotations
 
-import argparse
-import tomllib
-from pathlib import Path
-
-from bench.competitive import BASE
-from bench.experiments.r9_domains import SOURCE, split_cells, table
+from bench.experiments.r9_domains import report
 
 EMPIRICAL = ["stringer2019_gratings", "xps_spectra", "soil_retention", "impedance", "ecoli_growth"]
 REFERENCES = {
@@ -32,17 +27,7 @@ REFERENCES = {
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, default=BASE / "evidence" / "r8-0.4.0")
-    a = ap.parse_args(argv)
-    tax = tomllib.loads((BASE / "taxonomy.toml").read_text())
-    cells = split_cells(tax, REFERENCES)
-    a.out.mkdir(parents=True, exist_ok=True)
-    cells.to_csv(a.out / "cells.csv", index=False)
-    md = table(cells, tax, REFERENCES, head="Structured row, reference type")
-    (a.out / "report.md").write_text(f"# R8 by reference type ({SOURCE}, strict target)\n\n{md}\n")
-    print(md)
-    return 0
+    return report(argv, "R8", "by reference type", "Structured row, reference type", REFERENCES)
 
 
 if __name__ == "__main__":

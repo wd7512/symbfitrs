@@ -37,3 +37,10 @@ Releases go from `dev` to `main`. The baseline is always the previous release: t
 If registry publication is interrupted, rerun the tag's **Wheels and release** publish
 operation with the same candidate SHA and successful promotion run ID. Unfinished
 uploads resume using the original wheel and source artifacts.
+
+## After publication
+
+When the new release's benchmark charts are available, use the same artifact to
+[refresh the competitive map](../competitive/methodology.md#updating-the-map).
+Check that the application table still reflects the published suites and review
+the guide's examples against the new solve rates and timings.

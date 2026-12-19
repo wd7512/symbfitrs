@@ -1,6 +1,6 @@
 # Competitive advantage map: taxonomy, evidence sources and status policy (#291).
 # `uv run python -m bench.competitive build` regenerates register.csv and the
-# generated blocks of docs/competitive-advantage.md from this file and evidence/.
+# generated guide and methodology tables from this file and evidence/.
 # Every threshold below is owner-approved (#291); changing one changes statuses, so it needs owner review.
 
 [policy]
@@ -93,6 +93,13 @@ label = "Repeated fits / symbolic regression / batched throughput"
 competitors = "Ceres, SciPy, batched alternatives, PySR/SAGE-Fit ecosystem"
 match = [{ suite = "r6_batched" }]
 
+# Published release suites to show individually in the guide (R9).
+[applications]
+ecoli_growth = "Biology (E. coli growth)"
+soil_retention = "Soil physics (Hohenbrink retention)"
+impedance = "Electrical physics (measured impedance)"
+xps_spectra = "Chemistry (XPS spectra)"
+
 # One setting per library, fixed before looking at cells (the README chart's best settings
 # plus the native crates), so the least-favourable comparison is not a search over variants.
 [competitors]
@@ -124,6 +131,7 @@ patterns = [
 
 [[source]]
 id = "sweep-0.4.0"
+release = "0.4.0"  # Exactly one active release sweep supplies the application and reference tables.
 kind = "sweep"
 cases = "evidence/sweep-0.4.0/cases.csv.gz"
 manifest = "evidence/sweep-0.4.0/manifest.json"

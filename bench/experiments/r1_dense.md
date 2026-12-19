@@ -1,6 +1,6 @@
 # R1 — Is the large-dense loss to L-BFGS structural?
 
-Hypothesis (from `docs/competitive-advantage.md`, #291): at p >= 250, L-BFGS-B
+Hypothesis (from `docs/competitive/methodology.md`, #291): at p >= 250, L-BFGS-B
 reaches absolute MSE <= 1e-12 at least 5x faster than symbfitrs on at least 3 of
 4 dense families, seeds pooled. This script only measures; draw no conclusion
 until the full grid runs on an idle machine.

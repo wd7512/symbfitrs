@@ -1,5 +1,5 @@
 # ruff: noqa: E402 -- thread env vars are pinned before numpy is imported
-"""R3: does time scale linearly in n at fixed p? (issue #291, docs/competitive-advantage.md R3)
+"""R3: does time scale linearly in n at fixed p? (issue #291, docs/competitive/methodology.md R3)
 
 exp_mixture (separable) + coupled_tanh, noise-free y from a random truth on x in [0,1],
 "near" start (near_scale 0.05, cf. bench/suites/synthetic.py). Each fit runs in a fresh
@@ -741,7 +741,7 @@ def main(argv=None):
     est_ms, est_method = estimate_full_run(records, quick, CAP_FULL_MS)
     meta = {
         "experiment": SUITE,
-        "issue": "291 (docs/competitive-advantage.md Research backlog R3)",
+        "issue": "291 (docs/competitive/methodology.md experiment R3)",
         "hypothesis": "For p in {4,32}, symbfitrs time-to-target grows <=1.2x per doubling of n up to n=1e7 and RSS stays within 2x of the data footprint.",
         "command": f"uv run --no-sync python -m bench.experiments.r3_large_n --out {a.out}"
         + (" --quick" if quick else ""),

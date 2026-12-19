@@ -1,4 +1,4 @@
-"""R1: is the large-dense loss to L-BFGS structural? (docs/competitive-advantage.md, #291)
+"""R1: is the large-dense loss to L-BFGS structural? (docs/competitive/methodology.md, #291)
 
 Four dense families x p in {50,100,250,500,1000,2000} (n=4p, plus 16p/64p for
 p<=500) x 5 seeds, six solvers, absolute-MSE targets loose 1e-8 / strict 1e-12,

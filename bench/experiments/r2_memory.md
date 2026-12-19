@@ -1,6 +1,6 @@
 # R2 — Where does symbfitrs' extra peak memory go at p=1,000?
 
-Implements research backlog item R2 (`docs/competitive-advantage.md`, #291). Measure only.
+Implements experiment R2 (`docs/competitive/methodology.md`, #291). Measure only.
 
 ## Hypothesis
 

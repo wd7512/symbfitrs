@@ -2,7 +2,7 @@
 
 ## Hypothesis
 On block-structured problems, Ceres with a sparse solver beats symbfitrs' dense path by >=10x
-from p>=500 (backlog R4 in `docs/competitive-advantage.md`).
+from p>=500 (experiment R4 in `docs/competitive/methodology.md`).
 
 ## Design
 - `local_peaks`: sum of K Gaussians `h_k exp(-((x-c_k)/w_k)^2)`, centres 1 apart on `[0,K]`,

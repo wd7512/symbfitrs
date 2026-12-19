@@ -448,6 +448,56 @@ def ram_table(tax: dict, recs: list[dict], target: str) -> str:
     return head + body
 
 
+def release_sweep(tax: dict) -> dict:
+    active = [s for s in tax["source"] if s.get("release") and not s.get("superseded_by")]
+    if len(active) != 1:
+        raise ValueError("Expected exactly one active release sweep in taxonomy.toml")
+    return active[0]
+
+
+def applications(tax: dict) -> dict:
+    return {suite: (label, [{"suite": suite}]) for suite, label in tax["applications"].items()}
+
+
+def split_cells(tax: dict, split: dict) -> pd.DataFrame:
+    """Least-favourable strict-target status per (split row, p bin); ``split`` maps a row id to
+    (label, match rules), replacing the taxonomy's rows."""
+    src = release_sweep(tax)
+    rows = [dict(id=k, match=m) for k, (_, m) in split.items()]
+    reg = pd.DataFrame(sweep_rows(tax | {"row": rows}, src))
+    reg = reg[(reg.view == "runtime") & (reg.bin_kind == "p") & (reg.target == "strict")]
+    return least_favourable(reg).drop(columns=["rank", "d", "t", "m"])
+
+
+def split_table(cells: pd.DataFrame, tax: dict, split: dict, head: str = "Domain (suite)") -> str:
+    comps = tax["competitors"]
+    out = [f"| {head} | p bin | Status | Least favourable competitor | Problems / cases "
+           "| Success | Time ratio |", "|---|---|---|---|---|---|---|"]  # fmt: skip
+    order = {bin_label(lo, hi): i for i, (lo, hi) in enumerate(tax["policy"]["p_bins"])}
+    for _, c in cells.sort_values(
+        ["row", "bin"], key=lambda k: k.map(order) if k.name == "bin" else k
+    ).iterrows():
+        t = (
+            "–"
+            if pd.isna(c.get("time_ratio"))
+            else f"{c.time_ratio:.2f}× [{c.ratio_lo:.2f}, {c.ratio_hi:.2f}]"
+        )
+        out.append(f"| {split[c.row][0]} | {c.bin} | {c.status} | {comps[c.competitor]['label']} "
+                   f"| {c.problems} / {c.cases} | {c.success_symbfitrs:.0%} vs "
+                   f"{c.success_competitor:.0%} | {t} |")  # fmt: skip
+    return "\n".join(out)
+
+
+def render(path: Path, blocks: dict[str, str]) -> str:
+    doc = path.read_text()
+    for name, text in blocks.items():
+        pat = re.compile(rf"(<!-- generated:{name} -->\n).*?(<!-- /generated -->)", re.S)
+        doc, count = pat.subn(lambda m, text=text: m[1] + text + m[2], doc)
+        if count != 1:
+            raise SystemExit(f"{path.name}: expected one block {name}")
+    return doc
+
+
 def build(check: bool) -> int:
     tax = tomllib.loads((BASE / "taxonomy.toml").read_text())
     rows, pilot = [], None
@@ -484,30 +534,30 @@ def build(check: bool) -> int:
         "pareto": pareto_table(tax, *pilot),
         "ram-budget": ram_table(tax, *pilot),
     }
+    src = release_sweep(tax)
+    domains = applications(tax)
+    guide = {
+        "release": f"Release sweep · [symbfitrs {src['release']}]({src['url']}) · {src['date']}\n",
+        "applications": split_table(split_cells(tax, domains), tax, domains, "Application") + "\n",
+    }
     files = {
-        "register.csv": reg.to_csv(index=False, float_format="%.6g", lineterminator="\n"),
-        "runtime-map.svg": svg_matrix(
+        DOC: render(DOC, guide),
+        BASE / "methodology.md": render(BASE / "methodology.md", blocks),
+        BASE / "register.csv": reg.to_csv(index=False, float_format="%.6g", lineterminator="\n"),
+        BASE / "runtime-map.svg": svg_matrix(
             tax,
             runtime,
             "symbfitrs against its least favourable competitor: strict target, each source's cap",
             "Each box is symbfitrs against every solver measured there; the least favourable one sets its colour.",
         ),
     }
-    doc = DOC.read_text()
-    for name, text in blocks.items():
-        pat = re.compile(rf"(<!-- generated:{name} -->\n).*?(<!-- /generated -->)", re.S)
-        if not pat.search(doc):
-            raise SystemExit(f"{DOC.name}: missing block {name}")
-        doc = pat.sub(lambda m, text=text: m.group(1) + text + m.group(2), doc)
-    stale = [n for n, t in files.items() if not (BASE / n).exists() or (BASE / n).read_text() != t]
-    stale += [DOC.name] if DOC.read_text() != doc else []
     if check:
+        stale = [p.name for p, text in files.items() if not p.exists() or p.read_text() != text]
         print("stale: " + ", ".join(stale) if stale else "up to date")
-        return 1 if stale else 0
-    for n, t in files.items():
-        (BASE / n).write_text(t)
-    DOC.write_text(doc)
-    print(f"wrote {', '.join(files)} and {DOC.name}")
+        return int(bool(stale))
+    for path, text in files.items():
+        path.write_text(text)
+    print("wrote " + ", ".join(p.name for p in files))
     return 0
 
 
