@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return replay(a, taxonomy())
     if a.cmd == "extract":
-        extract(a.results, a.out, taxonomy()["unsupported"]["patterns"])
+        extract(a.results, a.out, taxonomy())
         return 0
     return build(a.check)
 

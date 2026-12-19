@@ -37,6 +37,14 @@ INK = {
     "n/a": "#999999",
 }
 CASE_KEY = ["suite", "problem", "start"]
+# The objectives of PR #236, in reading order, then evidence from before it.
+LEGACY = "loss"
+OBJECTIVES = {
+    "recovery": "Parameter recovery (known generating parameters)",
+    "fixed": "Fixed reference loss (certified, published or known zero)",
+    "competitive": "Best found in the same experiment (uncertified)",
+    LEGACY: "Loss target only (evidence from before the objective split)",
+}
 CASE_COLS = ["suite", "dataset", "model", "problem", "start", "p", "m", "solver", "outcome",
              "ttt_loose", "ttt_strict"]  # fmt: skip
 
@@ -45,7 +53,16 @@ def taxonomy() -> dict:
     return tomllib.loads((BASE / "taxonomy.toml").read_text())
 
 
-def extract(results: Path, out: Path, patterns: list[str]) -> None:
+def extract(results: Path, out: Path, tax: dict) -> None:
+    """Cases from a sweep artifact: a scored comparison (#236) when it holds one, else the
+    per-suite ``records.csv`` time-to-target files of the earlier protocol."""
+    scored = results / "comparison" / "checkpoints.csv"
+    if scored.exists():
+        from . import checkpoints
+
+        checkpoints.write(checkpoints.cases(scored, tax["datasets"]), out)
+        return
+    patterns = tax["unsupported"]["patterns"]
     frames = []
     for csv in sorted(results.glob("*_rust/records.csv")):
         d = pd.read_csv(csv, low_memory=False)
@@ -182,6 +199,8 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
     rows = rows or tax["row"]
     home = {r["id"]: r.get("home", r["id"]) for r in rows}
     cases = pd.read_csv(BASE / src["cases"], keep_default_na=True)
+    if "objective" not in cases:  # earlier protocol: every suite scored to a loss target
+        cases["objective"] = LEGACY
     cases["row"] = row_of(cases, rows)
     cases = cases[cases.row.notna()]
     cases["p_bin"] = bin_of(cases.p, pol["p_bins"])
@@ -190,7 +209,7 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
     pol = pol | {"cap_ms": src.get("cap_ms", pol["cap_ms"])}  # experiments run to their own cap
     iface = src.get("interface", {})  # per competitor, "*" default; absent: the usual interface
     iface = iface if isinstance(iface, dict) else {"*": iface}
-    by_solver = {key: group for key, group in cases.groupby(["row", "solver"], sort=False)}
+    by_solver = {k: g for k, g in cases.groupby(["row", "objective", "solver"], sort=False)}
     views = [("p", "loose"), ("p", "strict"), ("np", "strict")]
     if "rss_mib" in cases:
         views.insert(0, ("p", ""))
@@ -199,10 +218,10 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
         view = "runtime" if target else "memory"
         col = f"ttt_{target}" if target else "rss_mib"
         fields = [*CASE_KEY, "outcome", col] if target else [*CASE_KEY, col]
-        for (row, b), cell in mine.groupby(["row", f"{kind}_bin"], sort=True):
+        for (row, obj, b), cell in mine.groupby(["row", "objective", f"{kind}_bin"], sort=True):
             rng = np.random.default_rng(0)
             for c in comps:
-                other = by_solver.get((row, c))
+                other = by_solver.get((row, obj, c))
                 if other is None:
                     continue
                 if target:
@@ -212,7 +231,7 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
                 if res:
                     interface = iface.get(c, iface.get("*", comps[c]["interface"]))
                     strong = is_strong(tax, home[row], c, interface)
-                    out.append(dict(view=view, row=row, bin_kind=kind, bin=b, target=target,
+                    out.append(dict(view=view, row=row, objective=obj, bin_kind=kind, bin=b, target=target,
                                     competitor=c, interface=interface, strong=strong, **res,
                                     **meta(src)))  # fmt: skip
     return out
@@ -253,7 +272,7 @@ def pilot_rows(tax: dict, src: dict, recs: list[dict]) -> list[dict]:
             status = "unverified" if ts is None and tc is None else status_of(succ, time)
             mem = (rss >= band) - (rss <= 1 / band)
             for kind, b in bins.items():
-                common = dict(row=src["row"], bin_kind=kind, bin=b, target=src["target"], competitor=c,
+                common = dict(row=src["row"], objective=LEGACY, bin_kind=kind, bin=b, target=src["target"], competitor=c,
                               interface=src["interface"], problems=1, cases=1, grade="pilot", p=p,
                               strong=is_strong(tax, src["row"], c, src["interface"]),
                               **meta(src))  # fmt: skip
@@ -276,7 +295,7 @@ def least_favourable(reg: pd.DataFrame, per_competitor: bool = False) -> pd.Data
     r["strong"] = r["strong"].fillna(True).astype(bool) if "strong" in r else True
     r["decisive"] = r.status.isin(["disadvantage", "mixed"]) | r.strong
     r["w"] = ~r.decisive
-    keys = ["view", "row", "bin_kind", "bin", "target"]
+    keys = ["view", "row", "objective", "bin_kind", "bin", "target"]
     return (
         r.sort_values(keys + ["w", "rank", "d", "t", "m", "competitor"])
         .groupby(keys + ["competitor"] * per_competitor, sort=False)

@@ -131,6 +131,22 @@ sarah = { short = "SARAH", label = "SARAH (NumPy)", interface = "Python, hand-ve
 ceres_sparse = { short = "pyceres sparse", label = "Ceres via pyceres, sparse normal Cholesky", interface = "Python, exact derivatives" }
 scipy_trf_sparse = { short = "SciPy trf sparse", label = "SciPy trf with LSMR and Jacobian sparsity", interface = "Python, exact derivatives" }
 
+# Scored comparisons (#236) name problems by dataset; rows match on the suite.
+[datasets]
+compact_scale = "synthetic_scale"
+synthetic_scale = "synthetic_scale"
+shapes = "synthetic_scale"
+nist = "nist_strd"
+mgh = "mgh"
+fitbenchmarking = "fitbenchmarking"
+stringer2019 = "stringer2019_gratings"
+xps_spectra = "xps_spectra"
+soil_retention = "soil_retention"
+ecoli_growth = "ecoli_growth"
+impedance = "impedance"
+pstr_investment = "pstr_investment"
+sagefit = "sagefit_spb"
+
 # Errors meaning "this solver cannot express the problem", not "the fit failed".
 [unsupported]
 patterns = [
@@ -140,8 +156,20 @@ patterns = [
 ]
 
 [[source]]
-id = "sweep-0.4.0"
+id = "sweep-236-0.4.0"
 release = "0.4.0"  # Exactly one active release sweep supplies the application and reference tables.
+kind = "sweep"
+cases = "evidence/sweep-236-0.4.0/cases.csv.gz"
+cap_ms = 10
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50501447640"
+date = "2026-12-19"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU, pinned to one CPU"
+caveat = "Benchmark code of PR #236: independent calls at 1 and 10 ms caps, one objective per problem (recovery, fixed reference loss, best found); compact synthetic grid; setup excluded; Python baselines use finite differences (PyTorch Adam: autograd)"
+
+[[source]]
+id = "sweep-0.4.0"
+superseded_by = "sweep-236-0.4.0"
 kind = "sweep"
 cases = "evidence/sweep-0.4.0/cases.csv.gz"
 manifest = "evidence/sweep-0.4.0/manifest.json"

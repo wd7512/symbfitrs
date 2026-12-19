@@ -4,6 +4,7 @@ import tomllib
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from bench.competitive import __main__ as cli
 from bench.competitive import register, render
@@ -33,18 +34,15 @@ def test_bins():
 def test_each_box_lists_every_measured_solver_and_the_worst_sets_it():
     tax = tomllib.loads((register.BASE / "taxonomy.toml").read_text())
     reg = pd.DataFrame(
-        dict(view="runtime", row="sparse", bin_kind="p", bin="251–500", target="strict", grade="sweep",
+        dict(view="runtime", row="sparse", objective="loss", bin_kind="p", bin="251–500",
+             target="strict", grade="sweep",
              competitor=c, status=s, delta_pp=0.0, time_ratio=1.0, rss_ratio=1.0)
         for c, s in [("scipy_lm", "advantage"), ("ceres_sparse", "disadvantage"),
                      ("ceres_lm", "parity"), ("scipy_trf", "unverified")]
     )  # fmt: skip
     cells = register.least_favourable(reg, per_competitor=True)
-    grid = render.matrix(tax, cells, "runtime", "p", "strict")
-    sparse = next(
-        line
-        for line in grid[1:]
-        if line[0] == tax["row"][[r["id"] for r in tax["row"]].index("sparse")]["label"]
-    )
+    grid = render.matrix(tax, cells, "runtime", "p", "strict", "loss")
+    sparse = next(line for line in grid[1:] if line[0]["id"] == "sparse")
     status, worst, per = sparse[1 + grid[0].index("251–500")]
     assert (status, worst) == ("disadvantage", "ceres_sparse")
     assert sorted(c[:2] for c in per) == [
@@ -96,12 +94,13 @@ def _box(comparisons):
     """The strict 101–250 large-dense box from (competitor, status, strong) triples."""
     tax = tomllib.loads((register.BASE / "taxonomy.toml").read_text())
     reg = pd.DataFrame(
-        dict(view="runtime", row="large_dense", bin_kind="p", bin="101–250", target="strict",
+        dict(view="runtime", row="large_dense", objective="loss", bin_kind="p", bin="101–250", target="strict",
              grade="sweep", competitor=c, status=s, strong=strong, delta_pp=0.0, time_ratio=1.0)
         for c, s, strong in comparisons
     )  # fmt: skip
-    grid = render.matrix(tax, register.least_favourable(reg, True), "runtime", "p", "strict")
-    line = next(line for line in grid[1:] if line[0] == "Large dense nonlinear")
+    cells = register.least_favourable(reg, True)
+    grid = render.matrix(tax, cells, "runtime", "p", "strict", "loss")
+    line = next(line for line in grid[1:] if line[0]["id"] == "large_dense")
     return tax, line[1 + grid[0].index("101–250")]
 
 
@@ -125,7 +124,8 @@ def test_the_strong_competitor_decides_and_a_weak_loss_still_counts():
 
 def test_chart_outlines_strong_competitors_and_drops_best():
     tax, box = _box([("scipy_l_bfgs", "disadvantage", True), ("varpropy", "unsupported", False)])
-    svg = render.svg_matrix(tax, [["101–250"], ["Large dense", box]], "test", "test")
+    row = {"id": "large_dense", "label": "Large dense"}
+    svg = render.svg_matrix(tax, [("loss", [["101–250"], [row, box]])], "test", "test")
     assert "vs L-BFGS-B" in svg and "Best:" not in svg
     assert svg.count('stroke="#191919"') == 1
 
@@ -193,3 +193,32 @@ def test_full_replay_and_partial_verdicts(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(replay, "measure", lambda *a: archived(*a).iloc[:-1])
     with pytest.raises(SystemExit, match="Incomplete"):
         cli.main(args)
+
+
+def test_checkpoint_cases_take_the_final_cap_and_its_elapsed_time(tmp_path):
+    from bench.competitive import checkpoints
+
+    rows = [
+        # problem, solver, budget, outcome, elapsed, loose, strict
+        ("nist/a", "symbfitrs", 1, "completed", 0.8, True, False),
+        ("nist/a", "symbfitrs", 10, "completed", 2.5, True, True),
+        ("nist/a", "varpropy", 10, "unsupported", None, False, False),
+        ("nist/a", "scipy_lm", 10, "deadline", None, False, False),
+        ("nist/a", "gsl_lm", 10, "failure", None, False, False),
+    ]
+    frame = pd.DataFrame(
+        [dict(problem=p, dataset="nist", model="m", p=2, m=9, solver=s, start="start1",
+              budget_ms=b, objective="fixed", outcome=o, elapsed_ms=e, loose=lo, strict=st)
+         for p, s, b, o, e, lo, st in rows]
+    )  # fmt: skip
+    frame.to_csv(tmp_path / "checkpoints.csv", index=False)
+    cases = checkpoints.cases(tmp_path / "checkpoints.csv", {"nist": "nist_strd"}).set_index(
+        "solver"
+    )
+    assert list(cases.suite.unique()) == ["nist_strd"]
+    assert cases.loc["symbfitrs", "ttt_strict"] == 2.5  # the 10 ms call, not the 1 ms one
+    assert cases.outcome.to_dict() == {
+        "gsl_lm": "error", "scipy_lm": "ran", "symbfitrs": "ran", "varpropy": "unsupported"
+    }  # fmt: skip
+    with pytest.raises(ValueError, match="no suite"):
+        checkpoints.cases(tmp_path / "checkpoints.csv", {})

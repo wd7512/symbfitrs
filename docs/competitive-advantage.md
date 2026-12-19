@@ -1,7 +1,7 @@
 # Where symbfitrs shines
 
 <!-- generated:release -->
-Release sweep · [symbfitrs 0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50069634218) · 2026-12-17
+Release sweep · [symbfitrs 0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) · 2026-12-19
 <!-- /generated -->
 
 The strongest results come from **many small fits**, **separable models** and
@@ -23,30 +23,33 @@ with your own data.
 Each row compares symbfitrs with the deciding competitor for that parameter count
 (`p`): the least favourable of the strong competitors declared for the workload, or any
 competitor that beats symbfitrs. **Success** lists symbfitrs first, then the
-competitor, at the strict target within 25 ms. **Time ratio** divides competitor time
+competitor, at the strict target within 10 ms. **Objective** is how success is judged:
+`fixed` against a reference loss, `competitive` against the best loss any solver found. **Time ratio** divides competitor time
 by symbfitrs time on shared solves. Larger than 1 favours symbfitrs. Brackets give the
 95% interval. A dash means too few shared solves to compare speed.
 
 <!-- generated:applications -->
-| Application | p bin | Status | Deciding competitor | Problems / cases | Success | Time ratio |
-|---|---|---|---|---|---|---|
-| Biology (E. coli growth) | 1–8 | advantage | MINPACK (Rust) | 40 / 80 | 98% vs 88% | 1.68× [1.58, 1.79] |
-| Electrical physics (measured impedance) | 1–8 | advantage | MINPACK (Rust) | 13 / 26 | 100% vs 100% | 3.15× [2.54, 3.88] |
-| Electrical physics (measured impedance) | 9–32 | advantage | MINPACK (Rust) | 12 / 24 | 50% vs 50% | 5.13× [3.65, 9.98] |
-| Soil physics (Hohenbrink retention) | 1–8 | mixed | VarProPy | 80 / 160 | 91% vs 99% | 84.75× [74.40, 95.99] |
-| Chemistry (XPS spectra) | 1–8 | advantage | GSL LM (native) | 35 / 70 | 59% vs 60% | 3.76× [3.38, 4.14] |
-| Chemistry (XPS spectra) | 9–32 | unverified | Ceres C++ autodiff, tight tol. | 84 / 168 | 8% vs 7% | – |
-| Chemistry (XPS spectra) | 33–100 | parity | Ceres C++ autodiff, tight tol. | 7 / 14 | 0% vs 0% | – |
+| Application | Objective | p bin | Status | Deciding competitor | Problems / cases | Success | Time ratio |
+|---|---|---|---|---|---|---|---|
+| Biology (E. coli growth) | competitive | 1–8 | advantage | MINPACK (Rust) | 40 / 80 | 98% vs 88% | 1.92× [1.84, 2.00] |
+| Electrical physics (measured impedance) | fixed | 1–8 | advantage | MINPACK (Rust) | 8 / 16 | 100% vs 100% | 2.41× [2.11, 2.70] |
+| Electrical physics (measured impedance) | fixed | 9–32 | unverified | Ceres C++ autodiff, tight tol. | 4 / 8 | 100% vs 100% | – |
+| Electrical physics (measured impedance) | competitive | 1–8 | advantage | MINPACK (Rust) | 5 / 10 | 100% vs 100% | 2.98× [2.43, 3.46] |
+| Electrical physics (measured impedance) | competitive | 9–32 | advantage | Ceres C++ autodiff, tight tol. | 8 / 16 | 69% vs 38% | – |
+| Soil physics (Hohenbrink retention) | competitive | 1–8 | advantage | GSL LM (native) | 80 / 160 | 91% vs 95% | 4.59× [4.21, 4.99] |
+| Chemistry (XPS spectra) | competitive | 1–8 | advantage | MINPACK (Rust) | 35 / 70 | 60% vs 64% | 3.67× [3.35, 4.03] |
+| Chemistry (XPS spectra) | competitive | 9–32 | advantage | MINPACK (Rust) | 84 / 168 | 26% vs 7% | – |
+| Chemistry (XPS spectra) | competitive | 33–100 | parity | Ceres C++ autodiff, tight tol. | 7 / 14 | 0% vs 0% | – |
 <!-- /generated -->
 
-Read the success rates first. For soil retention, symbfitrs was about 85× faster on
-shared solves but missed 14 starts that VarProPy solved. For XPS with 9–32 parameters,
-even the better result reached the strict target only 8% of the time. These results
-describe the tested datasets, starts and time limits.
+Read the success rates first. For soil retention, native GSL solved 95% of starts against
+symbfitrs' 91%, inside the 5-point margin, so the 4.6× time ratio decides it. For XPS with
+9–32 parameters, even the better result reached the strict target only 26% of the time.
+These results describe the tested datasets, starts and time limits.
 
 ## Runtime and success map
 
-<img alt="Runtime and success at the strict target by problem structure and parameter count. Small dense: advantage at p 1–8, parity at 9–32. Separable: advantage from p 1 to 100, no strong competitor above. Structured: advantage at p 1–32, disadvantage from 33. Large dense: parity at p 33–100, disadvantage from 101. Sparse: advantage at p 33–250, disadvantage from 251. Large observation counts: advantage at every measured size. Batched throughput: no strong competitor." src="competitive/runtime-map.svg">
+<img alt="Runtime and success at the strict target by problem structure and parameter count, in four panels. Parameter recovery: separable advantage at p 1–8, structured advantage at p 1–100. Fixed reference loss: small dense advantage at p 1–8 and parity at 9–32, separable advantage at p 1–100, structured advantage at p 1–8 and no strong competitor at 9–32. Best found: small dense and structured advantage at p 1–32, structured parity at 33–100. Loss target only, from before the split: structured and large dense disadvantage from p 101 against L-BFGS-B, sparse advantage at p 33–250 and disadvantage from 251, large observation counts advantage, separable above p 100 and batched throughput with no strong competitor." src="competitive/runtime-map.svg">
 
 Each workload declares its **strong** competitors in advance: the state of the art for
 that problem, run with exact derivatives. The least favourable strong comparison sets the

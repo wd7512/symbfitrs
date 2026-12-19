@@ -10,6 +10,8 @@ import pandas as pd
 from .register import (
     BASE,
     DOC,
+    LEGACY,
+    OBJECTIVES,
     applications,
     least_favourable,
     pilot_rows,
@@ -22,7 +24,7 @@ from .register import (
 from .render import (
     evidence_table,
     matrix,
-    md_matrix,
+    md_panels,
     pareto_table,
     ram_table,
     split_table,
@@ -55,6 +57,7 @@ def build(check: bool) -> int:
     lead = [
         "view",
         "row",
+        "objective",
         "bin_kind",
         "bin",
         "target",
@@ -65,14 +68,16 @@ def build(check: bool) -> int:
         "strong",
     ]
     reg = reg[lead + [c for c in reg.columns if c not in lead]]
-    reg = reg.sort_values(lead[:6], kind="stable").reset_index(drop=True)
+    reg = reg.sort_values(lead[:7], kind="stable").reset_index(drop=True)
     cells = least_favourable(reg, per_competitor=True)
-    runtime = merged(tax, cells, "p", "strict")
+    runtime = panels(tax, cells, "runtime", "p", "strict")
     blocks = {
-        "runtime-strict": md_matrix(tax, runtime),
-        "runtime-loose": md_matrix(tax, merged(tax, cells, "p", "loose"), " --target loose"),
-        "runtime-np": md_matrix(tax, merged(tax, cells, "np", "strict")),
-        "memory": md_matrix(tax, matrix(tax, cells, "memory", "p", None), " --view memory"),
+        "runtime-strict": md_panels(tax, runtime),
+        "runtime-loose": md_panels(
+            tax, panels(tax, cells, "runtime", "p", "loose"), " --target loose"
+        ),
+        "runtime-np": md_panels(tax, panels(tax, cells, "runtime", "np", "strict")),
+        "memory": md_panels(tax, panels(tax, cells, "memory", "p", None), " --view memory"),
         "evidence": evidence_table(tax, reg),
         "pareto": pareto_table(tax, *pilot),
         "ram-budget": ram_table(tax, *pilot),
@@ -91,7 +96,7 @@ def build(check: bool) -> int:
             tax,
             runtime,
             "symbfitrs performance by parameter count · strict target",
-            "The least favourable strong competitor (declared per row, exact derivatives) or any competitor that beats symbfitrs sets the colour.",
+            "The least favourable strong competitor (declared per row, exact derivatives) or any competitor that beats symbfitrs sets the colour. Rows without evidence for an objective are left out.",
         ),
     }
     if check:
@@ -104,12 +109,19 @@ def build(check: bool) -> int:
     return 0
 
 
-def merged(tax: dict, cells: pd.DataFrame, kind: str, target: str) -> list[list]:
-    """A runtime view: measured sweep cells at one target, plus the pilot's cells."""
-    grid = matrix(tax, cells, "runtime", kind, target)
-    pilot = matrix(tax, cells[cells.grade.eq("pilot")], "runtime", kind, None)
-    for line, extra in zip(grid[1:], pilot[1:], strict=True):
-        for j, cell in enumerate(extra[1:], 1):
-            if line[j][0] == "unverified" and cell[0] != "unverified":
-                line[j] = cell
-    return grid
+def panels(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | None) -> list:
+    """(objective, grid) for each objective with evidence. On runtime views the pilot (earlier
+    protocol, its own target) fills legacy boxes the sweeps left unverified."""
+    out = []
+    for obj in OBJECTIVES:
+        grid = matrix(tax, cells, view, kind, target, obj)
+        if obj == LEGACY and view == "runtime":
+            pilot = matrix(tax, cells[cells.grade.eq("pilot")], view, kind, None, obj)
+            extra = {line[0]["id"]: line for line in pilot[1:]}
+            for line in grid[1:]:
+                for j, box in enumerate(extra.get(line[0]["id"], [])[1:], 1):
+                    if line[j][0] == "unverified" and box[0] != "unverified":
+                        line[j] = box
+        if len(grid) > 1:
+            out.append((obj, grid))
+    return out

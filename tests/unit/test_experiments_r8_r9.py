@@ -18,8 +18,11 @@ def test_split_of_a_map_row_reproduces_the_register():
     reg = pd.read_csv(BASE / "register.csv")
     reg = reg[(reg.view == "runtime") & (reg.bin_kind == "p") & (reg.target == "strict")]
     reg = reg[(reg.row == "dense_small") & (reg.source == release_sweep(TAX)["id"])]
-    for _, c in cells.iterrows():
-        hit = reg[(reg.bin == c.bin) & (reg.competitor == c.competitor)]
+    assert len(cells) and set(cells.objective) == {"fixed", "competitive"}
+    for _, c in cells[cells.status.ne("weak_field")].iterrows():
+        hit = reg[
+            (reg.bin == c.bin) & (reg.competitor == c.competitor) & (reg.objective == c.objective)
+        ]
         assert hit.status.iat[0] == c.status
 
 
