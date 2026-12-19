@@ -52,10 +52,19 @@ def build_problems(cfg: ExperimentConfig, rng: np.random.Generator) -> list[Prob
         ImpedanceDataset: impedance.build,
     }
     problems: list[Problem] = []
-    for ds in cfg.datasets:
+    for i, ds in enumerate(cfg.datasets):
+        if i in cfg.suite_seeds:
+            rng = np.random.default_rng(cfg.suite_seeds[i])
         problems += builders[type(ds)](ds, rng)
     if len({p.pid for p in problems}) != len(problems):
         raise ValueError("duplicate problem ids: give datasets unique names")
+    policies = {
+        (d, obj): policy for d, entries in cfg.policies.items() for obj, policy in entries.items()
+    }
+    if unknown := policies.keys() - {(p.dataset, p.objective) for p in problems}:
+        raise ValueError(f"unused policies: {unknown}")
+    for pb in problems:
+        pb.policy = policies.get((pb.dataset, pb.objective), pb.policy)
     return problems
 
 

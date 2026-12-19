@@ -35,7 +35,7 @@ def test_sweep_sizes_and_export():
         if pb.dataset == "shapes":
             expr, variables, params, cols = symbolic_form(pb.model)
             model = sf.compile(expr, variables, params)
-            np.testing.assert_allclose(model.predict(cols, pb.ref_params), pb.y, atol=1e-12)
+            np.testing.assert_allclose(model.predict(cols, pb.generating_params), pb.y, atol=1e-12)
             for start in pb.starts.values():
                 assert np.isfinite(pb.loss_at(start))
 
@@ -45,7 +45,7 @@ def test_sweep_sizes_and_export():
 def test_scale_expression(family, p):
     pb = synthetic.make_problem(family, p, np.random.default_rng(42))
     model = sf.compile(scale.expression(family, p), params=pb.model.param_names)
-    np.testing.assert_allclose(model.predict(pb.model.x, pb.ref_params), pb.y, atol=1e-12)
+    np.testing.assert_allclose(model.predict(pb.model.x, pb.generating_params), pb.y, atol=1e-12)
 
 
 def test_probe_watchdog(tmp_path, monkeypatch):

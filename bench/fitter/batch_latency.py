@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 import symbfitrs as sf
+from bench.metrics import reaches
 
 
 def measure(pool, jobs):
@@ -43,9 +44,9 @@ def main():
         for _, p0 in pb["starts"]:
             jobs.append((model, x, y, p0, pb["w"]))
             # MGH has unweighted residuals. Express its published reference in mean-square units.
-            ref = pb["record"]["ref_loss"] * pb["denom"]
-            initial = np.mean((model.predict(x, p0) - y) ** 2)
-            thresholds.append(ref + 1e-7 * max(initial - ref, 0))
+            target = pb["record"]["target"]
+            tol = pb["record"]["tolerances"]["strict"]
+            thresholds.append((pb["denom"], target["fixed_loss"], tol["atol"][0], tol["rtol"]))
     order = np.random.default_rng(42).permutation(len(jobs))
     jobs = [jobs[i] for i in order]
     thresholds = np.asarray(thresholds)[order]
@@ -59,8 +60,13 @@ def main():
     fits, suite_sample = measure(pool, jobs)
     suite_sample["jobs"] = len(fits)
     suite_sample["strict_hits"] = sum(
-        int(np.any((r.history_ms <= 25) & (r.history_loss <= target)))
-        for r, target in zip(fits, thresholds, strict=True)
+        int(
+            r.status in ("converged", "stalled")
+            and np.isfinite(r.params).all()
+            and 0 <= r.time_ms <= 25
+            and reaches(r.loss / denom, ref, a, t)
+        )
+        for r, (denom, ref, a, t) in zip(fits, thresholds, strict=True)
     )
     print(json.dumps({"short": short_sample, "mgh": suite_sample}))
 

@@ -238,7 +238,7 @@ def build(spec, rng=None):
                 y=fb.y,
                 starts={"given": fb.start},
                 weights=weights,
-                ref_mode="best_found",
+                objective="competitive",
                 loss_norm=spec.loss_norm,
                 tags={"functions": "+".join(sorted(set(fb.components)))},
             )

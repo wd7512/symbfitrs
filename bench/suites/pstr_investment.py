@@ -270,8 +270,9 @@ def build(spec, rng: np.random.Generator):
             # is the independently computable exact minimum of this linear
             # problem, so it is the fixed reference -- not a competitive
             # best-found loss. The smooth problems below stay best_found.
-            ref_mode="given",
-            ref_params=beta,
+            objective="fixed",
+            source="Within-firm OLS evaluated on contrast residuals",
+            fitted_params=beta,
             loss_norm=spec.loss_norm,
             tags={"fold": j, "firms": int(len(fold)), "model": "linear"},
         )
@@ -295,7 +296,7 @@ def build(spec, rng: np.random.Generator):
                 model=sm_model,
                 y=sm_target,
                 starts={"estimate": est, "perturbed": far},
-                ref_mode="best_found",
+                objective="competitive",
                 loss_norm=spec.loss_norm,
                 tags={"fold": j, "firms": int(len(fold)), "model": "pstr"},
             )

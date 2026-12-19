@@ -162,9 +162,7 @@ def lre(estimate: np.ndarray, certified: np.ndarray, digits: float = 11.0) -> np
 def build(spec, rng=None):
     """Problems for a ``kind = "nist"`` dataset.
 
-    Reference (``certified``): the smaller of the loss at the certified parameters
-    (evaluated in float64; equals the certified RSS to ~1e-11 except Lanczos1, whose
-    1.4e-25 is below what 11-digit parameters reproduce) and the best loss found.
+    Fixed float64 loss at the StRD certified fit (not a generating vector).
     """
     from ..models import SymbolicModel
     from ..problem import Problem
@@ -182,14 +180,14 @@ def build(spec, rng=None):
             model=model,
             y=nb.y,
             starts=nb.starts,
-            ref_params=nb.certified,
+            fitted_params=nb.certified,
             loss_norm=spec.loss_norm,
             tags={"difficulty": nb.difficulty},
         )
-        if spec.reference == "certified":
-            pb.ref_loss = pb.loss_at(nb.certified)
-            pb.ref_mode = "given_or_best"
-        else:
-            pb.ref_mode = "best_found"
+        pb.ref_loss = pb.loss_at(nb.certified)
+        pb.objective = "fixed"
+        pb.source = "NIST StRD certified coefficients, loss recomputed in float64"
+        pb.tags["coefficients_certified"] = True
+        pb.tags["certified_rss"] = nb.certified_rss
         out.append(pb)
     return out

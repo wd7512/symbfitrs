@@ -10,6 +10,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
 from . import config
 
@@ -38,8 +39,17 @@ def merge_shards(shards: list[Path], out: Path) -> None:
         shard.unlink()
     records = []
     if metas:
+        if any(
+            (m.get("run_id"), m.get("schedule_sha256"), m["config"])
+            != (metas[0].get("run_id"), metas[0].get("schedule_sha256"), metas[0]["config"])
+            for m in metas
+        ):
+            raise ValueError("incompatible shards")
         n_jobs = sum(m["n_jobs"] for m in metas)
-        records.append({**metas[0], "n_jobs": n_jobs, "parallel_jobs": len(shards)})
+        skips = {k: v for m in metas for k, v in m.get("skipped", {}).items()}
+        records.append(
+            {**metas[0], "skipped": skips, "n_jobs": n_jobs, "parallel_jobs": len(shards)}
+        )
     records += fits
     if truncated:
         records.append({"type": "truncated", "completed": len(fits), "n_jobs": n_jobs})
@@ -50,20 +60,24 @@ def merge_shards(shards: list[Path], out: Path) -> None:
 
 
 def run_worker(
-    config_path: Path, records_path: Path, watchdog_s: float, jobs: int = 1
+    config_path: Path, records_path: Path, watchdog_s: float, jobs: int = 1, run_id=None
 ) -> WorkerOutcome:
     """One benchmark worker, or ``jobs`` single-threaded workers sharing the fits."""
     env = {**os.environ, **config.SINGLE_THREAD_ENV}
+    run_id = run_id or uuid4().hex
     outs = [records_path]
     if jobs > 1:
         outs = [records_path.with_suffix(f".shard{i}.jsonl") for i in range(jobs)]
     t0 = time.perf_counter()
     procs = []
     for i, out in enumerate(outs):
+        out.write_text("")
         cmd = [
             sys.executable,
             "-m",
             "bench.worker",
+            "--run-id",
+            run_id,
             "--config",
             str(config_path),
         ]

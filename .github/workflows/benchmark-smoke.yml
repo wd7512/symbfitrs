@@ -51,10 +51,7 @@ jobs:
         env:
           SYMBFITRS_CERES: "1"
         run: |
-          for c in bench/configs/smoke/*.toml; do
-            uv run --no-sync python -m bench run "$c" --no-plot
-            uv run --no-sync python -m bench run "$c" --fitter --no-plot
-          done
+          uv run --no-sync python -m bench.figure bench/configs/smoke/*.toml --out results/smoke_comparison
       - name: Every solver ran
         if: always()
         run: uv run --no-sync python -m bench.smoke_check
@@ -66,4 +63,5 @@ jobs:
           path: |
             results/smoke_*/
             !results/smoke_pstr_investment*/**
+            !results/**/problems*.json
           if-no-files-found: warn

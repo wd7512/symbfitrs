@@ -23,7 +23,7 @@ def main() -> int:
     for name, libs in absent.items():
         print(f"::error::{name} cannot run here: missing {', '.join(libs)}")
     seen: dict[str, Counter] = defaultdict(Counter)
-    for path in sorted(Path("results").glob("smoke_*/records*.jsonl")):
+    for path in sorted(Path("results").glob("smoke_*/records.jsonl")):
         for line in path.read_text().splitlines():
             r = json.loads(line)
             if "solver" not in r:  # header or summary lines carry no fit

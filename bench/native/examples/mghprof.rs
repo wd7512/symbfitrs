@@ -131,7 +131,7 @@ fn main() {
             let _ = fit(&mut pb, &cs.theta0, &mut tr);
             let sfl = tr.best_loss;
             let l0 = tr.hist_loss.first().copied().unwrap_or(f64::NAN);
-            let mut tr2 = symbfitrs_native::Tracker::new(25.0, &[], pb.inv_scale);
+            let mut tr2 = symbfitrs_native::Tracker::new(25.0, pb.inv_scale);
             if !sf_only {
                 let mut pb2 = Problem::new(c, cs.x.as_slice(), cs.y.clone(), cs.w.clone()).unwrap();
                 pb2.inv_scale = pb.inv_scale;

@@ -4,8 +4,8 @@
 
 For every suite and every N, fits each (problem, start) with ``Pool(threads=N)`` exactly as
 ``bench run --fitter`` does (``bench.fitter.run.bench_package``) and writes
-``results/<suite>_threads/records.jsonl``, one solver per N (``symbfitrs_t<N>``), so
-``bench.figure`` scores them like any other run.
+``results/<suite>_threads/records.jsonl``, one solver per N (``symbfitrs_t<N>``).
+Use ``bench.figure --threads`` for a fresh comparison over multiple caps.
 """
 
 from __future__ import annotations

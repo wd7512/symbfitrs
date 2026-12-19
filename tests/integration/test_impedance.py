@@ -15,13 +15,13 @@ def test_measured_impedance():
     spec = ImpedanceDataset(kind="impedance", path=ROOT)
     problems = build(spec, np.random.default_rng(42))
     assert len(problems) == 25
-    assert sum(p.ref_mode == "given" for p in problems) == 12
-    assert sum(p.ref_mode == "best_found" for p in problems) == 13
-    assert all(p.ref_params is None for p in problems)
+    assert sum(p.objective == "fixed" for p in problems) == 12
+    assert sum(p.objective == "competitive" for p in problems) == 13
+    assert all(p.generating_params is None and p.fitted_params is None for p in problems)
     assert all(np.isfinite(p.loss_at(t)) for p in problems for t in p.starts.values())
     for pb in problems:
         assert pb.denom == pytest.approx(0.5)
-        if pb.ref_mode == "given":
+        if pb.objective == "fixed":
             assert all(pb.ref_loss <= pb.loss_at(t) + 1e-14 for t in pb.starts.values())
             a = pb.model.jacobian(np.zeros(pb.p)) * pb.weights[:, None]
             y = pb.y * pb.weights
