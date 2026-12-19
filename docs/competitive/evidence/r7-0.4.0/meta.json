@@ -1,0 +1,46 @@
+{
+ "experiment": "r7_dense_mid",
+ "command": "uv run --no-sync python -m bench.experiments.r7_dense_mid --out out/r7_dense_mid",
+ "targets": {
+  "mgh_loose": 0.001,
+  "mgh_strict": 1e-07,
+  "kind": "reduction vs published f* (traces); sweep ttt from cases.csv.gz"
+ },
+ "cap_per_fit_ms": 25.0,
+ "seeds": "none (fixed evidence; bench loaders deterministic)",
+ "grid": {
+  "quick_traced_cases": 25,
+  "full_traced_cases": 25,
+  "solvers_per_case": [
+   "symbfitrs",
+   "scipy_lm"
+  ]
+ },
+ "solvers": {
+  "symbfitrs": {
+   "label": "symbfitrs fit_with_history via bench indicator export",
+   "interface": "Model.fit_with_history(budget_ms=25); history shifted by elapsed-last_history",
+   "settings": "defaults, budget_ms=25"
+  },
+  "scipy_lm": {
+   "label": "SciPy LM (MINPACK algorithm, finite differences)",
+   "interface": "scipy least_squares(method='lm') on bench residual; iteration proxy only",
+   "settings": "scipy defaults (FD Jacobian)"
+  }
+ },
+ "versions": {
+  "python": "3.12.3",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "symbfitrs": "0.4.0"
+ },
+ "cpu": {
+  "model_name": "Intel(R) Xeon(R) 6975P-C",
+  "cpus": "4",
+  "threads_per_core": "2",
+  "cores_per_socket": "2"
+ },
+ "rss_note": "fresh subprocess per fit; /usr/bin/time if present else child ru_maxrss",
+ "estimated_full_run_s": 61.33177104100002,
+ "evidence": "docs/competitive/evidence/sweep-0.4.0/cases.csv.gz"
+}

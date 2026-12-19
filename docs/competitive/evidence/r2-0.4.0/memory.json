@@ -1,0 +1,560 @@
+{
+ "experiment": "R2",
+ "module": "bench.experiments.r2_memory",
+ "command": "uv run --no-sync python -m bench.experiments.r2_memory --out out/r2_memory",
+ "quick": false,
+ "seed0": 20261216,
+ "problem": "pilot: y=tanh(A@truth)+0.1*sin(A@truth), n=4p, A~N(0,1/p), start 0",
+ "budget_ms_per_fit": 60000.0,
+ "env": "thread env pinned to 1 in module; children are fresh subprocesses",
+ "versions": {
+  "python": "3.12.3",
+  "symbfitrs": "0.4.0",
+  "numpy": "2.5.5"
+ },
+ "valgrind": "valgrind-3.22.0",
+ "cpu": {
+  "model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "cpus": 4,
+  "threads_per_core": 2
+ },
+ "native_p": [
+  250,
+  500,
+  1000
+ ],
+ "massif_p": [
+  500,
+  1000
+ ],
+ "massif_idle_heap_B": 5935070,
+ "massif_idle_wall_s": 3.031,
+ "estimated_full_run_s": 35.9,
+ "scaling": {
+  "n_points": 3,
+  "loglog_slope": 1.7106762868920171,
+  "mp": {
+   "coef": 8.029964190476191,
+   "intercept_B": 8751103.99999999,
+   "r2": 0.9999999923176717
+  },
+  "p2": {
+   "coef": 32.119856761904764,
+   "intercept_B": 8751103.99999999,
+   "r2": 0.9999999923176717
+  },
+  "note": "n=4p makes m*p = 4*p^2 exactly collinear; mp and p2 fits are equivalent here"
+ },
+ "theoretical_B": {
+  "250": {
+   "python_A_B": 2000000,
+   "problem_x_columns_B": 2000000,
+   "solver_jacobian_B": 2000000,
+   "fj_tape_buf_min_B": 4016000,
+   "f_tape_buf_min_B": 2008000,
+   "gram_JTJ_B": 500000,
+   "gram_plus_one_clone_B": 1000000,
+   "theory_mp_plus_p2_B": 2500000
+  },
+  "500": {
+   "python_A_B": 8000000,
+   "problem_x_columns_B": 8000000,
+   "solver_jacobian_B": 8000000,
+   "fj_tape_buf_min_B": 16032000,
+   "f_tape_buf_min_B": 8016000,
+   "gram_JTJ_B": 2000000,
+   "gram_plus_one_clone_B": 4000000,
+   "theory_mp_plus_p2_B": 10000000
+  },
+  "1000": {
+   "python_A_B": 32000000,
+   "problem_x_columns_B": 32000000,
+   "solver_jacobian_B": 32000000,
+   "fj_tape_buf_min_B": 64064000,
+   "f_tape_buf_min_B": 32032000,
+   "gram_JTJ_B": 8000000,
+   "gram_plus_one_clone_B": 16000000,
+   "theory_mp_plus_p2_B": 40000000
+  }
+ },
+ "native": {
+  "250": {
+   "p": 250,
+   "m": 1000,
+   "wall_s": 0.24,
+   "outcome": "ran",
+   "child": {
+    "p": 250,
+    "m": 1000,
+    "seed": 20261466,
+    "stages": {
+     "idle": {
+      "t_s": 0.0454,
+      "wall_s": 0.0,
+      "VmPeak": 101296,
+      "VmHWM": 35920,
+      "VmRSS": 35920
+     },
+     "data": {
+      "t_s": 0.0593,
+      "wall_s": 0.0139,
+      "VmPeak": 144368,
+      "VmHWM": 46108,
+      "VmRSS": 46108
+     },
+     "compile": {
+      "t_s": 0.0816,
+      "wall_s": 0.0222,
+      "VmPeak": 144764,
+      "VmHWM": 46688,
+      "VmRSS": 46688
+     }
+    },
+    "setup_s": 0.0222,
+    "fit": {
+     "t_start_s": 0.0817,
+     "wall_s": 0.0832,
+     "poll_peak_rss_kib": 60336,
+     "status": "converged",
+     "loss": 1.936113902514003e-30,
+     "nfev": 8,
+     "steps": 7,
+     "linear": [],
+     "VmPeak": 292224,
+     "VmHWM": 60140,
+     "VmRSS": 52408
+    }
+   }
+  },
+  "500": {
+   "p": 500,
+   "m": 2000,
+   "wall_s": 0.969,
+   "outcome": "ran",
+   "child": {
+    "p": 500,
+    "m": 2000,
+    "seed": 20261716,
+    "stages": {
+     "idle": {
+      "t_s": 0.044,
+      "wall_s": 0.0,
+      "VmPeak": 101296,
+      "VmHWM": 35976,
+      "VmRSS": 35976
+     },
+     "data": {
+      "t_s": 0.0671,
+      "wall_s": 0.0231,
+      "VmPeak": 150224,
+      "VmHWM": 51924,
+      "VmRSS": 51924
+     },
+     "compile": {
+      "t_s": 0.1519,
+      "wall_s": 0.0846,
+      "VmPeak": 151184,
+      "VmHWM": 53020,
+      "VmRSS": 53020
+     }
+    },
+    "setup_s": 0.0846,
+    "fit": {
+     "t_start_s": 0.1521,
+     "wall_s": 0.7409,
+     "poll_peak_rss_kib": 107484,
+     "status": "converged",
+     "loss": 2.7554669353486196e-28,
+     "nfev": 8,
+     "steps": 7,
+     "linear": [],
+     "VmPeak": 298644,
+     "VmHWM": 107268,
+     "VmRSS": 75992
+    }
+   }
+  },
+  "1000": {
+   "p": 1000,
+   "m": 4000,
+   "wall_s": 6.888,
+   "outcome": "ran",
+   "child": {
+    "p": 1000,
+    "m": 4000,
+    "seed": 20262216,
+    "stages": {
+     "idle": {
+      "t_s": 0.0448,
+      "wall_s": 0.0,
+      "VmPeak": 101296,
+      "VmHWM": 35944,
+      "VmRSS": 35944
+     },
+     "data": {
+      "t_s": 0.1157,
+      "wall_s": 0.0708,
+      "VmPeak": 173660,
+      "VmHWM": 75424,
+      "VmRSS": 75424
+     },
+     "compile": {
+      "t_s": 0.4502,
+      "wall_s": 0.3344,
+      "VmPeak": 176144,
+      "VmHWM": 77928,
+      "VmRSS": 77312
+     }
+    },
+    "setup_s": 0.3344,
+    "fit": {
+     "t_start_s": 0.4505,
+     "wall_s": 6.3603,
+     "poll_peak_rss_kib": 295664,
+     "status": "converged",
+     "loss": 8.990753513408338e-28,
+     "nfev": 8,
+     "steps": 7,
+     "linear": [],
+     "VmPeak": 475532,
+     "VmHWM": 295424,
+     "VmRSS": 107228
+    }
+   }
+  }
+ },
+ "massif": {
+  "500": {
+   "p": 500,
+   "m": 2000,
+   "wall_s": 6.292,
+   "outcome": "ran",
+   "child": {
+    "p": 500,
+    "m": 2000,
+    "seed": 20261716,
+    "stages": {
+     "idle": {
+      "t_s": 1.0501,
+      "wall_s": 0.0058,
+      "VmPeak": 204908,
+      "VmHWM": 104948,
+      "VmRSS": 104948
+     },
+     "data": {
+      "t_s": 1.7701,
+      "wall_s": 0.7203,
+      "VmPeak": 255732,
+      "VmHWM": 126020,
+      "VmRSS": 126020
+     },
+     "compile": {
+      "t_s": 2.2497,
+      "wall_s": 0.4786,
+      "VmPeak": 255732,
+      "VmHWM": 128588,
+      "VmRSS": 128588
+     }
+    },
+    "setup_s": 0.4786,
+    "fit": {
+     "t_start_s": 2.2505,
+     "wall_s": 2.053,
+     "poll_peak_rss_kib": 0,
+     "status": "converged",
+     "loss": 2.7554669353486196e-28,
+     "nfev": 8,
+     "steps": 7,
+     "linear": [],
+     "VmPeak": 316860,
+     "VmHWM": 187288,
+     "VmRSS": 139336
+    }
+   },
+   "massif": {
+    "peak_heap_B": 67224324,
+    "peak_time_ms": 4326,
+    "peak_index": 67,
+    "idle_heap_B": 5935070,
+    "incremental_heap_B": 61289254,
+    "top_sites": [
+     {
+      "bytes": 16064024,
+      "label": "Rust tape Bound buffer (f or fj program, Bound::new in src/tape.rs)",
+      "share_of_peak": 0.238961,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA473185: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)",
+       "0xA485C71: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 13410353,
+      "label": "CPython interpreter/objects",
+      "share_of_peak": 0.199487,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0x586E16: PyObject_Malloc (in /usr/bin/python3.12)"
+      ]
+     },
+     {
+      "bytes": 8176016,
+      "label": "Rust tape Bound buffer (f or fj program, Bound::new in src/tape.rs)",
+      "share_of_peak": 0.121623,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA473185: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)",
+       "0xA485FA5: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 8016000,
+      "label": "python numpy array A (data, m x p)",
+      "share_of_peak": 0.119243,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0x5BD7197: default_malloc (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/numpy/_core/_multiarray_umath.cpython-312-x86_64-linux-gnu.so)"
+      ]
+     },
+     {
+      "bytes": 8000000,
+      "label": "Rust m x p block (Problem.x columns / solver Jacobian / factor clone)",
+      "share_of_peak": 0.119005,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA4615AE: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 7984000,
+      "label": "Rust m x p block (Problem.x columns / solver Jacobian / factor clone)",
+      "share_of_peak": 0.118767,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA4B8695: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 2000000,
+      "label": "Rust p x p block (J'J gram / Cholesky or damped clone)",
+      "share_of_peak": 0.029751,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA49BD9D: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 2000000,
+      "label": "Rust p x p block (J'J gram / Cholesky or damped clone)",
+      "share_of_peak": 0.029751,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA4B2DD1: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 623824,
+      "label": "CPython interpreter/objects",
+      "share_of_peak": 0.00928,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "in 194 places, all below massif's threshold (0.10%)"
+      ]
+     },
+     {
+      "bytes": 262144,
+      "label": "CPython interpreter/objects",
+      "share_of_peak": 0.0039,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0x675994: ??? (in /usr/bin/python3.12)"
+      ]
+     }
+    ],
+    "classes_B": {
+     "Rust tape Bound buffer (f or fj program, Bound::new in src/tape.rs)": 24240040,
+     "CPython interpreter/objects": 14725308,
+     "python numpy array A (data, m x p)": 8016000,
+     "Rust m x p block (Problem.x columns / solver Jacobian / factor clone)": 15984000,
+     "Rust p x p block (J'J gram / Cholesky or damped clone)": 4000000,
+     "Rust other (compiled programs / solver workspace)": 258976
+    },
+    "explained_share_of_incremental": 0.856578,
+    "mp_sized_rust_blocks_live": 2,
+    "mp8_B": 8000000,
+    "p2_B": 2000000,
+    "ms_print": {
+     "peak_index": 67,
+     "useful_heap_B": 67224324
+    },
+    "massif_file": "massif_p500.out"
+   }
+  },
+  "1000": {
+   "p": 1000,
+   "m": 4000,
+   "wall_s": 21.556,
+   "outcome": "ran",
+   "child": {
+    "p": 1000,
+    "m": 4000,
+    "seed": 20262216,
+    "stages": {
+     "idle": {
+      "t_s": 1.0405,
+      "wall_s": 0.0058,
+      "VmPeak": 204908,
+      "VmHWM": 104680,
+      "VmRSS": 104680
+     },
+     "data": {
+      "t_s": 2.3956,
+      "wall_s": 1.3554,
+      "VmPeak": 279168,
+      "VmHWM": 149208,
+      "VmRSS": 149208
+     },
+     "compile": {
+      "t_s": 4.1508,
+      "wall_s": 1.7543,
+      "VmPeak": 287360,
+      "VmHWM": 154936,
+      "VmRSS": 154936
+     }
+    },
+    "setup_s": 1.7542,
+    "fit": {
+     "t_start_s": 4.1516,
+     "wall_s": 15.4312,
+     "poll_peak_rss_kib": 0,
+     "status": "converged",
+     "loss": 8.990753513408338e-28,
+     "nfev": 8,
+     "steps": 7,
+     "linear": [],
+     "VmPeak": 496024,
+     "VmHWM": 363516,
+     "VmRSS": 165368
+    }
+   },
+   "massif": {
+    "peak_heap_B": 248062804,
+    "peak_time_ms": 7920,
+    "peak_index": 56,
+    "idle_heap_B": 5935070,
+    "incremental_heap_B": 242127734,
+    "top_sites": [
+     {
+      "bytes": 64128024,
+      "label": "Rust tape Bound buffer (f or fj program, Bound::new in src/tape.rs)",
+      "share_of_peak": 0.258515,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA473185: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)",
+       "0xA485C71: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 37454853,
+      "label": "CPython interpreter/objects",
+      "share_of_peak": 0.150989,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0x586E16: PyObject_Malloc (in /usr/bin/python3.12)"
+      ]
+     },
+     {
+      "bytes": 32384016,
+      "label": "Rust tape Bound buffer (f or fj program, Bound::new in src/tape.rs)",
+      "share_of_peak": 0.130548,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA473185: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)",
+       "0xA485FA5: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 32032000,
+      "label": "python numpy array A (data, m x p)",
+      "share_of_peak": 0.129129,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0x5BD7197: default_malloc (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/numpy/_core/_multiarray_umath.cpython-312-x86_64-linux-gnu.so)"
+      ]
+     },
+     {
+      "bytes": 32000000,
+      "label": "Rust m x p block (Problem.x columns / solver Jacobian / factor clone)",
+      "share_of_peak": 0.129,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA4615AE: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 31968000,
+      "label": "Rust m x p block (Problem.x columns / solver Jacobian / factor clone)",
+      "share_of_peak": 0.128871,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA4B8695: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 8000000,
+      "label": "Rust p x p block (J'J gram / Cholesky or damped clone)",
+      "share_of_peak": 0.03225,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA49BD9D: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 8000000,
+      "label": "Rust p x p block (J'J gram / Cholesky or damped clone)",
+      "share_of_peak": 0.03225,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA4B2DD1: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     },
+     {
+      "bytes": 1545479,
+      "label": "CPython interpreter/objects",
+      "share_of_peak": 0.00623,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "in 199 places, all below massif's threshold (0.10%)"
+      ]
+     },
+     {
+      "bytes": 288288,
+      "label": "Rust other (compiled programs / solver workspace)",
+      "share_of_peak": 0.001162,
+      "frames": [
+       "(heap allocation functions) malloc/new/new[], --alloc-fns, etc.",
+       "0xA47307B: ??? (in /home/runner/work/symbfitrs/symbfitrs/.venv/lib/python3.12/site-packages/symbfitrs/_core.abi3.so)"
+      ]
+     }
+    ],
+    "classes_B": {
+     "Rust tape Bound buffer (f or fj program, Bound::new in src/tape.rs)": 96512040,
+     "CPython interpreter/objects": 39262476,
+     "python numpy array A (data, m x p)": 32032000,
+     "Rust m x p block (Problem.x columns / solver Jacobian / factor clone)": 63968000,
+     "Rust p x p block (J'J gram / Cholesky or damped clone)": 16000000,
+     "Rust other (compiled programs / solver workspace)": 288288
+    },
+    "explained_share_of_incremental": 0.862356,
+    "mp_sized_rust_blocks_live": 2,
+    "mp8_B": 32000000,
+    "p2_B": 8000000,
+    "ms_print": {
+     "peak_index": 56,
+     "useful_heap_B": 248062804
+    },
+    "massif_file": "massif_p1000.out"
+   }
+  }
+ }
+}

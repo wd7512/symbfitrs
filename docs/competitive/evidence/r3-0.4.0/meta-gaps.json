@@ -1,0 +1,170 @@
+{
+  "experiment": "r3_large_n",
+  "issue": "291 (docs/competitive-advantage.md Research backlog R3)",
+  "hypothesis": "For p in {4,32}, symbfitrs time-to-target grows <=1.2x per doubling of n up to n=1e7 and RSS stays within 2x of the data footprint.",
+  "command": "uv run --no-sync python -m bench.experiments.r3_large_n --out out/r3_large_n",
+  "targets": {
+    "loose": 1e-08,
+    "strict": 1e-12,
+    "kind": "absolute MSE (noise-free, reference loss 0)"
+  },
+  "cap_ms_this_run": 30000,
+  "cap_full_ms": 30000,
+  "hit_window_grace_ms": 500.0,
+  "parent_timeout": "cap + 5.0s, then worker python is killed (wrapper survives for peak RSS)",
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "grid": {
+    "families": [
+      "exp_mixture",
+      "coupled_tanh"
+    ],
+    "p": [
+      4,
+      32
+    ],
+    "n": [
+      50,
+      300
+    ],
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "start": "near",
+    "x": "[0,1]",
+    "noise": "none; same truth/start for all n at given (family,p,seed)"
+  },
+  "full_grid": {
+    "p": [
+      4,
+      32
+    ],
+    "n": [
+      100,
+      1000,
+      10000,
+      100000,
+      1000000,
+      10000000
+    ],
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "families": [
+      "exp_mixture",
+      "coupled_tanh"
+    ],
+    "solvers": [
+      "symbfitrs",
+      "scipy_lm",
+      "scipy_trf",
+      "scipy_l_bfgs",
+      "ceres_lm",
+      "torch_adam",
+      "sarah"
+    ]
+  },
+  "solvers": {
+    "symbfitrs": {
+      "label": "symbfitrs",
+      "interface": "Model.fit_with_history on compiled expression (analytic derivatives, VarPro auto-detected)",
+      "settings": "budget_ms=30000, p0=near; history shifted by (elapsed-last history time)"
+    },
+    "scipy_lm": {
+      "label": "SciPy LM",
+      "interface": "least_squares(method='lm'); jac from compiled model.jacobian",
+      "settings": "ftol=xtol=gtol=1e-15, max_nfev=200"
+    },
+    "scipy_trf": {
+      "label": "SciPy TRF",
+      "interface": "least_squares(method='trf'); jac from compiled model.jacobian",
+      "settings": "ftol=xtol=gtol=1e-15, max_nfev=200"
+    },
+    "scipy_l_bfgs": {
+      "label": "SciPy L-BFGS-B",
+      "interface": "minimize(method='L-BFGS-B', jac=True); gradient J^T r/n from compiled model.jacobian",
+      "settings": "objective 0.5*MSE, maxiter=1000, ftol=0.0, gtol=1e-15"
+    },
+    "ceres_lm": {
+      "label": "Ceres LM (pyceres)",
+      "interface": "pyceres CostFunction; residuals/jacobian from compiled symbfitrs model",
+      "settings": "DENSE_QR LM, num_threads=1, tolerances 1e-15, max iterations 200, max_solver_time=cap"
+    },
+    "torch_adam": {
+      "label": "PyTorch Adam",
+      "interface": "torch.optim.Adam, autograd on hand-written torch translation of each family (exp(-x*b)@a; tanh(cos(pi*x*k)@theta/sqrt(p))); mini-batches of the full data",
+      "settings": "float64, lr=1e-3 (other defaults), batch 1024, shuffled epochs rng 42, full MSE per epoch, 1 thread"
+    },
+    "sarah": {
+      "label": "SARAH (mini-batch)",
+      "interface": "pilot SARAH (docs/competitive/evidence/pilot-0.3.4/scale_pilot.py): full-grad restart + recursive estimator; batch/full gradients of 0.5*MSE from compiled model.jacobian (full grad chunked)",
+      "settings": "lr=0.05*p, batch 1024 (pilot: 128 at n=4p), rng 42, full MSE per epoch"
+    }
+  },
+  "versions": {
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "symbfitrs": "0.4.0",
+    "pyceres": "2.6",
+    "torch": "2.15.0+cpu",
+    "python": "3.12.3"
+  },
+  "lscpu": {
+    "CPU(s)": "4",
+    "Model name": "Intel(R) Xeon(R) 6975P-C",
+    "Thread(s) per core": "2",
+    "Core(s) per socket": "2"
+  },
+  "data_footprint_bytes_per_n": {
+    "100": {
+      "x": 800,
+      "y": 800,
+      "total": 1600
+    },
+    "1000": {
+      "x": 8000,
+      "y": 8000,
+      "total": 16000
+    },
+    "10000": {
+      "x": 80000,
+      "y": 80000,
+      "total": 160000
+    },
+    "100000": {
+      "x": 800000,
+      "y": 800000,
+      "total": 1600000
+    },
+    "1000000": {
+      "x": 8000000,
+      "y": 8000000,
+      "total": 16000000
+    },
+    "10000000": {
+      "x": 80000000,
+      "y": 80000000,
+      "total": 160000000
+    }
+  },
+  "dense_jacobian_skip_rule": "omit (no row) dense solvers ['ceres_lm', 'scipy_l_bfgs', 'scipy_lm', 'scipy_trf'] whose Jacobian p*n*8 exceeds 4 GiB (4294967296 B)",
+  "skipped_combinations": [],
+  "errors_and_unsupported": [],
+  "notes": [
+    "setup_ms excludes fit timing (data gen, compile, library imports); subprocess wall (incl. import) feeds only the full-run estimate",
+    "symbfitrs history shifted by (elapsed - last history time) as in the pilot",
+    "torch_adam/sarah record full-data MSE at epoch ends; other solvers record every objective evaluation",
+    "cases.csv rows are flushed per fit so an interrupted run keeps completed rows"
+  ],
+  "n_rows_written": 168,
+  "measured_wall_ms_this_run": 648173.7465770001,
+  "estimated_full_run_wall_ms": 645947.6391669996,
+  "estimated_full_run_method": "measured total wall time of this full run"
+}

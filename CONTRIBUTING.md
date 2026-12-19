@@ -29,6 +29,18 @@ solve), **speed**, then **code quality**.
 
 `dev` refuses direct pushes. A PR needs the **static** and **gate verdict** checks to merge.
 
+## Share a use case
+
+Start with [measured applications](docs/competitive-advantage.md#measured-applications).
+If yours is missing, describe the model, data size, starting values and what counts as a
+useful fit. A small [benchmark pilot](docs/how-to/how-to-add-a-benchmark.md) can show
+where the solver works well and where a trade-off matters. Once the release sweep covers
+it, [add the application to the guide](docs/competitive/methodology.md#adding-an-application).
+
+The [opportunities for improvement](docs/competitive-advantage.md#opportunities-for-improvement)
+are examples. Choose a question that matters to your workload. Publishing a measurement
+doesn't commit anyone to changing the solver or the gate panel.
+
 ## What the gate measures
 
 What a fit's `status` and `success` promise, and what counts as solved: [`docs/definitions.md`](docs/definitions.md).
