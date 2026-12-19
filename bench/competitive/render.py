@@ -12,8 +12,7 @@ from .register import LEGACY, OBJECTIVES, ORDER, RANK, bin_label, least_favourab
 
 SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "n/a": "—",
           "unsupported": "✕", "unverified": "?", "weak_field": "◌"}  # fmt: skip
-WORD = {"weak_field": "no strong competitor"}
-SHORT = {"weak_field": "weak field"}  # fits a chart box
+WORD = {"weak_field": "no strong rival"}
 FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b", "mixed": "#f4a582",
         "unsupported": "#8073ac", "unverified": "#ffffff", "n/a": "#f2f2f2", "weak_field": "#fff7d6"}  # fmt: skip
 INK = {
@@ -60,22 +59,18 @@ def matrix(
     return grid
 
 
-def named(per):
-    """(competitor deciding the box, least favourable competitor overall); either may be None.
-    ``per`` lists decisive comparisons first, each group least favourable first."""
-    decider = next((c for c, status, _, decisive in per if decisive and status in ORDER), None)
-    ranked = sorted((RANK[status], k) for k, (_, status, *_) in enumerate(per) if status in ORDER)
-    worst = per[ranked[0][1]][0] if ranked else None
-    return decider, worst
+# What the deciding competitor is to symbfitrs, by verdict.
+ROLE = {"advantage": "Next best", "disadvantage": "Beaten by", "parity": "Parity with",
+        "mixed": "Trade-off with"}  # fmt: skip
 
 
-def captions(comps: dict, per: list) -> list[str]:
-    """Under the verdict: the deciding competitor, then a less favourable one if any."""
-    decider, worst = named(per)
-    out = [f"vs {comps[decider]['short']}"] if decider else []
-    if worst and worst != decider:
-        out.append(f"Worst: {comps[worst]['short']}")
-    return out
+def caption(comps: dict, status: str, per: list) -> tuple[str, str] | None:
+    """(role, competitor) under a verdict: the deciding comparison is the first decisive one.
+    A box decided by no strong competitor says so instead."""
+    if status == "weak_field":
+        return ("Only weaker", "solvers run")
+    decider = next((c for c, s, _, decisive in per if decisive and s in ORDER), None)
+    return (f"{ROLE[status]}:", comps[decider]["short"]) if decider in comps else None
 
 
 def box_id(label):
@@ -100,7 +95,8 @@ def md_matrix(tax: dict, grid: list[list], flags="", replay: bool = True) -> str
         for label, (s, c, per) in zip(grid[0], boxes, strict=True):
             cell = f"{SYMBOL[s]} {WORD.get(s, s)}"
             if per:
-                cell += "".join(f"<br>{text}" for text in captions(comps, per))
+                if text := caption(comps, s, per):
+                    cell += "<br>" + " ".join(text)
                 cell += f"<br>{tally(per)}"
                 if replay:
                     args = f"{row['id']} {box_id(label)}{flags}"
@@ -163,8 +159,8 @@ def svg_matrix(tax: dict, panels: list[tuple[str, list[list]]], title: str, note
                         f'<text x="{x + cw / 2}" y="{y + offset}" text-anchor="middle" font-weight="{weight}" fill="{ink}">{esc(text)}</text>'
                     )
 
-                label(21 if per else 46, f"{SYMBOL[s]} {SHORT.get(s, s)}", "bold")
-                for k, text in enumerate(captions(comps, per)):
+                label(21 if per else 46, f"{SYMBOL[s]} {WORD.get(s, s)}", "bold")
+                for k, text in enumerate(caption(comps, s, per) or ()):
                     label(39 + 16 * k, text)
                 x0 = (
                     x + (cw - sq * len(per)) / 2
@@ -176,8 +172,8 @@ def svg_matrix(tax: dict, panels: list[tuple[str, list[list]]], title: str, note
                         + f'><title>{esc(comps[comp]["label"])}{" (strong)" if strong else ""}: {t}</title></rect>'
                         for k, (comp, t, strong, _) in enumerate(per)]  # fmt: skip
         top += gap + rh * (len(grid) - 1)
-    legend = "   ".join(f"{SYMBOL[s]} {SHORT.get(s, s)}" for s in SYMBOL)
-    out += [f'<text x="10" y="{h - 30}" fill="#666666">{legend} (no strong competitor measured). One square per competitor: outlined strong ones first, each group worst to best.</text>',
+    legend = "   ".join(f"{SYMBOL[s]} {WORD.get(s, s)}" for s in SYMBOL)
+    out += [f'<text x="10" y="{h - 30}" fill="#666666">{legend} (only weaker solvers run). One square per competitor: outlined strong ones first, each group worst to best.</text>',
             f'<text x="10" y="{h - 12}" fill="#666666">{esc(note)}</text></svg>']  # fmt: skip
     return "\n".join(out) + "\n"
 

@@ -14,8 +14,8 @@ with your own data.
 | Your workload | What the 0.4.0 experiments found | What to check on your data |
 |---|---|---|
 | Many small nonlinear fits | At 1–8 parameters, symbfitrs led every compared solver on the small dense row. At 9–32 it was level with native MINPACK. | Include setup time if you only fit a model once. |
-| A queue of related fits | A 500-fit queue took 0.5–2.0 s and reached the strict target 495 times. SciPy LM and Ceres took 4.5–18 s and reached it 363–413 times with matching worker counts, but both used finite differences, so no strong competitor has been measured on this row yet. | Try reusing the compiled model and time the whole queue, including preparation. |
-| A sum of exponentials with unknown amplitudes and rates | Up to 100 parameters, symbfitrs led the variable projection and native LM solvers. Above 100, it was 8× faster than L-BFGS-B, but variable projection has not been measured there, so those boxes have no strong competitor yet. | Check whether you need the individual rates. Several parameter sets can produce almost the same curve. |
+| A queue of related fits | A 500-fit queue took 0.5–2.0 s and reached the strict target 495 times. SciPy LM and Ceres took 4.5–18 s and reached it 363–413 times with matching worker counts, but both used finite differences, so no strong rival has been run on this row yet. | Try reusing the compiled model and time the whole queue, including preparation. |
+| A sum of exponentials with unknown amplitudes and rates | Up to 100 parameters, symbfitrs led the variable projection and native LM solvers. Above 100, it was 8× faster than L-BFGS-B, but variable projection has not been measured there, so those boxes have no strong rival yet. | Check whether you need the individual rates. Several parameter sets can produce almost the same curve. |
 | Many observations, few parameters | With 4 or 32 parameters and up to ten million observations, symbfitrs led on time. At ten million, it used 2.7 GB against 4.5 GB for the other LM solvers and 0.3 GB for SARAH. | Measure peak memory alongside time if you have a tight RAM budget. |
 
 ## Measured applications
@@ -49,14 +49,16 @@ These results describe the tested datasets, starts and time limits.
 
 ## Runtime and success map
 
-<img alt="Runtime and success at the strict target by problem structure and parameter count, in four panels. Parameter recovery: separable advantage at p 1–8, structured advantage at p 1–100. Fixed reference loss: small dense advantage at p 1–8 and parity at 9–32, separable advantage at p 1–100, structured advantage at p 1–8 and no strong competitor at 9–32. Best found: small dense and structured advantage at p 1–32, structured parity at 33–100. Loss target only, from before the split: structured and large dense disadvantage from p 101 against L-BFGS-B, sparse advantage at p 33–250 and disadvantage from 251, large observation counts advantage, separable above p 100 and batched throughput with no strong competitor." src="competitive/runtime-map.svg">
+<img alt="Runtime and success at the strict target by problem structure and parameter count, in four panels. Parameter recovery: separable advantage at p 1–8, structured advantage at p 1–100. Fixed reference loss: small dense advantage at p 1–8 and parity at 9–32, separable advantage at p 1–100, structured advantage at p 1–8 and no strong rival at 9–32. Best found: small dense and structured advantage at p 1–32, structured parity at 33–100. Loss target only, from before the split: structured and large dense disadvantage from p 101 against L-BFGS-B, sparse advantage at p 33–250 and disadvantage from 251, large observation counts advantage, separable above p 100 and batched throughput with no strong rival." src="competitive/runtime-map.svg">
 
 Each workload declares its **strong** competitors in advance: the state of the art for
 that problem, run with exact derivatives. The least favourable strong comparison sets the
 box colour and is named under the verdict. A weaker competitor can still decide a box by
-beating symbfitrs, but never by losing to it, so ◌ marks boxes where only weak competitors
-were measured. **Worst** names a less favourable comparison when there is one. Each square
-represents one competitor, with strong ones outlined. The horizontal axis counts fitted
+beating symbfitrs, but never by losing to it. The box names that competitor as **Next
+best** (advantage), **Beaten by** (disadvantage), **Parity with** or **Trade-off with**
+(mixed). ◌ **no strong rival** marks boxes where only weaker solvers have been run, so the
+result there is not yet a fair test. Each square represents one competitor, with strong
+ones outlined. The horizontal axis counts fitted
 parameters.
 
 **Try your build.** From the repository root, run

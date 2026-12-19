@@ -107,7 +107,7 @@ def _box(comparisons):
 def test_a_weak_win_cannot_decide_a_box():
     tax, (status, _, per) = _box([("torch_adam", "advantage", False)])
     assert status == "weak_field"
-    assert render.captions(tax["competitors"], per) == ["Worst: PyTorch Adam"]
+    assert render.caption(tax["competitors"], status, per) == ("Only weaker", "solvers run")
 
 
 def test_the_strong_competitor_decides_and_a_weak_loss_still_counts():
@@ -115,18 +115,20 @@ def test_the_strong_competitor_decides_and_a_weak_loss_still_counts():
         [("scipy_l_bfgs", "parity", True), ("torch_adam", "advantage", False)]
     )
     assert (status, decider) == ("parity", "scipy_l_bfgs")
+    tax, (status, _, per) = _box([("scipy_l_bfgs", "advantage", True)])
+    assert render.caption(tax["competitors"], status, per) == ("Next best:", "L-BFGS-B")
     tax, (status, decider, per) = _box(
         [("scipy_l_bfgs", "advantage", True), ("sarah", "disadvantage", False)]
     )
     assert (status, decider) == ("disadvantage", "sarah")
-    assert render.captions(tax["competitors"], per) == ["vs SARAH"]
+    assert render.caption(tax["competitors"], status, per) == ("Beaten by:", "SARAH")
 
 
 def test_chart_outlines_strong_competitors_and_drops_best():
     tax, box = _box([("scipy_l_bfgs", "disadvantage", True), ("varpropy", "unsupported", False)])
     row = {"id": "large_dense", "label": "Large dense"}
     svg = render.svg_matrix(tax, [("loss", [["101–250"], [row, box]])], "test", "test")
-    assert "vs L-BFGS-B" in svg and "Best:" not in svg
+    assert "Beaten by:" in svg and "L-BFGS-B" in svg and "Worst" not in svg
     assert svg.count('stroke="#191919"') == 1
 
 
