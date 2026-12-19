@@ -1,0 +1,255 @@
+# Competitive advantage map: taxonomy, evidence sources and status policy (#291).
+# `uv run python -m bench.competitive build` regenerates register.csv and the
+# generated guide and methodology tables from this file and evidence/.
+# Every threshold below is owner-approved (#291); changing one changes statuses, so it needs owner review.
+
+[policy]
+time_band = 1.2                # parity band on time-to-common-target ratios (and peak RSS)
+success_margin_pp = 5.0        # success-rate difference needed to call a winner, points
+cap_ms = 25                    # common time cap: suites score to 25-1,000 ms, compare at 25
+min_problems = 3               # below this a measured cell stays unverified
+min_paired_cases = 10          # cases both solved before a time ratio counts
+unsupported_share = 0.5        # competitor rejects at least this share of cases -> unsupported
+bootstrap = 2000               # problem-level resamples for 95% intervals (seed 0)
+ram_budgets_mib = [128, 256, 512, 1024, 2048, 4096, 8192]
+
+# Parameter-count columns. A starting point, not a measured performance boundary.
+p_bins = [[1, 8], [9, 32], [33, 100], [101, 250], [251, 500], [501, 1000], [1001, 5000], [5001, 0]]
+# Observations per parameter, for the n:p view.
+np_bins = [[0, 4], [4, 16], [16, 64], [64, 0]]
+
+# Rows. `strong` names, in advance, the state of the art for the workload: only those
+# competitors, run with exact derivatives (any interface but finite differences), decide a box.
+# A box with only weak comparisons shows "no strong competitor" until one is measured.
+# Rows. `match` selects sweep cases by suite, optionally narrowed to dataset/model families.
+# `p_range` is where the row applies ([lo, 0] is open-ended): cells outside it are n/a, not gaps.
+# `fills` names the backlog experiment that would measure the row's unverified cells: per view
+# (runtime by p, np, memory), either one experiment or a table by bin with "*" as the default.
+# A bin no planned experiment reaches gets no pointer.
+[[row]]
+id = "dense_small"
+strong = ["ceres_rs_tight", "minpack_rs", "gslrs_lm"]  # native LM, exact derivatives
+p_range = [1, 32]  # p > 32 is the large dense row
+fills = { runtime = "R1", np = "R1", memory = "R5" }
+label = "Small dense nonlinear curve fitting"
+competitors = "Ceres, SciPy LM/TRF, GSL, MINPACK, iminuit, lmfit, Optimistix"
+match = [
+  { suite = "nist_strd" }, { suite = "mgh" }, { suite = "fitbenchmarking" },
+  { suite = "r1_small", models = ["tanh_sin", "rational"] },
+]
+
+[[row]]
+id = "separable"
+strong = ["varpro_rs", "varpropy", "ceres_rs_tight", "minpack_rs", "gslrs_lm"]  # variable projection first
+p_range = [1, 0]
+fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
+label = "Linear and separable nonlinear"
+competitors = "VarProPy, Rust varpro, Ceres, SciPy, BLAS/LAPACK least squares"
+match = [
+  { suite = "synthetic_scale", models = ["exp_mixture", "sin_mixture"] },
+  { suite = "r1_dense", models = ["exp_mixture"] },
+  { suite = "r1_small", models = ["exp_mixture"] },
+]
+
+[[row]]
+id = "structured"
+strong = ["ceres_rs_tight", "minpack_rs", "gslrs_lm", "scipy_l_bfgs"]
+p_range = [1, 0]
+fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
+label = "Structured equations / specialised starts"
+competitors = "Ceres, multistart SciPy/LM, specialised methods"
+match = [
+  { suite = "synthetic_scale", models = ["coupled_tanh"] },
+  { suite = "synthetic_scale", dataset = "shapes" },
+  { suite = "stringer2019_gratings" }, { suite = "xps_spectra" }, { suite = "soil_retention" },
+  { suite = "impedance" }, { suite = "ecoli_growth" },
+  { suite = "r1_dense", models = ["coupled_tanh"] },
+  { suite = "r1_small", models = ["coupled_tanh"] },
+]
+
+[[row]]
+id = "large_dense"
+strong = ["scipy_l_bfgs", "ceres_rs_tight", "minpack_rs", "ceres_lm", "scipy_trf", "scipy_lm"]
+p_range = [33, 0]
+fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "" }, memory = { "*" = "R5", ">5,000" = "" } }
+label = "Large dense nonlinear"
+competitors = "L-BFGS(-B), Ceres dense/iterative, SciPy LM/TRF, Optimistix, SARAH, Adam"
+match = [{ suite = "r1_dense", models = ["tanh_sin", "rational"] }]
+
+[[row]]
+id = "sparse"
+strong = ["ceres_sparse", "scipy_trf_sparse"]  # sparse linear algebra
+p_range = [33, 0]  # sparsity only pays with many parameters
+fills = { runtime = { "*" = "R4", ">5,000" = "" }, np = { "*" = "R4", "n:p > 64" = "" }, memory = { "*" = "R4", ">5,000" = "" } }
+label = "Sparse / local parameter dependencies"
+competitors = "Ceres sparse/iterative, SciPy TRF/LSMR, matrix-free methods"
+match = [{ suite = "r4_sparse" }]
+
+[[row]]
+id = "large_n"
+strong = ["ceres_rs_tight", "minpack_rs", "ceres_lm", "scipy_lm", "scipy_trf", "scipy_l_bfgs"]
+p_range = [1, 32]  # large n with large p is the large dense row
+fills = { runtime = "R3", np = "R3", memory = "R3" }
+label = "Large observation counts (n independent of p)"
+competitors = "L-BFGS, SARAH/SVRG, Adam, iterative least squares"
+match = [{ suite = "r3_large_n" }]
+
+[[row]]
+id = "batched"
+strong = ["ceres_rs_tight", "minpack_rs", "optx_lm", "ceres_lm", "scipy_lm"]  # a batched run, exact derivatives
+p_range = [1, 100]  # symbolic-regression candidates are small; R6 runs p ≤ 99
+fills = { runtime = "R6", np = "R6", memory = "R6" }
+label = "Repeated fits / symbolic regression / batched throughput"
+competitors = "Ceres, SciPy, batched alternatives, PySR/SAGE-Fit ecosystem"
+match = [{ suite = "r6_batched" }]
+
+# Published release suites to show individually in the guide (R9).
+[applications]
+ecoli_growth = "Biology (E. coli growth)"
+soil_retention = "Soil physics (Hohenbrink retention)"
+impedance = "Electrical physics (measured impedance)"
+xps_spectra = "Chemistry (XPS spectra)"
+
+# One setting per library, fixed before looking at cells (the README chart's best settings
+# plus the native crates), so the least-favourable comparison is not a search over variants.
+[competitors]
+ceres_rs_tight = { short = "Ceres C++", label = "Ceres C++ autodiff, tight tol.", interface = "native, exact derivatives" }
+ceres_lm = { short = "pyceres", label = "Ceres via pyceres", interface = "Python, finite differences" }
+minpack_rs = { short = "MINPACK", label = "MINPACK (Rust)", interface = "native, exact derivatives" }
+gslrs_lm = { short = "GSL (native)", label = "GSL LM (native)", interface = "native, exact derivatives" }
+varpro_rs = { short = "varpro crate", label = "varpro crate", interface = "native, exact derivatives" }
+scipy_lm = { short = "SciPy lm", label = "SciPy lm", interface = "Python, finite differences" }
+scipy_trf = { short = "SciPy trf", label = "SciPy trf", interface = "Python, finite differences" }
+gsl_lm = { short = "GSL (Python)", label = "GSL LM (Python)", interface = "Python, finite differences" }
+lmfit_leastsq = { short = "lmfit", label = "lmfit", interface = "Python, finite differences" }
+optx_lm = { short = "Optimistix", label = "Optimistix LM", interface = "Python/JAX, finite differences" }
+iminuit_tight = { short = "iminuit", label = "iminuit Migrad", interface = "Python, finite differences" }
+varpropy = { short = "VarProPy", label = "VarProPy", interface = "Python, finite differences" }
+torch_adam = { short = "PyTorch Adam", label = "PyTorch Adam", interface = "Python, autograd" }
+scipy_l_bfgs = { short = "L-BFGS-B", label = "SciPy L-BFGS-B", interface = "Python, hand-vectorised gradient" }
+sarah = { short = "SARAH", label = "SARAH (NumPy)", interface = "Python, hand-vectorised gradient" }
+ceres_sparse = { short = "pyceres sparse", label = "Ceres via pyceres, sparse normal Cholesky", interface = "Python, exact derivatives" }
+scipy_trf_sparse = { short = "SciPy trf sparse", label = "SciPy trf with LSMR and Jacobian sparsity", interface = "Python, exact derivatives" }
+
+# Scored comparisons (#236) name problems by dataset; rows match on the suite.
+[datasets]
+compact_scale = "synthetic_scale"
+synthetic_scale = "synthetic_scale"
+shapes = "synthetic_scale"
+nist = "nist_strd"
+mgh = "mgh"
+fitbenchmarking = "fitbenchmarking"
+stringer2019 = "stringer2019_gratings"
+xps_spectra = "xps_spectra"
+soil_retention = "soil_retention"
+ecoli_growth = "ecoli_growth"
+impedance = "impedance"
+pstr_investment = "pstr_investment"
+sagefit = "sagefit_spb"
+
+# Errors meaning "this solver cannot express the problem", not "the fit failed".
+[unsupported]
+patterns = [
+  "needs both linear and nonlinear parameters",
+  "offset depends on the nonlinear parameters",
+  "must be Tensor",
+]
+
+[[source]]
+id = "sweep-236-0.4.0"
+release = "0.4.0"  # Exactly one active release sweep supplies the application and reference tables.
+kind = "sweep"
+cases = "evidence/sweep-236-0.4.0/cases.csv.gz"
+cap_ms = 10
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50501447640"
+date = "2026-12-19"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU, pinned to one CPU"
+caveat = "Benchmark code of PR #236: independent calls at 1 and 10 ms caps, one objective per problem (recovery, fixed reference loss, best found); compact synthetic grid; setup excluded; Python baselines use finite differences (PyTorch Adam: autograd)"
+
+[[source]]
+id = "sweep-0.4.0"
+superseded_by = "sweep-236-0.4.0"
+kind = "sweep"
+cases = "evidence/sweep-0.4.0/cases.csv.gz"
+manifest = "evidence/sweep-0.4.0/manifest.json"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50069634218"
+date = "2026-12-17"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, AMD EPYC 9V45, 2 cores/4 threads, pinned to one CPU"
+caveat = "Setup excluded; Python baselines use finite differences (PyTorch Adam: autograd); targets are each suite's loose/strict; best-found references outside NIST/MGH/synthetic"
+
+[[source]]
+id = "pilot-0.3.4"
+kind = "pilot"
+row = "large_dense"
+log = "evidence/pilot-0.3.4/matched-target.txt"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/49696389670"
+date = "2026-12-16"
+symbfitrs = "0.3.4 (PyPI)"
+hardware = "GitHub ubuntu-24.04, Intel Xeon 6975P-C, 2 cores/4 threads"
+target = "1e-24"
+interface = "Python, analytic derivatives hand-written for this equation"
+caveat = "One seed and one favourable family (tanh(Aθ)+0.1 sin(Aθ), n=4p); baselines (SciPy LM included) use hand-written analytic derivatives; compilation excluded; whole-process peak RSS"
+
+[[source]]
+id = "r6-0.4.0"
+kind = "sweep"
+cases = "evidence/r6-0.4.0/cases.csv.gz"
+cap_ms = 100
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50288391051"
+date = "2026-12-18"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R6 queue (500 synthetic/shapes fits, 25 models), one fit per fresh process, 100 ms budget, setup excluded, whole-process peak RSS; pooled throughput is in throughput-full.csv; the gaps grid adds 512-point fits at p = 2-4 for n:p > 64"
+
+[[source]]
+id = "r1-0.4.0"
+# Same cases with every competitor on the compiled symbfitrs model: a solver-overhead control.
+# Its competitor times include symbfitrs' derivative code, so r1n replaces it on the map.
+superseded_by = "r1n-0.4.0"
+kind = "sweep"
+cases = "evidence/r1-0.4.0/cases.csv.gz"
+cap_ms = 60000
+interface = "Python, derivatives from the compiled symbfitrs model"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50288391051"
+date = "2026-12-18"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R1 dense families (tanh_sin, rational, exp_mixture, coupled_tanh), noise-free, 3-5 seeds, one fit per fresh process, 60 s cap, setup excluded, whole-process peak RSS; small-p cases (suite r1_small) stand in for the small rows' memory"
+
+[[source]]
+id = "r1n-0.4.0"
+kind = "sweep"
+cases = "evidence/r1n-0.4.0/cases.csv.gz"
+cap_ms = 60000
+interface = "Python, closed-form NumPy derivatives"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50371879789"
+date = "2026-12-18"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R1 rerun with each competitor given hand-written NumPy residuals and Jacobians instead of the compiled symbfitrs model, so competitor time and memory exclude symbfitrs' tape; same cases, cap and process isolation as r1-0.4.0, plus seeds 5-9 at p 1,000 and 2,000 (run 50397989848); symbfitrs fits from its own compiled model"
+
+[[source]]
+id = "r3-0.4.0"
+kind = "sweep"
+cases = "evidence/r3-0.4.0/cases.csv.gz"
+cap_ms = 30000
+interface = { "*" = "Python, derivatives from the compiled symbfitrs model", torch_adam = "Python, autograd" }
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50306157865"
+date = "2026-12-18"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R3 exp_mixture and coupled_tanh at p = 4 and 32, n from 50 to 10^7, 3 seeds, absolute MSE targets 1e-8/1e-12, 30 s cap, one fit per fresh process, whole-process peak RSS"
+
+[[source]]
+id = "r4-0.4.0"
+kind = "sweep"
+cases = "evidence/r4-0.4.0/cases.csv.gz"
+cap_ms = 60000
+interface = "Python, exact analytic derivatives"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50340086534"
+date = "2026-12-18"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R4 local_peaks and spline sparse-Jacobian problems, p from 50 to 10,000, n:p from 2 to 128, 3 seeds, absolute MSE targets 1e-8/1e-12, 60 s cap, one fit per fresh process under a 12 GiB address-space limit; symbfitrs fits the full expression densely; local_peaks full ran in run 50319432225, spline full and gaps in run 50340086534"

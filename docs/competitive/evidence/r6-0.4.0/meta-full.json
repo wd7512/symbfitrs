@@ -1,0 +1,77 @@
+{
+  "experiment": "r6_batched",
+  "command": "/home/runner/work/symbfitrs/symbfitrs/.venv/bin/python -m bench.experiments.r6_batched --out out/r6_batched",
+  "hypothesis": "symbfitrs Pool clears the queue >=5x faster than Ceres/SciPy in an equal-size process pool, compile/setup included",
+  "targets": {
+    "loose": 1e-06,
+    "strict": 1e-10,
+    "kind": "absolute normalised MSE (mean(y^2) denom, ref 0)"
+  },
+  "cap_per_fit_ms": 100.0,
+  "child_timeout_s": 20.0,
+  "seeds": 42,
+  "grid": {
+    "queue": "compact synthetic_scale + shapes (see module docstring)",
+    "full_fits": 500,
+    "quick_fits": 40,
+    "fits_this_run": 500,
+    "distinct_models_full": 25,
+    "workers": [
+      1,
+      2,
+      4
+    ],
+    "modes": [
+      "unamortised",
+      "amortised"
+    ],
+    "note": "Substitute for README 1,123-fit queue; prepared external suites not built offline"
+  },
+  "solvers": {
+    "symbfitrs": {
+      "label": "symbfitrs Pool",
+      "interface": "Pool(threads=w).fit_many budget_ms=100",
+      "settings": "unamortised expr jobs grouped by variables; amortised precompiled Models"
+    },
+    "scipy_lm": {
+      "label": "SciPy LM lambdify FD",
+      "interface": "fork Pool(w); least_squares(method='lm') defaults",
+      "settings": "2-point FD Jacobian; 100 ms tracked deadline"
+    },
+    "ceres_lm": {
+      "label": "pyceres LM lambdify FD",
+      "interface": "fork Pool(w); bench.baselines.ceres_lm defaults",
+      "settings": "forward FD Jacobian; 100 ms tracked deadline"
+    }
+  },
+  "library_versions": {
+    "symbfitrs": "0.4.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "sympy": "1.14.0",
+    "pyceres": "2.6"
+  },
+  "python": "3.12.3",
+  "lscpu": {
+    "CPU(s)": "4",
+    "Model name": "Intel(R) Xeon(R) 6975P-C",
+    "Thread(s) per core": "2",
+    "Core(s) per socket": "2"
+  },
+  "rss": {
+    "throughput": "/proc VmRSS summed over process tree every 20 ms during timed wall (shared pages counted per process; amortised excludes prebuild)",
+    "cases": "whole-process peak from /usr/bin/time -f peak_rss_kib=%M per fresh child"
+  },
+  "setup_s_note": "Total compile work; symbfitrs unamortised is a parent proxy (fit_many does not report compile time); mp amortised is summed per-worker preload reported via barrier",
+  "caveats": [
+    "Synthetic+shapes substitute queue, not README 1,123 fits",
+    "Lambdify builds the function only (no Jacobian); SciPy/Ceres use FD Jacobians like README Python baselines",
+    "FD perturbation evaluations enter best-so-far history, as in bench.runner",
+    "cases.csv fresh subprocesses are separate from pooled throughput runs",
+    "Child setup_ms includes first library import (sympy/scipy/pyceres) in that fresh process"
+  ],
+  "smoke_elapsed_s": 658.8139607339999,
+  "quick": false,
+  "estimated_full_run_wall_time_s": 658.8139607339999,
+  "estimate_method": "full run measured directly"
+}

@@ -1,0 +1,157 @@
+{
+  "experiment_id": "R4",
+  "suite": "r4_sparse",
+  "quick": false,
+  "command": "uv run --no-sync python -m bench.experiments.r4_sparse --out DIR",
+  "targets": {
+    "loose": 1e-08,
+    "strict": 1e-12,
+    "kind": "absolute MSE"
+  },
+  "cap_per_fit_s": 60.0,
+  "external_timeout_s": 240.0,
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "grid": {
+    "p": [
+      50,
+      100,
+      250,
+      500,
+      1000,
+      2000,
+      5000
+    ],
+    "n_over_p": [
+      2,
+      4,
+      16,
+      64
+    ],
+    "families": [
+      "local_peaks",
+      "spline"
+    ],
+    "solvers": [
+      "symbfitrs",
+      "ceres_sparse",
+      "ceres_lm",
+      "scipy_trf_sparse",
+      "scipy_lm"
+    ]
+  },
+  "solvers": {
+    "symbfitrs": {
+      "label": "symbfitrs dense symbolic LM",
+      "interface": "compile(full expression); fit_with_history(budget=cap)",
+      "derivatives": "exact (symbolic)",
+      "settings": "budget_ms=60000"
+    },
+    "ceres_sparse": {
+      "label": "Ceres LM sparse (pyceres)",
+      "interface": "one residual block/obs. touching only local parameter blocks",
+      "derivatives": "exact analytic",
+      "settings": "SPARSE_NORMAL_CHOLESKY tol=1e-15 max_iter=100 max_time=60.0s threads=1"
+    },
+    "ceres_lm": {
+      "label": "Ceres LM dense (pyceres)",
+      "interface": "single residual block over all parameters",
+      "derivatives": "exact analytic",
+      "settings": "DENSE_NORMAL_CHOLESKY tol=1e-15 max_iter=100 max_time=60.0s threads=1"
+    },
+    "scipy_trf_sparse": {
+      "label": "SciPy TRF+LSMR sparse",
+      "interface": "least_squares(trf, tr_solver='lsmr', jac_sparsity=local pattern)",
+      "derivatives": "exact analytic sparse",
+      "settings": "tol=1e-15 max_nfev=10000"
+    },
+    "scipy_lm": {
+      "label": "SciPy LM dense",
+      "interface": "least_squares(method='lm')",
+      "derivatives": "exact analytic dense",
+      "settings": "tol=1e-15 max_nfev=10000"
+    }
+  },
+  "library_versions": {
+    "python": "3.12.3",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "pyceres": "2.6",
+    "symbfitrs": "0.4.0"
+  },
+  "machine": {
+    "model": "AMD EPYC 9V45 96-Core Processor",
+    "cpus": "4",
+    "threads_per_core": "2",
+    "cores_per_socket": "2"
+  },
+  "dense_jacobian_limit_bytes": 4294967296,
+  "skipped_dense": [
+    {
+      "problem": "spline/p5000/m320000/s1",
+      "solver": "symbfitrs",
+      "dense_jacobian_bytes": 12800000000
+    },
+    {
+      "problem": "spline/p5000/m320000/s1",
+      "solver": "ceres_lm",
+      "dense_jacobian_bytes": 12800000000
+    },
+    {
+      "problem": "spline/p5000/m320000/s1",
+      "solver": "scipy_lm",
+      "dense_jacobian_bytes": 12800000000
+    },
+    {
+      "problem": "spline/p5000/m320000/s2",
+      "solver": "symbfitrs",
+      "dense_jacobian_bytes": 12800000000
+    },
+    {
+      "problem": "spline/p5000/m320000/s2",
+      "solver": "ceres_lm",
+      "dense_jacobian_bytes": 12800000000
+    },
+    {
+      "problem": "spline/p5000/m320000/s2",
+      "solver": "scipy_lm",
+      "dense_jacobian_bytes": 12800000000
+    },
+    {
+      "problem": "spline/p5000/m320000/s3",
+      "solver": "symbfitrs",
+      "dense_jacobian_bytes": 12800000000
+    },
+    {
+      "problem": "spline/p5000/m320000/s3",
+      "solver": "ceres_lm",
+      "dense_jacobian_bytes": 12800000000
+    },
+    {
+      "problem": "spline/p5000/m320000/s3",
+      "solver": "scipy_lm",
+      "dense_jacobian_bytes": 12800000000
+    }
+  ],
+  "child_errors": {
+    "spline/p2000/m128000/s1|symbfitrs": "memory allocation of 10240016016 bytes failed\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nCommand terminated by signal 6\npeak_rss_kib=10045132\n",
+    "spline/p2000/m128000/s2|symbfitrs": "memory allocation of 10240016016 bytes failed\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nCommand terminated by signal 6\npeak_rss_kib=10044824\n",
+    "spline/p2000/m128000/s3|symbfitrs": "memory allocation of 10240016016 bytes failed\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nCommand terminated by signal 6\npeak_rss_kib=10044940\n",
+    "spline/p5000/m80000/s1|symbfitrs": "memory allocation of 16000039992 bytes failed\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nCommand terminated by signal 6\npeak_rss_kib=93104\n",
+    "spline/p5000/m80000/s1|scipy_lm": "MemoryError: Unable to allocate 2.98 GiB for an array with shape (80000, 5000) and data type float64",
+    "spline/p5000/m80000/s2|symbfitrs": "memory allocation of 16000039992 bytes failed\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nCommand terminated by signal 6\npeak_rss_kib=93088\n",
+    "spline/p5000/m80000/s2|scipy_lm": "MemoryError: Unable to allocate 2.98 GiB for an array with shape (80000, 5000) and data type float64",
+    "spline/p5000/m80000/s3|symbfitrs": "memory allocation of 16000039992 bytes failed\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nCommand terminated by signal 6\npeak_rss_kib=92816\n",
+    "spline/p5000/m80000/s3|scipy_lm": "MemoryError: Unable to allocate 2.98 GiB for an array with shape (80000, 5000) and data type float64"
+  },
+  "rss_note": "/usr/bin/time -f peak_rss_kib preferred; child ru_maxrss fallback where GNU time absent",
+  "dense_rule": "dense solvers skipped (no row) when n*p*8 > limit; sparse solvers still run",
+  "ttt_note": "ms from fit start to first best-so-far loss <= target; symbfitrs shifted per pilot; Ceres per-iteration accepted-cost callbacks",
+  "wall_time_s": 9202.423,
+  "estimated_full_run_wall_s": 9282.0,
+  "estimate_method": "lower bound: per planned fit, median smoke overhead + min(cap, median smoke fit_s for solver/family scaled by n*p (dense) or n (sparse))",
+  "starts": "near: heights/coefficients*0.95, centres+0.05*width, widths*1.05; spline globals C*0.95, mu+0.0075, sigma*1.05"
+}
