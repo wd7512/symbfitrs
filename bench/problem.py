@@ -73,10 +73,6 @@ class Problem:
             r = w * (self.model.predict(theta) - self.y)
             return float(np.dot(r, r)) / self.m / self.denom
 
-    def loss_from_sse(self, sse: float) -> float:
-        """Loss for an (unweighted or weighted, matching the problem) residual sum of squares."""
-        return sse / self.m / self.denom
-
     def metadata(self) -> dict:
         if self.loss_norm not in LOSS_NORMS:
             raise ValueError(self.loss_norm)

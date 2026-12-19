@@ -44,6 +44,8 @@ for _v in (
     os.environ[_v] = "1"
 import numpy as np  # noqa: E402 - after the thread-env pin above
 
+from bench.competitive.experiments import EXPERIMENT_COLS  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[3]
 SUITE = "r6_batched"
 SEED = 42
@@ -546,21 +548,7 @@ def main(argv=None):
                     f"{r['peak_rss_mib']:.1f}",
                 ]
             )
-    cols = [
-        "suite",
-        "dataset",
-        "model",
-        "problem",
-        "start",
-        "p",
-        "m",
-        "solver",
-        "outcome",
-        "ttt_loose",
-        "ttt_strict",
-        "rss_mib",
-        "setup_ms",
-    ]
+    cols = EXPERIMENT_COLS
     with open(a.out / "cases.csv", "w", newline="") as fh:
         wr = csv.DictWriter(fh, fieldnames=cols)
         wr.writeheader()

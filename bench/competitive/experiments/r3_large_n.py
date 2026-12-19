@@ -29,6 +29,8 @@ import sys
 import tempfile
 import time
 
+from bench.competitive.experiments import EXPERIMENT_COLS  # noqa: E402
+
 SUITE = "r3_large_n"
 FAMILIES = ["exp_mixture", "coupled_tanh"]
 SOLVERS = ["symbfitrs", "scipy_lm", "scipy_trf", "scipy_l_bfgs", "ceres_lm", "torch_adam", "sarah"]
@@ -46,21 +48,7 @@ HIT_GRACE_MS, PARENT_GRACE_S, JAC_SKIP_BYTES = 500.0, 5.0, 4 * 1024**3
 # Per-worker address-space cap: a fit that would exhaust the 16 GB runner raises MemoryError
 # (recorded as an error row) instead of starving the machine, which lost the first full run.
 WORKER_AS_BYTES = 10 * 1024**3
-COLUMNS = [
-    "suite",
-    "dataset",
-    "model",
-    "problem",
-    "start",
-    "p",
-    "m",
-    "solver",
-    "outcome",
-    "ttt_loose",
-    "ttt_strict",
-    "rss_mib",
-    "setup_ms",
-]
+COLUMNS = EXPERIMENT_COLS
 
 
 class FitTimeout(Exception):

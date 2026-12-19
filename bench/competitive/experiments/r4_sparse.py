@@ -34,6 +34,8 @@ from importlib.metadata import version as _ver  # noqa: E402
 
 import numpy as np  # noqa: E402
 
+from bench.competitive.experiments import EXPERIMENT_COLS  # noqa: E402
+
 CHILD_AS_BYTES = 12 << 30  # 4 vCPU / 16 GB runner: leave room for the parent and the OS
 SUITE, LOOSE, STRICT, CAP_S, GRACE_S = "r4_sparse", 1e-8, 1e-12, 60.0, 180.0
 DENSE_LIMIT = 4 * 1024**3
@@ -407,21 +409,7 @@ def _run_child(a):
     return _finish(hist, outcome, error, setup_ms, fit_s)
 
 
-COLS = [
-    "suite",
-    "dataset",
-    "model",
-    "problem",
-    "start",
-    "p",
-    "m",
-    "solver",
-    "outcome",
-    "ttt_loose",
-    "ttt_strict",
-    "rss_mib",
-    "setup_ms",
-]
+COLS = EXPERIMENT_COLS
 
 
 def _write_cases(out, rows):

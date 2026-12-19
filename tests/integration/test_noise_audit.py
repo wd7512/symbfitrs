@@ -13,6 +13,7 @@ from bench.config import CONFIG_DIR, benchmark_config
 from bench.experiment import NoiseAuditDataset, load_config
 from bench.fitter.export import symbolic_form
 from bench.manifest import plan
+from bench.reference import Target
 from bench.report import build_report
 from bench.runner import run_job
 from bench.suites import build_problems, noise_audit
@@ -243,3 +244,24 @@ def test_diagnostics_accept_native_rosters():
     quick = load_config(benchmark_config("quick")).model_dump(mode="json")
     meta = {"config": quick | {"solvers": ["minpack_rs"]}, "schedule": []}
     assert diagnostics(meta, []) is None
+
+
+def test_gate_images_agree_with_scorer_symmetries():
+    """The gate lists equivalent parameter vectors; the scorer aligns by symmetry. Each gate
+    image must give the same curve and score as the optimum itself under the scorer."""
+    from bench.gate.workload import noise_cases
+    from bench.scoring import parameter_error
+
+    cfg = _config()
+    problems = {pb.pid: pb for pb in build_problems(cfg, np.random.default_rng(cfg.seed))}
+    seen = set()
+    for case in noise_cases():
+        pb = problems[case["id"].removesuffix("/near")]
+        target = Target.model_validate(pb.metadata()["target"])
+        for image in case["equivalent_truth"]:
+            seen.add(pb.tags["family"])
+            np.testing.assert_allclose(
+                pb.model.predict(np.array(image)), pb.model.predict(pb.generating_params), atol=1e-9
+            )
+            assert parameter_error(image, target, 1e-9, 1e-9) <= 1
+    assert seen == {"biexponential", "multi", "periodic"}

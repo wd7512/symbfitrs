@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from .competitors import home_row, is_strong
+from .experiments import CASE_COLS
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / "docs" / "competitive"
@@ -45,8 +46,6 @@ OBJECTIVES = {
     "competitive": "Best found in the same experiment (uncertified)",
     LEGACY: "Loss target only (evidence from before the objective split)",
 }
-CASE_COLS = ["suite", "dataset", "model", "problem", "start", "p", "m", "solver", "outcome",
-             "ttt_loose", "ttt_strict"]  # fmt: skip
 
 
 def taxonomy() -> dict:
