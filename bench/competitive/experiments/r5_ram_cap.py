@@ -1,6 +1,6 @@
 """R5: the real RAM ceiling, measured under a hard memory cap.
 
-Two parts, both using R1's fresh-process fit (``bench.experiments.r1_dense --child``):
+Two parts, both using R1's fresh-process fit (``bench.competitive.experiments.r1_dense --child``):
 
 * caps: R1's dense families at n = 4p, each solver under each budget in
   ``taxonomy.toml``'s ``ram_budgets_mib``. Budgets are walked upward per
@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from bench.experiments import r1_dense
+from bench.competitive.experiments import r1_dense
 
 ROOT = r1_dense.ROOT
 BUDGETS = [128, 256, 512, 1024, 2048, 4096, 8192]
@@ -122,7 +122,9 @@ def small_cases(quick):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="python -m bench.experiments.r5_ram_cap", description=__doc__)
+    ap = argparse.ArgumentParser(
+        prog="python -m bench.competitive.experiments.r5_ram_cap", description=__doc__
+    )
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--quick", action="store_true")
     a = ap.parse_args(argv)

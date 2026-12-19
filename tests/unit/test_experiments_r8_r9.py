@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from bench.competitive import BASE, applications, release_sweep, split_cells, split_table
-from bench.experiments.r8_reference_types import REFERENCES
+from bench.competitive.experiments.r8_reference_types import REFERENCES
 
 TAX = tomllib.loads((BASE / "taxonomy.toml").read_text())
 

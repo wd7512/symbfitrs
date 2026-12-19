@@ -15,8 +15,8 @@ until the full grid runs on an idle machine.
 ## How to run
 
 ```
-uv run --no-sync python -m bench.experiments.r1_dense --out DIR          # full grid
-uv run --no-sync python -m bench.experiments.r1_dense --out DIR --quick  # smoke: p=50, 2 families, 1 seed
+uv run --no-sync python -m bench.competitive.experiments.r1_dense --out DIR          # full grid
+uv run --no-sync python -m bench.competitive.experiments.r1_dense --out DIR --quick  # smoke: p=50, 2 families, 1 seed
 ```
 
 Writes `DIR/cases.csv` (suite `r1_dense`) and `DIR/meta.json`; prints a summary.

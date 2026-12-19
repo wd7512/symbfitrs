@@ -114,8 +114,8 @@ tests = ["tests/unit", "tests/integration"]
 source_package = "python/symbfitrs"
 unit_tests = "tests/unit"
 tests_dir = "tests"
-# Gate v2 tests cover bench/gate, test_competitive bench/competitive.py and test_experiments_*
-# bench/experiments; none has a python/symbfitrs counterpart.
+# Gate v2 tests cover bench/gate; test_competitive and test_experiments_* cover bench/competitive;
+# none has a python/symbfitrs counterpart.
 mirror_exceptions = [
     "tests/unit/test_architecture.py",
     "tests/unit/test_competitive.py",

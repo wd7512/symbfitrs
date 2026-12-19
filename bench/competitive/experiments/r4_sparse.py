@@ -169,7 +169,7 @@ def _record(hist, t0, mse):
 
 def _finish(hist, outcome, error, setup_ms, fit_s):
     try:
-        from bench.experiments import peak_rss_kib
+        from bench.competitive.experiments import peak_rss_kib
 
         rss_self = peak_rss_kib() / 1024
     except Exception:
@@ -509,7 +509,7 @@ def _meta(quick, skipped, errors, wall, est):
         experiment_id="R4",
         suite=SUITE,
         quick=quick,
-        command="uv run --no-sync python -m bench.experiments.r4_sparse --out DIR"
+        command="uv run --no-sync python -m bench.competitive.experiments.r4_sparse --out DIR"
         + (" --quick" if quick else ""),
         targets=dict(loose=LOOSE, strict=STRICT, kind="absolute MSE"),
         cap_per_fit_s=CAP_S,
@@ -581,7 +581,7 @@ def run_one(fam, pt, ratio, seed, solver, errors, fits):
     cmd = [
         sys.executable,
         "-m",
-        "bench.experiments.r4_sparse",
+        "bench.competitive.experiments.r4_sparse",
         "--child",
         "--family",
         fam,

@@ -27,8 +27,8 @@ loose 1e-3 / strict 1e-7 of (L0 - f*), L0 = SSE at the start.
 
 ## How to run
 
-    uv run --no-sync python -m bench.experiments.r7_dense_mid --out DIR          # full trace (25 cases x 2 solvers)
-    uv run --no-sync python -m bench.experiments.r7_dense_mid --out DIR --quick  # step 1 + worst case
+    uv run --no-sync python -m bench.competitive.experiments.r7_dense_mid --out DIR          # full trace (25 cases x 2 solvers)
+    uv run --no-sync python -m bench.competitive.experiments.r7_dense_mid --out DIR --quick  # step 1 + worst case
 
 Writes `DIR/r7.json`, `DIR/report.md`, `DIR/meta.json`. No cases.csv.
 

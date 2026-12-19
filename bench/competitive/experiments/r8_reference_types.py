@@ -6,12 +6,12 @@ each suite is already scored against in the release sweep: a known zero loss (no
 synthetic) or the best loss found by any solver (measured data). Parameter recovery, the other
 half of R8, needs the recovery reports of PR #236 and is not measured here.
 
-    uv run python -m bench.experiments.r8_reference_types [--out DIR]
+    uv run python -m bench.competitive.experiments.r8_reference_types [--out DIR]
 """
 
 from __future__ import annotations
 
-from bench.experiments.r9_domains import report
+from bench.competitive.experiments.r9_domains import report
 
 EMPIRICAL = ["stringer2019_gratings", "xps_spectra", "soil_retention", "impedance", "ecoli_growth"]
 REFERENCES = {

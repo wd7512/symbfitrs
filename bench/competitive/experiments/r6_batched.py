@@ -16,7 +16,7 @@ precompiled before the timer (barrier map for mp pools). setup_s = total compile
 report it). Throughput peak RSS: /proc VmRSS summed over the process tree, sampled
 20 ms during the timed wall. cases.csv (w=1) runs each fit in a fresh subprocess under
 /usr/bin/time -f peak_rss_kib=%M (20 s timeout), separate from the pooled measurement.
-Run: uv run --no-sync python -m bench.experiments.r6_batched --out DIR [--quick]"""
+Run: uv run --no-sync python -m bench.competitive.experiments.r6_batched --out DIR [--quick]"""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ for _v in (
     os.environ[_v] = "1"
 import numpy as np  # noqa: E402 - after the thread-env pin above
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SUITE = "r6_batched"
 SEED = 42
 BUDGET_MS = 100.0
@@ -426,7 +426,7 @@ def _run_cases(jobs, solvers=SOLVERS):
                 "peak_rss_kib=%M",
                 sys.executable,
                 "-m",
-                "bench.experiments.r6_batched",
+                "bench.competitive.experiments.r6_batched",
                 "--child",
                 solver,
             ]
@@ -499,7 +499,7 @@ def main(argv=None):
     if a.child:
         print(json.dumps(_fit_single(a.child, json.load(sys.stdin))))
         if not os.path.exists("/usr/bin/time"):
-            from bench.experiments import peak_rss_kib
+            from bench.competitive.experiments import peak_rss_kib
 
             peak = peak_rss_kib()
             print(f"peak_rss_kib={peak}", file=sys.stderr)
@@ -570,7 +570,7 @@ def main(argv=None):
     meta = {
         "experiment": "r6_batched",
         "command": " ".join(
-            [sys.executable, "-m", "bench.experiments.r6_batched", "--out", str(a.out)]
+            [sys.executable, "-m", "bench.competitive.experiments.r6_batched", "--out", str(a.out)]
             + (["--quick"] if a.quick else [])
         ),
         "hypothesis": "symbfitrs Pool clears the queue >=5x faster than Ceres/SciPy in an equal-size process pool, compile/setup included",

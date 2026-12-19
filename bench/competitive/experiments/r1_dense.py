@@ -9,7 +9,7 @@ NumPy residuals and Jacobians (`numpy_fj`) and never load the symbfitrs model, s
 time and RSS are their own (the 0.3.4 pilot's setup). Each fit runs in a fresh subprocess under
 /usr/bin/time for peak RSS (child ru_maxrss fallback where that binary absent).
 
-  uv run --no-sync python -m bench.experiments.r1_dense --out DIR [--quick] [--deriv numpy]
+  uv run --no-sync python -m bench.competitive.experiments.r1_dense --out DIR [--quick] [--deriv numpy]
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ import numpy as np  # noqa: E402
 
 import symbfitrs as sf  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SUITE = "r1_dense"
 CAP_S = 60.0
 CHILD_AS_BYTES = 13 * 1024**3  # per-fit address-space cap on the 16 GB hosted runner
@@ -68,10 +68,10 @@ COLS = [
 # Fallback RSS wrapper, used only where /usr/bin/time is missing: run the child
 # and report its own peak RSS in the same "peak_rss_kib=N" stderr format.
 _WRAP = (
-    "import runpy,sys; from bench.experiments import peak_rss_kib\n"
+    "import runpy,sys; from bench.competitive.experiments import peak_rss_kib\n"
     "sys.argv=['r1_dense','--child',sys.argv[1]]\n"
     "try:\n"
-    "    runpy.run_module('bench.experiments.r1_dense',run_name='__main__')\n"
+    "    runpy.run_module('bench.competitive.experiments.r1_dense',run_name='__main__')\n"
     "except SystemExit:\n"
     "    pass\n"
     'print(f"peak_rss_kib={peak_rss_kib()}",'
@@ -480,7 +480,7 @@ def run_one(case, solver, prefix=()):
             "peak_rss_kib=%M",
             sys.executable,
             "-m",
-            "bench.experiments.r1_dense",
+            "bench.competitive.experiments.r1_dense",
             "--child",
             json.dumps(spec),
         ]
@@ -556,7 +556,7 @@ def run_info(cases, quick, grid="full", family=None, deriv="compiled"):
     """The command and the cases this invocation ran."""
     flags = " --quick" * quick + f" --grid {grid}" + f" --family {family}" * bool(family)
     return dict(
-        command=f"uv run --no-sync python -m bench.experiments.r1_dense --out DIR{flags} --deriv {deriv}",
+        command=f"uv run --no-sync python -m bench.competitive.experiments.r1_dense --out DIR{flags} --deriv {deriv}",
         seeds=sorted({c["seed"] for c in cases}),
         this_run=dict(grid=grid, family=family, deriv=deriv, cases=len(cases),
                       p=sorted({c["p"] for c in cases}), families=sorted({c["family"] for c in cases})),
@@ -686,7 +686,9 @@ def _meta(quick, rows, errors, wall_s, cases, deriv_mode="compiled", grid="full"
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="python -m bench.experiments.r1_dense", description=__doc__)
+    ap = argparse.ArgumentParser(
+        prog="python -m bench.competitive.experiments.r1_dense", description=__doc__
+    )
     ap.add_argument("--out", type=Path)
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--grid", choices=["full", "gaps", "huge", "seeds"], default="full")

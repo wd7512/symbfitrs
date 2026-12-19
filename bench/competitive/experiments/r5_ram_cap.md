@@ -3,7 +3,7 @@
 **Question.** What is the real RAM ceiling? Hypothesis (from the backlog): under a 256 MiB cap
 symbfitrs solves p ≤ 500 dense problems, while L-BFGS solves p = 1,000.
 
-**Run.** `python -m bench.experiments.r5_ram_cap --out DIR [--quick]`
+**Run.** `python -m bench.competitive.experiments.r5_ram_cap --out DIR [--quick]`
 
 - `DIR/caps.csv`: family, p, n, solver, cap_mib, outcome (`oom`, `ran`, `error`, `timeout`,
   `unsupported`), ttt_strict, rss_mib, mechanism.

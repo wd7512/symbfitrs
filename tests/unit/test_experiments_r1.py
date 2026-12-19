@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from bench.experiments import r1_dense as r1
+from bench.competitive.experiments import r1_dense as r1
 
 
 def test_output_columns_are_the_contract():
@@ -76,7 +76,7 @@ def test_ttt_helper():
 def test_numpy_derivatives_match_the_compiled_model():
     import numpy as np
 
-    from bench.experiments.r1_dense import FAMILIES, build_case
+    from bench.competitive.experiments.r1_dense import FAMILIES, build_case
 
     for fam in FAMILIES:
         c, n = build_case(fam, 6, 24, 0), build_case(fam, 6, 24, 0, "numpy")
@@ -90,7 +90,7 @@ def test_numpy_derivatives_match_the_compiled_model():
 def test_param_error_respects_family_symmetries():
     import numpy as np
 
-    from bench.experiments.r1_dense import param_error
+    from bench.competitive.experiments.r1_dense import param_error
 
     truth = np.array([1.0, 2.0, 0.5, 3.0, 0.1])  # exp_mixture k=2: a, b, c
     swapped = np.array([2.0, 1.0, 3.0, 0.5, 0.1])  # terms permuted

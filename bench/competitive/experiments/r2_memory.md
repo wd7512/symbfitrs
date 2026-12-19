@@ -29,7 +29,7 @@ n=4p — both reported, equivalent; the log–log slope is the informative numbe
 
 ## How to run
 
-    uv run --no-sync python -m bench.experiments.r2_memory --out DIR [--quick]
+    uv run --no-sync python -m bench.competitive.experiments.r2_memory --out DIR [--quick]
 
 `--quick`: p=100 native + p=100 massif (~6 s). Full (integrator): native p∈{250,500,1000},
 massif p∈{500,1000}. Writes `DIR/memory.json` + `DIR/report.md` (massif files kept as

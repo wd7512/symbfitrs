@@ -11,8 +11,8 @@ On a queue of many small fits, symbfitrs' `Pool` clears the queue ≥5× faster 
 
 ## How to run
 ```bash
-uv run --no-sync python -m bench.experiments.r6_batched --out DIR          # full: 500 fits, w=1,2,4
-uv run --no-sync python -m bench.experiments.r6_batched --out DIR --quick  # smoke: 40 fits, w=1,2
+uv run --no-sync python -m bench.competitive.experiments.r6_batched --out DIR          # full: 500 fits, w=1,2,4
+uv run --no-sync python -m bench.competitive.experiments.r6_batched --out DIR --quick  # smoke: 40 fits, w=1,2
 uv run --no-sync python -m pytest tests/unit/test_experiments_r6_batched.py -q
 ```
 

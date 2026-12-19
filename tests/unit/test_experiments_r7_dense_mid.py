@@ -2,7 +2,7 @@
 
 import pytest
 
-from bench.experiments.r7_dense_mid import _ttt, read_cell, select_traces
+from bench.competitive.experiments.r7_dense_mid import _ttt, read_cell, select_traces
 
 
 def test_cell_matches_register():

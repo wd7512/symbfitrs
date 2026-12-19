@@ -25,8 +25,8 @@ from p>=500 (experiment R4 in `docs/competitive/methodology.md`).
 
 ## How to run
 ```
-uv run --no-sync python -m bench.experiments.r4_sparse --out DIR          # full grid
-uv run --no-sync python -m bench.experiments.r4_sparse --out DIR --quick  # smoke
+uv run --no-sync python -m bench.competitive.experiments.r4_sparse --out DIR          # full grid
+uv run --no-sync python -m bench.competitive.experiments.r4_sparse --out DIR --quick  # smoke
 ```
 Writes `DIR/cases.csv` + `DIR/meta.json`, prints a summary table.
 

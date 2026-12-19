@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from bench.experiments.r2_memory import _label, _scaling, classify, parse_massif
+from bench.competitive.experiments.r2_memory import _label, _scaling, classify, parse_massif
 
 # p=100, m=400: m*p*8 = 320_000, p*p*8 = 80_000. Peak snapshot 1.
 SYNTHETIC = """\

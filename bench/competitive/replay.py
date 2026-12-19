@@ -12,8 +12,10 @@ from tempfile import TemporaryDirectory, mkdtemp
 import numpy as np
 import pandas as pd
 
-from bench import competitive as cm
 from bench.config import SINGLE_THREAD_ENV, benchmark_config
+
+from . import register as cm
+from .render import box_id
 
 OURS = "symbfitrs"
 
@@ -24,7 +26,7 @@ def select(reg, args):
         (reg["view"] == args.view)
         & (reg.bin_kind == kind)
         & (reg.row == args.row)
-        & (reg.bin.map(cm.box_id) == args.bin)
+        & (reg.bin.map(box_id) == args.bin)
     ]
     if args.view == "runtime":
         rows = rows[rows.target == args.target]
@@ -64,7 +66,7 @@ def plans(tax, rows, quick):
 
 
 def experiment(cases, solvers, cap):
-    from bench.experiments import r1_dense, r3_large_n, r4_sparse, r6_batched
+    from bench.competitive.experiments import r1_dense, r3_large_n, r4_sparse, r6_batched
 
     if cases.suite.iloc[0] == "r6_batched":
         jobs = {
@@ -177,7 +179,7 @@ def measure(tax, src, solvers, cases):
 def pilot(tax, src, solvers, cases, out):
     script = (cm.BASE / src["log"]).with_name("scale_pilot.py")
     wrapper = """import runpy,sys
-from bench.experiments import peak_rss_kib
+from bench.competitive.experiments import peak_rss_kib
 sys.argv=sys.argv[1:]
 runpy.run_path(sys.argv[0],run_name="__main__")
 print("peak_rss_kib="+str(peak_rss_kib()))
@@ -264,7 +266,7 @@ def replay(args, tax):
     reg = pd.read_csv(cm.BASE / "register.csv")
     if args.cmd == "list":
         for (row, b, view), group in reg.groupby(["row", "bin", "view"], sort=False):
-            print(f"{row} {cm.box_id(b)}  {view}  {', '.join(sorted(set(group.competitor)))}")
+            print(f"{row} {box_id(b)}  {view}  {', '.join(sorted(set(group.competitor)))}")
         return 0
     rows = select(reg, args)
     jobs = list(plans(tax, rows, args.quick))

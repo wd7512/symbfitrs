@@ -1,5 +1,5 @@
 # R3 — Observation-count scaling (`r3_large_n`)
-Module: `bench/experiments/r3_large_n.py` · Suite/dataset: `r3_large_n` · Issue #291 backlog R3.
+Module: `bench/competitive/experiments/r3_large_n.py` · Suite/dataset: `r3_large_n` · Issue #291 backlog R3.
 ## Hypothesis
 For p in {4, 32}, symbfitrs' time-to-target grows ≤1.2× per doubling of n up to n=10⁷, and its whole-process peak RSS stays within 2× of the data footprint (x+y bytes, in meta.json).
 
@@ -29,8 +29,8 @@ For p in {4, 32}, symbfitrs' time-to-target grows ≤1.2× per doubling of n up 
 
 ## How to run
 ```
-uv run --no-sync python -m bench.experiments.r3_large_n --out DIR            # full, ~1.5 h estimated
-uv run --no-sync python -m bench.experiments.r3_large_n --out DIR --quick    # smoke: p=4, n∈{1e2,1e3,1e4}, 1 seed, cap 10 s
+uv run --no-sync python -m bench.competitive.experiments.r3_large_n --out DIR            # full, ~1.5 h estimated
+uv run --no-sync python -m bench.competitive.experiments.r3_large_n --out DIR --quick    # smoke: p=4, n∈{1e2,1e3,1e4}, 1 seed, cap 10 s
 ```
 Writes `DIR/cases.csv` (rows flushed per fit) and `DIR/meta.json`.
 

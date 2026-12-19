@@ -1,6 +1,6 @@
 """R5 experiment: the budget walk stops at the first fit that is not killed."""
 
-from bench.experiments import r5_ram_cap
+from bench.competitive.experiments import r5_ram_cap
 
 
 def test_walk_stops_after_first_survivor(monkeypatch):

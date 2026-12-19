@@ -8,7 +8,7 @@ frames are bare addresses: buffers are named by matching live block sizes/stacks
 the inventory implied by src/ (Problem.x columns, tape Bound buffers, solver Jacobian,
 J'J gram + clones); see the caveat in report.md.
 
-    uv run --no-sync python -m bench.experiments.r2_memory --out DIR [--quick]
+    uv run --no-sync python -m bench.competitive.experiments.r2_memory --out DIR [--quick]
 Quick: p=100 native + p=100 massif. Full: native p in {250,500,1000}, massif p in {500,1000}.
 """
 
@@ -37,7 +37,7 @@ import time
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SEED0, BUDGET_MS = 20261216, 60000.0
 
 
@@ -440,7 +440,15 @@ def main(argv=None) -> int:
 
     for p in native_ps:
         r, wall, err = _run(
-            [py, "-m", "bench.experiments.r2_memory", "--child", "staged", "--p", str(p)],
+            [
+                py,
+                "-m",
+                "bench.competitive.experiments.r2_memory",
+                "--child",
+                "staged",
+                "--p",
+                str(p),
+            ],
             180 if args.quick else 600,
         )
         rec = {
@@ -469,7 +477,7 @@ def main(argv=None) -> int:
             f"--massif-out-file={mfile}",
             py,
             "-m",
-            "bench.experiments.r2_memory",
+            "bench.competitive.experiments.r2_memory",
             "--child",
             "idle",
             "--p",
@@ -499,7 +507,7 @@ def main(argv=None) -> int:
                 f"--massif-out-file={mfile}",
                 py,
                 "-m",
-                "bench.experiments.r2_memory",
+                "bench.competitive.experiments.r2_memory",
                 "--child",
                 "staged",
                 "--p",
@@ -551,8 +559,8 @@ def main(argv=None) -> int:
 
     meta = {
         "experiment": "R2",
-        "module": "bench.experiments.r2_memory",
-        "command": f"uv run --no-sync python -m bench.experiments.r2_memory --out {args.out}"
+        "module": "bench.competitive.experiments.r2_memory",
+        "command": f"uv run --no-sync python -m bench.competitive.experiments.r2_memory --out {args.out}"
         + (" --quick" if args.quick else ""),
         "quick": args.quick,
         "seed0": SEED0,

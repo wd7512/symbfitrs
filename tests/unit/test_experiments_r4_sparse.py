@@ -1,6 +1,13 @@
 import numpy as np
 
-from bench.experiments.r4_sparse import _local_one, jac, jac_local, make_problem, predict, shape
+from bench.competitive.experiments.r4_sparse import (
+    _local_one,
+    jac,
+    jac_local,
+    make_problem,
+    predict,
+    shape,
+)
 
 
 def test_shapes_and_exact_truth():

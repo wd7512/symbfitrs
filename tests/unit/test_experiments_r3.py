@@ -1,9 +1,9 @@
-"""Unit checks for bench/experiments/r3_large_n.py (no fits are run here)."""
+"""Unit checks for bench/competitive/experiments/r3_large_n.py (no fits are run here)."""
 
 import numpy as np
 
 import symbfitrs as sf
-from bench.experiments.r3_large_n import (
+from bench.competitive.experiments.r3_large_n import (
     CAP_FULL_MS,
     DENSE,
     JAC_SKIP_BYTES,

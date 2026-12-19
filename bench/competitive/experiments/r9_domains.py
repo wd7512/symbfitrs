@@ -5,7 +5,7 @@ into the structured row; here each suite is its own row, scored by the map's own
 (`bench.competitive.sweep_rows` and `least_favourable`) on the release sweep, so nothing is
 re-run and no rule changes.
 
-    uv run python -m bench.experiments.r9_domains [--out DIR]
+    uv run python -m bench.competitive.experiments.r9_domains [--out DIR]
 """
 
 from __future__ import annotations

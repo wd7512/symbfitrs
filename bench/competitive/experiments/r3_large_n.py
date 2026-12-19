@@ -152,7 +152,7 @@ class Recorder:
 
 
 def _write_json(path, outcome, setup_ms, elapsed_ms, hist, final, msg):
-    from bench.experiments import peak_rss_kib
+    from bench.competitive.experiments import peak_rss_kib
 
     try:
         rss = peak_rss_kib() / 1024.0
@@ -444,7 +444,7 @@ def run_one(family, p, n, seed, solver, cap_ms):
     cmd = [
         sys.executable,
         "-m",
-        "bench.experiments.r3_large_n",
+        "bench.competitive.experiments.r3_large_n",
         "--worker",
         "--family",
         family,
@@ -743,7 +743,7 @@ def main(argv=None):
         "experiment": SUITE,
         "issue": "291 (docs/competitive/methodology.md experiment R3)",
         "hypothesis": "For p in {4,32}, symbfitrs time-to-target grows <=1.2x per doubling of n up to n=1e7 and RSS stays within 2x of the data footprint.",
-        "command": f"uv run --no-sync python -m bench.experiments.r3_large_n --out {a.out}"
+        "command": f"uv run --no-sync python -m bench.competitive.experiments.r3_large_n --out {a.out}"
         + (" --quick" if quick else ""),
         "targets": {
             "loose": TARGET_LOOSE,

@@ -1,9 +1,9 @@
-"""Smoke-level checks for bench.experiments.r6_batched (no queue timing)."""
+"""Smoke-level checks for bench.competitive.experiments.r6_batched (no queue timing)."""
 
 import numpy as np
 import pytest
 
-from bench.experiments.r6_batched import _build_queue, _fit_single, _ttt
+from bench.competitive.experiments.r6_batched import _build_queue, _fit_single, _ttt
 
 
 def _spec():

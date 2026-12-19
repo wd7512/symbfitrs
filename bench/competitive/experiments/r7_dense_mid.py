@@ -5,7 +5,7 @@ bench loaders and traces each fit in a fresh subprocess: symbfitrs fit_with_hist
 (steps/nfev/us-per-step) vs SciPy LM (MINPACK algorithm; reported nfev only as an
 iteration-count proxy). MGH uses the sweep's indicator-column export; thresholds are the
 MGH reduction targets (1e-3 loose, 1e-7 strict) at the 25 ms cap.
-Usage: uv run --no-sync python -m bench.experiments.r7_dense_mid --out DIR [--quick]
+Usage: uv run --no-sync python -m bench.competitive.experiments.r7_dense_mid --out DIR [--quick]
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from pathlib import Path  # noqa: E402
 
 import numpy as np  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 EVIDENCE = ROOT / "docs/competitive/evidence/sweep-0.4.0/cases.csv.gz"
 SUITES, CAP_MS, MGH_LOOSE, MGH_STRICT = ("mgh", "nist_strd", "fitbenchmarking"), 25.0, 1e-3, 1e-7
 CHILD_TIMEOUT_S, TIME_BIN = 90, "/usr/bin/time"
@@ -300,7 +300,7 @@ def run_child(spec, solver):
     cmd = [
         sys.executable,
         "-m",
-        "bench.experiments.r7_dense_mid",
+        "bench.competitive.experiments.r7_dense_mid",
         "--child",
         "--child-suite",
         spec["suite"],
@@ -518,7 +518,7 @@ def main(argv=None):
     ver = lambda m: str(getattr(m, "__version__", "unknown"))  # noqa: E731
     meta = {
         "experiment": "r7_dense_mid",
-        "command": f"uv run --no-sync python -m bench.experiments.r7_dense_mid --out {out}"
+        "command": f"uv run --no-sync python -m bench.competitive.experiments.r7_dense_mid --out {out}"
         + (" --quick" if a.quick else ""),
         "targets": {
             "mgh_loose": MGH_LOOSE,
