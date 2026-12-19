@@ -1,5 +1,5 @@
 //! The benchmark's tracker: the installed `symbfitrs::tracker::Tracker` plus the
-//! instrumentation only the native benchmark reads (checkpoint snapshots, trial counts,
+//! instrumentation only the native benchmark reads (trial counts,
 //! evaluation time and a restartable clock). Baseline adapters fill it the same way the
 //! crate's solvers fill theirs.
 
@@ -11,8 +11,6 @@ pub struct Tracker {
     t0: Instant,
     deadline_ns: u64,
     pub inv_scale: f64,
-    snap_ns: Vec<u64>,
-    pub snapshots: Vec<Option<Vec<f64>>>,
     pub best_loss: f64,
     pub best_theta: Option<Vec<f64>>,
     pub hist_t_ms: Vec<f64>,
@@ -26,15 +24,11 @@ pub struct Tracker {
 }
 
 impl Tracker {
-    pub fn new(deadline_ms: f64, budgets_ms: &[f64], inv_scale: f64) -> Tracker {
-        let mut snap_ns: Vec<u64> = budgets_ms.iter().map(|b| (b * 1e6) as u64).collect();
-        snap_ns.sort_unstable();
+    pub fn new(deadline_ms: f64, inv_scale: f64) -> Tracker {
         Tracker {
             t0: Instant::now(),
             deadline_ns: (deadline_ms * 1e6) as u64,
             inv_scale,
-            snap_ns,
-            snapshots: Vec::new(),
             best_loss: f64::INFINITY,
             best_theta: None,
             hist_t_ms: Vec::new(),
@@ -87,21 +81,14 @@ impl Tracker {
     /// Record a trial with full parameters `theta` and residual sum of squares `sse`.
     pub fn record(&mut self, theta: &[f64], sse: f64) -> f64 {
         let loss = sse * self.inv_scale;
-        if !loss.is_finite() {
+        if !loss.is_finite() || !theta.iter().all(|v| v.is_finite()) {
             self.n_nonfinite += 1;
             return loss;
         }
         self.n_trials += 1;
-        let t = match self.snap_ns.as_slice() {
-            [] if !self.record_history => 0,
-            _ => self.elapsed_ns(),
-        };
-        while self.snapshots.len() < self.snap_ns.len() && t > self.snap_ns[self.snapshots.len()] {
-            self.snapshots.push(self.best_theta.clone());
-        }
         if loss < self.best_loss {
             if self.record_history {
-                self.hist_t_ms.push(t as f64 / 1e6);
+                self.hist_t_ms.push(self.elapsed_ns() as f64 / 1e6);
                 self.hist_loss.push(loss);
             }
             self.best_loss = loss;
@@ -111,14 +98,5 @@ impl Tracker {
             }
         }
         loss
-    }
-
-    /// Best θ available at each checkpoint (no later record crossed ⇒ final best).
-    pub fn snapshot_thetas(&self) -> Vec<Option<Vec<f64>>> {
-        let mut out = self.snapshots.clone();
-        while out.len() < self.snap_ns.len() {
-            out.push(self.best_theta.clone());
-        }
-        out
     }
 }

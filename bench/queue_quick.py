@@ -23,7 +23,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILE = "quick"
 DEFAULT_BUDGETS = (1.0, 5.0, 10.0, 25.0)
-DEFAULT_TARGETS = (1e-6, 1e-10)
 
 
 def _git(code: Path, *args: str) -> str:
@@ -91,33 +90,30 @@ def run_micro(args, code: Path, out: Path) -> dict:
     return doc
 
 
-def _package_metrics(records: Path, budgets: list[float], targets: list[float]) -> dict:
+def _package_metrics(records: Path, budgets: list[float]) -> dict:
     from bench.report import load_records
-    from bench.scoring import score
+    from bench.scoring import rates, score
 
     meta, fits, tail = load_records(records)
-    if fits.empty:
-        return {"error": "no fits in records", "meta": meta, "tail": tail}
-    scored = score(fits, budgets, targets, "absolute")
+    scored = score(meta, fits)
+    table = rates(scored)
+    if "competitive" in scored.objective.values:
+        raise ValueError("quick-package compares independent runs and needs fixed targets")
     per_budget = {}
     for b in budgets:
-        row = {
-            "n": int(len(scored)),
-            "median_ms": float(fits.elapsed_ms.median()),
-            "total_ms": float(fits.elapsed_ms.sum()),
-        }
-        for tg in targets:
-            row[f"success_{tg:.0e}"] = float(scored[f"ok_{tg:.0e}_{b:g}ms"].mean())
-        row["failures"] = int(fits.status.astype(str).str.startswith("fail").sum())
-        per_budget[f"{b:g}"] = row
+        for (objective, _), row in table.xs(b, level="budget_ms").iterrows():
+            group = scored[(scored.objective == objective) & (scored.budget_ms == b)]
+            per_budget[f"{objective}/{b:g}"] = {
+                "median_ms": float(group.elapsed_ms.median()),
+                "total_ms": float(group.elapsed_ms.sum()),
+                "success_loose": row[f"loose_{b:g}ms"],
+                "success_strict": row[f"strict_{b:g}ms"],
+            }
     return {
-        "n_fits": int(len(fits)),
-        "budgets": [float(b) for b in budgets],
-        "targets": [float(t) for t in targets],
+        "n_fits": len(fits),
+        "scheduled": len(scored),
         "per_budget": per_budget,
-        "median_elapsed_ms": float(fits.elapsed_ms.median()),
-        "status": {str(k): int(v) for k, v in fits.status.value_counts().items()},
-        "meta": meta,
+        "outcomes": scored.outcome.value_counts().to_dict(),
         "tail": tail,
     }
 
@@ -131,7 +127,6 @@ def run_package(args, code: Path, out: Path) -> dict:
     from bench.fitter.run import bench_package
 
     budgets = list(args.budgets)
-    targets = list(args.targets)
     records = Path(args.records) if args.records else out.with_suffix(".records.jsonl")
     reps = max(1, args.reps)
     # A fresh worktree's first package run pays for imports, page faults and CPU ramp-up.
@@ -147,7 +142,7 @@ def run_package(args, code: Path, out: Path) -> dict:
     for r in range(reps):
         part = records if reps == 1 else records.with_name(f"{records.stem}.{r}.jsonl")
         bench_package(problems, part, budgets, threads=1, seed=args.seed + r)
-        runs.append(_package_metrics(part, budgets, targets))
+        runs.append(_package_metrics(part, budgets))
     total_s = time.perf_counter() - t0
     # Aggregate the repetitions per budget: median success and median fit time.
     summary = {"suite": "quick-package", "code": str(code), "reps": reps, "records": str(records)}
@@ -155,12 +150,14 @@ def run_package(args, code: Path, out: Path) -> dict:
         summary.update(runs[0])
     else:
         per_budget = {}
-        for b in budgets:
-            key = f"{b:g}"
-            succ = [r["per_budget"][key]["success_" + f"{targets[0]:.0e}"] for r in runs]
+        for key in runs[0]["per_budget"]:
+            succ = [r["per_budget"][key]["success_loose"] for r in runs]
             med = [r["per_budget"][key]["median_ms"] for r in runs]
             tot = [r["per_budget"][key]["total_ms"] for r in runs]
             per_budget[key] = {
+                "success_strict_median": sorted(
+                    r["per_budget"][key]["success_strict"] for r in runs
+                )[len(runs) // 2],
                 "success_loose_median": sorted(succ)[len(succ) // 2],
                 "median_ms_median": sorted(med)[len(med) // 2],
                 "total_ms_median": sorted(tot)[len(tot) // 2],
@@ -207,7 +204,6 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--problems", type=Path, default=None)
     ap.add_argument("--records", type=Path, default=None)
     ap.add_argument("--budgets", type=parse_list, default=list(DEFAULT_BUDGETS))
-    ap.add_argument("--targets", type=parse_list, default=list(DEFAULT_TARGETS))
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--make-fixture", type=Path, default=None)
     ap.add_argument("--config", default=str(ROOT / "bench" / "configs" / "quick.toml"))

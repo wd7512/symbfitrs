@@ -89,7 +89,7 @@ def build(spec, rng: np.random.Generator):
                     y=y,
                     weights=w,
                     starts={"estimate": near, "displaced": far},
-                    ref_mode="best_found",
+                    objective="competitive",
                     loss_norm=spec.loss_norm,
                     tags={"sample_id": sample},
                 )

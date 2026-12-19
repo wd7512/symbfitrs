@@ -2,7 +2,7 @@ name: Rebuild benchmark charts
 
 # Reruns the README benchmark sweep on a hosted 4-CPU Linux runner and uploads the charts,
 # the manifest and the per-suite summaries as an artifact. Nothing is committed: review the
-# artifact, then copy docs/benchmark-*.png and docs/benchmark-manifest.json into a PR.
+# per-objective charts in results/ with their manifests before publication.
 # The steps follow README "Reproduce" and the existing manifest (SAGE-Fit is left out
 # because its data is code the benchmark executes).
 
@@ -79,20 +79,15 @@ jobs:
           lscpu -e=CPU,CORE,SOCKET,ONLINE
       - name: Suites, one core (native and through the package)
         run: |
-          for s in $SUITES; do
-            taskset -c 0 uv run --no-sync python -m bench run "$s" --no-plot
-            taskset -c 0 uv run --no-sync python -m bench run "$s" --fitter --no-plot
-          done
+          taskset -c 0 uv run --no-sync python -m bench.figure $SUITES
       - name: Fits in parallel (1 to 5 Pool threads)
-        run: uv run --no-sync python -m bench.fitter.package_run $THREAD_SUITES --threads 1 2 3 4 5
+        run: uv run --no-sync python -m bench.figure $THREAD_SUITES --threads 1 2 3 4 5 --out results/comparison_threads
       - name: Queue throughput (1 to 5 workers, 100 ms per fit)
         run: >-
           uv run --no-sync python -m bench.fitter.package_run $THREAD_SUITES
           --threads 1 2 3 4 5 --budget-ms 100 --kind throughput
       - name: Charts
         run: |
-          uv run --no-sync python -m bench.figure
-          uv run --no-sync python -m bench.figure --threads
           uv run --no-sync python -m bench.throughput
       - name: Manifest
         env:
@@ -150,8 +145,9 @@ jobs:
         with:
           name: benchmark-charts
           path: |
-            docs/benchmark-*.png
+            docs/benchmark-throughput-*.png
             docs/benchmark-manifest.json
             results/
             !results/pstr_investment*/**
+            !results/**/problems*.json
           if-no-files-found: warn

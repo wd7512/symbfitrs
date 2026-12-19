@@ -2,7 +2,6 @@
 name = "synthetic_scale"
 scale_probe = true
 budgets_ms = [1, 5, 10, 25]
-targets = [1e-6, 1e-10]
 worker_deadline_s = 900
 watchdog_s = 1000
 

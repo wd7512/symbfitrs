@@ -171,7 +171,8 @@ def battery_problems(spec, f, z, sid, rng):
             y=y,
             weights=weights,
             starts={"estimate": start, "perturbed": far},
-            ref_mode="given",
+            objective="fixed",
+            source="Weighted least squares at fixed relaxation times",
             tags={"relaxations": k, "reference": "weighted_ols"},
         )
         pb.ref_loss = _det_loss(pb, optimum)
@@ -190,7 +191,6 @@ def battery_problems(spec, f, z, sid, rng):
             y=y,
             weights=weights,
             starts={"estimate": near, "perturbed": far},
-            ref_mode="best_found",
             tags={"relaxations": k, "reference": "competitive"},
         )
 
@@ -214,7 +214,6 @@ def circuit_problem(spec, f, z):
             "estimate": np.log([10.0, 0.005, 2.2e-6]),
             "perturbed": np.log([5.0, 0.004, 3.0e-6]),
         },
-        ref_mode="best_found",
         tags={"reference": "competitive", "circuit": "C_parallel_RL"},
     )
 

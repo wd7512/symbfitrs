@@ -37,7 +37,7 @@ def test_family_jacobians(synthetic):
 
 def test_true_parameters_give_zero_loss(synthetic):
     for pb in synthetic:
-        assert pb.loss_at(pb.ref_params) == 0.0
+        assert pb.loss_at(pb.generating_params) == 0.0
 
 
 def test_symbolic_model_jacobian_and_linear_detection():

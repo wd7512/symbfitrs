@@ -5,9 +5,6 @@
 # Data: uv run -m bench.prepare stringer2019
 name = "stringer2019_gratings"
 budgets_ms = [1, 5, 10, 25, 100]
-targets = [1e-2, 1e-6]      # within 1% / 1e-6 (relative) of the best MSE found
-success = "relative"
-relative_floor = 1e-12
 worker_deadline_s = 900
 watchdog_s = 1000
 

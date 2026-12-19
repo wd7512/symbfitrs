@@ -52,9 +52,20 @@ def build(spec, rng):
                     model=model,
                     y=model.predict(truth),
                     starts=starts,
-                    ref_params=truth,
+                    generating_params=truth,
                     ref_loss=0.0,
-                    ref_mode="zero",
+                    objective="recovery",
+                    source="Seeded Shapes generator",
+                    param_scale=np.abs(centre),
+                    symmetry={
+                        "lorentzian": "width",
+                        "pseudo_voigt": "width",
+                        "chirp": "chirp",
+                        "hill": "hill",
+                        "am_carrier": "carrier",
+                        "ridge": "ridge",
+                        "interaction": "interaction",
+                    }.get(family, "identity"),
                     tags={"family": family},
                 )
             )
