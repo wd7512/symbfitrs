@@ -52,7 +52,7 @@ the box colour. **Best** names the one it fares best against. Each square repres
 one competitor. The horizontal axis counts fitted parameters.
 
 **Try your build.** From the repository root, run
-`uv run ./competitive run large_dense 101-250 --against scipy_l_bfgs --quick`
+`uv run python -m bench.competitive run large_dense 101-250 --against scipy_l_bfgs --quick`
 to sample one red box. [Rerun a box](competitive/methodology.md#rerun-a-box)
 explains how to compare the entire field and interpret the result.
 

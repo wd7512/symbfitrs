@@ -337,7 +337,7 @@ def md_matrix(tax: dict, grid: list[list], flags="") -> str:
                 if worst:
                     cell += f"<br>Worst: {comps[worst]['short']}<br>Best: {comps[best]['short']}"
                 args = f"{row['id']} {box_id(label)}{flags}"
-                cell += f'<br>{tally(per)}<br>[Run](#rerun-a-box "uv run ./competitive run {args}") `{args}`'
+                cell += f'<br>{tally(per)}<br>[Run](#rerun-a-box "uv run python -m bench.competitive run {args}") `{args}`'
             elif c:
                 cell += f"<br>→ {c}"
             cells.append(cell)
