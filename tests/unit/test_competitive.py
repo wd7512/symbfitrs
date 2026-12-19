@@ -89,3 +89,69 @@ def test_equal_pilot_results_share_the_pareto_front():
     assert competitive.ram_table(tax, records, "strict").count("p = 8") == 2
     records[1]["rss_mib"] = 127
     assert "no (Other)" in competitive.pareto_table(tax, records, "strict")
+
+
+def test_chart_names_both_extremes_excluding_unsupported():
+    tax = tomllib.loads((competitive.BASE / "taxonomy.toml").read_text())
+    per = [("scipy_l_bfgs", "disadvantage"), ("scipy_lm", "advantage"), ("varpropy", "unsupported")]
+    grid = [["101–250"], ["Large dense", ("disadvantage", "scipy_l_bfgs", per)]]
+    svg = competitive.svg_matrix(tax, grid, "test", "test")
+    assert "Worst: L-BFGS-B" in svg
+    assert "Best: SciPy lm" in svg
+    assert "Best: VarProPy" not in svg
+    assert competitive.extremes(per[-1:]) == (None, None)
+
+
+def test_estimate_selects_only_requested_cases(capsys):
+    assert competitive.main(["run", "large_dense", "101-250", "--estimate"]) == 0
+    assert "30 cases × 6 fitters = 180 fits" in capsys.readouterr().out
+    assert (
+        competitive.main(
+            ["run", "large_dense", "101-250", "--against", "scipy_l_bfgs", "--quick", "--estimate"]
+        )
+        == 0
+    )
+    assert "3 cases × 2 fitters = 6 fits" in capsys.readouterr().out
+
+
+def test_replay_uses_archived_seeds_and_numpy_derivatives(monkeypatch):
+    from bench import replay
+    from bench.experiments import r1_dense
+
+    def run_one(case, solver):
+        assert case == dict(
+            family="rational", p=250, n=1000, seed=4, suite="r1_dense", deriv="numpy"
+        )
+        return {"solver": solver, "outcome": "ran"}, ""
+
+    monkeypatch.setattr(r1_dense, "run_one", run_one)
+    cases = pd.DataFrame(
+        [dict(suite="r1_dense", model="rational", p=250, m=1000, problem="rational/p250/m1000/s4")]
+    )
+    rows = replay.experiment(cases, ["symbfitrs", "scipy_l_bfgs"], 60000)
+    assert [r["solver"] for r in rows] == ["symbfitrs", "scipy_l_bfgs"]
+
+
+def test_full_replay_and_partial_verdicts(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    from bench import replay
+
+    def archived(tax, src, solvers, cases):
+        raw = pd.read_csv(competitive.BASE / src["cases"])
+        return raw[raw.solver.isin(solvers)].merge(cases[competitive.CASE_KEY])
+
+    monkeypatch.setattr(competitive, "ROOT", tmp_path)
+    monkeypatch.setattr(replay, "measure", archived)
+    monkeypatch.setattr(replay, "check_dependencies", lambda _: None)
+    args = ["run", "large_dense", "101-250"]
+    assert competitive.main(args) == 0
+    output = capsys.readouterr().out
+    assert "Local box: disadvantage (worst: scipy_l_bfgs)" in output
+    for flags in (["--quick"], ["--against", "scipy_l_bfgs"]):
+        assert competitive.main(args + flags) == 0
+        output = capsys.readouterr().out
+        assert "No box verdict" in output and "Local box:" not in output
+    monkeypatch.setattr(replay, "measure", lambda *a: archived(*a).iloc[:-1])
+    with pytest.raises(SystemExit, match="Incomplete"):
+        competitive.main(args)

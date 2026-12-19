@@ -169,11 +169,9 @@ def _record(hist, t0, mse):
 
 def _finish(hist, outcome, error, setup_ms, fit_s):
     try:
-        import resource
+        from bench.experiments import peak_rss_kib
 
-        rss_self = (
-            resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
-        )  # KiB on Linux; fallback if no GNU time
+        rss_self = peak_rss_kib() / 1024
     except Exception:
         rss_self = None
     return dict(
@@ -577,6 +575,84 @@ def _estimate(fits):
     return round(total, 1)
 
 
+def run_one(fam, pt, ratio, seed, solver, errors, fits):
+    p, m, _ = shape(fam, pt, ratio)
+    problem = f"{fam}/p{p}/m{m}/s{seed}"
+    cmd = [
+        sys.executable,
+        "-m",
+        "bench.experiments.r4_sparse",
+        "--child",
+        "--family",
+        fam,
+        "--p-target",
+        str(pt),
+        "--ratio",
+        str(ratio),
+        "--seed",
+        str(seed),
+        "--solver",
+        solver,
+    ]
+    got = _spawn(cmd)
+    wall = got["wall"]
+    res, rss = None, None
+    mm = re.search(r"peak_rss_kib=(\d+)", got["err"])
+    if mm:
+        rss = round(int(mm.group(1)) / 1024, 3)
+    for line in got["out"].splitlines():
+        if line.startswith("RESULT\t"):
+            try:
+                res = json.loads(line[7:])
+            except Exception:
+                res = None
+    if got["killed"] or res is None:
+        outcome = "timeout" if got["killed"] else "error"
+        ttt_l = ttt_s = setup = ""
+        if not got["killed"]:
+            errors[f"{problem}|{solver}"] = (got["err"] or got["out"])[-500:]
+    else:
+        outcome, ttt_l, ttt_s, setup = (
+            res["outcome"],
+            res["ttt_loose_ms"],
+            res["ttt_strict_ms"],
+            res["setup_ms"],
+        )
+        if rss is None and res.get("rss_mib_self") is not None:
+            rss = round(float(res["rss_mib_self"]), 3)
+        if res.get("error"):
+            errors[f"{problem}|{solver}"] = res["error"]
+        fits.append(
+            dict(
+                solver=solver,
+                family=fam,
+                p=p,
+                m=m,
+                fit_s=res.get("fit_s") or 0.0,
+                overhead=max(
+                    0.0,
+                    wall - (res.get("fit_s") or 0) - (res.get("setup_ms") or 0) / 1000,
+                ),
+            )
+        )
+    row = dict(
+        suite=SUITE,
+        dataset=SUITE,
+        model=fam,
+        problem=problem,
+        start="near",
+        p=p,
+        m=m,
+        solver=solver,
+        outcome=outcome,
+        ttt_loose="" if ttt_l in (None, "") else round(float(ttt_l), 3),
+        ttt_strict="" if ttt_s in (None, "") else round(float(ttt_s), 3),
+        rss_mib="" if rss is None else rss,
+        setup_ms=setup,
+    )
+    return row
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out")
@@ -614,85 +690,11 @@ def main(argv=None):
                             dict(problem=problem, solver=solver, dense_jacobian_bytes=m * p * 8)
                         )
                         continue
-                    cmd = [
-                        sys.executable,
-                        "-m",
-                        "bench.experiments.r4_sparse",
-                        "--child",
-                        "--family",
-                        fam,
-                        "--p-target",
-                        str(pt),
-                        "--ratio",
-                        str(ratio),
-                        "--seed",
-                        str(seed),
-                        "--solver",
-                        solver,
-                    ]
-                    got = _spawn(cmd)
-                    wall = got["wall"]
-                    res, rss = None, None
-                    mm = re.search(r"peak_rss_kib=(\d+)", got["err"])
-                    if mm:
-                        rss = round(int(mm.group(1)) / 1024, 3)
-                    for line in got["out"].splitlines():
-                        if line.startswith("RESULT\t"):
-                            try:
-                                res = json.loads(line[7:])
-                            except Exception:
-                                res = None
-                    if got["killed"] or res is None:
-                        outcome = "timeout" if got["killed"] else "error"
-                        ttt_l = ttt_s = setup = ""
-                        if not got["killed"]:
-                            errors[f"{problem}|{solver}"] = (got["err"] or got["out"])[-500:]
-                    else:
-                        outcome, ttt_l, ttt_s, setup = (
-                            res["outcome"],
-                            res["ttt_loose_ms"],
-                            res["ttt_strict_ms"],
-                            res["setup_ms"],
-                        )
-                        if rss is None and res.get("rss_mib_self") is not None:
-                            rss = round(float(res["rss_mib_self"]), 3)
-                        if res.get("error"):
-                            errors[f"{problem}|{solver}"] = res["error"]
-                        fits.append(
-                            dict(
-                                solver=solver,
-                                family=fam,
-                                p=p,
-                                m=m,
-                                fit_s=res.get("fit_s") or 0.0,
-                                overhead=max(
-                                    0.0,
-                                    wall
-                                    - (res.get("fit_s") or 0)
-                                    - (res.get("setup_ms") or 0) / 1000,
-                                ),
-                            )
-                        )
-                    rows.append(
-                        dict(
-                            suite=SUITE,
-                            dataset=SUITE,
-                            model=fam,
-                            problem=problem,
-                            start="near",
-                            p=p,
-                            m=m,
-                            solver=solver,
-                            outcome=outcome,
-                            ttt_loose="" if ttt_l in (None, "") else round(float(ttt_l), 3),
-                            ttt_strict="" if ttt_s in (None, "") else round(float(ttt_s), 3),
-                            rss_mib="" if rss is None else rss,
-                            setup_ms=setup,
-                        )
-                    )
+                    row = run_one(fam, pt, ratio, seed, solver, errors, fits)
+                    rows.append(row)
                     _write_cases(a.out, rows)  # after every fit, so a lost runner keeps its rows
                     print(
-                        f"{problem} {solver}: {outcome} ttt_strict_ms={ttt_s} wall={wall:.2f}s",
+                        f"{problem} {solver}: {row['outcome']} ttt_strict_ms={row['ttt_strict']}",
                         flush=True,
                     )
     _write_cases(a.out, rows)

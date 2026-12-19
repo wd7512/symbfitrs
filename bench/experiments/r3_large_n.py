@@ -151,9 +151,11 @@ class Recorder:
             self.fh.flush()
 
 
-def _write_json(path, outcome, setup_ms, elapsed_ms, hist, final, msg, resource):
+def _write_json(path, outcome, setup_ms, elapsed_ms, hist, final, msg):
+    from bench.experiments import peak_rss_kib
+
     try:
-        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+        rss = peak_rss_kib() / 1024.0
     except Exception:
         rss = None
     json.dump(
@@ -199,7 +201,6 @@ def worker(a):
                     [],
                     None,
                     f"torch unavailable: {exc!r}",
-                    resource,
                 )
                 return
         else:
@@ -399,7 +400,6 @@ def worker(a):
         hist,
         min((v for _, v in hist), default=None),
         msg,
-        resource,
     )
 
 

@@ -390,11 +390,11 @@ def _ttt(hist_t, hist_l, target):
     return next((float(t) for t, loss in zip(hist_t, hist_l, strict=False) if loss <= target), None)
 
 
-def _run_cases(jobs):
+def _run_cases(jobs, solvers=SOLVERS):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     rows = []
-    for solver in SOLVERS:
+    for solver in solvers:
         for job in jobs:
             spec = {
                 "expr": job["expr"],
@@ -430,6 +430,8 @@ def _run_cases(jobs):
                 "--child",
                 solver,
             ]
+            if not os.path.exists("/usr/bin/time"):
+                cmd = cmd[3:]
             try:
                 cp = subprocess.run(
                     cmd,
@@ -496,6 +498,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.child:
         print(json.dumps(_fit_single(a.child, json.load(sys.stdin))))
+        if not os.path.exists("/usr/bin/time"):
+            from bench.experiments import peak_rss_kib
+
+            peak = peak_rss_kib()
+            print(f"peak_rss_kib={peak}", file=sys.stderr)
         return
     if a.out is None:
         ap.error("--out is required (unless --child)")

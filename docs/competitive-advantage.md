@@ -47,9 +47,14 @@ describe the tested datasets, starts and time limits.
 
 <img alt="Runtime and success at the strict target by problem structure and parameter count. Small dense: advantage at p 1–8, parity at 9–32. Separable: advantage from p 1 to 5,000, parity above. Structured: advantage at p 1–32, disadvantage from 33. Large dense: parity at p 33–100, disadvantage from 101. Sparse: advantage at p 33–250, disadvantage from 251. Large observation counts and batched throughput: advantage at every measured size." src="competitive/runtime-map.svg">
 
-Each box shows the least favourable comparison at the strict target. The small squares
-show individual competitors. The horizontal axis counts fitted parameters. The release
-sweep allows 25 ms per fit and the scaling experiments allow up to 60 seconds.
+**Worst** names the competitor symbfitrs fares worst against. That comparison sets
+the box colour. **Best** names the one it fares best against. Each square represents
+one competitor. The horizontal axis counts fitted parameters.
+
+**Try your build.** From the repository root, run
+`uv run ./competitive run large_dense 101-250 --against scipy_l_bfgs --quick`
+to sample one red box. [Rerun a box](competitive/methodology.md#rerun-a-box)
+explains how to compare the entire field and interpret the result.
 
 [Accessible tables and time limits](competitive/methodology.md#runtime-and-success-map) ·
 [Memory and RAM budgets](competitive/methodology.md#memory-map) ·

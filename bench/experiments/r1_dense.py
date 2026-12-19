@@ -66,15 +66,15 @@ COLS = [
     "param_err",
 ]
 # Fallback RSS wrapper, used only where /usr/bin/time is missing: run the child
-# and report its own ru_maxrss in the same "peak_rss_kib=N" stderr format.
+# and report its own peak RSS in the same "peak_rss_kib=N" stderr format.
 _WRAP = (
-    "import resource,runpy,sys\n"
+    "import runpy,sys; from bench.experiments import peak_rss_kib\n"
     "sys.argv=['r1_dense','--child',sys.argv[1]]\n"
     "try:\n"
     "    runpy.run_module('bench.experiments.r1_dense',run_name='__main__')\n"
     "except SystemExit:\n"
     "    pass\n"
-    'print(f"peak_rss_kib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}",'
+    'print(f"peak_rss_kib={peak_rss_kib()}",'
     "file=sys.stderr)\n"
 )
 

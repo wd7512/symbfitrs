@@ -20,6 +20,7 @@ import json
 import math
 import re
 import sys
+import textwrap
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -286,16 +287,13 @@ def matrix(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | N
         sel = sel.sort_values(["rank", "d", "t", "m", "competitor"]).drop_duplicates(
             ["row", "bin", "competitor"]
         )
-    order = list(tax["competitors"])
     grid = [[bin_label(lo, hi, kind) for lo, hi in bins]]
     for row in tax["row"]:
         line, (rlo, rhi) = [row["label"]], row["p_range"]
         for (lo, hi), b in zip(bins, grid[0], strict=True):
             hit = sel[(sel.row == row["id"]) & (sel.bin == b) & sel.status.ne("unverified")]
             if not hit.empty:
-                per = sorted(
-                    zip(hit.competitor, hit.status, strict=True), key=lambda x: order.index(x[0])
-                )
+                per = list(zip(hit.competitor, hit.status, strict=True))
                 line.append((hit.status.iat[0], hit.competitor.iat[0], per))
             elif kind == "p" and (lo > rhi > 0 or (hi and hi < rlo)):
                 line.append(("n/a", "", []))
@@ -308,24 +306,41 @@ def matrix(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | N
     return grid
 
 
-def md_matrix(tax: dict, grid: list[list]) -> str:
+def extremes(per):
+    ranked = [c for c, status in per if status in ORDER]
+    return (ranked[0], ranked[-1]) if ranked else (None, None)
+
+
+def box_id(label):
+    return (
+        label.replace(",", "")
+        .replace("–", "-")
+        .replace(">", "over-")
+        .replace("n:p ", "np-")
+        .replace("≤ ", "0-")
+        .replace(" ", "")
+    )
+
+
+def md_matrix(tax: dict, grid: list[list], flags="") -> str:
     comps = tax["competitors"]
     head = (
         "| Problem / workload | " + " | ".join(grid[0]) + " |\n|---|" + "---|" * len(grid[0]) + "\n"
     )
     body = ""
-    for line in grid[1:]:
-        cells = [
-            f"{SYMBOL[s]} {s}"
-            + (
-                f"<br>worst of {len(per)}: {comps[c]['label']}<br>{tally(per)}"
-                if per
-                else f"<br>→ {c}"
-                if c
-                else ""
-            )
-            for s, c, per in line[1:]
-        ]
+    for row, line in zip(tax["row"], grid[1:], strict=True):
+        cells = []
+        for label, (s, c, per) in zip(grid[0], line[1:], strict=True):
+            cell = f"{SYMBOL[s]} {s}"
+            if per:
+                worst, best = extremes(per)
+                if worst:
+                    cell += f"<br>Worst: {comps[worst]['short']}<br>Best: {comps[best]['short']}"
+                args = f"{row['id']} {box_id(label)}{flags}"
+                cell += f'<br>{tally(per)}<br>[Run](#rerun-a-box "uv run ./competitive run {args}") `{args}`'
+            elif c:
+                cell += f"<br>→ {c}"
+            cells.append(cell)
         body += f"| {line[0]} | " + " | ".join(cells) + " |\n"
     return head + body
 
@@ -338,33 +353,47 @@ def tally(per: list) -> str:
 
 def svg_matrix(tax: dict, grid: list[list], title: str, note: str) -> str:
     """The grid as coloured boxes; every status also carries its symbol and word. A strip of
-    small squares under the verdict holds one square per solver compared, in taxonomy order."""
-    comps, cw, lw, rh, sq = tax["competitors"], 128, 410, 56, 8
+    small squares under the verdict holds one square per solver compared, worst to best, unsupported last."""
+    comps, cw, lw, rh, sq = tax["competitors"], 154, 300, 84, 9
     w, h = lw + cw * len(grid[0]) + 10, 64 + rh * (len(grid) - 1) + 52
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
-           f'font-family="DejaVu Sans, sans-serif" font-size="11" role="img" aria-label="{esc(title)}">',
+           f'font-family="DejaVu Sans, sans-serif" font-size="12" role="img" aria-label="{esc(title)}">',
            f'<rect width="{w}" height="{h}" fill="#ffffff"/>',
-           f'<text x="10" y="22" font-size="14" font-weight="bold" fill="#191919">{esc(title)}</text>']  # fmt: skip
+           f'<text x="10" y="22" font-size="18" font-weight="bold" fill="#191919">{esc(title)}</text>']  # fmt: skip
     for j, b in enumerate(grid[0]):
         out.append(
             f'<text x="{lw + cw * j + cw / 2}" y="52" text-anchor="middle" fill="#191919">p {esc(b)}</text>'
         )
     for i, line in enumerate(grid[1:]):
         y = 60 + rh * i
-        out.append(f'<text x="10" y="{y + rh / 2 + 4}" fill="#191919">{esc(line[0])}</text>')
-        for j, (s, c, per) in enumerate(line[1:]):
+        names = textwrap.wrap(line[0], width=38)
+        for k, name in enumerate(names):
+            out.append(
+                f'<text x="14" y="{y + rh / 2 + 4 + 17 * (k - (len(names) - 1) / 2)}" font-weight="bold" fill="#243449">{esc(name)}</text>'
+            )
+        for j, (s, _c, per) in enumerate(line[1:]):
             x, ink = lw + cw * j, INK.get(s, "#191919")
-            sub = f"worst of {len(per)}: {comps[c]['short']}" if per else f"→ {c}" if c else ""
-            out += [f'<rect x="{x + 1}" y="{y + 1}" width="{cw - 2}" height="{rh - 2}" fill="{FILL[s]}" stroke="#999999"/>',
-                    f'<text x="{x + cw / 2}" y="{y + 17}" text-anchor="middle" fill="{ink}">{SYMBOL[s]} {s}</text>',
-                    f'<text x="{x + cw / 2}" y="{y + 30}" text-anchor="middle" font-size="9" fill="{ink}">{esc(sub)}</text>']  # fmt: skip
+            out.append(
+                f'<rect x="{x + 2}" y="{y + 2}" width="{cw - 4}" height="{rh - 4}" rx="5" fill="{FILL[s]}"/>'
+            )
+
+            def label(offset, text, weight="normal", x=x, y=y, ink=ink, out=out):
+                out.append(
+                    f'<text x="{x + cw / 2}" y="{y + offset}" text-anchor="middle" font-weight="{weight}" fill="{ink}">{esc(text)}</text>'
+                )
+
+            label(21 if per else 46, f"{SYMBOL[s]} {s}", "bold")
+            worst, best = extremes(per)
+            if worst:
+                label(39, "Worst: " + comps[worst]["short"])
+                label(55, "Best: " + comps[best]["short"])
             x0 = x + (cw - sq * len(per)) / 2  # on a white tray, so a square's colour reads true
             if per:
-                out.append(f'<rect x="{x0 - 1}" y="{y + 36}" width="{sq * len(per) + 2}" height="{sq + 2}" fill="#ffffff"/>')  # fmt: skip
-            out += [f'<rect x="{x0 + sq * k}" y="{y + 37}" width="{sq - 1}" height="{sq}" fill="{FILL[t]}">'
+                out.append(f'<rect x="{x0 - 1}" y="{y + 63}" width="{sq * len(per) + 2}" height="{sq + 2}" fill="#ffffff"/>')  # fmt: skip
+            out += [f'<rect x="{x0 + sq * k}" y="{y + 64}" width="{sq - 1}" height="{sq}" fill="{FILL[t]}">'
                     f'<title>{esc(comps[comp]["label"])}: {t}</title></rect>' for k, (comp, t) in enumerate(per)]  # fmt: skip
     legend = "   ".join(f"{SYMBOL[s]} {s}" for s in SYMBOL)
-    out += [f'<text x="10" y="{h - 30}" fill="#666666">{legend}; small squares: one per solver compared, worst sets the box; → names the experiment for a gap</text>',
+    out += [f'<text x="10" y="{h - 30}" fill="#666666">{legend}; One square per competitor, worst to best. Unsupported solvers appear last.</text>',
             f'<text x="10" y="{h - 12}" fill="#666666">{esc(note)}</text></svg>']  # fmt: skip
     return "\n".join(out) + "\n"
 
@@ -527,9 +556,9 @@ def build(check: bool) -> int:
     runtime = merged(tax, cells, "p", "strict")
     blocks = {
         "runtime-strict": md_matrix(tax, runtime),
-        "runtime-loose": md_matrix(tax, merged(tax, cells, "p", "loose")),
+        "runtime-loose": md_matrix(tax, merged(tax, cells, "p", "loose"), " --target loose"),
         "runtime-np": md_matrix(tax, merged(tax, cells, "np", "strict")),
-        "memory": md_matrix(tax, matrix(tax, cells, "memory", "p", None)),
+        "memory": md_matrix(tax, matrix(tax, cells, "memory", "p", None), " --view memory"),
         "evidence": evidence_table(tax, reg),
         "pareto": pareto_table(tax, *pilot),
         "ram-budget": ram_table(tax, *pilot),
@@ -547,8 +576,8 @@ def build(check: bool) -> int:
         BASE / "runtime-map.svg": svg_matrix(
             tax,
             runtime,
-            "symbfitrs against its least favourable competitor: strict target, each source's cap",
-            "Each box is symbfitrs against every solver measured there; the least favourable one sets its colour.",
+            "symbfitrs performance by parameter count · strict target",
+            "Worst and Best name the competitors symbfitrs fares worst and best against. The worst comparison sets the box colour.",
         ),
     }
     if check:
@@ -581,7 +610,20 @@ def main(argv: list[str] | None = None) -> int:
     ex.add_argument("results", type=Path)
     ex.add_argument("out", type=Path)
     sub.add_parser("build").add_argument("--check", action="store_true")
+    sub.add_parser("list", help="list measured boxes and competitor IDs")
+    run = sub.add_parser("run", help="rerun one box against this checkout")
+    run.add_argument("row")
+    run.add_argument("bin")
+    run.add_argument("--target", choices=["strict", "loose"], default="strict")
+    run.add_argument("--view", choices=["runtime", "memory"], default="runtime")
+    run.add_argument("--against", metavar="SOLVER")
+    run.add_argument("--estimate", action="store_true")
+    run.add_argument("--quick", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd in ("list", "run"):
+        from bench.replay import replay
+
+        return replay(a, tomllib.loads((BASE / "taxonomy.toml").read_text()))
     if a.cmd == "extract":
         tax = tomllib.loads((BASE / "taxonomy.toml").read_text())
         extract(a.results, a.out, tax["unsupported"]["patterns"])
