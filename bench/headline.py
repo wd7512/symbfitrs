@@ -1,15 +1,20 @@
-"""README headline chart: strict success at the final cap, one panel per #236 objective.
+"""README headline chart: per-suite curves of strict success against time per fit.
 
   uv run python -m bench.headline            # reads results/comparison*, writes docs/
 
+One panel per suite: the share of its problems each solver brings to the strict target
+by each time per fit, every problem scored on its own #236 objective and weighted equally
+(``bench.scoring.rates``). A curve is read from the fresh call at the longest cap: a fit
+counts from the moment that call returned at the target. On the sweep behind the README
+this reproduces the separate 1 ms call to within 0.3 points for every solver, so the
+curve agrees with the independently capped protocol at its checkpoint.
+
+One line per library at the setting the competitive map fixes in advance (its
+``[competitors]`` table). A library keeps its hue in both forms: solid where it runs
+native with exact derivatives, dashed where it is driven from Python.
+
 Also draws the parallel chart from ``results/comparison_threads``: symbfitrs with 1 to 5
 fits running at once.
-
-One bar per library at the setting the competitive map fixes in advance (its
-``[competitors]`` table), so the chart cannot be tuned by picking variants after the
-fact. symbfitrs takes the accent colour. Native solvers with exact derivatives are a
-grey, Python solvers with finite differences or autograd a fainter grey. Rates
-weight each problem equally, as in the reports (``bench.scoring.rates``).
 """
 
 from __future__ import annotations
@@ -18,18 +23,44 @@ import tomllib
 from pathlib import Path
 
 import matplotlib
+import numpy as np
 import pandas as pd
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from .reference import TITLES  # noqa: E402
-from .scoring import rates  # noqa: E402
 from .throughput import THEMES  # noqa: E402
 
 TAXONOMY = Path(__file__).resolve().parents[1] / "docs/competitive/taxonomy.toml"
-OBJECTIVES = ("recovery", "fixed", "competitive")
-SHADES = {"light": ("#8a8a8a", "#cdcdcd"), "dark": ("#8b949e", "#3d444d")}
+SUITE_TITLES = {
+    "nist_strd": "NIST StRD", "mgh": "Moré–Garbow–Hillstrom",
+    "fitbenchmarking": "FitBenchmarking", "synthetic_scale": "Synthetic, 2–99 params",
+    "noise_audit": "Noise audit", "stringer2019_gratings": "Stringer 2019",
+    "soil_retention": "Soil water retention", "ecoli_growth": "E. coli growth",
+    "xps_spectra": "XPS spectra", "pstr_investment": "Corporate investment",
+    "impedance": "Impedance spectroscopy",
+}  # fmt: skip
+OBJECTIVE_WORDS = {"recovery": "recovery", "fixed": "fixed loss", "competitive": "best found"}
+# Hue per library (light, dark); a solver id maps to its library's slot.
+HUES = {
+    "symbfitrs": ("#1d6fd6", "#4c9bf0"),
+    "minpack": ("#f47230", "#e76624"),
+    "ceres": ("#d9a100", "#d28e05"),
+    "gsl": ("#8c6d3f", "#b08d5a"),
+    "varpro": ("#3f9a3a", "#5fbf55"),
+    "optx": ("#00a6a6", "#00b3a4"),
+    "lmfit": ("#ee7fac", "#e24d8b"),
+    "iminuit": ("#6a4ce2", "#9887ef"),
+    "torch": ("#5a6b7d", "#8a9bb0"),
+}
+LIBRARY = {
+    "symbfitrs": "symbfitrs", "minpack_rs": "minpack", "scipy_lm": "minpack",
+    "scipy_trf": "minpack", "ceres_rs_tight": "ceres", "ceres_lm": "ceres",
+    "gslrs_lm": "gsl", "gsl_lm": "gsl", "varpro_rs": "varpro", "varpropy": "varpro",
+    "optx_lm": "optx", "lmfit_leastsq": "lmfit", "iminuit_tight": "iminuit",
+    "torch_adam": "torch",
+}  # fmt: skip
+DOTTED = {"scipy_trf"}  # second Python line in the MINPACK/SciPy hue
 
 
 def roster(present):
@@ -37,58 +68,90 @@ def roster(present):
     competitors = tomllib.loads(TAXONOMY.read_text())["competitors"]
     rows = [("symbfitrs", "symbfitrs", True)]
     for cid, spec in competitors.items():
-        if cid in present:
+        if cid in present and cid in LIBRARY:
             rows.append((cid, spec["short"], spec["interface"].startswith("native")))
     return rows
 
 
-def table(checkpoints: pd.DataFrame) -> tuple[pd.DataFrame, float, dict]:
-    """Strict success (%) at the final cap: rows solvers, columns objectives."""
+def curves(checkpoints: pd.DataFrame, grid: np.ndarray | None = None):
+    """Per suite: (grid, {solver: strict share by each time}, {objective: problems}).
+
+    Read from the fresh call at the longest cap; a fit counts from its elapsed time
+    when it ended at the strict target. Starts are averaged within a problem, then
+    problems weighted equally.
+    """
+    suites = tomllib.loads(TAXONOMY.read_text())["datasets"]
     cap = checkpoints.budget_ms.max()
-    final = rates(checkpoints[checkpoints.budget_ms == cap])["strict"].reset_index()
-    wide = final.pivot(index="solver", columns="objective", values="strict") * 100
-    counts = checkpoints.groupby("objective").problem.nunique().to_dict()
-    return wide, cap, counts
+    last = checkpoints[checkpoints.budget_ms == cap].copy()
+    last["suite"] = last.dataset.map(lambda d: suites.get(d, d))
+    if grid is None:
+        grid = np.logspace(-2, np.log10(cap), 300)
+    done = np.where(last.strict.astype(bool), last.elapsed_ms.astype(float), np.inf)
+    hit = pd.DataFrame(done[:, None] <= grid[None, :], index=last.index)
+    keys = [last.suite, last.solver, last.problem]
+    per_problem = hit.groupby(keys).mean().groupby(level=[0, 1]).mean()
+    out = {}
+    for suite in [s for s in SUITE_TITLES if s in set(last.suite)]:
+        rows = per_problem.loc[suite]
+        counts = last[last.suite == suite].groupby("objective").problem.nunique().to_dict()
+        out[suite] = (grid, {str(k): rows.loc[k].to_numpy() for k in rows.index}, counts)
+    return out
 
 
-def draw(wide, rows, cap, counts, path, mode):
-    theme, (native, python) = THEMES[mode], SHADES[mode]
+def subtitle(counts: dict) -> str:
+    n = sum(counts.values())
+    parts = [f"{OBJECTIVE_WORDS[o]} {counts[o]}" for o in OBJECTIVE_WORDS if o in counts]
+    return f"{n} problems: " + ", ".join(parts) if len(parts) > 1 else f"{n} problems, {parts[0]}"
+
+
+def draw(panels: dict, rows, path: Path, mode: str) -> None:
+    theme = THEMES[mode]
     plt.rcParams["font.family"] = ["Inter", "DejaVu Sans"]
-    objectives = [o for o in OBJECTIVES if o in wide]
-    # Same row order in every panel: symbfitrs, then native solvers, then Python ones, each
-    # group by mean strict success.
-    rivals = sorted(rows[1:], key=lambda r: (not r[2], -wide.loc[r[0], objectives].mean()))
-    rows = [rows[0], *rivals]
-    fig, axes = plt.subplots(1, len(objectives), figsize=(11, 0.32 * len(rows) + 1.6),
-                             sharey=True, squeeze=False, facecolor=theme["surface"])  # fmt: skip
-    axes = axes[0]
-    y = range(len(rows))
-    for ax, obj in zip(axes, objectives, strict=True):
+    ncol = 4
+    nrow = -(-(len(panels) + 1) // ncol)  # one slot kept for the legend
+    fig, axes = plt.subplots(nrow, ncol, figsize=(3.5 * ncol, 2.9 * nrow), squeeze=False,
+                             facecolor=theme["surface"])  # fmt: skip
+    flat = axes.ravel()
+    k = 0 if mode == "light" else 1
+    for ax, (suite, (grid, share, counts)) in zip(flat, panels.items(), strict=False):
         ax.set_facecolor(theme["surface"])
-        values = [wide.loc[cid, obj] for cid, _, _ in rows]
-        colors = [theme["line"] if cid == "symbfitrs" else native if nat else python
-                  for cid, _, nat in rows]  # fmt: skip
-        ax.barh(y, values, height=0.62, color=colors)
-        for yi, v in zip(y, values, strict=True):
-            ax.text(v + 1.5, yi, f"{v:.0f}%", va="center", fontsize=8, color=theme["text"])
-        ax.set_xlim(0, 112)
-        ax.invert_yaxis()
-        ax.set_title(f"{TITLES[obj]}\n{counts[obj]} problems", loc="left", fontsize=10,
-                     color=theme["text"])  # fmt: skip
-        ax.tick_params(colors=theme["muted"], labelsize=9, length=0)
-        ax.set_xticks([0, 50, 100], ["0", "50", "100%"])
-        ax.grid(axis="x", color=theme["grid"], linewidth=0.6)
-        ax.set_axisbelow(True)
+        for cid, label, native in rows[::-1]:  # symbfitrs drawn last, on top
+            if cid not in share:
+                continue
+            style = "-" if native else (0, (1, 1.5)) if cid in DOTTED else (0, (4, 2))
+            top = cid == "symbfitrs"
+            ax.plot(grid, share[cid] * 100, color=HUES[LIBRARY[cid]][k], linestyle=style,
+                    linewidth=2.6 if top else 1.3, label=label, zorder=3 if top else 2)  # fmt: skip
+        ax.set_xscale("log")
+        ax.set_xlim(grid[0], grid[-1])
+        ax.set_ylim(0, 100)
+        ticks = [t for t in (0.01, 0.1, 1, 10) if grid[0] <= t <= grid[-1] * 1.001]
+        ax.set_xticks(ticks, [f"{t:g}" for t in ticks])
+        ax.minorticks_off()
+        ax.set_yticks([0, 50, 100], ["0", "50", "100%"] if ax in axes[:, 0] else [])
+        ax.grid(axis="y", color=theme["grid"], linewidth=0.6)
         for side in ("top", "right", "left"):
             ax.spines[side].set_visible(False)
         ax.spines["bottom"].set_color(theme["grid"])
-    axes[0].set_yticks(list(y), [label for _, label, _ in rows], color=theme["text"])
-    fig.suptitle(f"Share of problems solved to the strict target within {cap:g} ms per fit",
-                 x=0.01, ha="left", fontsize=12, color=theme["text"])  # fmt: skip
-    fig.text(0.01, 0.01, "Blue: symbfitrs.  Grey: native solvers with exact derivatives.  "
-             "Faint grey: Python solvers with finite differences or autograd.  Each problem "
-             "weighted equally; one fresh call per fit.", fontsize=8, color=theme["muted"])  # fmt: skip
-    fig.tight_layout(rect=(0, 0.04, 1, 0.97))
+        ax.tick_params(colors=theme["muted"], labelsize=8, length=0)
+        ax.set_title(f"{SUITE_TITLES[suite]}\n{subtitle(counts)}", loc="left", fontsize=9,
+                     color=theme["text"])  # fmt: skip
+        if ax in axes[-1] or ax is flat[len(panels) - 1] or ax in axes[-2]:
+            ax.set_xlabel("ms per fit (log)", color=theme["muted"], fontsize=8)
+    for ax in flat[len(panels):]:
+        ax.set_axis_off()
+    handles, labels = flat[0].get_legend_handles_labels()
+    order = [labels.index(label) for _, label, _ in rows if label in labels]
+    flat[len(panels)].legend([handles[i] for i in order], [labels[i] for i in order],
+                             loc="center left", frameon=False, fontsize=8, ncol=2,
+                             labelcolor=theme["text"], handlelength=2.6)  # fmt: skip
+    fig.suptitle("Share of problems solved to the strict target by each time per fit, one "
+                 "thread per fit", x=0.01, ha="left", fontsize=11, color=theme["text"])  # fmt: skip
+    fig.text(0.01, 0.005, "Solid: native, exact derivatives.  Dashed or dotted: driven from "
+             "Python (finite differences; PyTorch: autograd).  Each problem scored on its own "
+             "objective and weighted equally; one fresh call per fit, capped at 10 ms.",
+             fontsize=8, color=theme["muted"])  # fmt: skip
+    fig.tight_layout(rect=(0, 0.025, 1, 0.97))
     fig.savefig(path, dpi=200, facecolor=theme["surface"])
     plt.close(fig)
 
@@ -143,21 +206,25 @@ def parallel(checkpoints: pd.DataFrame, path: Path, mode: str) -> pd.DataFrame:
     return curve
 
 
-def main(results: Path = Path("results"), out: Path = Path("docs")) -> pd.DataFrame:
+def main(results: Path = Path("results"), out: Path = Path("docs")) -> dict:
     checkpoints = pd.read_csv(results / "comparison/checkpoints.csv", low_memory=False)
-    wide, cap, counts = table(checkpoints)
-    rows = roster(set(wide.index))
+    panels = curves(checkpoints)
+    rows = roster(set(checkpoints.solver))
     for mode in THEMES:
-        draw(wide, rows, cap, counts, out / f"benchmark-{mode}.png", mode)
-    shown = wide.loc[[cid for cid, _, _ in rows]].round(1)
-    print(shown.to_markdown())
+        draw(panels, rows, out / f"benchmark-{mode}.png", mode)
+    for suite, (grid, share, counts) in panels.items():
+        at = [int(np.searchsorted(grid, t)) for t in (0.1, 1)] + [grid.size - 1]
+        print(f"\n{SUITE_TITLES[suite]} ({subtitle(counts)}): strict at 0.1, 1, {grid[-1]:g} ms")
+        for cid, label, _ in rows:
+            if cid in share:
+                print(f"  {label:14s} " + "  ".join(f"{share[cid][i]:4.0%}" for i in at))
     threads = results / "comparison_threads/checkpoints.csv"
     if threads.exists():
         runs = pd.read_csv(threads, low_memory=False)
         for mode in THEMES:
             curve = parallel(runs, out / f"benchmark-threads-{mode}.png", mode)
         print(curve.round(1).to_markdown())
-    return shown
+    return panels
 
 
 if __name__ == "__main__":

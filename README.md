@@ -60,18 +60,18 @@ inside the limits off-grid, and a finer grid is needed where the curve bends sha
 
 ## Benchmarks
 
-symbfitrs 0.4.0 as installed from PyPI, against one setting per library fixed in advance. The
-chart shows the share of problems each solver brings to the strict target within 10 ms,
-scored on each problem's own objective. That objective is recovery of known parameters, a
+symbfitrs 0.4.0 as installed from PyPI, against one setting per library fixed in advance. Each
+panel shows the share of a suite's problems each solver brings to the strict target by each
+time per fit. Every problem is scored on its own objective: recovery of known parameters, a
 certified or known reference loss, or the best loss any solver found
 ([how each is judged](docs/benchmarks.md)):
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-dark.png"><img alt="Share of problems solved to the strict target within 10 ms per fit, in three panels. Parameter recovery, 547 problems: symbfitrs 89%, GSL native 91%, Ceres C++ 90%, MINPACK 89%. Fixed reference loss, 148 problems: symbfitrs 77%, MINPACK 51%, GSL native 48%, Ceres C++ 46%. Best found, 870 problems: symbfitrs 53%, MINPACK 41%, varpro crate 32%. Python solvers with finite differences trail in every panel and PyTorch Adam solves none." src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-light.png"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-dark.png"><img alt="Share of problems solved to the strict target against time per fit, one panel per suite, up to 10 ms. symbfitrs is first to the target in most suites: at 1 ms it solves 100% of NIST against 89% for MINPACK, 93% of FitBenchmarking against 88%, 98% of E. coli growth against 88%, and 82% of impedance against 68%. At 10 ms it leads synthetic (89% against 59%), Stringer 2019 (40% against 27%) and XPS (35% against 24%), and on the noise audit it reaches 84% against 90-91% for MINPACK, Ceres and GSL. Python solvers with finite differences reach their targets about ten times later, and PyTorch Adam solves none." src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-light.png"></picture>
 
-symbfitrs leads on fixed reference loss and best found. On parameter recovery it is level
-with the native least-squares solvers. It leads on noise-free problems (98–100% against
-59–86% for the native solvers), but on noisy samples it stops early more often
-than GSL, Ceres and MINPACK do. That gap is listed as an
+symbfitrs reaches the target first in most suites, often ten times sooner than the next
+native solver, and finishes level with or ahead of it by 10 ms. The exception is the noise
+audit: on noisy samples it stops early more often than GSL, Ceres and MINPACK, and ends at
+84% against their 90–91%. That gap is listed as an
 [opportunity for improvement](docs/competitive-advantage.md#opportunities-for-improvement).
 [Where symbfitrs shines](docs/competitive-advantage.md) maps the results by problem
 structure and size, and [measured applications](docs/competitive-advantage.md#measured-applications)
@@ -91,9 +91,12 @@ workers, and the third to fifth workers share cores through SMT.
   [noise audit](bench/NOISE_AUDIT.md), and the measured soil retention, E. coli growth, XPS,
   corporate investment and impedance data. SAGE-Fit is left out (its data is code the
   benchmark executes).
-- **Protocol:** every solver is called afresh at each cap (1 and 10 ms), and the chart scores
-  the 10 ms call. Each problem has exactly one objective and counts once, averaged over its
-  starts. Strict means a relative tolerance of 1e-6 on parameters or loss. See
+- **Protocol:** every solver is called afresh at each cap (1 and 10 ms). A curve is read
+  from the 10 ms call: a fit counts from the moment that call returned at the target. At
+  1 ms this matches the separate 1 ms call to within 0.3 points for every solver. Each
+  problem has exactly one objective and counts once, averaged over its starts. Strict means
+  a relative tolerance of 1e-6 on parameters or loss (1e-8 on FitBenchmarking, 1e-10 on NIST's
+  certified loss). See
   [docs/benchmarks.md](docs/benchmarks.md) for the tolerances, references and symmetries.
 - **Baselines:** the [competitive map's fixed list](docs/competitive/taxonomy.toml), one setting
   per library. Ceres C++ uses automatic differentiation on the same compiled expressions with
