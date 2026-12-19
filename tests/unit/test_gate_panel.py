@@ -1,4 +1,4 @@
-"""Gate v2 panel: the selection rule and the pinned panel-v5 membership."""
+"""Gate v2 panel: the selection rule and the pinned panel-v6 membership."""
 
 import json
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from bench.gate import panel, worker
-from bench.gate.workload import COMPACT_V5_SHA256, build_compact_v5_workload
+from bench.gate.workload import COMPACT_V5_SHA256, NOISE_SHA256, build_compact_v6_workload
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTERNAL = ROOT / "data" / "external"
@@ -95,7 +95,14 @@ def test_whole_groups_are_not_capped():
 
 def test_panel_file_is_pinned():
     spec = panel.load()
-    assert spec["version"] == 5
+    assert spec["version"] == 6
+    assert spec["source"]["noise"] == NOISE_SHA256
+    assert spec["source"]["base"] == panel.PANEL_V5_FILE_SHA256
+    v5 = panel._read(panel.PANEL_V5_FILE, panel.PANEL_V5_FILE_SHA256)
+    for key in ("panel", "stc", "frontier", "frontier_stc"):
+        assert [cid for cid in spec[key] if not cid.startswith("noise_audit/")] == v5[key]
+    assert {cid: spec["repeats"][cid] for cid in v5["panel"]} == v5["repeats"]
+    spec = v5
     assert spec["source"]["tier3_canonical_sha256"] == COMPACT_V5_SHA256
     for key in ("stc", "panel"):
         assert len({panel.stratum(i) for i in spec[key] if i.startswith("shapes/")}) == 10
@@ -113,6 +120,21 @@ def test_panel_file_is_pinned():
     piecewise = [i for i in spec["frontier"] if i.startswith("piecewise/")]
     assert piecewise == spec["source"]["frontier_addition"]["cases"]
     assert len(piecewise) == 12
+
+
+def test_noise_addition_reproduces_from_release_evidence():
+    evidence = ROOT / "docs/calibration/panel-v6-evidence.json"
+    spec = panel.load()
+    generated = panel.build_noise(evidence, spec["source"]["build"])
+    assert json.dumps(generated, indent=1) + "\n" == panel.PANEL_FILE.read_text()
+    for key, count in (("panel", 60), ("stc", 6)):
+        ids = [cid.split("/") for cid in spec[key] if cid.startswith("noise_audit/")]
+        assert len(ids) == count
+        assert len({cid[1] for cid in ids}) == min(count, 12)
+        assert {cid[3] for cid in ids} == {"0.01", "0.1"}
+        assert {cid[4] for cid in ids} == {"n42", "n128", "n512"}
+        assert len({cid[2] for cid in ids}) == 5
+        assert len({(cid[1], cid[2]) for cid in ids}) == count
 
 
 def test_worker_records_a_compile_failure_as_unsolved():
@@ -139,8 +161,8 @@ def test_worker_records_a_compile_failure_as_unsolved():
 
 def test_edited_panel_file_is_rejected(tmp_path):
     spec = json.loads(panel.PANEL_FILE.read_text())
-    spec["panel"] = spec["panel"][1:]
-    edited = tmp_path / "panel-v5.json"
+    spec["stc"] = spec["stc"][1:]
+    edited = tmp_path / "panel-v6.json"
     edited.write_text(json.dumps(spec))
     with pytest.raises(ValueError, match="new panel version"):
         panel.load(edited)
@@ -148,8 +170,8 @@ def test_edited_panel_file_is_rejected(tmp_path):
 
 @requires_data
 def test_panel_resolves_to_its_pinned_cases():
-    workload = build_compact_v5_workload()
-    for stage, sizes in (("stc", (117, 24)), ("ltc", (1016, 239))):
+    workload = build_compact_v6_workload()
+    for stage, sizes in (("stc", (123, 24)), ("ltc", (1076, 239))):
         cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])
@@ -163,7 +185,7 @@ def test_stc_signature_uses_pinned_subset():
 
 def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):
     """Isolate serialization from fitting and the external evidence files."""
-    spec = panel.load()
+    spec = panel._read(panel.PANEL_V5_FILE, panel.PANEL_V5_FILE_SHA256)
     source = spec["source"]
     piecewise = source["frontier_addition"]["cases"]
     cases = [_case(cid) for cid in spec["panel"] + spec["frontier"] if cid not in piecewise] + [
@@ -183,9 +205,9 @@ def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):
             }
         )
     )
-    pinned = panel.PANEL_FILE.read_text()
+    pinned = panel.PANEL_V5_FILE.read_text()
     output = tmp_path / "panel.json"
-    monkeypatch.setattr(panel, "PANEL_FILE", output)
+    monkeypatch.setattr(panel, "PANEL_V5_FILE", output)
     monkeypatch.setattr(panel, "build_compact_v5_workload", lambda: cases)
     panel.main(["build", str(evidence), "--source", source["build"]])
     generated = json.loads(output.read_text())

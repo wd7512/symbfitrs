@@ -226,7 +226,7 @@ def build_report(
     sections.append(("Success rate (pooled)", rep.pooled().map(_pct).to_markdown()))
     group_bys = [("group", "dataset/model"), ("p", "parameter count")]
     for col in sorted(c for c in df.columns if c.startswith("tag_")):
-        if df[col].dtype == object and 2 <= df[col].nunique() <= 30:
+        if pd.api.types.is_string_dtype(df[col]) and 2 <= df[col].nunique() <= 30:
             group_bys.append((col, col.removeprefix("tag_")))
     for by, title in group_bys:
         if by != "group" and not 2 <= df[by].nunique() <= 30:

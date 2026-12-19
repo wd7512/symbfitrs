@@ -1,0 +1,96 @@
+"""Matched synthetic curves for measuring sensitivity to observation noise."""
+
+from itertools import product
+
+import numpy as np
+
+from .. import config
+from ..models import SymbolicModel
+from ..problem import Problem
+from ._det import loss
+
+EQUATIONS = {
+    "linear": ("a*x + b*x**2 + c", ("x",), ("a", "b", "c")),
+    "exp": ("a*exp(-b*x) + c", ("x",), ("a", "b", "c")),
+    "gaussian": ("a*exp(-b*(x-c)**2) + d", ("x",), ("a", "b", "c", "d")),
+    "rational": ("a/(1+b*x) + c", ("x",), ("a", "b", "c")),
+    "damped": ("a*exp(-b*x)*sin(c*x) + d", ("x",), ("a", "b", "c", "d")),
+    "sigmoid": ("a/(1+exp(-b*(x-c))) + d", ("x",), ("a", "b", "c", "d")),
+    "power": ("a*x**b + c", ("x",), ("a", "b", "c")),
+    "multi": ("a*x + b*y + c*tanh(k*z)", ("x", "y", "z"), ("a", "b", "c", "k")),
+    "logarithmic": ("a*log(1+b*x) + c", ("x",), ("a", "b", "c")),
+    "lorentzian": ("a/(1+b*(x-c)**2) + d", ("x",), ("a", "b", "c", "d")),
+    "biexponential": ("a*exp(-b*x) + c*exp(-d*x)", ("x",), ("a", "b", "c", "d")),
+    "periodic": ("a*sin(b*x+c) + d", ("x",), ("a", "b", "c", "d")),
+}
+
+
+def _perturbation(rng, clean, noise):
+    """A single draw shared across relative scales."""
+    n = clean.size
+    rms = np.sqrt(np.mean(clean**2))
+    if noise == "none":
+        return np.zeros_like(clean)
+    if noise == "gaussian":
+        return rms * rng.standard_normal(n)
+    if noise == "cauchy":
+        return rms * rng.standard_cauchy(n)
+    if noise == "uniform":
+        return rms * rng.uniform(-np.sqrt(3), np.sqrt(3), n)
+    if noise == "laplace":
+        return rms * rng.laplace(scale=1 / np.sqrt(2), size=n)
+    if noise == "multiplicative":
+        return clean * rng.standard_normal(n)
+    raise ValueError(f"unknown noise type {noise!r}")
+
+
+def build(spec, rng: np.random.Generator) -> list[Problem]:
+    if not spec.scales or any(not np.isfinite(s) or s <= 0 for s in spec.scales):
+        raise ValueError("noise scales must be positive and finite")
+    if not spec.sizes or min(spec.sizes) < 2:
+        raise ValueError("sizes must be at least 2")
+    if not spec.noise_types or not spec.families:
+        raise ValueError("noise types and families must be nonempty")
+    out = []
+    for family, size, curve in product(spec.families, spec.sizes, range(spec.n_curves)):
+        if family not in EQUATIONS:
+            raise ValueError(f"unknown noise-audit family {family!r}")
+        expr, variables, params = EQUATIONS[family]
+        x = (
+            rng.uniform(-1, 1, (size, len(variables)))
+            if len(variables) > 1
+            else np.linspace(0.05, 2.0, size)
+        )
+        truth = rng.uniform(0.3, 1.7, len(params))
+        if family == "periodic":
+            truth[1] *= 8  # cover several cycles
+        start = truth * rng.uniform(0.87, 1.13, len(params))
+        model = SymbolicModel(family, expr, list(params), list(variables), x)
+        clean = model.predict(truth)
+        streams = dict(
+            zip(config.NOISE_AUDIT_TYPES, rng.spawn(len(config.NOISE_AUDIT_TYPES)), strict=True)
+        )
+        for noise in spec.noise_types:
+            if noise not in streams:
+                raise ValueError(f"unknown noise type {noise!r}")
+            delta = _perturbation(streams[noise], clean, noise)
+            for scale in [0] if noise == "none" else spec.scales:
+                label = str(scale) if scale else "none"
+                name = f"{family}/{noise}/{label}/n{size}/{curve}"
+                pb = Problem(
+                    pid=f"{spec.name}/{name}",
+                    dataset=spec.name,
+                    model_name=family,
+                    curve=name,
+                    model=model,
+                    y=clean + scale * delta,
+                    starts={"near": start},
+                    ref_mode="given",
+                    ref_params=truth,
+                    tags={"family": family, "noise": noise, "scale": label},
+                )
+                pb.ref_loss = loss(pb, truth)
+                if not np.isfinite(pb.ref_loss):
+                    raise RuntimeError(f"non-finite reference loss for {pb.pid}")
+                out.append(pb)
+    return out

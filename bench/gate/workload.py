@@ -14,7 +14,7 @@ from itertools import cycle, permutations
 
 import numpy as np
 
-from bench.config import CONFIG_DIR
+from bench.config import CONFIG_DIR, NOISE_AUDIT_FAMILIES, NOISE_AUDIT_TYPES
 from bench.experiment import load_config
 from bench.fitter.export import symbolic_form
 from bench.suites import build_problems, mgh, nist
@@ -205,6 +205,10 @@ def _suite(name, budget_ms, config_dir=CONFIG_DIR):
                 slack = 1e-7 * max(initial_loss - reference, 1e-9)
             else:
                 slack = 1e-8 * max(abs(reference), 1e-8)
+            # The generator is a loss reference, not the finite-sample optimum.
+            noisy = name == "noise_audit" and pb.tags["noise"] != "none"
+            if noisy and initial_loss <= reference + slack:
+                continue  # already solved without fitting
             yield Case(
                 f"{pb.pid}/{start}",
                 expr,
@@ -216,7 +220,7 @@ def _suite(name, budget_ms, config_dir=CONFIG_DIR):
                 variables=tuple(variables),
                 names=params,
                 weights=pb.weights.tolist() if pb.weights is not None else None,
-                truth=pb.ref_params.tolist() if pb.ref_params is not None else None,
+                truth=pb.ref_params.tolist() if pb.ref_params is not None and not noisy else None,
                 param_tol=1e-4,
                 equivalent_truth=_exchanged_truth(pb.model_name, pb.ref_params),
             )
@@ -391,6 +395,35 @@ def build_compact_v5_workload() -> list[dict]:
     if canonical(rows) != COMPACT_V5_SHA256:
         raise ValueError("the compact v5 workload changed: verify its inputs before re-pinning")
     return rows
+
+
+NOISE_SHA256 = "24bafbc7b438986ef22a3e2e7201dad66003ea68cd1dc973c38b508e6fc6a579"
+
+
+def noise_cases():
+    """One nontrivial case per family and noise law, rotating size and scale."""
+    groups = {}
+    for case in _suite("noise_audit", 25.0):
+        _, family, noise, *_ = case.id.split("/")
+        if noise != "none":
+            groups.setdefault((family, noise), []).append(case)
+    rows = []
+    laws = NOISE_AUDIT_TYPES[1:]
+    for i, family in enumerate(NOISE_AUDIT_FAMILIES):
+        # Rotate the first law so a stride of ten covers all five laws.
+        for offset in range(len(laws)):
+            j = (i + offset) % len(laws)
+            noise = laws[j]
+            group = groups[family, noise]
+            rows.append(asdict(group[(i + j) % len(group)]))
+    if canonical(rows) != NOISE_SHA256:
+        raise ValueError("the panel-v6 noise workload changed")
+    return rows
+
+
+def build_compact_v6_workload():
+    """Independently pinned v5 and noise blocks, in that order."""
+    return build_compact_v5_workload() + noise_cases()
 
 
 def valid(record):
