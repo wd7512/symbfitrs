@@ -1,0 +1,519 @@
+{
+  "experiment_id": "R1",
+  "suite": "r1_dense",
+  "hypothesis": "At p>=250, L-BFGS-B reaches MSE<=1e-12 at least 5x faster than symbfitrs on at least 3 of 4 dense families, seeds pooled.",
+  "command": "uv run --no-sync python -m bench.experiments.r1_dense --out DIR",
+  "targets": {
+    "loose": 1e-08,
+    "strict": 1e-12,
+    "kind": "absolute MSE"
+  },
+  "cap_per_fit_s": 60.0,
+  "parent_timeout_s": 120.0,
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "grid": {
+    "quick": false,
+    "families": [
+      "tanh_sin",
+      "exp_mixture",
+      "rational",
+      "coupled_tanh"
+    ],
+    "p": [
+      50,
+      100,
+      250,
+      500,
+      1000,
+      2000
+    ],
+    "n_over_p": [
+      4,
+      16,
+      64
+    ],
+    "full_problems": 280,
+    "full_fits": 1680
+  },
+  "family_notes": {
+    "tanh_sin": "tanh(A th)+0.1 sin(A th), A~N(0,1)/sqrt(p), start zero",
+    "exp_mixture": "sum a_k exp(-b_k x) (+c if odd p), synthetic.py near start",
+    "rational": "(A u)/(1+(A v)^2), A~N(0,1)/sqrt(p/2), near start (sd 0.3)",
+    "coupled_tanh": "tanh(sum t_k cos(k pi x)/sqrt(p)), near start"
+  },
+  "solvers": {
+    "symbfitrs": {
+      "label": "symbfitrs (fit_with_history)",
+      "interface": "native Rust via Python bindings",
+      "settings": "budget_ms=60000; history shifted by elapsed-last_history (pilot)"
+    },
+    "scipy_l_bfgs": {
+      "label": "SciPy L-BFGS-B",
+      "interface": "Python, symbfitrs-compiled derivatives (model.predict/model.jacobian)",
+      "settings": "minimize jac=True on 0.5*MSE; ftol=0, gtol=1e-15, maxiter=10000"
+    },
+    "scipy_lm": {
+      "label": "SciPy LM (MINPACK)",
+      "interface": "Python, symbfitrs-compiled derivatives (model.predict/model.jacobian)",
+      "settings": "least_squares lm, analytic jac, ftol=xtol=gtol=1e-15"
+    },
+    "scipy_trf": {
+      "label": "SciPy TRF",
+      "interface": "Python, symbfitrs-compiled derivatives (model.predict/model.jacobian)",
+      "settings": "least_squares trf, analytic jac, ftol=xtol=gtol=1e-15"
+    },
+    "ceres_lm": {
+      "label": "Ceres LM via pyceres",
+      "interface": "Python, symbfitrs-compiled derivatives (model.predict/model.jacobian)",
+      "settings": "DENSE_QR, LM, tol 1e-15, max_iter=1000, time=cap, threads=1"
+    },
+    "sarah": {
+      "label": "SARAH (port of pilot scale_pilot.py)",
+      "interface": "Python, symbfitrs-compiled derivatives (model.predict/model.jacobian)",
+      "settings": "lr=0.05*p, batch=128, rng seed 42, <=2000 epochs, grad of 0.5*MSE"
+    }
+  },
+  "library_versions": {
+    "python": "3.12.3",
+    "symbfitrs": "0.4.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "pyceres": "2.6"
+  },
+  "lscpu": {
+    "Architecture": "x86_64",
+    "Model name": "Intel(R) Xeon(R) 6975P-C",
+    "CPU(s)": "4",
+    "Thread(s) per core": "2",
+    "Core(s) per socket": "2",
+    "Socket(s)": "1"
+  },
+  "rss_method": "/usr/bin/time -f peak_rss_kib=%M where available, else child-process ru_maxrss wrapper printing the same format",
+  "wall_time_s": 7267.729,
+  "estimated_full_run_wall_time_s": 7267.7,
+  "estimation_method": "measured wall time of this full run",
+  "worst_case_cap_wall_time_s": 100800.0,
+  "fit_errors": [
+    {
+      "problem": "tanh_sin/p5200/m20800/s0",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s0",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s0",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s0",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s0",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s0",
+      "solver": "sarah",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s1",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s1",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s1",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s1",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s1",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s1",
+      "solver": "sarah",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s2",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s2",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s2",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s2",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s2",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "tanh_sin/p5200/m20800/s2",
+      "solver": "sarah",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s0",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s0",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s0",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s0",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s0",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s1",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s1",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s1",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s1",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s1",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s2",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s2",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s2",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s2",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "exp_mixture/p5200/m20800/s2",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s0",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "rational/p5200/m20800/s0",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s0",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "rational/p5200/m20800/s0",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s0",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s0",
+      "solver": "sarah",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s1",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "rational/p5200/m20800/s1",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s1",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "rational/p5200/m20800/s1",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s1",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s1",
+      "solver": "sarah",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s2",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "rational/p5200/m20800/s2",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s2",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "rational/p5200/m20800/s2",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s2",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "rational/p5200/m20800/s2",
+      "solver": "sarah",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s0",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s0",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s0",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s0",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s0",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s0",
+      "solver": "sarah",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s1",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s1",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s1",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s1",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s1",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s1",
+      "solver": "sarah",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s2",
+      "solver": "symbfitrs",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s2",
+      "solver": "scipy_l_bfgs",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s2",
+      "solver": "scipy_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s2",
+      "solver": "scipy_trf",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s2",
+      "solver": "ceres_lm",
+      "outcome": "timeout",
+      "message": "parent timeout past cap+grace"
+    },
+    {
+      "problem": "coupled_tanh/p5200/m20800/s2",
+      "solver": "sarah",
+      "outcome": "timeout",
+      "message": "fit cap exceeded"
+    }
+  ],
+  "notes": "Data generated noise-free from a random truth per (family,p,n,seed); y=model.predict(truth). Timing starts at the fit call; setup excluded and recorded per row (compile + data + solver imports). Threads pinned to 1."
+}
