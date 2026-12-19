@@ -35,6 +35,7 @@ label = "Small dense nonlinear curve fitting"
 competitors = "Ceres, SciPy LM/TRF, GSL, MINPACK, iminuit, lmfit, Optimistix"
 match = [
   { suite = "nist_strd" }, { suite = "mgh" }, { suite = "fitbenchmarking" },
+  { suite = "noise_audit" },
   { suite = "r1_small", models = ["tanh_sin", "rational"] },
 ]
 
@@ -146,6 +147,7 @@ ecoli_growth = "ecoli_growth"
 impedance = "impedance"
 pstr_investment = "pstr_investment"
 sagefit = "sagefit_spb"
+noise_audit = "noise_audit"
 
 # Errors meaning "this solver cannot express the problem", not "the fit failed".
 [unsupported]
@@ -156,10 +158,24 @@ patterns = [
 ]
 
 [[source]]
-id = "sweep-236-0.4.0"
+id = "sweep-300-0.4.0"
 release = "0.4.0"  # Exactly one active release sweep supplies the application and reference tables.
 kind = "sweep"
+cases = "evidence/sweep-300-0.4.0/cases.csv.gz"
+manifest = "evidence/sweep-300-0.4.0/manifest.json"
+cap_ms = 10
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50530858589"
+date = "2026-12-19"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, AMD EPYC 7763, 2 cores/4 threads, pinned to one CPU"
+caveat = "Benchmark code after #236, #297, #299 and #300: independent calls at 1 and 10 ms caps, one objective per problem (recovery, fixed reference loss, best found); compact synthetic grid and the noise audit; setup excluded; Python baselines use finite differences (PyTorch Adam: autograd)"
+
+[[source]]
+id = "sweep-236-0.4.0"
+superseded_by = "sweep-300-0.4.0"
+kind = "sweep"
 cases = "evidence/sweep-236-0.4.0/cases.csv.gz"
+manifest = "evidence/sweep-236-0.4.0/manifest.json"
 cap_ms = 10
 url = "https://github.com/wd7512/symbfitrs/actions/runs/50501447640"
 date = "2026-12-19"

@@ -50,6 +50,7 @@ unverified comparisons, which the map excludes from solver counts and verdicts.
 
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
+| Small dense nonlinear curve fitting | ◆ mixed<br>Trade-off with: GSL (native)<br>5◆ 8▲ | ? unverified<br>→ R1 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 | Linear and separable nonlinear | ▲ advantage<br>Next best: varpro crate<br>13▲ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
 | Structured equations / specialised starts | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ▲ advantage<br>Next best: GSL (native)<br>11▲ 2✕ | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
 
@@ -58,14 +59,14 @@ unverified comparisons, which the map excludes from solver counts and verdicts.
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
 | Small dense nonlinear curve fitting | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ● parity<br>Parity with: MINPACK<br>2● 9▲ 2✕ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Linear and separable nonlinear | ▲ advantage<br>Next best: MINPACK<br>11▲ | ▲ advantage<br>Next best: varpro crate<br>13▲ | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
-| Structured equations / specialised starts | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ◌ no strong rival<br>Only weaker solvers run<br>2▲ 2✕ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
+| Linear and separable nonlinear | ▲ advantage<br>Next best: MINPACK<br>13▲ | ▲ advantage<br>Next best: varpro crate<br>13▲ | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
+| Structured equations / specialised starts | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ◌ no strong rival<br>Only weaker solvers run<br>3▲ 2✕ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
 
 **Best found in the same experiment (uncertified)**
 
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
-| Small dense nonlinear curve fitting | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ? unverified<br>→ R1 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Small dense nonlinear curve fitting | ▲ advantage<br>Next best: MINPACK<br>13▲ | ? unverified<br>→ R1 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 | Structured equations / specialised starts | ▲ advantage<br>Next best: MINPACK<br>13▲ | ▲ advantage<br>Next best: MINPACK<br>13▲ | ● parity<br>Parity with: Ceres C++<br>13● | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
 
 **Loss target only (evidence from before the objective split)**
@@ -88,6 +89,7 @@ unverified comparisons, which the map excludes from solver counts and verdicts.
 
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
+| Small dense nonlinear curve fitting | ▲ advantage<br>Next best: GSL (native)<br>13▲ | ? unverified<br>→ R1 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 | Linear and separable nonlinear | ▲ advantage<br>Next best: varpro crate<br>13▲ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
 | Structured equations / specialised starts | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ▲ advantage<br>Next best: GSL (native)<br>11▲ 2✕ | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
 
@@ -96,14 +98,14 @@ unverified comparisons, which the map excludes from solver counts and verdicts.
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
 | Small dense nonlinear curve fitting | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ● parity<br>Parity with: MINPACK<br>2● 9▲ 2✕ | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
-| Linear and separable nonlinear | ▲ advantage<br>Next best: MINPACK<br>10▲ | ▲ advantage<br>Next best: varpro crate<br>13▲ | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
-| Structured equations / specialised starts | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ◌ no strong rival<br>Only weaker solvers run<br>2▲ 2✕ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
+| Linear and separable nonlinear | ▲ advantage<br>Next best: MINPACK<br>13▲ | ▲ advantage<br>Next best: varpro crate<br>13▲ | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
+| Structured equations / specialised starts | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ◌ no strong rival<br>Only weaker solvers run<br>3▲ 2✕ | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
 
 **Best found in the same experiment (uncertified)**
 
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
 |---|---|---|---|---|---|---|---|---|
-| Small dense nonlinear curve fitting | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ? unverified<br>→ R1 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
+| Small dense nonlinear curve fitting | ▲ advantage<br>Next best: MINPACK<br>13▲ | ? unverified<br>→ R1 | — n/a | — n/a | — n/a | — n/a | — n/a | — n/a |
 | Structured equations / specialised starts | ▲ advantage<br>Next best: MINPACK<br>13▲ | ▲ advantage<br>Next best: MINPACK<br>13▲ | ● parity<br>Parity with: Ceres C++<br>13● | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified<br>→ R1 | ? unverified |
 
 **Loss target only (evidence from before the objective split)**
@@ -127,6 +129,7 @@ unverified comparisons, which the map excludes from solver counts and verdicts.
 
 | Problem / workload | n:p ≤ 4 | n:p 4–16 | n:p 16–64 | n:p > 64 |
 |---|---|---|---|---|
+| Small dense nonlinear curve fitting | ? unverified<br>→ R1 | ◆ mixed<br>Trade-off with: GSL (native)<br>5◆ 8▲ | ◆ mixed<br>Trade-off with: Ceres C++<br>4◆ 9▲ | ◆ mixed<br>Trade-off with: GSL (native)<br>5◆ 8▲ |
 | Linear and separable nonlinear | ? unverified<br>→ R1 | ▲ advantage<br>Next best: varpro crate<br>13▲ | ▲ advantage<br>Next best: varpro crate<br>13▲ | ? unverified<br>→ R3 |
 | Structured equations / specialised starts | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ▲ advantage<br>Next best: Ceres C++<br>13▲ | ? unverified<br>→ R3 |
 
@@ -135,14 +138,14 @@ unverified comparisons, which the map excludes from solver counts and verdicts.
 | Problem / workload | n:p ≤ 4 | n:p 4–16 | n:p 16–64 | n:p > 64 |
 |---|---|---|---|---|
 | Small dense nonlinear curve fitting | ● parity<br>Parity with: MINPACK<br>1● 11▲ 1✕ | ▲ advantage<br>Next best: MINPACK<br>13▲ | ▲ advantage<br>Next best: GSL (native)<br>13▲ | ◌ no strong rival<br>Only weaker solvers run<br>2✕ |
-| Linear and separable nonlinear | ▲ advantage<br>Next best: varpro crate<br>13▲ | ▲ advantage<br>Next best: MINPACK<br>11▲ | ? unverified<br>→ R1 | ? unverified<br>→ R3 |
-| Structured equations / specialised starts | ? unverified<br>→ R1 | ◌ no strong rival<br>Only weaker solvers run<br>2▲ 2✕ | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ? unverified<br>→ R3 |
+| Linear and separable nonlinear | ▲ advantage<br>Next best: varpro crate<br>13▲ | ▲ advantage<br>Next best: MINPACK<br>13▲ | ? unverified<br>→ R1 | ? unverified<br>→ R3 |
+| Structured equations / specialised starts | ? unverified<br>→ R1 | ◌ no strong rival<br>Only weaker solvers run<br>3▲ 2✕ | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ? unverified<br>→ R3 |
 
 **Best found in the same experiment (uncertified)**
 
 | Problem / workload | n:p ≤ 4 | n:p 4–16 | n:p 16–64 | n:p > 64 |
 |---|---|---|---|---|
-| Small dense nonlinear curve fitting | ? unverified<br>→ R1 | ▲ advantage<br>Next best: Ceres C++<br>6▲ | ▲ advantage<br>Next best: MINPACK<br>11▲ 2✕ | ▲ advantage<br>Next best: MINPACK<br>13▲ |
+| Small dense nonlinear curve fitting | ? unverified<br>→ R1 | ▲ advantage<br>Next best: MINPACK<br>13▲ | ▲ advantage<br>Next best: MINPACK<br>13▲ | ▲ advantage<br>Next best: MINPACK<br>13▲ |
 | Structured equations / specialised starts | ? unverified<br>→ R1 | ▲ advantage<br>Next best: MINPACK<br>13▲ | ▲ advantage<br>Next best: MINPACK<br>13▲ | ▲ advantage<br>Next best: MINPACK<br>13▲ |
 
 **Loss target only (evidence from before the objective split)**
@@ -174,22 +177,23 @@ The runtime map uses those results only where a sweep verdict is unavailable.
 <!-- generated:evidence -->
 | Objective | Row | p | Deciding competitor | Status | Problems / cases | Success, symbfitrs vs competitor (supported) | Δ points [95% CI] | Time ratio [95% CI] | Source |
 |---|---|---|---|---|---|---|---|---|---|
-| recovery | Linear and separable nonlinear | 1–8 | varpro crate (native, exact derivatives) | ▲ advantage (measured) | 35 / 70 | 94% vs 87% | +7.1 [+1.4, +12.9] | 2.95× [2.20, 4.16] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| recovery | Structured equations / specialised starts | 1–8 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ▲ advantage (measured) | 120 / 240 | 100% vs 88% | +11.2 [+7.5, +15.4] | 4.82× [4.58, 5.09] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| recovery | Structured equations / specialised starts | 9–32 | GSL LM (native) (native, exact derivatives) | ▲ advantage (measured) | 10 / 20 | 100% vs 100% | +0.0 [+0.0, +0.0] | 5.07× [4.88, 5.27] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| recovery | Structured equations / specialised starts | 33–100 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 20 / 40 | 100% vs 40% | +60.0 [+40.0, +77.5] | 7.64× [7.02, 8.09] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| fixed | Small dense nonlinear curve fitting | 1–8 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ▲ advantage (measured) | 46 / 109 | 83% vs 78% | +4.6 [-4.4, +13.7] | 7.05× [5.40, 9.40] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| fixed | Small dense nonlinear curve fitting | 9–32 | MINPACK (Rust) (native, exact derivatives) | ● parity (measured) | 17 / 48 | 81% vs 83% | -2.1 [-6.5, +0.0] | 1.00× [0.66, 1.58] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| fixed | Linear and separable nonlinear | 1–8 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 5 / 10 | 100% vs 40% | +60.0 [+30.0, +90.0] | –× [–, –] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| fixed | Linear and separable nonlinear | 9–32 | varpro crate (native, exact derivatives) | ▲ advantage (measured) | 20 / 40 | 100% vs 62% | +37.5 [+20.0, +55.0] | 2.98× [2.28, 3.77] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| fixed | Linear and separable nonlinear | 33–100 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ▲ advantage (measured) | 40 / 80 | 44% vs 0% | +43.8 [+31.2, +57.5] | –× [–, –] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| fixed | Structured equations / specialised starts | 1–8 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 8 / 16 | 100% vs 100% | +0.0 [+0.0, +0.0] | 2.41× [2.11, 2.70] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| fixed | Structured equations / specialised starts | 9–32 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ? unverified (thin) | 4 / 8 | 100% vs 100% | +0.0 [+0.0, +0.0] | –× [–, –] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| competitive | Small dense nonlinear curve fitting | 1–8 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ▲ advantage (measured) | 68 / 68 | 97% vs 96% | +1.5 [+0.0, +4.4] | 9.22× [8.40, 10.22] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| competitive | Small dense nonlinear curve fitting | 9–32 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ? unverified (thin) | 1 / 1 | 100% vs 0% | +100.0 [+100.0, +100.0] | –× [–, –] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| competitive | Structured equations / specialised starts | 1–8 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 210 / 370 | 88% vs 87% | +0.8 [-2.7, +4.4] | 2.34× [2.22, 2.45] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| competitive | Structured equations / specialised starts | 9–32 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 542 / 634 | 40% vs 18% | +22.7 [+17.7, +27.6] | 2.54× [2.20, 2.91] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
-| competitive | Structured equations / specialised starts | 33–100 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ● parity (measured) | 7 / 14 | 0% vs 0% | +0.0 [+0.0, +0.0] | –× [–, –] | [sweep-236-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) |
+| recovery | Small dense nonlinear curve fitting | 1–8 | GSL LM (native) (native, exact derivatives) | ◆ mixed (measured) | 362 / 362 | 85% vs 98% | -13.5 [-17.1, -10.2] | 5.97× [5.50, 6.50] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| recovery | Linear and separable nonlinear | 1–8 | varpro crate (native, exact derivatives) | ▲ advantage (measured) | 35 / 70 | 94% vs 84% | +10.0 [+2.9, +17.1] | 2.77× [2.09, 3.84] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| recovery | Structured equations / specialised starts | 1–8 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ▲ advantage (measured) | 120 / 240 | 100% vs 88% | +11.2 [+7.5, +15.4] | 5.29× [5.00, 5.60] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| recovery | Structured equations / specialised starts | 9–32 | GSL LM (native) (native, exact derivatives) | ▲ advantage (measured) | 10 / 20 | 100% vs 100% | +0.0 [+0.0, +0.0] | 5.01× [4.74, 5.32] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| recovery | Structured equations / specialised starts | 33–100 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 20 / 40 | 100% vs 25% | +75.0 [+65.0, +85.0] | 6.34× [5.97, 6.80] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| fixed | Small dense nonlinear curve fitting | 1–8 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ▲ advantage (measured) | 46 / 109 | 83% vs 76% | +6.4 [-2.8, +16.2] | 7.32× [5.72, 9.61] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| fixed | Small dense nonlinear curve fitting | 9–32 | MINPACK (Rust) (native, exact derivatives) | ● parity (measured) | 17 / 48 | 81% vs 83% | -2.1 [-6.5, +0.0] | 1.02× [0.67, 1.61] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| fixed | Linear and separable nonlinear | 1–8 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 5 / 10 | 100% vs 30% | +70.0 [+50.0, +90.0] | –× [–, –] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| fixed | Linear and separable nonlinear | 9–32 | varpro crate (native, exact derivatives) | ▲ advantage (measured) | 20 / 40 | 98% vs 52% | +45.0 [+27.5, +62.5] | 3.03× [2.38, 3.80] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| fixed | Linear and separable nonlinear | 33–100 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ▲ advantage (measured) | 40 / 80 | 40% vs 0% | +40.0 [+27.5, +52.5] | –× [–, –] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| fixed | Structured equations / specialised starts | 1–8 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 8 / 16 | 100% vs 100% | +0.0 [+0.0, +0.0] | 2.85× [2.41, 3.24] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| fixed | Structured equations / specialised starts | 9–32 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ? unverified (thin) | 4 / 8 | 100% vs 100% | +0.0 [+0.0, +0.0] | –× [–, –] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| competitive | Small dense nonlinear curve fitting | 1–8 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 102 / 102 | 89% vs 75% | +14.7 [+6.9, +22.5] | 3.51× [2.92, 4.26] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| competitive | Small dense nonlinear curve fitting | 9–32 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ? unverified (thin) | 1 / 1 | 100% vs 0% | +100.0 [+100.0, +100.0] | –× [–, –] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| competitive | Structured equations / specialised starts | 1–8 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 210 / 370 | 89% vs 88% | +0.8 [-2.7, +4.4] | 2.27× [2.16, 2.39] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| competitive | Structured equations / specialised starts | 9–32 | MINPACK (Rust) (native, exact derivatives) | ▲ advantage (measured) | 542 / 634 | 32% vs 16% | +15.8 [+11.2, +20.5] | 2.47× [2.01, 2.99] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
+| competitive | Structured equations / specialised starts | 33–100 | Ceres C++ autodiff, tight tol. (native, exact derivatives) | ● parity (measured) | 7 / 14 | 0% vs 0% | +0.0 [+0.0, +0.0] | –× [–, –] | [sweep-300-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) |
 | loss | Small dense nonlinear curve fitting | 1–8 | Ceres via pyceres (Python, closed-form NumPy derivatives) | ◌ no strong rival (measured) | 18 / 18 | 100% vs 100% | +0.0 [+0.0, +0.0] | 8.49× [7.66, 9.31] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
 | loss | Small dense nonlinear curve fitting | 9–32 | Ceres via pyceres (Python, closed-form NumPy derivatives) | ◌ no strong rival (measured) | 12 / 12 | 100% vs 100% | +0.0 [+0.0, +0.0] | 3.86× [3.16, 4.75] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
 | loss | Linear and separable nonlinear | 1–8 | SARAH (NumPy) (Python, closed-form NumPy derivatives) | ◌ no strong rival (measured) | 9 / 9 | 100% vs 11% | +88.9 [+66.7, +100.0] | –× [–, –] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
@@ -208,12 +212,12 @@ The runtime map uses those results only where a sweep verdict is unavailable.
 | loss | Structured equations / specialised starts | 501–1,000 | SciPy L-BFGS-B (Python, closed-form NumPy derivatives) | ▼ disadvantage (measured) | 10 / 10 | 100% vs 100% | +0.0 [+0.0, +0.0] | 0.17× [0.16, 0.18] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
 | loss | Structured equations / specialised starts | 1,001–5,000 | SciPy L-BFGS-B (Python, closed-form NumPy derivatives) | ▼ disadvantage (measured) | 10 / 10 | 100% vs 100% | +0.0 [+0.0, +0.0] | 0.07× [0.07, 0.08] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
 | loss | Structured equations / specialised starts | >5,000 | SciPy L-BFGS-B (Python, closed-form NumPy derivatives) | ▼ disadvantage (measured) | 3 / 3 | 0% vs 100% | -100.0 [-100.0, -100.0] | –× [–, –] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
-| loss | Large dense nonlinear | 33–100 | SciPy L-BFGS-B (Python, closed-form NumPy derivatives) | ● parity (measured) | 72 / 72 | 100% vs 100% | +0.0 [+0.0, +0.0] | 1.02× [0.83, 1.26] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
 | loss | Large dense nonlinear | 33–100 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.77× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
+| loss | Large dense nonlinear | 33–100 | SciPy L-BFGS-B (Python, closed-form NumPy derivatives) | ● parity (measured) | 72 / 72 | 100% vs 100% | +0.0 [+0.0, +0.0] | 1.02× [0.83, 1.26] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
 | loss | Large dense nonlinear | 101–250 | SciPy L-BFGS-B (Python, closed-form NumPy derivatives) | ▼ disadvantage (measured) | 30 / 30 | 100% vs 100% | +0.0 [+0.0, +0.0] | 0.29× [0.21, 0.42] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
 | loss | Large dense nonlinear | 101–250 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.17× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
-| loss | Large dense nonlinear | 251–500 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.07× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
 | loss | Large dense nonlinear | 251–500 | SciPy L-BFGS-B (Python, closed-form NumPy derivatives) | ▼ disadvantage (measured) | 30 / 30 | 100% vs 100% | +0.0 [+0.0, +0.0] | 0.12× [0.08, 0.17] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
+| loss | Large dense nonlinear | 251–500 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.07× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
 | loss | Large dense nonlinear | 501–1,000 | SciPy L-BFGS-B (Python, analytic derivatives hand-written for this equation) | ▼ disadvantage (pilot) | 1 / 1 | – | – [–, –] | 0.03× [–, –] | [pilot-0.3.4](https://github.com/wd7512/symbfitrs/actions/runs/49696389670) |
 | loss | Large dense nonlinear | 501–1,000 | SciPy L-BFGS-B (Python, closed-form NumPy derivatives) | ▼ disadvantage (measured) | 20 / 20 | 100% vs 100% | +0.0 [+0.0, +0.0] | 0.09× [0.07, 0.13] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
 | loss | Large dense nonlinear | 1,001–5,000 | SciPy L-BFGS-B (Python, closed-form NumPy derivatives) | ▼ disadvantage (measured) | 20 / 20 | 100% vs 100% | +0.0 [+0.0, +0.0] | 0.04× [0.03, 0.05] | [r1n-0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50371879789) |
@@ -499,7 +503,15 @@ what to test in the guide and leave it out of the measured table.
 
 ## Sources
 
-- **sweep-236-0.4.0 (release sweep):** `benchmark-charts` [run 50501447640](https://github.com/wd7512/symbfitrs/actions/runs/50501447640),
+- **sweep-300-0.4.0 (release sweep):** `benchmark-charts` [run 50530858589](https://github.com/wd7512/symbfitrs/actions/runs/50530858589),
+  symbfitrs 0.4.0 from PyPI with the benchmark code after #236, #297, #299 and #300, 2026-12-19,
+  AMD EPYC 7763 (2 cores, 4 threads), pinned to one CPU. Independent calls at 1 and 10 ms
+  (protocol `independent-capped-v1`), 1,565 problems with one objective each (547 recovery,
+  148 fixed, 870 best found), now including the 396 noise-audit problems in the small dense
+  row. Versions, roster and topology are in
+  [`evidence/sweep-300-0.4.0/manifest.json`](evidence/sweep-300-0.4.0/manifest.json); the
+  final-cap cases are in [`evidence/sweep-300-0.4.0/cases.csv.gz`](evidence/sweep-300-0.4.0/cases.csv.gz).
+- **sweep-236-0.4.0 (superseded, kept as evidence):** `benchmark-charts` [run 50501447640](https://github.com/wd7512/symbfitrs/actions/runs/50501447640),
   symbfitrs 0.4.0 from PyPI with the benchmark code of PR #236, 2026-12-19, pinned to one CPU.
   Independent calls at 1 and 10 ms (protocol `independent-capped-v1`), 1,169 problems with one
   objective each, compact synthetic grid. Versions, roster and topology are in

@@ -1,7 +1,7 @@
 # Where symbfitrs shines
 
 <!-- generated:release -->
-Release sweep · [symbfitrs 0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50501447640) · 2026-12-19
+Release sweep · [symbfitrs 0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) · 2026-12-19
 <!-- /generated -->
 
 The strongest results come from **many small fits**, **separable models** and
@@ -31,25 +31,25 @@ by symbfitrs time on shared solves. Larger than 1 favours symbfitrs. Brackets gi
 <!-- generated:applications -->
 | Application | Objective | p bin | Status | Deciding competitor | Problems / cases | Success | Time ratio |
 |---|---|---|---|---|---|---|---|
-| Biology (E. coli growth) | competitive | 1–8 | advantage | MINPACK (Rust) | 40 / 80 | 98% vs 88% | 1.92× [1.84, 2.00] |
-| Electrical physics (measured impedance) | fixed | 1–8 | advantage | MINPACK (Rust) | 8 / 16 | 100% vs 100% | 2.41× [2.11, 2.70] |
+| Biology (E. coli growth) | competitive | 1–8 | advantage | MINPACK (Rust) | 40 / 80 | 98% vs 88% | 1.83× [1.76, 1.89] |
+| Electrical physics (measured impedance) | fixed | 1–8 | advantage | MINPACK (Rust) | 8 / 16 | 100% vs 100% | 2.85× [2.41, 3.24] |
 | Electrical physics (measured impedance) | fixed | 9–32 | unverified | Ceres C++ autodiff, tight tol. | 4 / 8 | 100% vs 100% | – |
-| Electrical physics (measured impedance) | competitive | 1–8 | advantage | MINPACK (Rust) | 5 / 10 | 100% vs 100% | 2.98× [2.43, 3.46] |
-| Electrical physics (measured impedance) | competitive | 9–32 | advantage | Ceres C++ autodiff, tight tol. | 8 / 16 | 69% vs 38% | – |
-| Soil physics (Hohenbrink retention) | competitive | 1–8 | advantage | GSL LM (native) | 80 / 160 | 91% vs 95% | 4.59× [4.21, 4.99] |
-| Chemistry (XPS spectra) | competitive | 1–8 | advantage | MINPACK (Rust) | 35 / 70 | 60% vs 64% | 3.67× [3.35, 4.03] |
-| Chemistry (XPS spectra) | competitive | 9–32 | advantage | MINPACK (Rust) | 84 / 168 | 26% vs 7% | – |
+| Electrical physics (measured impedance) | competitive | 1–8 | advantage | MINPACK (Rust) | 5 / 10 | 100% vs 100% | 3.00× [2.49, 3.45] |
+| Electrical physics (measured impedance) | competitive | 9–32 | advantage | GSL LM (native) | 8 / 16 | 69% vs 38% | – |
+| Soil physics (Hohenbrink retention) | competitive | 1–8 | advantage | GSL LM (native) | 80 / 160 | 91% vs 95% | 4.47× [4.09, 4.86] |
+| Chemistry (XPS spectra) | competitive | 1–8 | advantage | MINPACK (Rust) | 35 / 70 | 66% vs 70% | 3.59× [3.30, 3.91] |
+| Chemistry (XPS spectra) | competitive | 9–32 | advantage | MINPACK (Rust) | 84 / 168 | 25% vs 7% | – |
 | Chemistry (XPS spectra) | competitive | 33–100 | parity | Ceres C++ autodiff, tight tol. | 7 / 14 | 0% vs 0% | – |
 <!-- /generated -->
 
 Read the success rates first. For soil retention, native GSL solved 95% of starts against
-symbfitrs' 91%, inside the 5-point margin, so the 4.6× time ratio decides it. For XPS with
-9–32 parameters, even the better result reached the strict target only 26% of the time.
+symbfitrs' 91%, inside the 5-point margin, so the 4.5× time ratio decides it. For XPS with
+9–32 parameters, even the better result reached the strict target only 25% of the time.
 These results describe the tested datasets, starts and time limits.
 
 ## Runtime and success map
 
-<img alt="Runtime and success at the strict target by problem structure and parameter count, in four panels. Parameter recovery: separable advantage at p 1–8, structured advantage at p 1–100. Fixed reference loss: small dense advantage at p 1–8 and parity at 9–32, separable advantage at p 1–100, structured advantage at p 1–8 and no strong rival at 9–32. Best found: small dense and structured advantage at p 1–32, structured parity at 33–100. Loss target only, from before the split: structured and large dense disadvantage from p 101 against L-BFGS-B, sparse advantage at p 33–250 and disadvantage from 251, large observation counts advantage, separable above p 100 and batched throughput with no strong rival." src="competitive/runtime-map.svg">
+<img alt="Runtime and success at the strict target by problem structure and parameter count, in four panels. Parameter recovery: small dense mixed at p 1–8 (faster, but fewer noisy fits recovered than native GSL), separable advantage at p 1–8, structured advantage at p 1–100. Fixed reference loss: small dense advantage at p 1–8 and parity at 9–32, separable advantage at p 1–100, structured advantage at p 1–8 and no strong rival at 9–32. Best found: small dense and structured advantage at p 1–32, structured parity at 33–100. Loss target only, from before the split: structured and large dense disadvantage from p 101 against L-BFGS-B, sparse advantage at p 33–250 and disadvantage from 251, large observation counts advantage, separable above p 100 and batched throughput with no strong rival." src="competitive/runtime-map.svg">
 
 Each workload declares its **strong** competitors in advance: the state of the art for
 that problem, run with exact derivatives. The least favourable strong comparison sets the
@@ -89,9 +89,15 @@ Choose a question that matches a workload you care about. These examples are unr
 - **Try a new application.** Repeated relaxation curves may share the structure of the
   mixture benchmark. Test a representative dataset and compare both curve error and
   recovery of known rates before drawing conclusions.
-- **Explore a trade-off.** In the 0.4.0 soil data, 12 of the 14 missed starts above were
+- **Explore a trade-off.** In the 0.4.0 soil data, 13 of the 15 missed starts above were
   displaced from the initial estimate. Compare convergence traces from both starts on
   the same samples to see where the fits diverge.
+- **Fix a stopping rule.** On the noise audit's recovery problems, symbfitrs reaches the
+  strict parameter target on 85% against native GSL's 98%, while running 6.0× faster. On
+  the misses it reports convergence after a median of 17 evaluations, typically 1.2–3×
+  outside the 1e-6 parameter tolerance, where GSL takes 38 and gets there. A noisy sample
+  has a nonzero optimum loss, which noise-free problems never test. Compare when each
+  solver stops on the same samples.
 - **Investigate a limit.** R7 measured about 12 µs of extra time per step on small dense
   fits. A trace with and without the benchmark's indicator columns could separate
   harness costs from solver costs.
