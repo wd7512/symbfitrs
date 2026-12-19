@@ -24,9 +24,12 @@ from .suites.noise_audit import SYMMETRY
 
 
 def _problems(meta):
-    cfg = ExperimentConfig.model_validate(meta["config"])
-    if not any(ds.kind == "noise_audit" for ds in cfg.datasets):
+    raw = meta["config"]
+    if not any(ds.get("kind") == "noise_audit" for ds in raw.get("datasets", [])):
         return {}
+    # Only the datasets and seed rebuild problems. Native fitter runs add solvers that the
+    # Python roster does not list, so validate with a roster it accepts.
+    cfg = ExperimentConfig.model_validate(raw | {"solvers": ["scipy_lm"]})
     problems = build_problems(cfg, np.random.default_rng(cfg.seed))
     planned = {row["problem"]: row["data_sha256"] for row in meta["schedule"]}
     out = {}
@@ -100,7 +103,7 @@ def summary(table: pd.DataFrame) -> list[str]:
     ]
     for (solver, noise, scale), r in stats.iterrows():
         lines.append(
-            f"| {solver} | {noise} | {scale} | {r.fits} | {r.generator_error:.3g} |"
-            f" {r.curve_error:.3g} | {r.beats_optimum} |"
+            f"| {solver} | {noise} | {scale} | {int(r.fits)} | {r.generator_error:.3g} |"
+            f" {r.curve_error:.3g} | {int(r.beats_optimum)} |"
         )
     return [*lines, ""]

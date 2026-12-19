@@ -235,3 +235,11 @@ def test_polish_reaches_a_stationary_point_below_the_generator():
         theta, value, converged = noise_audit.polish(pb, generator)
         assert converged and value <= pb.loss_at(generator)
         assert value == pytest.approx(pb.loss_at(theta), rel=1e-12)
+
+
+def test_diagnostics_accept_native_rosters():
+    from bench.noise_diagnostics import diagnostics
+
+    quick = load_config(benchmark_config("quick")).model_dump(mode="json")
+    meta = {"config": quick | {"solvers": ["minpack_rs"]}, "schedule": []}
+    assert diagnostics(meta, []) is None
