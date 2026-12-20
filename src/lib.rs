@@ -65,7 +65,7 @@ impl Model {
             return Err("expected a finite positive budget_ms".into());
         }
         let mut tr = tracker::Tracker::new(budget_ms, 1.0 / y.len() as f64);
-        let status = solvers::varpro::fit_predictors(self, x, y, start, &mut tr)?;
+        let status = solvers::varpro::fit(self, x, y, start, &mut tr)?;
         Ok((status, tr))
     }
 }

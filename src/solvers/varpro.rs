@@ -149,48 +149,57 @@ impl Lsq for VarPro<'_> {
     }
 }
 
-use crate::constants::{LOSS_FLOOR, XTOL};
 use crate::tape::{Bound, Op};
+use crate::Model;
+
+type Design = DMatrix<f64>;
+type Outcome = Result<Status, String>;
 
 // The compiled link already has symbolic partials. Bind each scalar parameter
 // to a column of predictions, so we only need one derivative per predictor.
-pub(crate) fn fit_predictors(
-    model: &crate::Model,
-    a: &DMatrix<f64>,
-    y: &[f64],
-    start: &[f64],
-    tr: &mut Tracker,
-) -> Result<Status, String> {
-    let mut program = (*model.fj).clone();
-    for op in &mut program.ops {
+pub(crate) fn fit(link: &Model, a: &Design, y: &[f64], b0: &[f64], tr: &mut Tracker) -> Outcome {
+    let mut program = link.fj.clone();
+    for op in &mut std::sync::Arc::make_mut(&mut program).ops {
         if let Op::Param(j) = *op {
             *op = Op::Var(j);
         }
     }
-    let program = std::sync::Arc::new(program);
     let (m, p) = a.shape();
-    let mut z = vec![vec![0.; m]; model.params.len()];
+    let mut z = vec![vec![0.; m]; link.params.len()];
     let (mut r, mut d) = (DVector::zeros(m), DVector::zeros(m));
-    let mut x = DVector::from_column_slice(start);
-    let mut direction = DVector::<f64>::zeros(start.len());
-    let mut g = direction.clone();
-    let (mut prev, mut step) = (f64::INFINITY, 0.0_f64);
-    // (coefficient step, gradient change, reciprocal curvature, scratch scalar)
-    let mut memory: Vec<(DVector<f64>, DVector<f64>, f64, f64)> = Vec::new();
-    loop {
-        if tr.check().is_err() {
-            return Ok(Status::Deadline);
-        }
-        let trial = &x + step * &direction;
-        for (col, b) in z.iter_mut().zip(trial.as_slice().chunks_exact(p)) {
+    minimize(b0, tr, |trial| {
+        for (col, b) in z.iter_mut().zip(trial.chunks_exact(p)) {
             DVectorViewMut::from_slice(col, m).gemv(1., a, &DVectorView::from_slice(b, p), 0.);
         }
         // All inputs are now columns, so binding evaluates the whole link.
         let tape = Bound::new(program.clone(), &z, m, 0)?;
         tape.output_into(0, r.as_mut_slice());
         r -= DVectorView::from_slice(y, m);
-        let sse = r.norm_squared();
-        tr.nfev += 1;
+        let mut grad = DVector::zeros(b0.len());
+        for (k, block) in grad.as_mut_slice().chunks_exact_mut(p).enumerate() {
+            tape.output_into(k + 1, d.as_mut_slice());
+            d.component_mul_assign(&r);
+            a.tr_mul_to(&d, &mut DVectorViewMut::from_slice(block, p));
+        }
+        Ok((r.norm_squared(), grad))
+    })
+}
+
+// The callback returns SSE and the gradient of half SSE, Jᵀr.
+type Evaluation = Result<(f64, DVector<f64>), String>;
+
+fn minimize(x: &[f64], tr: &mut Tracker, mut f: impl FnMut(&[f64]) -> Evaluation) -> Outcome {
+    let mut x = DVector::from_column_slice(x);
+    let (mut direction, mut g) = (DVector::<f64>::zeros(x.len()), DVector::zeros(x.len()));
+    let (mut prev, mut step) = (f64::INFINITY, 0.0_f64);
+    // (coefficient step, gradient change, reciprocal curvature, scratch scalar)
+    let mut memory: Vec<(DVector<f64>, DVector<f64>, f64, f64)> = Vec::new();
+    loop {
+        let trial = &x + step * &direction;
+        let Ok(result) = tr.timed(|| f(trial.as_slice())) else {
+            return Ok(Status::Deadline);
+        };
+        let (sse, grad) = result?;
         tr.record(trial.as_slice(), sse);
         if !sse.is_finite() || sse >= prev {
             if tr.nfev == 1 {
@@ -203,21 +212,15 @@ pub(crate) fn fit_predictors(
             continue;
         }
         tr.steps += usize::from(tr.nfev > 1);
-        if tr.best_loss <= LOSS_FLOOR {
+        if tr.best_loss <= crate::constants::LOSS_FLOOR {
             return Ok(tr.converged("exact"));
-        }
-        let mut grad = DVector::zeros(start.len());
-        for (k, block) in grad.as_mut_slice().chunks_exact_mut(p).enumerate() {
-            tape.output_into(k + 1, d.as_mut_slice());
-            d.component_mul_assign(&r);
-            a.tr_mul_to(&d, &mut DVectorViewMut::from_slice(block, p));
         }
         // Store only positive-curvature secant pairs for the two-loop recursion.
         // For a scaled isometry this initial inverse curvature is exact.
         let mut scale = sse / grad.norm_squared();
         if tr.steps > 0 {
             let s = &trial - &x;
-            if s.norm() <= XTOL * (XTOL + x.norm()) {
+            if s.norm() <= crate::constants::XTOL * (crate::constants::XTOL + x.norm()) {
                 return Ok(tr.converged("xtol"));
             }
             let delta = &grad - &g;
