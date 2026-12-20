@@ -60,84 +60,35 @@ inside the limits off-grid, and a finer grid is needed where the curve bends sha
 
 ## Benchmarks
 
-symbfitrs 0.4.0 as installed from PyPI. Share of fits reaching each suite's loose (top) and strict (bottom) target against time per fit, one thread per fit:
+symbfitrs 0.4.0 from PyPI against one setting per library fixed in advance, on 1,565 problems.
+Each problem is judged on one objective
+([how each is judged](docs/benchmarks.md#what-counts-as-success)).
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-dark.png"><img alt="Share of fits reaching the target against time per fit, one panel per suite at a loose and a strict target. symbfitrs leads every suite at 1 ms: 100% / 100% on NIST against 91% / 87% for native Ceres with autodiff, and 99% / 99% on the synthetic suite against 64% / 59%; PyTorch Adam reaches almost no targets in the time shown" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-light.png"></picture>
+**Parameter recovery** (547 problems): the true parameters are known, so the chart shows how
+quickly each solver reaches them.
 
-Parallel fits (1 to 5 at once) are charted in [docs/benchmarks-parallel.md](docs/benchmarks-parallel.md).
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-recovery-dark.png"><img alt="Share of recovery problems solved to the strict target against time per fit, up to 10 ms. Synthetic noise-free, 185 problems: symbfitrs 86% at 1 ms and 99% at 10 ms, against 70% and 77% for MINPACK. Noise audit, 362 problems: symbfitrs leads below 0.5 ms but ends at 85% at 10 ms, against 98% for GSL and Ceres and 95% for MINPACK. Python solvers with finite differences start about ten times later." src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-recovery-light.png"></picture>
 
-[Where symbfitrs shines](docs/competitive-advantage.md) compares small fits, separable models
-and repeated workloads. See [measured applications](docs/competitive-advantage.md#measured-applications)
-for solve rates and speed on growth curves, impedance, XPS spectra and soil retention.
+symbfitrs is first to the answer and recovers 99% of noise-free problems by 10 ms. On
+noisy samples it stops early more often than GSL, Ceres and MINPACK, an
+[open opportunity](docs/competitive-advantage.md#opportunities-for-improvement).
 
-Speed-up in clearing a queue of 1,123 fits, 100 ms budget per fit. The runner exposed 4 vCPUs
-as 2 physical cores with 2 threads each, recorded in the same sweep: scaling is near-linear to 2
-workers, and the third to fifth workers share cores through SMT.
+**Fixed reference loss** (148 problems): the minimum is certified or computed exactly.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-dark.png"><img alt="Speed-up in clearing a queue of 1,123 fits on a runner with 2 physical cores and 4 hardware threads, with 1 to 5 workers: 1.99x with 2 workers, 2.38x with 3, 2.73x with 4 and 2.94x with 5; wall time 9.1 s with one worker, 3.1 s with five" src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-throughput-light.png"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-fixed-dark.png"><img alt="Share of fixed-loss problems solved to the strict target against time per fit, up to 10 ms. NIST, 27 problems: symbfitrs 100% by 1 ms, against 89% for MINPACK. Moré–Garbow–Hillstrom, 36 problems: symbfitrs 73% at 10 ms, against 69% for GSL. Ill-conditioned synthetic, 65 problems: symbfitrs 62%, no other solver above 18%. Impedance and investment linear optima, 20 problems: symbfitrs 100% by 0.1 ms, MINPACK, GSL and Ceres 100% by 10 ms." src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-fixed-light.png"></picture>
 
-### Method for the published charts
+**Best found** (870 problems): measured data with no known minimum. Since the reference is the
+lowest loss any solver found, the chart compares symbfitrs with each solver head to head on
+the same problem and start.
 
-- **Suites:** NIST StRD, Moré–Garbow–Hillstrom, FitBenchmarking, Stringer 2019, synthetic up to 99 parameters; SAGE-Fit when fetched.
-- **Baselines at their best setting:** Ceres in C++ with automatic differentiation on the same compiled expressions, tolerances tightened to 1e-15 (its defaults stop at a relative change of 1e-6); iminuit with `tol=1e-6`; SciPy, GSL, lmfit and Optimistix at their defaults.
-- **Line styles:** solid is native with exact derivatives; dashed is driven from Python with finite-difference Jacobians, except PyTorch, which uses autograd.
-- **PyTorch Adam:** the usual defaults (lr 1e-3), with autograd on the same SymPy expressions.
-- **Timing:** setup (compiling, building Ceres's problem, PyTorch's first step) is not timed for any solver.
-- **Queue throughput:** 1,123 fits at a 100 ms budget per fit; every fit that settles on its own gives the same loss at every worker count.
-- **Version:** symbfitrs 0.4.0, the PyPI wheel; the native Ceres and GSL baselines are built against the 0.4.0 source, since they evaluate models with its expression tapes.
-- **Machine:** one sweep on a GitHub-hosted `ubuntu-24.04` runner (AMD EPYC 9V45, 4 vCPUs on 2 physical cores with 2 threads each; single-thread runs pinned to one logical CPU) by `.github/workflows/benchmark-charts.yml`, recorded in `docs/benchmark-manifest.json` with the libraries' versions. Hosted runners vary in CPU, so absolute times move between sweeps; the comparison between solvers in one sweep is what the charts show.
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-best-found-dark.png"><img alt="Best found, 870 problems, 10 ms per fit: how often symbfitrs finds a lower loss than each solver, a tie, or a higher one. MINPACK: 40% lower, 45% tie, 15% higher. GSL native: 41%, 43%, 15%. Ceres C++: 65%, 29%, 6%. varpro crate: 65%, 32%, 2%. Every Python solver: 72% or more lower and at most 4% higher." src="https://raw.githubusercontent.com/wd7512/symbfitrs/dev/docs/benchmark-best-found-light.png"></picture>
 
-More solvers and settings are in `results/<suite>_rust/summary.md`; see `bench/baselines.py`.
+Against the strongest rivals, MINPACK and GSL, symbfitrs finds the lower loss almost three
+times as often as it finds the higher one.
 
-### Independent capped comparisons
-
-The [current reports](docs/benchmarks.md) score parameter recovery, fixed reference
-loss and experiment best-found loss separately. Each solver starts afresh at each
-cap. The published 0.4.0 charts above used the earlier timing protocol.
-
-The current [compact configs](bench/configs/compact)
-sample 50 Stringer cells across all ten equations (500 fits). The synthetic comparison
-uses ten curves per family and size, each with near and far starts. It retains the three
-scalable families through p=99 and adds [ten shapes](bench/suites/shapes.py) covering peaks,
-growth, kinetics, modulated signals and three-variable models. That gives 500 synthetic fits
-and 1,226 fits across five suites. The parallel runs omit MGH, leaving a 1,123-fit queue.
-Regenerate both baseline and fitter records together.
-For the earlier sample sizes pass an explicit path such as
-`bench/configs/synthetic_scale.toml`. The [calibrated gate](docs/calibration/panel-v5.md) runs separately.
-
-The synthetic `--fitter` run also writes `results/synthetic_scale_rust/scale.jsonl`.
-This separate package-only diagnostic fits one near start for coupled tanh and exponential
-mixtures at p=128, 256, 512 and 999 with 4p observations. It logs compilation and fit times,
-steps and initial and final raw mean squared errors. Solver budgets are 250, 500, 1500 and 5000 ms respectively.
-A deadline can overrun during dense algebra. The watchdog allows 8, 8, 12 and 20 seconds including
-setup (eight runs, 96 seconds of timeout allowance). A `watchdog` row means the process
-timed out. These rows are excluded from pooled scores, parallel runs and the gate.
-
-Needs [uv](https://docs.astral.sh/uv/) and [cargo](https://rustup.rs/). The [benchmark inputs](bench/fixtures/README.md) for the published charts ship with the Git checkout.
-The commands below reproduce the previous suite list offline after installation. The Stringer
-fixture is for noncommercial use only (CC BY-NC 4.0).
-
-```bash
-uv sync --locked
-uv run --offline --no-sync -m bench.prepare
-uv run python -m bench.figure nist_strd mgh fitbenchmarking synthetic_scale stringer2019_gratings
-```
-
-See `results/comparison/` for the manifest, summary, per-start results, tolerance
-sensitivity and four charts per objective.
-
-The optional SAGE-Fit experiment is separate. Running `uv run -m bench.fetch_sagefit`
-clones external Python code that the experiment executes. Only use trusted sources.
-
-The next release chart sweep also includes soil retention, E. coli growth, XPS,
-corporate investment and impedance. For the expanded sweep or the calibrated gate, run
-`uv run --no-sync python -m bench.fetch_pstr` after `bench.prepare`.
-This verifies and converts the [Hansen replication archive](bench/PSTR.md) locally.
-The source and converted panel stay outside the repository.
-
-For iterating on the fitter itself, `python -m bench.jobqueue` is a local queue of quick
-`quick-micro` / `quick-package` runs: one worker executes timing jobs one at a time, so
-parallel ideas cannot confound each other. See [docs/queue.md](docs/queue.md).
+More: [method and how to reproduce](docs/benchmarks.md#published-charts) ·
+[where symbfitrs shines, by problem structure and size](docs/competitive-advantage.md) ·
+[parallel fits and queue throughput](docs/benchmarks-parallel.md) (2.97× with 5 workers on 4 threads).
 
 ## Contributing
 

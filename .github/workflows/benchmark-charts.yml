@@ -89,6 +89,7 @@ jobs:
       - name: Charts
         run: |
           uv run --no-sync python -m bench.throughput
+          uv run --no-sync python -m bench.headline
       - name: Manifest
         env:
           REF: ${{ inputs.ref || github.ref_name }}
@@ -145,7 +146,7 @@ jobs:
         with:
           name: benchmark-charts
           path: |
-            docs/benchmark-throughput-*.png
+            docs/benchmark-*.png
             docs/benchmark-manifest.json
             results/
             !results/pstr_investment*/**
