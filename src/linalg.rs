@@ -5,7 +5,7 @@
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
 use nalgebra::linalg::{Cholesky, QR};
-use nalgebra::{DMatrix, DVector, Dyn};
+use nalgebra::{DMatrix, DMatrixView, DVector, Dyn};
 
 /// The left basis, kept unfused so a residual evaluation does not form Q: `U = Q U_r`
 /// on the tall path, and U itself on the wide path.
@@ -312,9 +312,20 @@ pub(crate) fn linear_fit(
     x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
-/// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
-/// released fitter instead of computing the full matrix product.
+/// For wide products, a zero-copy transpose lets GEMM reuse packed blocks
+/// instead of streaming the same columns for each output entry.
+pub(crate) fn blocked_tr_mul(a: &DMatrix<f64>, b: &DMatrix<f64>) -> Option<DMatrix<f64>> {
+    let (m, n) = a.shape();
+    (n.min(b.ncols()) >= 64).then(|| {
+        let at = DMatrixView::<_, Dyn, Dyn>::from_slice_with_strides(a.as_slice(), n, m, m, 1);
+        at * b
+    })
+}
+
 fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
+    if let Some(g) = blocked_tr_mul(a, a) {
+        return g;
+    }
     let mut g = DMatrix::zeros(a.ncols(), a.ncols());
     for i in 0..a.ncols() {
         for j in i..a.ncols() {
@@ -349,16 +360,10 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
     let g = a.tr_mul(b);
     let mut x = chol.solve(&g);
     // Refine with the residual of the original (unsquared) system, as the released fitter does.
-    let mut dr = a.tr_mul(&(a * &x));
-    for (entry, &gradient) in dr.iter_mut().zip(g.iter()) {
-        *entry = gradient - *entry;
-    }
+    let mut dr = g - a.tr_mul(&(a * &x));
     chol.solve_mut(&mut dr);
     x += dr;
-    if !x.iter().all(|v| v.is_finite()) {
-        return None;
-    }
-    Some((x, chol))
+    x.iter().all(|v| v.is_finite()).then_some((x, chol))
 }
 
 // Imported here, after all production code, so that adding it moves no production line:
