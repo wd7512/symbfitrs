@@ -189,11 +189,7 @@ impl Factor {
 }
 
 pub(crate) enum LmFactor {
-    Normal {
-        ata: DMatrix<f64>,
-        g: DVector<f64>,
-        refine: bool,
-    },
+    Normal { ata: DMatrix<f64>, g: DVector<f64> },
     Svd(Factor),
 }
 
@@ -207,23 +203,12 @@ impl LmFactor {
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
             let ata = gram(a);
-            if let Some(chol) = ata.clone().cholesky() {
-                let pivots = chol.l_dirty().diagonal();
-                let (lo, hi) = (pivots.min(), pivots.max());
-                if hi.is_finite() && lo > FAST_PATH_PIVOT_RATIO * hi {
-                    let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
-                    let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
-                        m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
-                    });
-                    return Some((
-                        smax2.sqrt(),
-                        Self::Normal {
-                            ata,
-                            g,
-                            refine: a.ncols() < 4,
-                        },
-                    ));
-                }
+            if checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some() {
+                let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
+                let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
+                    m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
+                });
+                return Some((smax2.sqrt(), Self::Normal { ata, g }));
             }
         }
         factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
@@ -232,7 +217,7 @@ impl LmFactor {
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
-            Self::Normal { ata, g, refine } => {
+            Self::Normal { ata, g } => {
                 let mut damped = ata.clone();
                 for i in 0..damped.ncols() {
                     damped[(i, i)] += lambda;
@@ -244,7 +229,7 @@ impl LmFactor {
                 out.copy_from(g);
                 out.scale_mut(-1.0);
                 chol.solve_mut(out);
-                if *refine {
+                if a.ncols() < 4 {
                     // Small fits refine through the original A, not the squared system.
                     let mut r = a.tr_mul(&(a * &*out));
                     for ((entry, &gradient), &step) in r.iter_mut().zip(g.iter()).zip(out.iter()) {
@@ -340,15 +325,27 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     g
 }
 
+// Scan the Cholesky diagonal in place instead of allocating a pivot vector per fit step.
+fn checked_cholesky(gram: DMatrix<f64>, ratio: f64) -> Option<Cholesky<f64, Dyn>> {
+    let chol = gram.cholesky()?;
+    let l = chol.l_dirty();
+    let (mut lo, mut hi) = (f64::INFINITY, 0.0_f64);
+    for i in 0..l.nrows() {
+        let pivot = l[(i, i)];
+        if !pivot.is_finite() {
+            return None;
+        }
+        lo = lo.min(pivot);
+        hi = hi.max(pivot);
+    }
+    (lo > ratio * hi).then_some(chol)
+}
+
 fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Cholesky<f64, Dyn>)> {
     if a.ncols() == 0 || a.nrows() <= a.ncols() {
         return None;
     }
-    let chol = gram(a).cholesky()?;
-    let pivots = chol.l_dirty().diagonal();
-    if !pivots.iter().all(|v| v.is_finite()) || pivots.min() <= NORMAL_PIVOT_RATIO * pivots.max() {
-        return None;
-    }
+    let chol = checked_cholesky(gram(a), NORMAL_PIVOT_RATIO)?;
     let g = a.tr_mul(b);
     let mut x = chol.solve(&g);
     // Refine with the residual of the original (unsquared) system, as the released fitter does.
