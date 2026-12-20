@@ -8,7 +8,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::linalg::{blocked_tr_mul, projected_fit, Projection};
+use crate::linalg::{blocked_tr_mul, projected_fit, Projection, BLOCK_MIN_COLS};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
@@ -127,8 +127,11 @@ impl Lsq for VarPro<'_> {
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
             Projection::Normal(chol) => {
-                let mut xtd = blocked_tr_mul(&self.phi, &self.dnl)
-                    .unwrap_or_else(|| self.phi.tr_mul(&self.dnl));
+                let mut xtd = if self.phi.ncols().min(self.dnl.ncols()) >= BLOCK_MIN_COLS {
+                    blocked_tr_mul(&self.phi, &self.dnl)
+                } else {
+                    self.phi.tr_mul(&self.dnl)
+                };
                 chol.solve_mut(&mut xtd);
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &self.phi, &xtd, 1.0);
