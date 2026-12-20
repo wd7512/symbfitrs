@@ -5,10 +5,10 @@
 //! scored on the original residual. Jacobian (Kaufman): J = (I − U Uᵀ) ∂f/∂β at (α(β), β),
 //! with U an orthonormal basis of range(Φ).
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::{DMatrix, DVector, DVectorView, DVectorViewMut};
 
-use super::Lsq;
-use crate::linalg::{blocked_tr_mul, projected_fit, Projection, BLOCK_MIN_COLS};
+use super::{Lsq, Status};
+use crate::linalg::{projected_fit, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
 
@@ -127,12 +127,7 @@ impl Lsq for VarPro<'_> {
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
             Projection::Normal(chol) => {
-                let mut xtd = if self.phi.ncols().min(self.dnl.ncols()) >= BLOCK_MIN_COLS {
-                    blocked_tr_mul(&self.phi, &self.dnl)
-                } else {
-                    self.phi.tr_mul(&self.dnl)
-                };
-                chol.solve_mut(&mut xtd);
+                let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &self.phi, &xtd, 1.0);
             }
@@ -151,5 +146,105 @@ impl Lsq for VarPro<'_> {
             }
         }
         Ok(true)
+    }
+}
+
+use crate::constants::{LOSS_FLOOR, XTOL};
+use crate::tape::{Bound, Op};
+
+// The compiled link already has symbolic partials. Bind each scalar parameter
+// to a column of predictions, so we only need one derivative per predictor.
+pub(crate) fn fit_predictors(
+    model: &crate::Model,
+    a: &DMatrix<f64>,
+    y: &[f64],
+    start: &[f64],
+    tr: &mut Tracker,
+) -> Result<Status, String> {
+    let mut program = (*model.fj).clone();
+    for op in &mut program.ops {
+        if let Op::Param(j) = *op {
+            *op = Op::Var(j);
+        }
+    }
+    let program = std::sync::Arc::new(program);
+    let (m, p) = a.shape();
+    let mut z = vec![vec![0.; m]; model.params.len()];
+    let (mut r, mut d) = (DVector::zeros(m), DVector::zeros(m));
+    let mut x = DVector::from_column_slice(start);
+    let mut direction = DVector::<f64>::zeros(start.len());
+    let mut g = direction.clone();
+    let (mut prev, mut step) = (f64::INFINITY, 0.0_f64);
+    // (coefficient step, gradient change, reciprocal curvature, scratch scalar)
+    let mut memory: Vec<(DVector<f64>, DVector<f64>, f64, f64)> = Vec::new();
+    loop {
+        if tr.check().is_err() {
+            return Ok(Status::Deadline);
+        }
+        let trial = &x + step * &direction;
+        for (col, b) in z.iter_mut().zip(trial.as_slice().chunks_exact(p)) {
+            DVectorViewMut::from_slice(col, m).gemv(1., a, &DVectorView::from_slice(b, p), 0.);
+        }
+        // All inputs are now columns, so binding evaluates the whole link.
+        let tape = Bound::new(program.clone(), &z, m, 0)?;
+        tape.output_into(0, r.as_mut_slice());
+        r -= DVectorView::from_slice(y, m);
+        let sse = r.norm_squared();
+        tr.nfev += 1;
+        tr.record(trial.as_slice(), sse);
+        if !sse.is_finite() || sse >= prev {
+            if tr.nfev == 1 {
+                return Ok(Status::Failure("non-finite start".into()));
+            }
+            step *= 0.5;
+            if step < 1e-14 {
+                return Ok(Status::Stalled);
+            }
+            continue;
+        }
+        tr.steps += usize::from(tr.nfev > 1);
+        if tr.best_loss <= LOSS_FLOOR {
+            return Ok(tr.converged("exact"));
+        }
+        let mut grad = DVector::zeros(start.len());
+        for (k, block) in grad.as_mut_slice().chunks_exact_mut(p).enumerate() {
+            tape.output_into(k + 1, d.as_mut_slice());
+            d.component_mul_assign(&r);
+            a.tr_mul_to(&d, &mut DVectorViewMut::from_slice(block, p));
+        }
+        // Store only positive-curvature secant pairs for the two-loop recursion.
+        // For a scaled isometry this initial inverse curvature is exact.
+        let mut scale = sse / grad.norm_squared();
+        if tr.steps > 0 {
+            let s = &trial - &x;
+            if s.norm() <= XTOL * (XTOL + x.norm()) {
+                return Ok(tr.converged("xtol"));
+            }
+            let delta = &grad - &g;
+            let sy = s.dot(&delta);
+            if sy > 0. && sy.is_finite() {
+                scale = sy / delta.norm_squared();
+                if memory.len() == 10 {
+                    memory.remove(0);
+                }
+                memory.push((s, delta, 1. / sy, 0.));
+            }
+        }
+        (x, prev, g, step) = (trial, sse, grad, 1.);
+        if g.iter().all(|&v| v == 0.) {
+            return Ok(tr.converged("gtol"));
+        }
+        direction = -&g;
+        for (s, y, rho, alpha) in memory.iter_mut().rev() {
+            *alpha = *rho * s.dot(&direction);
+            direction.axpy(-*alpha, y, 1.);
+        }
+        direction *= scale;
+        for (s, y, rho, alpha) in &memory {
+            direction.axpy(alpha - rho * y.dot(&direction), s, 1.);
+        }
+        if !direction.iter().all(|v| v.is_finite()) {
+            return Ok(tr.nonfinite_abort(tr.steps > 0));
+        }
     }
 }
