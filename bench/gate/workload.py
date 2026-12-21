@@ -479,6 +479,10 @@ def settle_cases(ids):
     """The pool cases the panel file lists, pinned."""
     rows = [row for row in settle_pool() if row["id"] in set(ids)]
     if canonical(rows) != SETTLE_SHA256:
+        for row in rows:  # TEMPORARY diagnostic, to be removed
+            print("DIAG", row["id"], *(f"{k}={canonical(v)[:8]}" for k, v in row.items()
+                  if k in ("x", "y", "p0", "target_loss", "truth", "equivalent_truth")),
+                  row["target_loss"], row["truth"], flush=True, file=__import__("sys").stderr)
         raise ValueError("the panel-v7 settle workload changed")
     return rows
 
