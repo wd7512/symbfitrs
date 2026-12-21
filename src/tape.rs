@@ -12,7 +12,6 @@
 //! Outputs are lists of registers: a single register (broadcast to `m` if scalar), or `m`
 //! scalar registers, one per row (residual-vector problems such as MGH).
 
-use crate::clock::{phase, MODEL};
 use std::sync::Arc;
 
 use crate::expr::compare;
@@ -411,7 +410,6 @@ impl Bound {
     /// Run the parameter-dependent ops for `theta`, walking the
     /// pre-decoded instruction stream in program order.
     pub fn eval(&mut self, theta: &[f64]) {
-        let _timed = phase(MODEL);
         let m = self.m;
         for ins in &self.instrs {
             run_one(&mut self.buf, *ins, theta, m);

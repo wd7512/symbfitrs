@@ -20,8 +20,6 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = []
 python = ["dep:pyo3"]
-# Profiling builds only: times model evaluation and linear algebra inside the solve.
-split = []
 
 [dependencies]
 nalgebra = "0.35"

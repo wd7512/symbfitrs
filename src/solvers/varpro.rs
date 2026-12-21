@@ -8,7 +8,6 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::clock::{phase, LINALG};
 use crate::linalg::{projected_fit, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
@@ -126,7 +125,6 @@ impl Lsq for VarPro<'_> {
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
-        let _timed = phase(LINALG);
         match &cur.projection {
             Projection::Normal(chol) => {
                 let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));

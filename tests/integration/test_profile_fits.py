@@ -12,8 +12,6 @@ def test_profile_rows_and_table():
     for row in rows:
         assert 0 < row["python_us"] < row["wall_us"]
         assert min(row["bind_us"], row["solve_us"]) > 0
-        if row["model_pct"] is not None:  # a `split` build
-            assert 0 < row["linalg_pct"] < 100 - row["model_pct"]
     # both are noiseless fits whose 1e-16 target the solver reaches before it stops
     assert all(0 <= row["after_pct"] < 100 for row in rows)
     unreached = rows[0] | {"id": "synthetic/linear/9999", "after_pct": None}

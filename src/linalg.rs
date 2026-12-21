@@ -4,7 +4,6 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
-use crate::clock::{phase, LINALG};
 use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
 
@@ -200,7 +199,6 @@ impl LmFactor {
         b: &DVector<f64>,
         grad: Option<&DVector<f64>>,
     ) -> Option<(f64, Self)> {
-        let _timed = phase(LINALG);
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
@@ -217,7 +215,6 @@ impl LmFactor {
     }
 
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
-        let _timed = phase(LINALG);
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
             Self::Normal { ata, g } => {
@@ -284,7 +281,6 @@ pub(crate) enum Projection {
 type ProjectedFit = (DVector<f64>, Projection);
 
 pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
-    let _timed = phase(LINALG);
     if let Some((x, chol)) = normal_fit(a, b) {
         return Some((x, Projection::Normal(chol)));
     }
@@ -302,7 +298,6 @@ pub(crate) fn linear_fit(
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
 ) -> Option<DVector<f64>> {
-    let _timed = phase(LINALG);
     let x = match normal_fit(a, b) {
         Some((x, _)) => x,
         None => {

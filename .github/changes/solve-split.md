@@ -1,1 +1,0 @@
-Add an opt-in solve split (`split` cargo feature, then `timing="split"`; `FitOptions.timing` is now a level, `u8`): `FitResult.timing` also reports `solve_model` and `solve_linalg`. Normal builds compile the timers out. Add `python -m bench.profile_fits` to profile the gate's timed cases.
