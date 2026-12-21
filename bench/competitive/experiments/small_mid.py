@@ -145,7 +145,10 @@ def main(argv: list[str] | None = None) -> None:
     out.mkdir(parents=True, exist_ok=True)
     problems = build_problems()
     roster = [FITTER, *NATIVE]
-    meta = {"experiment": "small_mid", "config": {"name": "small_mid", "budgets_ms": BUDGETS_MS, "solvers": roster}}
+    meta = {
+        "experiment": "small_mid",
+        "config": {"name": "small_mid", "budgets_ms": BUDGETS_MS, "solvers": roster},
+    }
     problems_json = out / "problems.json"
     export_problems(problems, meta, problems_json)
     doc = json.loads(problems_json.read_text())
