@@ -1,0 +1,41 @@
+name: small_mid experiment (temporary)
+
+# Runs bench/competitive/experiments/small_mid.py once on a hosted runner. Removed before the PR
+# that carries its evidence.
+
+on:
+  push:
+    branches: ["claude/project-thread-878bza"]
+    paths: [".github/workflows/small-mid-experiment.yml", "bench/competitive/experiments/small_mid.py"]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SYMBFITRS_BENCH_RELEASE: "0.4.0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - run: git checkout "v$SYMBFITRS_BENCH_RELEASE" -- src Cargo.toml
+      - run: sudo apt-get update && sudo apt-get install -y libceres-dev libgoogle-glog-dev libgsl-dev
+      - run: uv sync --locked --no-install-project --group bench --group baselines
+      - run: |
+          uv pip install "symbfitrs==$SYMBFITRS_BENCH_RELEASE"
+          uv run --no-sync python -c "import symbfitrs, sys; sys.exit(symbfitrs.__version__ != '$SYMBFITRS_BENCH_RELEASE')"
+      - run: lscpu
+      - run: taskset -c 0 uv run --no-sync python -m bench.competitive.experiments.small_mid --out out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: small-mid
+          path: |
+            out/cases.csv.gz
+            out/run.json
+            out/checkpoints.csv
+            out/summary.md
