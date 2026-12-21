@@ -175,9 +175,12 @@ def child(spec: dict) -> None:
     origin = time.perf_counter()
     res = model.fit_with_history(x, y, p0=start, budget_ms=CAP_S * 1000.0)
     elapsed = (time.perf_counter() - origin) * 1000.0
-    ms = np.asarray(res.history_ms, float) / 1000.0
-    shift = max(0.0, elapsed - float(ms[-1])) if len(ms) else 0.0  # as R1
-    hist = [[float(t + shift), float(v)] for t, v in zip(ms, res.history_loss, strict=True)]
+    # history_ms runs on the solver's clock, so only the time outside it (the Python call) is
+    # added. R1 adds everything after the last history entry instead, which charges the trials
+    # after convergence to the first hit.
+    outside = max(0.0, elapsed - res.time_ms)
+    hist = [[float(t + outside), float(v)]
+            for t, v in zip(res.history_ms, res.history_loss, strict=True)]  # fmt: skip
     if not hist and np.isfinite(res.loss):
         hist = [[elapsed, float(res.loss)]]
     theta = [float(v) for v in res.params]
