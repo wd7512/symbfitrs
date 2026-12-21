@@ -38,6 +38,7 @@ type RawOptions = (
     Option<f64>,
     Option<f64>,
     bool,
+    bool,
 );
 type RawJob = (
     Option<Py<Model>>,
@@ -62,12 +63,12 @@ fn data((x, y, w, starts): RawData) -> PyResult<Data> {
     })
 }
 
-/// History, trace, every start's (loss, params), and optional timing, each `None` when absent.
+/// History, trace, every start's (loss, params) and the phase times, each `None` when absent.
 type Extra = (
     Option<(Vec<f64>, Vec<f64>)>,
     Option<Vec<Vec<f64>>>,
     Option<(Vec<f64>, Vec<Vec<f64>>)>,
-    Option<(f64, f64, f64, f64, f64)>,
+    Option<[f64; 3]>,
 );
 /// The extras are `None` together in the common fit, so it converts the same six fields as a
 /// fit without them.
@@ -86,17 +87,8 @@ fn out(r: FitResult) -> PyOutcome {
     let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
     // one start is the result itself: Python rebuilds it, so the common case converts nothing
     let starts = (!r.start_losses.is_empty()).then_some((r.start_losses, r.start_params));
-    let timing = r.timing.map(|t| {
-        (
-            t.bind_ms,
-            t.route_ms,
-            t.estimators_ms,
-            t.solve_ms,
-            t.total_ms,
-        )
-    });
-    let extra = (history.is_some() || r.trace.is_some() || starts.is_some() || timing.is_some())
-        .then_some((history, r.trace, starts, timing));
+    let extra = (history.is_some() || r.trace.is_some() || starts.is_some() || r.timing.is_some())
+        .then_some((history, r.trace, starts, r.timing));
     let stats = (r.nfev, r.time_ms, r.steps, r.n_nonfinite, extra);
     (
         r.names, r.params, r.loss, r.status, r.message, r.reason, stats,
@@ -161,7 +153,7 @@ impl Model {
             .map_err(PyValueError::new_err)
     }
 
-    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None, step_limit=None, trace=false, profile=false))]
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None, step_limit=None, trace=false, timing=false))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
@@ -179,7 +171,7 @@ impl Model {
         max_nfev: Option<usize>,
         step_limit: Option<f64>,
         trace: bool,
-        profile: bool,
+        timing: bool,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         let transforms = transforms
@@ -214,7 +206,7 @@ impl Model {
                     gtol,
                     step_limit,
                     trace,
-                    profile,
+                    timing,
                 },
             )
         })
@@ -243,6 +235,7 @@ fn raw_jobs(
         gtol,
         step_limit,
         trace,
+        timing,
     ): RawOptions,
 ) -> PyResult<Vec<FitJob>> {
     jobs.into_iter()
@@ -252,14 +245,12 @@ fn raw_jobs(
                 None => driver::FitModel::Expression(expr, variables),
             };
             let data = data(raw)?;
-            let (lower, upper) =
-                bounds.map_or((None, None), |(lower, upper)| (Some(lower), Some(upper)));
             let mut options = FitOptions::new(budget_ms.unwrap_or(f64::INFINITY), record_history);
             (options.max_iterations, options.max_nfev) = (max_iterations, max_nfev);
-            (options.lower, options.upper) = (lower, upper);
+            (options.lower, options.upper) = bounds.unzip();
             (options.ftol, options.xtol, options.gtol) = (ftol, xtol, gtol);
             options.step_limit = step_limit;
-            options.trace = trace;
+            (options.trace, options.timing) = (trace, timing);
             Ok(FitJob {
                 model,
                 data,
@@ -324,10 +315,7 @@ fn fit_many(
     interrupt.map_or(Ok(()), Err)?;
     Ok(results
         .into_iter()
-        .map(|r| match r {
-            Ok(o) => (Some(out(o)), String::new()),
-            Err(e) => (None, e),
-        })
+        .map(|r| r.map_or_else(|e| (None, e), |o| (Some(out(o)), String::new())))
         .collect())
 }
 

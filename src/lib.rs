@@ -26,6 +26,4 @@ mod tanh_init;
 pub mod tape;
 pub mod tracker;
 
-pub use driver::{
-    compile, fit_many, CompiledModel as Model, Data, FitJob, FitOptions, FitResult, TimingBreakdown,
-};
+pub use driver::{compile, fit_many, CompiledModel as Model, Data, FitJob, FitOptions, FitResult};
