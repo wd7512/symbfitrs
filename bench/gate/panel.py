@@ -65,6 +65,7 @@ from .workload import (
     canonical,
     noise_cases,
     settle_cases,
+    settle_digest,
     settle_pool,
 )
 
@@ -290,7 +291,7 @@ def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
     if canonical(noise) != NOISE_SHA256:
         raise ValueError("panel-v6 noise cases changed: a new panel version is required")
     settle = [c for c in resolved["frontier"] if c["id"].startswith("settle/")]
-    if canonical(settle) != SETTLE_SHA256:
+    if settle_digest(settle) != SETTLE_SHA256:
         raise ValueError("panel-v7 settle cases changed: a new panel version is required")
     timed = resolved["stc" if stage == "stc" else "panel"]
     frontier = resolve(spec["frontier_stc"], workload) if stage == "stc" else resolved["frontier"]

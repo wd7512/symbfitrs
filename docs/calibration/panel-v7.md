@@ -34,6 +34,15 @@ needed, as for [panel v5](panel-v5.md).
 A frontier case counts in S, and S may not fall in any mode. A change that loses
 some of these cases while gaining as many elsewhere would still pass.
 
+## Portability of the pinned cases
+
+A flat least-squares optimum is only reproducible to about 1e-7 between runner
+CPUs. One case (`biexponential/laplace/0.1/n128`) differed in the sixth digit
+between a local Xeon and a hosted runner, so this block's digest pins the stored
+optima to four digits and everything else to six. The same 1e-7 is a tenth of
+the 1e-6 tolerance, so a fit ending right at the tolerance could count on one CPU
+and not another. Base and candidate share a runner and its optima.
+
 ## Reproduction
 
 ```sh

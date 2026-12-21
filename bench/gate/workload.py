@@ -458,7 +458,7 @@ def build_compact_v6_workload():
 # The audit's strict recovery target. Noisy panel cases use 1e-4, which a fit that
 # stops while its parameters are still moving already meets.
 SETTLE_TOL = 1e-6
-SETTLE_SHA256 = "08a93297e35e8f2f3a2e386ef3160c8b5eb964698009c3aca5586da46332fc8e"
+SETTLE_SHA256 = "af89d0563f623e626f9b74724d957ab4b82bccf08894fdfbc6760b4f5cc5f62b"
 
 
 def settle_pool():
@@ -475,14 +475,24 @@ def settle_pool():
     ]
 
 
+def _coarse(value):
+    return [_coarse(v) for v in value] if isinstance(value, list) else float(f"{value:.4g}")
+
+
+def settle_digest(rows):
+    """``canonical`` with the optima at four digits.
+
+    A flat optimum is only reproducible to about 1e-7 between runner CPUs, which can
+    flip its sixth digit. Data, starts and targets stay at six.
+    """
+    optima = ("truth", "equivalent_truth")
+    return canonical([row | {key: _coarse(row[key]) for key in optima} for row in rows])
+
+
 def settle_cases(ids):
     """The pool cases the panel file lists, pinned."""
     rows = [row for row in settle_pool() if row["id"] in set(ids)]
-    if canonical(rows) != SETTLE_SHA256:
-        for row in rows:  # TEMPORARY diagnostic, to be removed
-            print("DIAG", row["id"], *(f"{k}={canonical(v)[:8]}" for k, v in row.items()
-                  if k in ("x", "y", "p0", "target_loss", "truth", "equivalent_truth")),
-                  row["target_loss"], row["truth"], flush=True, file=__import__("sys").stderr)
+    if settle_digest(rows) != SETTLE_SHA256:
         raise ValueError("the panel-v7 settle workload changed")
     return rows
 
