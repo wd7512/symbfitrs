@@ -1,29 +1,56 @@
 # Small models, 9–32 parameters
 
-[Run 50922468703](https://github.com/wd7512/symbfitrs/actions/runs/50922468703): symbfitrs 0.4.0
+[Run 50925367753](https://github.com/wd7512/symbfitrs/actions/runs/50925367753): symbfitrs 0.4.0
 from PyPI, GitHub ubuntu-24.04, one CPU. `bench/competitive/experiments/small_mid.py` defines the
-problems; they were committed before the hosted run. Versions are in `run.json`, cases in
-`cases.csv.gz`, and `source.toml` holds the taxonomy entry that puts them on the map.
+problems. Versions are in `run.json`, cases in `cases.csv.gz`, and `source.toml` holds the
+taxonomy entry that puts them on the map.
 
 Three cells of the strict runtime map had too little evidence: small dense recovery (none), small
 dense best found (1 problem) and structured fixed reference (8 shared solves, 10 needed).
 
+A [first run](https://github.com/wd7512/symbfitrs/actions/runs/50922468703) used easy starts, only
+linear structured problems and competitors on symbfitrs' derivative tape. Far starts, nonlinear
+structured problems, independent MINPACK derivatives and L-BFGS-B were **added after seeing it**,
+to test its wins harder. Nothing from the first run was removed.
+
 ## Result
 
-Every solver that can express a problem solved all of its cases, so **time alone decides all three
-cells**. Time ratio is the competitor's time over symbfitrs' (above 1: symbfitrs is faster), with
-95% bootstrap intervals over problems.
+Time ratio is the competitor's time over symbfitrs' on cases both solve (above 1: symbfitrs is
+faster), strict target, 10 ms cap, 95% bootstrap over problems. MINPACK has its own closed-form
+derivatives.
 
-| Cell | Problems / cases | MINPACK | GSL LM | Ceres |
-|---|---|---|---|---|
-| Dense, parameter recovery | 40 / 40 | 3.8× [3.4, 4.2] | 3.8× [3.5, 4.2] | 7.0× [6.5, 7.5] |
-| Dense, best found | 40 / 40 | 4.9× [4.5, 5.4] | 6.3× [6.0, 6.6] | 9.1× [8.5, 9.7] |
-| Structured, fixed reference | 8 / 16 | 7.3× [6.8, 7.9] | 29× [27, 32] | 35× [33, 38] |
+| Cell | Problems / cases | Solved: symbfitrs / MINPACK | MINPACK | GSL LM | Ceres | L-BFGS-B |
+|---|---|---|---|---|---|---|
+| Dense, parameter recovery | 40 / 80 | 90% / 89% | 3.0× [2.7, 3.2] | 3.2× | 7.1× | 12× |
+| Dense, best found | 40 / 80 | 89% / 91% | 3.6× [3.3, 4.0] | 5.2× | 8.8× | 5.5× |
+| Structured, fixed reference | 22 / 44 | 91% / 80% | 5.0× [4.3, 6.0] | 12× | 31× | 96× |
 
-Against MINPACK, the closest, the dense lead grows with size: 2.4× at p = 10, 3.6× at 16, 4.5×
-at 24 and 5.1× at 32 (recovery). The slowest single case is still 2.1× ahead. The `varpro` crate
-is not on the small dense row's strong list, and cannot express `tanh_sin` or the impedance fits
-in this harness's terms.
+No success difference is decisive against MINPACK or GSL, so speed decides. L-BFGS-B solves 43% of
+the structured cases within 10 ms, against symbfitrs' 91%.
+
+### By problem type and start
+
+| Cases | symbfitrs | MINPACK | GSL LM | varpro crate | L-BFGS-B |
+|---|---|---|---|---|---|
+| Dense recovery, R1 start (40) | 100% | 100% | 100% | 50% | 100% |
+| Dense recovery, far start (40) | 80% | 78% | 83% | 30% | 78% |
+| Dense best found, R1 start (40) | 100% | 100% | 100% | 50% | 100% |
+| Dense best found, far start (40) | 78% | **83%** | 80% | 25% | 73% |
+| Impedance, fixed times, linear (16) | 100% | 100% | 100% | 0% | 100% |
+| Impedance, free times, estimated start (14) | 93% | 71% | 79% | 79% | 7% |
+| Impedance, free times, perturbed start (14) | 79% | 64% | 79% | **86%** | 14% |
+
+Against symbfitrs: MINPACK solves more noisy dense cases from far starts, and the `varpro` crate
+solves more free-time impedance cases from perturbed starts. `varpro` is not on the structured
+row's strong list, so it would decide the box only if it beat symbfitrs over the whole cell, and
+it does not. It needs linear parameters, so it cannot run `tanh_sin`.
+
+## Derivatives
+
+The map's rule counts any exact derivative as strong, but R1 replaced competitors on symbfitrs'
+model with independent ones because they measured derivative cost. So MINPACK was run both ways
+(`minpack_rs_tape` in the cases). On the dense problems at this size the two are within a few
+percent. On the linear impedance fits the closed-form one is 1.1–1.4× faster.
 
 ## What this does not show
 
@@ -31,20 +58,18 @@ in this harness's terms.
   FitBenchmarking sets, the only skipped fits of this size are spline backgrounds (linear) and a
   peak fit with ties and a function the loader lacks. A look through upstream (commit 67bbc42)
   turned up nothing further to add.
-- **Easy starts.** 100% success everywhere says nothing about robustness at this size.
+- **The structured cell is one physical model family,** impedance on two measured frequency grids.
+  Its nonlinear spectra are generated, not measured, and are scored on zero loss rather than
+  recovery, because the scorer has no symmetry rule for permuted RC terms.
+- **Ceres, GSL and `varpro` still use symbfitrs' derivative tape.**
 - **A contrast worth knowing.** On the test-collection problems of the same size (dense, fixed
   reference, 9–32) symbfitrs is only level with MINPACK and GSL (see R7). This lead is not a
   claim about all small dense fits.
-- **The structured cell is linear least squares.** With fixed relaxation times every impedance
-  model is linear in its parameters. symbfitrs detects that and solves directly; the LM
-  competitors iterate. The cell's earlier 8 cases were the same kind of problem.
-- **Derivatives.** The native competitors are exact but evaluate symbfitrs' compiled model. No
-  hand-written derivative code was compared, and L-BFGS-B, on the structured row's strong list,
-  was not run.
-- **One timing run.** Fits take 0.008–0.3 ms, where fixed per-call overhead matters.
+- **One timing run per case.** Fits are fractions of a millisecond, where per-call overhead matters.
+  L-BFGS-B also pays Python's.
 
 ## Effect on the map
 
-With `source.toml` added and the map rebuilt, all three cells read ▲ advantage, next best
-MINPACK. The same cases also fill observations-per-parameter boxes: small dense n:p ≤ 4 reads ▲,
-and structured 4–16 moves from no strong rival to ▲. These are claim changes and need the owner.
+With `source.toml` added and the map rebuilt, all three cells read ▲ advantage (next best GSL or
+MINPACK). The same cases also fill observations-per-parameter boxes. These are claim changes and
+need the owner.
