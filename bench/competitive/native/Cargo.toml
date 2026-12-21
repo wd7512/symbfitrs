@@ -1,0 +1,24 @@
+[package]
+name = "competitive-rivals"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Deliberately no symbfitrs dependency: these fitters see only a compiled C kernel.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nalgebra = "0.34"
+levenberg-marquardt = "0.15"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[workspace]

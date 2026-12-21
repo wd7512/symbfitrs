@@ -5,6 +5,9 @@ exp_mixture (separable) + coupled_tanh, noise-free y from a random truth on x in
 "near" start (near_scale 0.05, cf. bench/suites/synthetic.py). Each fit runs in a fresh
 subprocess (/usr/bin/time-wrapped when present) for whole-process peak RSS; the worker
 records every objective evaluation (time, MSE) to a history file as it goes.
+
+``--deriv native`` gives every rival derivatives that owe nothing to symbfitrs (SymPy + gcc,
+``native_kernel``) and adds native Ceres and MINPACK; the default keeps the published setup.
 """
 
 import os
@@ -34,6 +37,9 @@ from bench.competitive.experiments import EXPERIMENT_COLS  # noqa: E402
 SUITE = "r3_large_n"
 FAMILIES = ["exp_mixture", "coupled_tanh"]
 SOLVERS = ["symbfitrs", "scipy_lm", "scipy_trf", "scipy_l_bfgs", "ceres_lm", "torch_adam", "sarah"]
+NATIVE = ["ceres_rs_tight", "ceres_rs_chol", "minpack_rs"]  # --deriv native only
+# torch_adam already has its own autograd, so the native rerun leaves it out.
+NATIVE_RUN = ["symbfitrs", *NATIVE, "scipy_lm", "scipy_trf", "scipy_l_bfgs", "ceres_lm", "sarah"]
 DENSE = {
     "scipy_lm",
     "scipy_trf",
@@ -48,6 +54,8 @@ HIT_GRACE_MS, PARENT_GRACE_S, JAC_SKIP_BYTES = 500.0, 5.0, 4 * 1024**3
 # Per-worker address-space cap: a fit that would exhaust the 16 GB runner raises MemoryError
 # (recorded as an error row) instead of starving the machine, which lost the first full run.
 WORKER_AS_BYTES = 10 * 1024**3
+# The native rivals also keep a data-only table (2.4 GiB at p=32, n=10^7) beside the Jacobian.
+NATIVE_AS_BYTES = 13 * 1024**3
 COLUMNS = EXPERIMENT_COLS
 
 
@@ -160,10 +168,67 @@ def _write_json(path, outcome, setup_ms, elapsed_ms, hist, final, msg):
     )
 
 
+class NativeModel:
+    """``predict`` / ``jacobian`` of a model, from the native kernel instead of symbfitrs."""
+
+    def __init__(self, family, p, x):
+        from bench.competitive.experiments import native_kernel as nk
+
+        expr, params = expr_and_params(family, p)
+        self.x, self.full = x, nk.kernel_for(expr, ["x"], params, len(x))
+        self.batch = nk.Kernel(expr, ["x"], params, cache=False)  # mini-batches: no table
+        self._bound = None
+
+    def bound(self, x):
+        if x is not self.x:
+            return self.batch.bind(x, x)  # y is unused by predict and jacobian
+        if self._bound is None:
+            self._bound = self.full.bind(x, x).prepare()
+        return self._bound
+
+    def predict(self, x, theta):
+        import numpy as np
+
+        b = self.bound(x)
+        return b.residual(theta) + b.y
+
+    def jacobian(self, x, theta):
+        return self.bound(x).jacobian(theta)
+
+
+def native_fit(model, y, p0, solver, cap_ms, stop_mse):
+    """One native Ceres / MINPACK fit; returns its (ms, mse) history."""
+    from bench.competitive.experiments import native_kernel as nk
+
+    job, keep = model.full.bind(model.x, y).job(solver, p0, cap_ms, stop_mse)
+    done = nk.run_jobs([job])[0]
+    hist = [(float(t), float(v)) for t, v in keep[2][: done.history_len]]
+    return hist, done.elapsed_ms
+
+
+def warm_up(solver, family, p, seed):
+    """One untimed fit of the 100-row problem, so first-call costs stay off the clock."""
+    x, y, _truth, p0 = make_problem(family, p, 100, seed)
+    if solver == "symbfitrs":
+        import symbfitrs as sf
+
+        expr, params = expr_and_params(family, p)
+        sf.compile(expr, variables=["x"], params=params).fit(x, y, p0=p0)
+    elif solver in NATIVE:
+        native_fit(NativeModel(family, p, x), y, p0, solver, 1000.0, TARGET_STRICT)
+    elif solver.startswith("scipy"):
+        from scipy.optimize import least_squares, minimize
+
+        least_squares(lambda t: t - 1.0, [0.0], method="trf" if solver != "scipy_lm" else "lm")
+        minimize(lambda t: float((t - 1.0) @ (t - 1.0)), [0.0], method="L-BFGS-B")
+
+
 def worker(a):
     import resource
 
-    resource.setrlimit(resource.RLIMIT_AS, (WORKER_AS_BYTES, WORKER_AS_BYTES))
+    native = a.deriv == "native"
+    limit = NATIVE_AS_BYTES if native else WORKER_AS_BYTES
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     import numpy as np
 
     t0 = time.perf_counter()
@@ -196,13 +261,22 @@ def worker(a):
                 from scipy.optimize import least_squares, minimize  # noqa: F401 (setup import)
             elif a.solver == "ceres_lm":
                 import pyceres  # noqa: F401
-            import symbfitrs as sf
+            if native and a.solver != "symbfitrs":
+                model = NativeModel(a.family, a.p, x)
+            else:
+                import symbfitrs as sf
 
-            expr, params = expr_and_params(a.family, a.p)
-            model = sf.compile(expr, variables=["x"], params=params)
+                expr, params = expr_and_params(a.family, a.p)
+                model = sf.compile(expr, variables=["x"], params=params)
+            if native:
+                warm_up(a.solver, a.family, a.p, a.seed)
         setup_ms = (time.perf_counter() - t0) * 1000.0
         fh.write(f"setup_ms {setup_ms:.3f}\n")
         fh.flush()
+        if native and a.solver == "scipy_l_bfgs":
+            model._bound = model.full.bind(x, y).prepare()
+        elif native and a.solver in ("scipy_lm", "scipy_trf", "ceres_lm"):
+            model.bound(x)  # fill the table before the clock, as symbfitrs binds its data
         rec = Recorder(time.perf_counter(), fh)
         n, p, cap = a.n, a.p, float(a.cap_ms)
 
@@ -218,7 +292,10 @@ def worker(a):
                 raise FitTimeout
             return model.jacobian(x, th)
 
-        if a.solver == "symbfitrs":
+        if a.solver in NATIVE:
+            hist_override, elapsed_ms = native_fit(model, y, p0, a.solver, cap, TARGET_STRICT)
+            timed_out = elapsed_ms >= cap
+        elif a.solver == "symbfitrs":
             res = model.fit_with_history(x, y, p0=p0, budget_ms=cap)
             ht = np.asarray(res.history_ms, float)
             hl = np.asarray(res.history_loss, float)
@@ -244,12 +321,15 @@ def worker(a):
             from scipy.optimize import minimize
 
             def fg(th):
-                r = model.predict(x, th) - y
-                mse = float(r @ r / n)
+                if native:  # J'r accumulated in blocks, without forming J
+                    mse, grad = model.bound(x).value_and_gradient(th)
+                else:
+                    r = model.predict(x, th) - y
+                    mse, grad = float(r @ r / n), None
                 rec(mse)
                 if rec.elapsed_ms() > cap:
                     raise FitTimeout
-                return 0.5 * mse, model.jacobian(x, th).T @ r / n
+                return 0.5 * mse, model.jacobian(x, th).T @ r / n if grad is None else grad
 
             minimize(
                 fg,
@@ -364,7 +444,8 @@ def worker(a):
                 rec(mse)
                 if mse <= TARGET_STRICT or timed_out:
                     break
-        elapsed_ms = rec.elapsed_ms()
+        if a.solver not in NATIVE:
+            elapsed_ms = rec.elapsed_ms()
     except FitTimeout:
         timed_out = True
         elapsed_ms = rec.elapsed_ms() if rec else 0.0
@@ -423,7 +504,7 @@ def _kill_hung(
         return proc.communicate()
 
 
-def run_one(family, p, n, seed, solver, cap_ms):
+def run_one(family, p, n, seed, solver, cap_ms, deriv="model"):
     wrapped = os.path.exists("/usr/bin/time")
     fdj, jp = tempfile.mkstemp(suffix=".json")
     os.close(fdj)
@@ -446,6 +527,8 @@ def run_one(family, p, n, seed, solver, cap_ms):
         solver,
         "--cap-ms",
         str(cap_ms),
+        "--deriv",
+        deriv,
         "--out-json",
         jp,
         "--hist",
@@ -586,6 +669,29 @@ def _solvers_meta(cap_ms):
     }
 
 
+def _native_meta(cap_ms):
+    """Settings under --deriv native; the derivative source replaces the compiled model."""
+    meta = _solvers_meta(cap_ms)
+    kernel = "residual and Jacobian from SymPy + gcc (native_kernel), no symbfitrs code"
+    for name, m in meta.items():
+        if name not in ("symbfitrs", "torch_adam"):
+            m["interface"] = m["interface"].replace("compiled model.jacobian", "the native kernel")
+            m["interface"] += f"; {kernel}"
+    qr = "tolerances 1e-15, max 1000 iterations, 1 thread"
+    meta["ceres_rs_tight"] = {"label": "Ceres C++ DENSE_QR", "interface": kernel, "settings": qr}
+    meta["ceres_rs_chol"] = {
+        "label": "Ceres C++ DENSE_NORMAL_CHOLESKY",
+        "interface": kernel,
+        "settings": qr,
+    }
+    meta["minpack_rs"] = {
+        "label": "MINPACK lmder (levenberg-marquardt crate)",
+        "interface": kernel,
+        "settings": "crate defaults",
+    }
+    return meta
+
+
 def estimate_full_run(records, quick, cap_ms):
     if not quick:
         return sum(r["wall_ms"] for r in records), "measured total wall time of this full run"
@@ -641,6 +747,8 @@ def main(argv=None):
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--worker", action="store_true")
     ap.add_argument("--grid", choices=["full", "gaps"], default="full")
+    ap.add_argument("--deriv", choices=["model", "native"], default="model")
+    ap.add_argument("--only-p", type=int, help="run one parameter count")
     for f, t in [
         ("--family", str),
         ("--p", int),
@@ -664,6 +772,15 @@ def main(argv=None):
     ps, ns, seeds = (QUICK_P, QUICK_N, QUICK_SEEDS) if quick else (FULL_P, FULL_N, FULL_SEEDS)
     if a.grid == "gaps":  # n:p 4-16 at both p, which the decade grid skips
         ps, ns, seeds = FULL_P, [50, 300], FULL_SEEDS
+    if a.only_p:
+        ps = [a.only_p]
+    solvers = SOLVERS
+    if a.deriv == "native":
+        from bench.competitive.experiments import native_kernel as nk
+
+        solvers = NATIVE_RUN
+        os.environ.setdefault("NATIVE_KERNEL_DIR", tempfile.mkdtemp(prefix="kernels-"))
+        nk.rivals()  # build once, outside any fit
     skipped, errors, records, rows = [], [], [], []
     t_all = time.perf_counter()
     with open(os.path.join(a.out, "cases.csv"), "w", newline="") as fh:
@@ -675,7 +792,7 @@ def main(argv=None):
             for p in ps
             for n in ns
             for s in seeds
-            for v in SOLVERS
+            for v in solvers
         ]:
             if solver in DENSE and p * n * 8 > JAC_SKIP_BYTES:
                 skipped.append(
@@ -689,7 +806,7 @@ def main(argv=None):
                     }
                 )
                 continue
-            row, extra = run_one(fam, p, n, seed, solver, cap_ms)
+            row, extra = run_one(fam, p, n, seed, solver, cap_ms, a.deriv)
             rows.append(row)
             records.append(
                 {
@@ -732,7 +849,9 @@ def main(argv=None):
         "issue": "291 (docs/competitive/methodology.md experiment R3)",
         "hypothesis": "For p in {4,32}, symbfitrs time-to-target grows <=1.2x per doubling of n up to n=1e7 and RSS stays within 2x of the data footprint.",
         "command": f"uv run --no-sync python -m bench.competitive.experiments.r3_large_n --out {a.out}"
-        + (" --quick" if quick else ""),
+        + (" --quick" if quick else "")
+        + (f" --deriv {a.deriv}" if a.deriv != "model" else "")
+        + (f" --only-p {a.only_p}" if a.only_p else ""),
         "targets": {
             "loose": TARGET_LOOSE,
             "strict": TARGET_STRICT,
@@ -757,9 +876,10 @@ def main(argv=None):
             "n": FULL_N,
             "seeds": FULL_SEEDS,
             "families": FAMILIES,
-            "solvers": SOLVERS,
+            "solvers": solvers,
         },
-        "solvers": _solvers_meta(cap_ms),
+        "derivatives": a.deriv,
+        "solvers": (_native_meta if a.deriv == "native" else _solvers_meta)(cap_ms),
         "versions": _versions(),
         "lscpu": _lscpu(),
         "data_footprint_bytes_per_n": {
@@ -781,7 +901,7 @@ def main(argv=None):
     }
     json.dump(meta, open(os.path.join(a.out, "meta.json"), "w"), indent=2)  # noqa: SIM115 (handle outlives this scope)
     print(f"{'solver':<14} {'outcomes':<48} {'strict hits':>11} {'median strict ms':>17}")
-    for s in SOLVERS:
+    for s in solvers:
         rs = [r for r in rows if r["solver"] == s]
         counts = {}
         for r in rs:
