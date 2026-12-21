@@ -243,30 +243,34 @@ contains
       end do
     end if
     do i = 1, prog%nops
-      if (use_donor) then
-        reuse = .false.; dreg = 0
-        if (allocated(prog%gid) .and. allocated(donor%reg_of_gid)) then
-          if (prog%gid(i) >= 1 .and. prog%gid(i) <= size(donor%reg_of_gid)) then
-            dreg = donor%reg_of_gid(prog%gid(i))
-            if (dreg > 0 .and. donor_ok .and. (donor%is_scal(dreg) .eqv. ws%is_scal(i))) then
-              if (op_expensive(prog%kind(i), prog%sub(i))) then
-                reuse = .true.
-                do widx = 1, donor%dep_words
-                  if (iand(donor%dep(widx, dreg), ws%mism_words(widx)) /= 0_c_int64_t) then
-                    reuse = .false.; exit
-                  end if
-                end do
+      ! Only libm-backed ops are worth copying, so test that first: most ops
+      ! are cheap arithmetic and must not pay for the donor lookup.
+      if (donor_ok) then
+        if (op_expensive(prog%kind(i), prog%sub(i))) then
+          reuse = .false.; dreg = 0
+          if (allocated(prog%gid) .and. allocated(donor%reg_of_gid)) then
+            if (prog%gid(i) >= 1 .and. prog%gid(i) <= size(donor%reg_of_gid)) then
+              dreg = donor%reg_of_gid(prog%gid(i))
+              if (dreg > 0) then
+                if (donor%is_scal(dreg) .eqv. ws%is_scal(i)) then
+                  reuse = .true.
+                  do widx = 1, donor%dep_words
+                    if (iand(donor%dep(widx, dreg), ws%mism_words(widx)) /= 0_c_int64_t) then
+                      reuse = .false.; exit
+                    end if
+                  end do
+                end if
               end if
             end if
           end if
-        end if
-        if (reuse) then
-          if (ws%is_scal(i)) then
-            ws%sval(i) = donor%sval(dreg)
-          else if (m > 0) then
-            ws%regs(:, i) = donor%regs(:, dreg)
+          if (reuse) then
+            if (ws%is_scal(i)) then
+              ws%sval(i) = donor%sval(dreg)
+            else if (m > 0) then
+              ws%regs(:, i) = donor%regs(:, dreg)
+            end if
+            cycle
           end if
-          cycle
         end if
       end if
       select case (prog%kind(i))

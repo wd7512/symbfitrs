@@ -27,6 +27,19 @@ target_compile_options(symbfitrs_core PRIVATE
   $<$<COMPILE_LANGUAGE:Fortran>:-O3 -funroll-loops -std=gnu>
   $<$<COMPILE_LANGUAGE:C>:-O3>)
 
+# Cross-file inlining (LTO), and no errno/trap bookkeeping around libm calls.
+# No -ffast-math and no -march, so the build stays portable. GCC may pick its
+# vector libm (libmvec) in more loops, so last-bit results can differ.
+include(CheckIPOSupported)
+check_ipo_supported(RESULT _sf_ipo LANGUAGES C Fortran)
+if(_sf_ipo)
+  set_property(TARGET symbfitrs_core PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+endif()
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(symbfitrs_core PRIVATE -fno-semantic-interposition
+    -fno-math-errno -fno-trapping-math)
+endif()
+
 # LAPACK (dgesvd / dgeev / dpotrf) via the Accelerate framework on macOS,
 # plain -llapack elsewhere.
 if(APPLE)
@@ -47,6 +60,9 @@ endif()
 
 add_library(_core MODULE csrc/_core.c)
 target_link_libraries(_core PRIVATE symbfitrs_core Python3::Module)
+if(_sf_ipo)
+  set_property(TARGET _core PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+endif()
 if(DEFINED Python3_EXTENSION_SUFFIX AND Python3_EXTENSION_SUFFIX)
   set(_sf_suffix "${Python3_EXTENSION_SUFFIX}")
 else()

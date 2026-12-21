@@ -13,6 +13,8 @@ module sf_graph
     integer :: cap = 0
     integer, allocatable :: kind(:), sub(:), a(:), b(:), c(:)
     real(real64), allocatable :: konst(:)
+    ! hash-consing index: open addressing, 0 = empty, else 1-based node index
+    integer, allocatable :: slot(:)
   end type sf_graph_t
 
   type, public :: sf_parser
@@ -46,6 +48,9 @@ contains
     g%n = 0
     g%cap = 64
     allocate(g%kind(g%cap), g%sub(g%cap), g%a(g%cap), g%b(g%cap), g%c(g%cap), g%konst(g%cap))
+    if (allocated(g%slot)) deallocate(g%slot)
+    allocate(g%slot(0:4 * g%cap - 1))  ! power of two, load factor <= 1/4
+    g%slot = 0
   end subroutine graph_init
 
   subroutine graph_grow(g)
@@ -62,7 +67,53 @@ contains
     call move_alloc(ia, g%a); call move_alloc(ib, g%b); call move_alloc(ic, g%c)
     call move_alloc(kk, g%konst)
     g%cap = ncap
+    call graph_rehash(g)
   end subroutine graph_grow
+
+  subroutine graph_rehash(g)
+    type(sf_graph_t), intent(inout) :: g
+    integer :: i, h, mask
+    deallocate(g%slot)
+    allocate(g%slot(0:4 * g%cap - 1))
+    g%slot = 0
+    mask = size(g%slot) - 1
+    do i = 1, g%n
+      h = node_hash(g%kind(i), g%sub(i), g%a(i), g%b(i), g%c(i), g%konst(i), mask)
+      do while (g%slot(h) /= 0)
+        h = iand(h + 1, mask)
+      end do
+      g%slot(h) = i
+    end do
+  end subroutine graph_rehash
+
+  ! Bucket of a node. Constants hash their bits (the caller has already
+  ! folded -0.0 into 0.0), other nodes their operands, matching the equality
+  ! test in graph_add.
+  integer function node_hash(kind, sub, a, b, c, v, mask) result(h)
+    integer, intent(in) :: kind, sub, a, b, c, mask
+    real(real64), intent(in) :: v
+    integer(int64), parameter :: low = int(z'FFFFF', int64), mul = 2654435761_int64
+    integer(int64) :: x, bits
+    x = int(kind, int64)
+    if (kind == OP_CONST) then
+      bits = transfer(v, bits)
+      x = mix(x, iand(bits, low))
+      x = mix(x, iand(ishft(bits, -20), low))
+      x = mix(x, iand(ishft(bits, -40), low))
+    else
+      x = mix(x, int(sub, int64))
+      x = mix(x, int(a, int64))
+      x = mix(x, int(b, int64))
+      x = mix(x, int(c, int64))
+    end if
+    h = int(iand(ishft(x, -8), int(mask, int64)))
+  contains
+    pure integer(int64) function mix(acc, value) result(out)
+      integer(int64), intent(in) :: acc, value
+      ! acc stays below 2**31, so the product cannot overflow int64
+      out = iand(ieor(acc, value) * mul, int(z'7FFFFFFF', int64))
+    end function mix
+  end function node_hash
 
   logical function const_eq(x, y) result(r)
     real(real64), intent(in) :: x, y
@@ -79,20 +130,26 @@ contains
     type(sf_graph_t), intent(inout) :: g
     integer, intent(in) :: kind, sub, a, b, c
     real(real64), intent(in) :: val
-    integer :: i
+    integer :: i, h, mask
     real(real64) :: v
     v = val
     if (kind == OP_CONST .and. v == 0.0_real64) v = 0.0_real64
-    do i = 1, g%n
-      if (g%kind(i) /= kind) cycle
-      if (kind == OP_CONST) then
-        if (const_eq(g%konst(i), v)) then; id = i - 1; return; end if
-      else if (g%sub(i) == sub .and. g%a(i) == a .and. g%b(i) == b .and. g%c(i) == c) then
-        id = i - 1; return
-      end if
-    end do
     if (g%n >= g%cap) call graph_grow(g)
+    mask = size(g%slot) - 1
+    h = node_hash(kind, sub, a, b, c, v, mask)
+    do while (g%slot(h) /= 0)
+      i = g%slot(h)
+      if (g%kind(i) == kind) then
+        if (kind == OP_CONST) then
+          if (const_eq(g%konst(i), v)) then; id = i - 1; return; end if
+        else if (g%sub(i) == sub .and. g%a(i) == a .and. g%b(i) == b .and. g%c(i) == c) then
+          id = i - 1; return
+        end if
+      end if
+      h = iand(h + 1, mask)
+    end do
     g%n = g%n + 1
+    g%slot(h) = g%n
     id = g%n - 1
     g%kind(g%n) = kind; g%sub(g%n) = sub; g%a(g%n) = a; g%b(g%n) = b; g%c(g%n) = c
     g%konst(g%n) = v
