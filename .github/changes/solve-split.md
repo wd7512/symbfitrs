@@ -1,0 +1,1 @@
+Add `timing="split"` (`FitOptions.timing = 2` in Rust; `timing` is now a level, `u8`): `FitResult.timing` also reports `solve_model` and `solve_linalg`, the parts of `solve` spent evaluating the model and Jacobian and in factorisations, step solves and projections.

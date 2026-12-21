@@ -18,7 +18,7 @@ RawOptions = tuple[
     float | None,
     float | None,
     bool,
-    bool,
+    int,
 ]
 Stats = tuple[int, float, int, int, Extra | None]
 RawResult = tuple[list[str], list[float], float, str, str, str, Stats]
@@ -47,7 +47,7 @@ class Model:
         max_nfev: int | None = None,
         step_limit: float | None = None,
         trace: bool = False,
-        timing: bool = False,
+        timing: int = 0,
     ) -> RawResult: ...
     def evaluate(self, x: list[bytes], p: list[float], jacobian: bool) -> list[list[float]]: ...
     def rescore(self, raw: RawData, candidates: list[list[float]]) -> list[tuple[float, float]]: ...

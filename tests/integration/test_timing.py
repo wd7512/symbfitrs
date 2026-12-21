@@ -50,7 +50,8 @@ def test_phases_with_python_cover_the_whole_call(fit):
     def gap():
         start = time.perf_counter()
         r = fit(X, Y, p0=STARTS[0], budget_ms=2000, timing=True)
-        return (time.perf_counter() - start) * 1e3 - sum(r.timing.values())
+        wall = (time.perf_counter() - start) * 1e3
+        return wall - sum(r.timing.values())
 
     gaps = [gap() for _ in range(50)]
     assert min(gaps) >= 0  # never more than the caller's own clock saw
@@ -65,3 +66,30 @@ def test_python_time_grows_with_the_conversion_work():
         return min(MODEL.fit(*xy, p0=STARTS[0], timing=True).timing["python"] for _ in range(10))
 
     assert python(x, y) > 3 * python(X, Y)
+
+
+def test_solve_split_times_both_parts_and_a_later_fit_starts_from_zero():
+    # Fits on one thread reuse its accumulators: a second fit must not inherit the first's.
+    def split(x, y):
+        fits = [MODEL.fit(x, y, p0=STARTS[0], timing="split").timing for _ in range(10)]
+        return [min(t[name] for t in fits) for name in ("solve_model", "solve_linalg")]
+
+    small = split(X[::100], Y[::100])
+    large = split(X, Y)
+    assert min(small) > 0
+    assert large[0] > 3 * small[0]
+    assert split(X[::100], Y[::100])[0] < large[0] / 3
+
+
+@pytest.mark.parametrize("fit", [MODEL.fit, MODEL.fit_with_history, _pool])
+@pytest.mark.parametrize("p0", [STARTS[0], STARTS], ids=["one-start", "multi-start"])
+def test_split_adds_two_parts_of_solve_and_leaves_the_fit_unchanged(fit, p0):
+    plain, split = (fit(X, Y, p0=p0, budget_ms=2000, timing=t) for t in (False, "split"))
+    phases = split.timing
+    parts = [phases.pop(name) for name in ("solve_model", "solve_linalg")]
+    assert min(parts) > 0 and sum(parts) < phases["solve"]
+    assert sum(ms for name, ms in phases.items() if name != "python") == pytest.approx(
+        split.time_ms
+    )
+    assert (split.status, split.loss, split.nfev) == (plain.status, plain.loss, plain.nfev)
+    np.testing.assert_array_equal(split.params, plain.params)

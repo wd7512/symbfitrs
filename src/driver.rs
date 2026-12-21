@@ -63,8 +63,9 @@ pub struct FitOptions {
     pub step_limit: Option<f64>,
     /// Record the start and every accepted iterate of the winning start (`FitResult.trace`).
     pub trace: bool,
-    /// Time the fit's phases (`FitResult.timing`); no clock is read for it when `false`.
-    pub timing: bool,
+    /// Time the fit (`FitResult.timing`): 0 reads no clock, 1 times its phases, 2 also splits
+    /// the solve, which adds clock reads inside the solver and so lengthens small fits.
+    pub timing: u8,
 }
 
 impl Default for FitOptions {
@@ -88,7 +89,7 @@ impl FitOptions {
             gtol: None,
             step_limit: None,
             trace: false,
-            timing: false,
+            timing: 0,
         }
     }
 }
@@ -162,9 +163,12 @@ pub struct FitResult {
     /// Final loss and parameters of every start, in order; empty for one start (the result).
     pub start_losses: Vec<f64>,
     pub start_params: Vec<Vec<f64>>,
-    /// `[bind, estimators, solve]` in ms over every start, summing to `time_ms` (`None` unless
-    /// timed): validating and binding the data, improving the starts, then everything else.
-    pub timing: Option<[f64; 3]>,
+    /// `[bind, estimators, solve, solve_model, solve_linalg]` in ms over every start (`None`
+    /// unless timed). The first three sum to `time_ms`: validating and binding the data,
+    /// improving the starts, then everything else. The last two are parts of `solve`, NaN
+    /// unless split: model and Jacobian evaluation, and factorisations, step solves and
+    /// projections.
+    pub timing: Option<[f64; 5]>,
 }
 
 impl FitResult {
@@ -260,7 +264,7 @@ impl StartCtx<'_> {
     /// Fit one start under `deadline`: structural estimators first, then the solver.
     fn run(&self, prob: &mut Problem, theta0: Vec<f64>, deadline: Option<Instant>) -> FitResult {
         let mut theta0 = theta0;
-        let clock = self.options.timing.then(Instant::now);
+        let clock = (self.options.timing > 0).then(Instant::now);
         if self.physical {
             if let (Some((sx, sy)), Some(det)) = (self.spec.as_ref(), &self.c.spectral) {
                 let start = crate::spectral::Start {
@@ -280,8 +284,12 @@ impl StartCtx<'_> {
                 self.expired.or(deadline),
             );
         }
-        let timing = clock.map(|t| [0.0, ms(t), 0.0]); // `fit_one` fills in the rest
+        let split = f64::NAN; // unless measured below; `fit_one` fills 0 and 2
+        let mut timing = clock.map(|t| [0.0, ms(t), 0.0, split, split]);
         let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
+        if self.options.timing > 1 {
+            crate::clock::start();
+        }
         let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
             Some(opts) => fit_with(prob, &theta0, &mut tr, opts),
             None => fit(prob, &theta0, &mut tr),
@@ -294,6 +302,9 @@ impl StartCtx<'_> {
                 .unwrap_or_default();
             Status::Failure(format!("panicked: {msg}"))
         });
+        if let Some(t) = timing.as_mut().filter(|_| self.options.timing > 1) {
+            [t[3], t[4]] = crate::clock::take();
+        }
         let (message, reason) = match &status {
             Status::Failure(m) => (m.clone(), ""),
             Status::Converged => (String::new(), tr.reason),
@@ -373,7 +384,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .flatten()
         .map(|sign| (sign, data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
-    let bind_ms = options.timing.then(|| ms(t0));
+    let bind_ms = (options.timing > 0).then(|| ms(t0));
     let ctx = StartCtx {
         c,
         options,
@@ -395,7 +406,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         time_ms,
         timing: bind_ms
             .zip(r.timing)
-            .map(|(bind, [_, est, _])| [bind, est, time_ms - bind - est]),
+            .map(|(bind, [_, est, _, model, linalg])| {
+                [bind, est, time_ms - bind - est, model, linalg]
+            }),
         ..r
     })
 }
@@ -411,13 +424,15 @@ fn best_of(
     let k = starts.len();
     let mut best = None::<FitResult>;
     let (mut start_losses, mut start_params) = (Vec::with_capacity(k), Vec::with_capacity(k));
-    let (mut nfev, mut n_nonfinite, mut estimators) = (0, 0, 0.0);
+    let (mut nfev, mut n_nonfinite, mut phases) = (0, 0, [0.0; 5]);
     for (i, theta0) in starts.into_iter().enumerate() {
         let left = ctx.options.budget_ms - ms(t0);
         let deadline = fit_deadline(Instant::now(), left / (k - i) as f64);
         let r = ctx.run(prob, theta0, deadline);
         (nfev, n_nonfinite) = (nfev + r.nfev, n_nonfinite + r.n_nonfinite);
-        estimators += r.timing.map_or(0.0, |t| t[1]);
+        for (sum, ms) in phases.iter_mut().zip(r.timing.unwrap_or_default()) {
+            *sum += ms;
+        }
         start_losses.push(r.loss);
         start_params.push(r.params.clone());
         let better = |b: &FitResult| r.loss < b.loss || b.loss.is_nan();
@@ -427,7 +442,7 @@ fn best_of(
     }
     let mut r = best.expect("at least one start");
     (r.nfev, r.n_nonfinite) = (nfev, n_nonfinite);
-    r.timing = r.timing.map(|_| [0.0, estimators, 0.0]);
+    r.timing = r.timing.map(|_| phases);
     (r.start_losses, r.start_params) = (start_losses, start_params);
     r
 }

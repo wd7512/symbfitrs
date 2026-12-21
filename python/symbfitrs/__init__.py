@@ -22,6 +22,7 @@ from .profile import ProfileResult, profile
 
 __all__ = ["BoundsReport", "Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
 __version__ = version("symbfitrs")
+_LEVELS = {False: 0, True: 1, "split": 2}  # `FitOptions.timing`
 
 
 @dataclass(frozen=True)
@@ -83,11 +84,11 @@ class FitResult:
     @property
     def timing(self) -> dict[str, float] | None:
         """With `timing=True`, ms spent binding the data, improving the starts and solving (the
-        rest), over every start: they sum to `time_ms`. `python` is the rest of a `Model.fit` call
-        (checks, conversion, building the result); `Pool` jobs share one call and lack it."""
+        rest), over every start: they sum to `time_ms`. `timing="split"` adds `solve_model` and
+        `solve_linalg`, parts of `solve`. `python` is the rest of a `Model.fit` call."""
         ms = self._extra and self._extra[3] and (*self._extra[3], *self._extra[4:])
-        names = ("bind", "estimators", "solve", "python")
-        return dict(zip(names, ms, strict=False)) if ms else None
+        names = ("bind", "estimators", "solve", "solve_model", "solve_linalg", "python")
+        return {k: v for k, v in zip(names, ms, strict=False) if v == v} if ms else None
 
     @property
     def converged(self) -> bool:
@@ -241,7 +242,7 @@ class Model:
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
         max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
         transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None,
-        trace: bool = False, max_steps: int | None = None, timing: bool = False
+        trace: bool = False, max_steps: int | None = None, timing: bool | str = False
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`, or with
         no deadline when `budget_ms=None` (which then requires `max_iterations`, `max_nfev` or
@@ -263,9 +264,9 @@ class Model:
 
         A 2-D `p0` fits each row in turn with an equal share of the budget left; the lowest loss
         wins (`FitResult` says which fields cover every start and which only the winner).
-        `trace=True` records the winner's iterates in `FitResult.trace`; `timing=True` splits the
-        call's time by phase in `FitResult.timing`. `max_steps=k` is `max_iterations` under another
-        name (status "max_iterations") and wins when both are given; the cap is per start."""
+        `trace=True` records the winner's iterates, and `timing=True` or "split" times the phases
+        (`FitResult.timing`). `max_steps=k` is another name for `max_iterations` (status
+        "max_iterations") and wins when both are given; the cap is per start."""
         start = timing and perf_counter()
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
@@ -276,12 +277,12 @@ class Model:
             return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf, ftol, xtol, gtol))
         max_iterations = _max_steps(max_steps, max_iterations)
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace, timing), start)
+        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace, _LEVELS[timing]), start)
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
         max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
-        transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None, timing: bool = False
+        transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None, timing: bool | str = False
     ) -> FitResult:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds`/`transforms`,
         work limits, tolerances, `step_limit` and `timing` as in `fit`."""
@@ -290,7 +291,7 @@ class Model:
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, False, timing), start)
+        return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, False, _LEVELS[timing]), start)
     # fmt: on
 
     def _evaluate(self, x, params, jacobian):
@@ -410,7 +411,7 @@ class Pool:
         step_limit=None,
         trace: bool = False,
         max_steps: int | None = None,
-        timing: bool = False,
+        timing: bool | str = False,
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights[, bounds]]]). Results come back in
         job order; a job that cannot run gets status "error" instead of stopping the batch.
@@ -454,8 +455,7 @@ class Pool:
             except (ValueError, TypeError) as e:  # e.g. a malformed p0: only this job fails
                 errors[i] = str(e)
                 raw.append((None, "", [], ([], b"", None, None), None))
-        missing = sorted(set(bounds) - seen)
-        if missing:
+        if missing := sorted(set(bounds) - seen):
             raise ValueError(f"no job has parameter {missing[0]!r}")
         bar = None
         if progress:
@@ -464,8 +464,8 @@ class Pool:
             bar = tqdm(total=len(raw), unit="fit")
         try:
             budget = _budget(budget_ms, max_iterations, max_nfev)
-            options = (*budget, record_history, ftol, xtol, gtol, step_limit, trace, timing)
-            out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
+            opts = (*budget, record_history, ftol, xtol, gtol, step_limit, trace, _LEVELS[timing])
+            out = _core.fit_many(raw, opts, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:
                 bar.close()

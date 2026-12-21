@@ -38,7 +38,7 @@ type RawOptions = (
     Option<f64>,
     Option<f64>,
     bool,
-    bool,
+    u8,
 );
 type RawJob = (
     Option<Py<Model>>,
@@ -68,7 +68,7 @@ type Extra = (
     Option<(Vec<f64>, Vec<f64>)>,
     Option<Vec<Vec<f64>>>,
     Option<(Vec<f64>, Vec<Vec<f64>>)>,
-    Option<[f64; 3]>,
+    Option<[f64; 5]>,
 );
 /// The extras are `None` together in the common fit, so it converts the same six fields as a
 /// fit without them.
@@ -153,7 +153,7 @@ impl Model {
             .map_err(PyValueError::new_err)
     }
 
-    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None, step_limit=None, trace=false, timing=false))]
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None, step_limit=None, trace=false, timing=0))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
@@ -171,7 +171,7 @@ impl Model {
         max_nfev: Option<usize>,
         step_limit: Option<f64>,
         trace: bool,
-        timing: bool,
+        timing: u8,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         let transforms = transforms

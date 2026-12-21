@@ -27,6 +27,8 @@ TOP_LEVEL = {
 BUDGETS = {
     "src/lib.rs": 40,
     "src/constants.rs": 30,
+    # Awaiting owner approval: the opt-in solve split's timers (#304 follow-up).
+    "src/clock.rs": 25,
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
     # +8 (owner-approved, #276): transformed starts and bounds in the fit entry point.
@@ -46,7 +48,8 @@ BUDGETS = {
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
-    "src/driver.rs": 400,
+    # +11 (awaiting owner approval, #304 follow-up): runs and sums the solve split.
+    "src/driver.rs": 411,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
