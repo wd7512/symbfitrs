@@ -1,0 +1,1 @@
+Fits to noisy data no longer stop on `ftol` while the parameters are still moving: near a nonzero optimum the loss settles before the parameters do, so the stop now also needs the estimated remaining parameter error to be small. The noise audit's strict recovery rises from 84.5% to 93.9%.

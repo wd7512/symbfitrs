@@ -56,7 +56,8 @@ BUDGETS = {
     # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
     # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
     # gate failed every version that added a capped loop copy or runtime checks to it).
-    "src/solvers/core.rs": 248,
+    # +13 (noisy stopping rule): the settled() check on the parameters behind `ftol`.
+    "src/solvers/core.rs": 261,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,

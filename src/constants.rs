@@ -5,6 +5,8 @@
 
 /// Relative reduction in loss below which a step counts as converged (`ftol`).
 pub const FTOL: f64 = 1e-12;
+/// Steps shrinking by no more than this factor are crawling: `ftol` then stops on loss alone.
+pub const CRAWL: f64 = 0.5;
 /// Relative step size below which the iterate counts as converged (`xtol`).
 pub const XTOL: f64 = 1e-12;
 /// Largest scaled gradient cosine at which the iterate counts as converged (`gtol`).
