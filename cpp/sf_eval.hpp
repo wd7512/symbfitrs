@@ -3,9 +3,23 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include <new>
+#include <utility>
 #include <vector>
 
 #include "sf_types.hpp"
+
+// std::allocator that leaves new doubles uninitialised.
+template <class T>
+struct SfUninit : std::allocator<T> {
+    template <class U>
+    struct rebind { using other = SfUninit<U>; };
+    template <class U>
+    void construct(U *p) noexcept { ::new (static_cast<void *>(p)) U; }
+    template <class U, class... A>
+    void construct(U *p, A &&...a) { ::new (static_cast<void *>(p)) U(std::forward<A>(a)...); }
+};
 
 // One evaluation workspace for a program. Register-indexed arrays are 1-based
 // (index 0 unused); matrices are flat column-major exactly like Fortran, i.e.
@@ -16,7 +30,9 @@ struct SfWorkspace {
     int nops = 0;
     std::vector<unsigned char> is_scal;  // 1-based copy of the program's flag
     bool owns_scal = false;
-    std::vector<double> regs;   // (m, nops) column-major
+    // (m, nops) column-major. Uninitialised: a column is read only after its op has
+    // written it, and zeroing it per fit showed up in profiles of small fits.
+    std::vector<double, SfUninit<double>> regs;
     std::vector<double> sval;   // 1-based
     std::vector<int> reg_of_gid;  // 1-based: graph node id -> register (0 = absent)
     std::vector<double> last_theta;  // 0-based parameter vector

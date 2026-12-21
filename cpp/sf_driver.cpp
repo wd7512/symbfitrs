@@ -15,12 +15,6 @@
 #include "sf_graph.hpp"
 #include "sf_model.hpp"
 
-// LAPACK
-extern "C" {
-void dgeqrf_(const int *m, const int *n, double *a, const int *lda, double *tau,
-             double *work, const int *lwork, int *info);
-}
-
 double nan_value() {
     uint64_t bits = 0x7FF8000000000000ULL;
     double v;

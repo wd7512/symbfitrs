@@ -1,6 +1,7 @@
 // Tape evaluation and the bound fitting problem (residual / Jacobian assembly).
 // Literal translation of fortran/sf_eval.f90 (branch experimental-fortran).
 #include "sf_eval.hpp"
+#include "sf_simd.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -57,7 +58,7 @@ bool ws_theta_matches(const SfWorkspace &ws, const std::vector<double> &theta) {
     return true;
 }
 
-void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double> &xmat,
+SF_CLONES void eval_tape(SfWorkspace &ws, const SfProgram &prog, const std::vector<double> &xmat,
                const std::vector<double> &theta, const SfWorkspace &donor, bool use_donor) {
     const int m = ws.m;
     double *const regs = ws.regs.data();
@@ -455,7 +456,8 @@ void ws_init(SfWorkspace &ws, const SfProgram &prog, int m) {
         rows = std::max(1, m);
         cols = std::max(1, prog.nops);
     }
-    ws.regs.assign((size_t)rows * cols, 0.0);
+    ws.regs.clear();
+    ws.regs.resize((size_t)rows * cols);
     std::fill(ws.sval.begin(), ws.sval.end(), 0.0);
     if (!prog.is_scal.empty()) {
         ws.is_scal.assign(prog.nops + 1, false);

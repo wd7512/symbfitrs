@@ -6,13 +6,10 @@ find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# The engine is translated module-for-module from the Fortran branch.
-# Rounds 2-3 add sf_linalg, sf_solver, sf_estimators, sf_driver and sf_capi;
-# they are deliberately absent here (no stubs), so the link of _core against
-# the full C ABI is expected to fail until those modules land.
 add_library(symbfitrs_core STATIC
   cpp/sf_clock.c
   cpp/sf_vec.c
+  cpp/sf_kernels.cpp
   cpp/sf_model.cpp
   cpp/sf_graph.cpp
   cpp/sf_eval.cpp
@@ -23,11 +20,17 @@ add_library(symbfitrs_core STATIC
   cpp/sf_capi.cpp
 )
 target_compile_features(symbfitrs_core PRIVATE cxx_std_17)
-target_compile_options(symbfitrs_core PRIVATE
-  $<$<COMPILE_LANGUAGE:CXX>:-O3 -std=c++17>
-  $<$<COMPILE_LANGUAGE:C>:-O3>)
+# No semantic interposition and hidden visibility let the small cross-module
+# helpers inline, as they do in the Rust build.
+set(SF_FLAGS -O3 -fno-math-errno -fno-semantic-interposition -ffp-contract=off)
+target_compile_options(symbfitrs_core PRIVATE ${SF_FLAGS})
+set_target_properties(symbfitrs_core PROPERTIES
+  CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
-# LAPACK (dgesvd / dgeev / dpotrf) via the Accelerate framework on macOS,
+include(CheckIPOSupported)
+check_ipo_supported(RESULT SF_IPO)
+
+# LAPACK (dgeev only; the dense kernels are in sf_kernels.cpp) via the Accelerate framework on macOS,
 # plain -llapack elsewhere.
 if(APPLE)
   find_library(ACCELERATE_FRAMEWORK Accelerate)
@@ -35,10 +38,9 @@ if(APPLE)
     target_link_libraries(symbfitrs_core PUBLIC "-framework Accelerate")
   endif()
 else()
-  find_library(LAPACK_LIBRARY NAMES lapack)
-  if(LAPACK_LIBRARY)
-    target_link_libraries(symbfitrs_core PUBLIC ${LAPACK_LIBRARY})
-  endif()
+  # Required: without it the module builds but fails to import.
+  find_library(LAPACK_LIBRARY NAMES lapack REQUIRED)
+  target_link_libraries(symbfitrs_core PUBLIC ${LAPACK_LIBRARY})
   find_library(BLAS_LIBRARY NAMES blas)
   if(BLAS_LIBRARY)
     target_link_libraries(symbfitrs_core PUBLIC ${BLAS_LIBRARY})
@@ -47,6 +49,11 @@ endif()
 
 add_library(_core MODULE csrc/_core.c)
 target_link_libraries(_core PRIVATE symbfitrs_core Python3::Module)
+target_compile_options(_core PRIVATE ${SF_FLAGS})
+set_target_properties(_core PROPERTIES C_VISIBILITY_PRESET hidden)
+if(SF_IPO)
+  set_target_properties(symbfitrs_core _core PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
 if(DEFINED Python3_EXTENSION_SUFFIX AND Python3_EXTENSION_SUFFIX)
   set(_sf_suffix "${Python3_EXTENSION_SUFFIX}")
 else()

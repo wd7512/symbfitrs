@@ -25,6 +25,51 @@ void vvsin(double *, const double *, const int *);
 void vvcos(double *, const double *, const int *);
 #endif
 
+#if defined(__x86_64__) && defined(__linux__) && defined(__GNUC__) && !defined(__clang__)
+#include <string.h>
+typedef double sf_v8 __attribute__((vector_size(64)));
+typedef long long sf_i8 __attribute__((vector_size(64)));
+
+/* The NEON polynomial below, eight lanes at a time, cloned per ISA. */
+__attribute__((target_clones("arch=x86-64-v4", "arch=x86-64-v3", "default")))
+static void sf_exp_x86(double *out, const double *in, int n)
+{
+  static const double coef[14] = {
+    1.0 / 6227020800.0, 1.0 / 479001600.0, 1.0 / 39916800.0, 1.0 / 3628800.0,
+    1.0 / 362880.0, 1.0 / 40320.0, 1.0 / 5040.0, 1.0 / 720.0, 1.0 / 120.0,
+    1.0 / 24.0, 1.0 / 6.0, 0.5, 1.0, 1.0
+  };
+  /* adding and subtracting 1.5 * 2^52 rounds to nearest integer */
+  const double shift = 6755399441055744.0;
+  int i = 0, j;
+  for (; i + 8 <= n; i += 8) {
+    sf_v8 x, kf, r, p, sc;
+    sf_i8 bits, bad;
+    memcpy(&x, in + i, sizeof x);
+    kf = x * 1.44269504088896340736e+00 + shift;
+    bits = (sf_i8)kf;
+    kf -= shift;
+    r = x - kf * 6.93147180369123816490e-01;
+    r -= kf * 1.90821492927058770002e-10;
+    p = r * coef[0] + coef[1];
+    for (j = 2; j < 14; j++)
+      p = p * r + coef[j];
+    /* the low bits of the shifted value hold k */
+    sc = (sf_v8)((bits + 1023) << 52);
+    p *= sc;
+    bad = ~((x >= -700.0) & (x <= 700.0));
+    if (bad[0] | bad[1] | bad[2] | bad[3] | bad[4] | bad[5] | bad[6] | bad[7]) {
+      for (j = 0; j < 8; j++)
+        p[j] = exp(x[j]);
+    }
+    memcpy(out + i, &p, sizeof p);
+  }
+  for (; i < n; i++)
+    out[i] = exp(in[i]);
+}
+#define SF_HAVE_X86_EXP 1
+#endif
+
 #if defined(__aarch64__)
 #include <arm_neon.h>
 
@@ -103,6 +148,9 @@ void sf_vec_exp(double *base, int64_t out_off, int64_t in_off, int n)
   sf_exp_neon(out, in, n);
 #elif defined(__APPLE__)
   vvexp(out, in, &n);
+#elif defined(SF_HAVE_X86_EXP)
+  (void)i;
+  sf_exp_x86(out, in, n);
 #else
   for (i = 0; i < n; i++)
     out[i] = exp(in[i]);

@@ -1,6 +1,7 @@
 // Starting-value estimators: spectral (Hankel pencil), shape (peak/chirp/AM), tanh.
 // Literal translation of fortran/sf_estimators.f90.
 #include "sf_estimators.hpp"
+#include "sf_kernels.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,14 +15,6 @@
 #include "sf_model.hpp"
 
 extern "C" {
-void dgeqrf_(const int *m, const int *n, double *a, const int *lda, double *tau,
-              double *work, const int *lwork, int *info);
-void dgesdd_(const char *jobz, const int *m, const int *n, double *a, const int *lda,
-              double *s, double *u, const int *ldu, double *vt, const int *ldvt,
-              double *work, const int *lwork, int *iwork, int *info, size_t jobz_len);
-void dgesvd_(const char *jobu, const char *jobvt, const int *m, const int *n, double *a,
-              const int *lda, double *s, double *u, const int *ldu, double *vt, const int *ldvt,
-              double *work, const int *lwork, int *info, size_t jobu_len, size_t jobvt_len);
 void dgeev_(const char *jobvl, const char *jobvr, const int *n, double *a, const int *lda,
              double *wr, double *wi, double *vl, const int *ldvl, double *vr, const int *ldvr,
              double *work, const int *lwork, int *info, size_t jobvl_len, size_t jobvr_len);
@@ -217,14 +210,7 @@ static bool pencil_modes(const std::vector<double> &seq, int rank, double deadli
         if (!finite_h) return false;
         if (est_expired(deadline)) return false;
         std::vector<double> tau(rows, 0.0);
-        std::vector<double> work(1, 0.0);
-        int lwork = -1, info = 0;
-        dgeqrf_(&cols, &rows, ht.data(), &cols, tau.data(), work.data(), &lwork, &info);
-        lwork = (int)work[0] + 1;
-        work.assign(lwork, 0.0);
-        dgeqrf_(&cols, &rows, ht.data(), &cols, tau.data(), work.data(), &lwork, &info);
-        work.clear();
-        if (info != 0) return false;
+        sfk::qr(ht.data(), cols, rows, tau.data());
         std::vector<double> rt((size_t)rows * rows, 0.0);
         for (int j = 0; j < rows; ++j) {
             for (int i = j; i < rows; ++i) {
@@ -232,40 +218,10 @@ static bool pencil_modes(const std::vector<double> &seq, int rank, double deadli
             }
         }
         ht.clear(); tau.clear();
-        std::vector<double> ur((size_t)rows * rows, 0.0);
-        std::vector<double> vt((size_t)rows * rows, 0.0);
+        std::vector<double> v((size_t)rows * rows, 0.0);
         std::vector<double> svals(rows, 0.0);
-        std::vector<int> iwork((size_t)8 * rows, 0);
-        work.assign(1, 0.0);
-        lwork = -1;
-        dgesdd_("S", &rows, &rows, rt.data(), &rows, svals.data(), ur.data(), &rows,
-                vt.data(), &rows, work.data(), &lwork, iwork.data(), &info, (size_t)1);
-        lwork = (int)work[0] + 1;
-        work.assign(lwork, 0.0);
-        // keep copy for fallback
-        std::vector<double> ht2 = rt;
-        dgesdd_("S", &rows, &rows, rt.data(), &rows, svals.data(), ur.data(), &rows,
-                vt.data(), &rows, work.data(), &lwork, iwork.data(), &info, (size_t)1);
-        work.clear();
-        if (info != 0) {
-            work.assign(1, 0.0);
-            lwork = -1;
-            dgesvd_("S", "S", &rows, &rows, ht2.data(), &rows, svals.data(), ur.data(), &rows,
-                    vt.data(), &rows, work.data(), &lwork, &info, (size_t)1, (size_t)1);
-            lwork = (int)work[0] + 1;
-            work.assign(lwork, 0.0);
-            dgesvd_("S", "S", &rows, &rows, ht2.data(), &rows, svals.data(), ur.data(), &rows,
-                    vt.data(), &rows, work.data(), &lwork, &info, (size_t)1, (size_t)1);
-            work.clear();
-        }
-        ht2.clear();
-        iwork.clear();
-        vt.clear();
-        if (info != 0) {
-            rt.clear(); ur.clear(); svals.clear(); sub.clear();
-            return false;
-        }
-        rt.clear();
+        if (!sfk::svd_square(rt.data(), rows, svals.data(), v.data())) return false;
+        std::vector<double> ur = std::move(rt);  // left singular vectors
         if (!(svals[rank - 1] > 0.0)) {
             ur.clear(); svals.clear(); sub.clear();
             return false;

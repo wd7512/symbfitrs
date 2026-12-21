@@ -1,6 +1,7 @@
 // Tracker, the LM loop, variable projection, and solver routing.
 // Literal translation of fortran/sf_solver.f90 (branch experimental-fortran).
 #include "sf_solver.hpp"
+#include "sf_kernels.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,15 +13,6 @@
 #include "sf_model.hpp"
 
 // LAPACK (Fortran ABI) used directly in jac_cb (projected Jacobian path).
-extern "C" {
-void dgemm_(const char *transa, const char *transb, const int *m, const int *n, const int *k,
-            const double *alpha, const double *a, const int *lda, const double *b,
-            const int *ldb, const double *beta, double *c, const int *ldc, size_t transa_len,
-            size_t transb_len);
-void dormqr_(const char *side, const char *trans, const int *m, const int *n, const int *k,
-             const double *a, const int *lda, const double *tau, double *c, const int *ldc,
-             double *work, const int *lwork, int *info, size_t side_len, size_t trans_len);
-}
 
 namespace {
 
@@ -337,73 +329,34 @@ void lm_solve(SfProblem &prob, SfTracker &tr, int mode, const std::vector<double
         prob_jacobian_nonlin(prob, theta_full, jac);
         int nn2 = (int)nl.size();
         if (proj_cur.kind == 1) {
-            const double one = 1.0;
-            const double zero = 0.0;
-            const double mone = -1.0;
             // bmat = Phi^T D  (k x nn2)
-            dgemm_("T", "N", &k, &nn2, &m, &one, phi.data(), &m, jac.data(), &m, &zero,
-                   bmat_buf.data(), &k, (size_t)1, (size_t)1);
+            sfk::gemm_tn(k, nn2, m, phi.data(), m, jac.data(), m, bmat_buf.data(), k);
             // solve L * xtd = bmat
             // cho_solve_mat expects (L, n=k, B(k,nn2), kcols=nn2, X)
             cho_solve_mat(proj_cur.L, k, bmat_buf, nn2, xtd_buf);
             // jac = jac - Phi * xtd
-            dgemm_("N", "N", &m, &nn2, &k, &mone, phi.data(), &m, xtd_buf.data(), &k, &one,
-                   jac.data(), &m, (size_t)1, (size_t)1);
+            sfk::gemm_nn(m, nn2, k, -1.0, phi.data(), m, xtd_buf.data(), k, jac.data(), m);
         } else if (proj_cur.kind == 2) {
             if (!proj_cur.fac.has_u) {
                 int nn3 = proj_cur.fac.n;
-                int mm3 = proj_cur.fac.m;
                 int ncol3 = nn3;
                 if (!proj_cur.keep.empty()) {
                     int nk3 = (int)proj_cur.keep.size();
                     if (nk3 > 0 && nk3 < nn3 && proj_cur.keep[nk3 - 1] == nk3 - 1) ncol3 = nk3;
                 }
-                if (proj_cur.fac.has_qr && ncol3 < nn3 && nn3 >= 24 && nn3 < 40) {
-                    factor_form_u_blocked(proj_cur.fac, ncol3);
-                } else if (proj_cur.fac.has_qr && (nn3 >= 40 || ncol3 < nn3)) {
-                    proj_cur.fac.u.resize((size_t)mm3 * (size_t)nn3);
-                    // u(1:nn3,1:ncol3) = qr_ur(:,1:ncol3); dormqr below
-                    // overwrites exactly those columns, and the rest are unread.
-                    for (int col = 0; col < ncol3; ++col) {
-                        for (int row = 0; row < nn3; ++row) {
-                            proj_cur.fac.u[(size_t)col * mm3 + row] = proj_cur.fac.qr_ur[(size_t)col * nn3 + row];
-                        }
-                    }
-                    double workq = 0.0;
-                    int lw = -1;
-                    int inf3 = 0;
-                    dormqr_("L", "N", &mm3, &ncol3, &nn3, proj_cur.fac.qr_a.data(), &mm3,
-                            proj_cur.fac.qr_tau.data(), proj_cur.fac.u.data(), &mm3, &workq, &lw,
-                            &inf3, (size_t)1, (size_t)1);
-                    lw = (int)workq + 1;
-                    if ((int)proj_cur.fac.qr_wk.size() < lw) proj_cur.fac.qr_wk.assign(lw, 0.0);
-                    dormqr_("L", "N", &mm3, &ncol3, &nn3, proj_cur.fac.qr_a.data(), &mm3,
-                            proj_cur.fac.qr_tau.data(), proj_cur.fac.u.data(), &mm3,
-                            proj_cur.fac.qr_wk.data(), &lw, &inf3, (size_t)1, (size_t)1);
-                    if (inf3 == 0) {
-                        proj_cur.fac.has_u = true;
-                    } else {
-                        proj_cur.fac.u.clear();
-                        factor_form_u(proj_cur.fac);
-                    }
-                } else {
-                    factor_form_u(proj_cur.fac);
-                }
+                factor_form_u_blocked(proj_cur.fac, ncol3);
             }
             if (!proj_cur.fac.has_u) { okv = false; return; }
             int nk = (int)proj_cur.keep.size();
             if (nk > 0) {
                 if (proj_cur.keep[nk - 1] == nk - 1) {
                     // leading prefix
-                    const double one = 1.0;
-                    const double zero = 0.0;
-                    const double mone = -1.0;
                     // utd = U(:,1:nk)^T * jac  (nk x nn2)
-                    dgemm_("T", "N", &nk, &nn2, &m, &one, proj_cur.fac.u.data(), &m, jac.data(), &m,
-                           &zero, utd_buf.data(), &k, (size_t)1, (size_t)1);
+                    sfk::gemm_tn(nk, nn2, m, proj_cur.fac.u.data(), m, jac.data(), m,
+                                 utd_buf.data(), k);
                     // jac = jac - U(:,1:nk) * utd
-                    dgemm_("N", "N", &m, &nn2, &nk, &mone, proj_cur.fac.u.data(), &m, utd_buf.data(), &k,
-                           &one, jac.data(), &m, (size_t)1, (size_t)1);
+                    sfk::gemm_nn(m, nn2, nk, -1.0, proj_cur.fac.u.data(), m, utd_buf.data(), k,
+                                 jac.data(), m);
                 } else {
                     // non-prefix keep: manual loops
                     for (int jj = 0; jj < nn2; ++jj) {
