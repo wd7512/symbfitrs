@@ -9,6 +9,7 @@ TOP_LEVEL = {
     ".github",
     ".gitignore",
     ".python-version",
+    "CITATION.cff",
     "CHANGELOG.md",
     "CONTRIBUTING.md",
     "Cargo.lock",
