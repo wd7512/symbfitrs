@@ -31,6 +31,13 @@ jobs:
           uv run --no-sync python -c "import symbfitrs, sys; sys.exit(symbfitrs.__version__ != '$SYMBFITRS_BENCH_RELEASE')"
       - run: lscpu
       - run: taskset -c 0 uv run --no-sync python -m bench.competitive.experiments.small_mid --out out
+      # The evidence files as annotations, readable from the API where artifact storage is not.
+      - run: |
+          tar -C out -czf evidence.tgz cases.csv.gz run.json
+          base64 -w0 evidence.tgz | fold -w 3500 > parts
+          test "$(wc -l < parts)" -lt 10
+          awk '{print "::notice title=part" 100+NR "::" $0}' parts
+          sha256sum evidence.tgz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: small-mid
