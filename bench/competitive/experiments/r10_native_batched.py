@@ -75,7 +75,7 @@ def _fit_child(solver, spec):
         bound = nk.Kernel(*args).bind(x, y)
         nk.rivals()
         setup = time.perf_counter() - t0
-        for warm in (True, False):
+        for _ in range(2):  # warm-up, then the timed fit
             job, keep = bound.job(solver, p0, BUDGET_MS)
             done = nk.run_jobs([job])[0]
         hist = keep[2][: done.history_len]
@@ -150,8 +150,8 @@ def queue_symbfitrs(jobs, workers, mode):
     return wall, setup, losses
 
 
-def queue_native(jobs, workers, mode, solver):
-    name, oracle = solver.removesuffix(ORACLE), solver.endswith(ORACLE)
+def compile_cold(jobs):
+    """Every distinct kernel, and the time gcc takes when none is cached."""
     cache, saved = tempfile.TemporaryDirectory(), os.environ.get("NATIVE_KERNEL_DIR")
     os.environ["NATIVE_KERNEL_DIR"] = cache.name  # empty, so gcc really runs
     try:
@@ -162,6 +162,11 @@ def queue_native(jobs, workers, mode, solver):
         os.environ.pop("NATIVE_KERNEL_DIR")
         if saved:
             os.environ["NATIVE_KERNEL_DIR"] = saved
+    return kernels, setup
+
+
+def queue_native(jobs, workers, mode, solver, kernels, setup):
+    name, oracle = solver.removesuffix(ORACLE), solver.endswith(ORACLE)
     built = []
     for j in jobs:
         bound = kernels[j["expr"], j["variables"], j["params"]].bind(j["x"], j["y"])
@@ -176,12 +181,12 @@ def queue_native(jobs, workers, mode, solver):
         hist = keep[2][: d.history_len]
         losses.append(hist[:, 1].min() / j["denom"] if d.history_len else np.inf)
     if mode != "amortised":
-        wall += setup  # one gcc per distinct model, one after another
+        wall += setup  # one gcc per distinct model, one after another on one core
     return wall, setup, losses
 
 
 def run_queue(jobs, workers, repeats=3):
-    rows = []
+    rows, compiled = [], compile_cold(jobs)  # the same gcc work for every native row
     solvers = (*SOLVERS, *(s + ORACLE for s in NATIVE))
     for w in workers:
         for mode in ("unamortised", "amortised"):
@@ -189,7 +194,7 @@ def run_queue(jobs, workers, repeats=3):
             for _ in range(repeats):  # interleaved; the median wall time is reported
                 for s in solvers:
                     run = queue_symbfitrs if s == "symbfitrs" else queue_native
-                    extra = () if s == "symbfitrs" else (s,)
+                    extra = () if s == "symbfitrs" else (s, *compiled)
                     runs[s].append(run(jobs, w, mode, *extra))
             for s, got in runs.items():
                 wall, setup, losses = sorted(got, key=lambda g: g[0])[len(got) // 2]
@@ -263,23 +268,28 @@ def export_pysr(jobs, path):
         out.append({
             "pid": j["pid"], "start": j["start"], "tree": tree, "features": data.tolist(),
             "y": j["y"].tolist(), "p0": j["p0"].tolist(), "denom": j["denom"],
-            "model": j["expr"],
+            "model": j["expr"], "m": j["m"], "grid": j["grid"],
         })  # fmt: skip
     path.write_text(json.dumps({"budget_ms": BUDGET_MS, "jobs": out}))
+
+
+def _read_csv(path):
+    with open(path, newline="") as fh:
+        return list(csv.DictReader(fh))
 
 
 def merge_pysr(out, jobs):
     """Append ``r10_pysr.jl``'s fits and queue timings to cases.csv and throughput.csv."""
     by_id = {(j["pid"], j["start"]): j for j in jobs}
     got = json.loads((out / "pysr_results.json").read_text())
-    cases = list(csv.DictReader(open(out / "cases.csv")))
+    cases = _read_csv(out / "cases.csv")
     cases = [r for r in cases if not r["solver"].startswith("pysr")]
     for r in got["fits"]:
         job = by_id[r["pid"], r["start"]]
         r["loss"] = [np.inf if v is None else v for v in r["loss"]]
         cases.append(_case_row(job, r["solver"], r))
     _write(out / "cases.csv", EXPERIMENT_COLS, cases)
-    rows = list(csv.DictReader(open(out / "throughput.csv")))
+    rows = _read_csv(out / "throughput.csv")
     rows = [r for r in rows if not r["solver"].startswith("pysr")]
     for r in got["queue"]:
         losses = [np.inf if v is None else v for v in r.pop("losses")]
@@ -302,7 +312,8 @@ def main(argv=None):
         print(json.dumps(_fit_child(a.child, json.load(sys.stdin))))
         return
     queue = _build_queue(a.quick)
-    jobs = queue + ([] if a.quick else _build_queue(False, "gaps"))
+    gaps = [] if a.quick else _build_queue(False, "gaps")
+    jobs = [j | {"grid": "queue"} for j in queue] + [j | {"grid": "gaps"} for j in gaps]
     if a.merge_pysr:
         merge_pysr(a.merge_pysr, jobs)
         return

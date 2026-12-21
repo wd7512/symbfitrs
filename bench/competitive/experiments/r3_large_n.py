@@ -187,8 +187,6 @@ class NativeModel:
         return self._bound
 
     def predict(self, x, theta):
-        import numpy as np
-
         b = self.bound(x)
         return b.residual(theta) + b.y
 

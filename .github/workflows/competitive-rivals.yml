@@ -1,0 +1,70 @@
+name: Competitive map rivals (temporary)
+
+# Runs the native-rival experiments (bench/competitive/experiments) on hosted runners against the
+# released symbfitrs the map describes. Temporary: deleted before its pull request merges.
+
+on:
+  push:
+    branches: ["claude/project-thread-c8aqu7"]
+    paths: [".github/workflows/competitive-rivals.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  batched:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RELEASE: "0.4.0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - run: julia --version  # the runner image ships Julia; no extra action
+      - run: sudo apt-get update && sudo apt-get install -y libceres-dev libgoogle-glog-dev
+      - run: uv sync --locked --no-install-project --group bench --group baselines
+      - run: uv pip install "symbfitrs==$RELEASE"
+      - run: >-
+          julia --project=julia-env -e 'using Pkg;
+          Pkg.add([PackageSpec(name="SymbolicRegression", version="2.7.2"),
+          PackageSpec(name="DynamicExpressions"), PackageSpec(name="ADTypes"),
+          PackageSpec(name="Zygote"), PackageSpec(name="JSON3")]); Pkg.precompile(); Pkg.status()'
+      - run: lscpu && free -m
+      - run: uv run --no-sync python -m bench.competitive.experiments.r10_native_batched --out out
+      - name: PySR's constant optimiser
+        run: julia --project=julia-env -t 4 bench/competitive/experiments/r10_pysr.jl out
+      - run: uv run --no-sync python -m bench.competitive.experiments.r10_native_batched --merge-pysr out
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r10_native_batched
+          path: |
+            out/
+            !out/pysr_*.json
+
+  large_n:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        p: [4, 32]
+    env:
+      RELEASE: "0.4.0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - run: sudo apt-get update && sudo apt-get install -y libceres-dev libgoogle-glog-dev time
+      - run: uv sync --locked --no-install-project --group bench --group baselines
+      - run: uv pip install "symbfitrs==$RELEASE"
+      - run: lscpu && free -m
+      # The decade grid, then the n:p 4-16 cases the published evidence adds.
+      - run: uv run --no-sync python -m bench.competitive.experiments.r3_large_n --deriv native --only-p ${{ matrix.p }} --out out/full
+      - run: uv run --no-sync python -m bench.competitive.experiments.r3_large_n --deriv native --only-p ${{ matrix.p }} --grid gaps --out out/gaps
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r11_native_large_n_p${{ matrix.p }}
+          path: out/
