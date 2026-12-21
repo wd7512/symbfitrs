@@ -1,0 +1,40 @@
+name: R10 mixtures (temporary)
+
+# Runs experiment R10 on hosted runners, one per family. Temporary: removed before the PR.
+
+on:
+  push:
+    branches: ["claude/project-thread-431n2i"]
+    paths: ["bench/competitive/experiments/r10*/**", "bench/competitive/experiments/r10*.py", ".github/workflows/r10-experiment.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [exp_mixture, sin_lines, lorentz_lines]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - run: sudo apt-get update && sudo apt-get install -y libopenblas-dev
+      - run: uv sync --locked --no-install-project --group bench
+      - name: symbfitrs from PyPI
+        run: |
+          uv pip install "symbfitrs==0.4.0"
+          uv run --no-sync python -c "import symbfitrs, sys; sys.exit(symbfitrs.__version__ != '0.4.0')"
+      - run: lscpu && free -m
+      - shell: bash
+        run: taskset -c 0 uv run --no-sync python -m bench.competitive.experiments.r10_mixtures --family ${{ matrix.family }} --out out 2>&1 | tee log-${{ matrix.family }}.txt
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r10-${{ matrix.family }}
+          path: |
+            out
+            log-${{ matrix.family }}.txt
