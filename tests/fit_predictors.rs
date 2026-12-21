@@ -69,3 +69,21 @@ fn nonfinite_link_does_not_report_a_solution() {
     assert!(tr.best_theta.is_none());
     assert_eq!(tr.n_nonfinite, 1);
 }
+
+#[test]
+fn noisy_fit_over_several_row_blocks_converges_to_the_minimum() {
+    // 1,100 rows span three blocks. The alternating noise keeps the residual nonzero.
+    let link = compile("tanh(z)", &[], None).unwrap();
+    let a = DMatrix::from_fn(1100, 3, |i, j| ((i * (j + 2)) as f64).sin());
+    let y = (&a * DVector::from_column_slice(&[0.5, -0.3, 0.2])).map(f64::tanh)
+        + DVector::from_fn(1100, |i, _| 0.1 - 0.2 * (i % 2) as f64);
+    let (status, tr) = link
+        .fit_predictors(&a, y.as_slice(), &[0.; 3], 2000.)
+        .unwrap();
+    assert_eq!((status, tr.reason), (Status::Converged, "ftol"));
+    let f = (&a * DVector::from_vec(tr.best_theta.unwrap())).map(f64::tanh);
+    let r = &f - y;
+    assert!((r.norm_squared() / 1100. - tr.best_loss).abs() < 1e-15);
+    let gradient = a.tr_mul(&r.zip_map(&f, |r, f| r * (1. - f * f)));
+    assert!(gradient.amax() < 1e-5 * r.norm(), "{gradient}");
+}
