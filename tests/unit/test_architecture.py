@@ -48,8 +48,8 @@ BUDGETS = {
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
-    # +11 (awaiting owner approval, #304 follow-up): runs and sums the solve split.
-    "src/driver.rs": 411,
+    # +8 (awaiting owner approval, #304 follow-up): runs and sums the solve split.
+    "src/driver.rs": 408,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,

@@ -284,12 +284,9 @@ impl StartCtx<'_> {
                 self.expired.or(deadline),
             );
         }
-        let split = f64::NAN; // unless measured below; `fit_one` fills 0 and 2
-        let mut timing = clock.map(|t| [0.0, ms(t), 0.0, split, split]);
+        let mut timing = clock.map(|t| [0.0, ms(t), 0.0, 0.0, 0.0]); // `fit_one` fills 0 and 2
         let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
-        if self.options.timing > 1 {
-            crate::clock::start();
-        }
+        crate::clock::start(self.options.timing > 1);
         let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
             Some(opts) => fit_with(prob, &theta0, &mut tr, opts),
             None => fit(prob, &theta0, &mut tr),
@@ -302,7 +299,7 @@ impl StartCtx<'_> {
                 .unwrap_or_default();
             Status::Failure(format!("panicked: {msg}"))
         });
-        if let Some(t) = timing.as_mut().filter(|_| self.options.timing > 1) {
+        if let Some(t) = &mut timing {
             [t[3], t[4]] = crate::clock::take();
         }
         let (message, reason) = match &status {

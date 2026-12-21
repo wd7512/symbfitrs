@@ -267,7 +267,7 @@ class Model:
         `trace=True` records the winner's iterates, and `timing=True` or "split" times the phases
         (`FitResult.timing`). `max_steps=k` is another name for `max_iterations` (status
         "max_iterations") and wins when both are given; the cap is per start."""
-        start = timing and perf_counter()
+        start = perf_counter() if timing else 0.0
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
@@ -286,7 +286,7 @@ class Model:
     ) -> FitResult:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds`/`transforms`,
         work limits, tolerances, `step_limit` and `timing` as in `fit`."""
-        start = timing and perf_counter()
+        start = perf_counter() if timing else 0.0
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)

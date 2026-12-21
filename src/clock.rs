@@ -20,7 +20,7 @@ mod off {
         Phase
     }
 
-    pub(crate) fn start() {}
+    pub(crate) fn start(_: bool) {}
 
     /// NaN: not measured.
     pub(crate) fn take() -> [f64; 2] {
@@ -35,13 +35,14 @@ mod on {
 
     thread_local!(static SPLIT: Cell<Option<[f64; 2]>> = const { Cell::new(None) });
 
-    pub(crate) fn start() {
-        SPLIT.set(Some([0.0; 2]));
+    /// Times the phases from here to [`take`] if `split`.
+    pub(crate) fn start(split: bool) {
+        SPLIT.set(split.then_some([0.0; 2]));
     }
 
-    /// Milliseconds per phase since [`start`], which this ends.
+    /// Milliseconds per phase since [`start`], which this ends; NaN if it did not split.
     pub(crate) fn take() -> [f64; 2] {
-        SPLIT.take().unwrap_or_default()
+        SPLIT.take().unwrap_or([f64::NAN; 2])
     }
 
     /// Adds the time until it is dropped to one phase.
