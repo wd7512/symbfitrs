@@ -40,6 +40,11 @@ unchanged, so no recalibration is needed.
 
 Panel v6 stores only the additions to v5. Both files and both resolved
 blocks are independently pinned. The ledger identifies their ordered pair.
+
+Panel v7 adds noisy fits scored at the audit's strict parameter tolerance to
+the frontier only: every case of ``workload.settle_pool`` that the release
+evidence never solves and that finishes within ``COMFORT``. The timed panel is
+unchanged, so no recalibration is needed (``docs/calibration/panel-v7.md``).
 """
 
 import argparse
@@ -52,16 +57,20 @@ from pathlib import Path
 from .quality import FINISHED, solved
 from .workload import (
     NOISE_SHA256,
+    SETTLE_SHA256,
     build_compact_v4_workload,
     build_compact_v5_workload,
     build_compact_v6_workload,
     build_compact_workload,
     canonical,
     noise_cases,
+    settle_cases,
+    settle_pool,
 )
 
 PANEL_DIR = Path(__file__).resolve().parents[1] / "panel"
 PANEL_FILE = PANEL_DIR / "panel-v6.json"
+SETTLE_FILE = PANEL_DIR / "panel-v7.json"
 PANEL_V5_FILE = PANEL_DIR / "panel-v5.json"
 PANEL_V4_FILE = PANEL_DIR / "panel-v4.json"
 COMFORT = 0.25
@@ -102,7 +111,8 @@ FRONTIER_SHA256 = "594cae5c7557b88ad58192f592d59f184f8307198716ee3a7821904767023
 PANEL_V5_FILE_SHA256 = "7514d81ee18ae54d497160a696137135d7c7822fc228f9217062b036295b5dda"
 PANEL_V4_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa"
 PANEL_FILE_SHA256 = "df5896daac5c5ab5180636f4fa9d0798df2cbdc9750e5b5ff50e8f0b564dbb7e"
-PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256])
+SETTLE_FILE_SHA256 = "8abed687cff1cdf009e6206be86e725e2c96dd695387c433b243dd05bfa7fe8d"
+PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256, SETTLE_SHA256])
 
 
 def stratum(case_id: str) -> str:
@@ -235,11 +245,22 @@ def load(path: Path = PANEL_FILE, pinned: bool = True) -> dict:
     spec["panel"].extend(addition["repeats"])
     spec["stc"].extend(addition["stc"])
     spec["repeats"].update(addition["repeats"])
+    settle = _read(SETTLE_FILE, SETTLE_FILE_SHA256)
+    spec["version"] = settle["version"]
+    spec["source"] |= {"settle": settle["source"]}
+    spec["frontier"].extend(settle["frontier"])
+    spec["frontier_stc"].extend(settle["frontier_stc"])
     return spec
 
 
+def build_compact_v7_workload() -> list[dict]:
+    """The v6 workload plus the pinned strict-tolerance noisy frontier cases."""
+    listed = _read(SETTLE_FILE, SETTLE_FILE_SHA256)["frontier"]
+    return build_compact_v6_workload() + settle_cases(listed)
+
+
 def resolve(ids: list[str], workload: list[dict] | None = None) -> list[dict]:
-    by_id = {case["id"]: case for case in (workload or build_compact_v6_workload())}
+    by_id = {case["id"]: case for case in (workload or build_compact_v7_workload())}
     missing = [cid for cid in ids if cid not in by_id]
     if missing:
         raise ValueError(f"panel ids missing from the workload: {missing[:5]}")
@@ -258,16 +279,19 @@ def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
     Returns ``timed`` (panel cases, with ``repeats``) and ``frontier``.
     """
     spec = load()
-    workload = workload or build_compact_v6_workload()
+    workload = workload or build_compact_v7_workload()
     pins = {"panel": PANEL_V5_SHA256, "stc": STC_V5_SHA256, "frontier": FRONTIER_SHA256}
     resolved = {name: resolve(spec[name], workload) for name in pins}
     for name, pin in pins.items():
-        base = [c for c in resolved[name] if not c["id"].startswith("noise_audit/")]
+        base = [c for c in resolved[name] if not c["id"].startswith(("noise_audit/", "settle/"))]
         if canonical(base) != pin:
             raise ValueError(f"panel-v5 {name} cases changed: a new panel version is required")
     noise = [c for c in resolved["panel"] if c["id"].startswith("noise_audit/")]
     if canonical(noise) != NOISE_SHA256:
         raise ValueError("panel-v6 noise cases changed: a new panel version is required")
+    settle = [c for c in resolved["frontier"] if c["id"].startswith("settle/")]
+    if canonical(settle) != SETTLE_SHA256:
+        raise ValueError("panel-v7 settle cases changed: a new panel version is required")
     timed = resolved["stc" if stage == "stc" else "panel"]
     frontier = resolve(spec["frontier_stc"], workload) if stage == "stc" else resolved["frontier"]
     repeats = spec["repeats"]
@@ -286,9 +310,11 @@ def _evidence(args):
         "v4": build_compact_v4_workload,
         "v5": build_compact_v5_workload,
         "v6": build_compact_v6_workload,
+        "v7": build_compact_v7_workload,
         "noise": noise_cases,
+        "settle": settle_pool,
     }
-    cases = builders[getattr(args, "workload", "v6")]()
+    cases = builders[getattr(args, "workload", "v7")]()
     path = write_cases(cases, args.out.with_suffix(".cases.json"))
     runs = []
     with worker(args.python, path) as proc:
@@ -329,6 +355,27 @@ def build_noise(evidence: Path, source: str):
         },
         "stc": chosen["stc"],
         "repeats": v4_repeats(chosen["repeats"]),
+    }
+
+
+def build_settle(evidence: Path, source: str):
+    """The v7 frontier additions from release evidence over ``settle_pool``."""
+    content = evidence.read_bytes()
+    doc = json.loads(content)
+    runs = doc["runs"]
+    if doc["mult"] != 1 or len(runs) < 3:
+        raise ValueError("need at least three runs at the normal budget")
+    frontier = select(settle_pool(), runs)["frontier"]
+    return {
+        "version": 7,
+        "source": {
+            "base": PANEL_FILE_SHA256,
+            "build": source,
+            "runs": len(runs),
+            "evidence_sha256": hashlib.sha256(content).hexdigest(),
+        },
+        "frontier": frontier,
+        "frontier_stc": frontier[::STC_STEP],
     }
 
 
@@ -416,7 +463,8 @@ def main(argv=None):
     ev = sub.add_parser("evidence", help="record quality runs of one installed build")
     ev.add_argument("--python", required=True, help="the build's venv interpreter")
     ev.add_argument("--runs", type=int, default=3)
-    ev.add_argument("--workload", choices=("compact", "v4", "v5", "v6", "noise"), default="v6")
+    workloads = ("compact", "v4", "v5", "v6", "v7", "noise", "settle")
+    ev.add_argument("--workload", choices=workloads, default="v7")
     ev.add_argument("--mult", type=float, default=1.0, help="deadline multiple of the budget")
     ev.add_argument("--out", type=Path, required=True)
     bd = sub.add_parser("build", help="write panel-v5.json from piecewise evidence files")
@@ -425,6 +473,9 @@ def main(argv=None):
     noise = sub.add_parser("build-noise", help="write panel-v6.json from noise evidence")
     noise.add_argument("evidence", type=Path)
     noise.add_argument("--source", required=True)
+    settle = sub.add_parser("build-settle", help="write panel-v7.json from settle evidence")
+    settle.add_argument("evidence", type=Path)
+    settle.add_argument("--source", required=True)
     cs = sub.add_parser("cases", help="write one stage's resolved cases as JSON")
     cs.add_argument("--stage", choices=("stc", "ltc"), required=True)
     cs.add_argument("--out", type=Path, required=True)
@@ -432,6 +483,10 @@ def main(argv=None):
     if args.action == "build-noise":
         spec = build_noise(args.evidence, args.source)
         PANEL_FILE.write_text(json.dumps(spec, indent=1) + "\n")
+        return
+    if args.action == "build-settle":
+        spec = build_settle(args.evidence, args.source)
+        SETTLE_FILE.write_text(json.dumps(spec, indent=1) + "\n")
         return
     if args.action == "cases":
         args.out.write_text(json.dumps(stage_cases(args.stage), allow_nan=False))

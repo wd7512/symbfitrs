@@ -1,7 +1,8 @@
 # Paired synthetic benchmarks
 
 The standard chart sweep includes `noise_audit` alongside the noise-free
-`synthetic_scale` parameter-count sweep. [Panel v6](../docs/calibration/panel-v6.md)
+`synthetic_scale` parameter-count sweep. [Panel v7](../docs/calibration/panel-v7.md) adds strict-tolerance noisy fits to the gate's frontier.
+[Panel v6](../docs/calibration/panel-v6.md)
 uses a compact sample of these same noisy observations.
 
 ## What varies

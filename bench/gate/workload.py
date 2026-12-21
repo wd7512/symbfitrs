@@ -455,6 +455,34 @@ def build_compact_v6_workload():
     return build_compact_v5_workload() + noise_cases()
 
 
+# The audit's strict recovery target. Noisy panel cases use 1e-4, which a fit that
+# stops while its parameters are still moving already meets.
+SETTLE_TOL = 1e-6
+SETTLE_SHA256 = "08a93297e35e8f2f3a2e386ef3160c8b5eb964698009c3aca5586da46332fc8e"
+
+
+def settle_pool():
+    """Every eligible gated-law noise-audit case, scored at ``SETTLE_TOL``.
+
+    Eligibility is that of ``noise_cases`` (gated law, screened optimum). Membership in
+    the gate is decided from release evidence (``panel.build_settle``).
+    """
+    return [
+        asdict(case)
+        | {"id": case.id.replace("noise_audit/", "settle/", 1), "param_tol": SETTLE_TOL}
+        for case in _suite("noise_audit", 25.0)
+        if case.id.split("/")[2] in GATED_NOISE and case.truth is not None
+    ]
+
+
+def settle_cases(ids):
+    """The pool cases the panel file lists, pinned."""
+    rows = [row for row in settle_pool() if row["id"] in set(ids)]
+    if canonical(rows) != SETTLE_SHA256:
+        raise ValueError("the panel-v7 settle workload changed")
+    return rows
+
+
 def valid(record):
     return (
         record.get("status") in STATUSES
