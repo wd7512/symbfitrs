@@ -7,7 +7,8 @@ Every case is compiled once, warmed, then fitted on one core in four ways, each 
   (wall minus the fit's own ``time_ms``). Only this one is free of measurement cost.
 * ``timing=True``: the bind, estimators and solve phases.
 * ``timing="split"``: the shares of the solve spent in model evaluation and linear algebra.
-  Its clock reads lengthen small fits, so only shares are taken from it.
+  Its clock reads lengthen small fits, so only shares are taken from it. It needs a build with
+  the ``split`` feature; without one those two columns are empty.
 * ``fit_with_history(timing=True)``: the share of the solve left after the case's target loss
   was first reached (with several starts, the winning start's history).
 
@@ -98,8 +99,8 @@ def profile_case(case: dict, calls: int) -> dict:
 
     splits = [model.fit(x, y, timing="split", **kw).timing for _ in range(calls)]
     for name in ("model", "linalg"):
-        shares = (t[f"solve_{name}"] / t["solve"] for t in splits)
-        row[f"{name}_pct"] = 100 * statistics.median(shares)
+        shares = [t[f"solve_{name}"] / t["solve"] for t in splits if f"solve_{name}" in t]
+        row[f"{name}_pct"] = 100 * statistics.median(shares) if shares else None
 
     after = []
     for _ in range(calls):
@@ -151,6 +152,8 @@ def main(argv=None):
     print(f"symbfitrs {symbfitrs.__version__}, {args.stage} cases, {args.calls} fits each")
     if left_out:
         print(f"Left out {left_out} PSTR cases: run `python -m bench.fetch_pstr` to include them.")
+    if rows and rows[0]["model_pct"] is None:
+        print("No solve split: this build lacks the `split` feature (see the how-to).")
     print()
     print(summarise(rows))
 

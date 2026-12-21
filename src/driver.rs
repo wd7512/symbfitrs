@@ -64,7 +64,7 @@ pub struct FitOptions {
     /// Record the start and every accepted iterate of the winning start (`FitResult.trace`).
     pub trace: bool,
     /// Time the fit (`FitResult.timing`): 0 reads no clock, 1 times its phases, 2 also splits
-    /// the solve, which adds clock reads inside the solver and so lengthens small fits.
+    /// the solve in a build with the `split` feature (its clock reads lengthen small fits).
     pub timing: u8,
 }
 
@@ -166,7 +166,7 @@ pub struct FitResult {
     /// `[bind, estimators, solve, solve_model, solve_linalg]` in ms over every start (`None`
     /// unless timed). The first three sum to `time_ms`: validating and binding the data,
     /// improving the starts, then everything else. The last two are parts of `solve`, NaN
-    /// unless split: model and Jacobian evaluation, and factorisations, step solves and
+    /// unless split in a `split` build: model and Jacobian evaluation, and factorisations, step solves and
     /// projections.
     pub timing: Option<[f64; 5]>,
 }

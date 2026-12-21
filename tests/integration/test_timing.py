@@ -13,6 +13,12 @@ MODEL = sf.compile("a*exp(-b*x) + c")
 STARTS = [[1.0, 1.0, 0.0], [3.0, 2.0, 1.0]]
 
 
+needs_split = pytest.mark.skipif(
+    "solve_model" not in MODEL.fit(X, Y, timing="split").timing,
+    reason="needs maturin develop --features python,split",
+)
+
+
 def _pool(x, y, *, p0, **kw):
     return sf.Pool(2).fit_many([(MODEL, x, y, p0)], progress=False, **kw)[0]
 
@@ -68,6 +74,7 @@ def test_python_time_grows_with_the_conversion_work():
     assert python(x, y) > 3 * python(X, Y)
 
 
+@needs_split
 def test_solve_split_times_both_parts_and_a_later_fit_starts_from_zero():
     # Fits on one thread reuse its accumulators: a second fit must not inherit the first's.
     def split(x, y):
@@ -81,6 +88,13 @@ def test_solve_split_times_both_parts_and_a_later_fit_starts_from_zero():
     assert split(X[::100], Y[::100])[0] < large[0] / 3
 
 
+def test_split_level_without_the_feature_reports_the_phases_only():
+    phases = MODEL.fit(X, Y, p0=STARTS[0], timing="split").timing
+    assert {"bind", "estimators", "solve", "python"} <= set(phases)
+    assert ("solve_model" in phases) == ("solve_linalg" in phases)
+
+
+@needs_split
 @pytest.mark.parametrize("fit", [MODEL.fit, MODEL.fit_with_history, _pool])
 @pytest.mark.parametrize("p0", [STARTS[0], STARTS], ids=["one-start", "multi-start"])
 def test_split_adds_two_parts_of_solve_and_leaves_the_fit_unchanged(fit, p0):

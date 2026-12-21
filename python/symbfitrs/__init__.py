@@ -84,8 +84,8 @@ class FitResult:
     @property
     def timing(self) -> dict[str, float] | None:
         """With `timing=True`, ms spent binding the data, improving the starts and solving (the
-        rest), over every start: they sum to `time_ms`. `timing="split"` adds `solve_model` and
-        `solve_linalg`, parts of `solve`. `python` is the rest of a `Model.fit` call."""
+        rest), over every start: they sum to `time_ms`. In a `split` build, `timing="split"` adds
+        `solve_model` and `solve_linalg`, parts of `solve`. `python` is the rest of a `Model.fit` call."""
         ms = self._extra and self._extra[3] and (*self._extra[3], *self._extra[4:])
         names = ("bind", "estimators", "solve", "solve_model", "solve_linalg", "python")
         return {k: v for k, v in zip(names, ms, strict=False) if v == v} if ms else None

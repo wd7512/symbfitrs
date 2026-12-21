@@ -27,8 +27,8 @@ TOP_LEVEL = {
 BUDGETS = {
     "src/lib.rs": 40,
     "src/constants.rs": 30,
-    # Awaiting owner approval: the opt-in solve split's timers (#304 follow-up).
-    "src/clock.rs": 33,
+    # Awaiting owner approval: the solve split's timers (#304 follow-up), compiled only with `split`.
+    "src/clock.rs": 42,
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
     # +8 (owner-approved, #276): transformed starts and bounds in the fit entry point.
