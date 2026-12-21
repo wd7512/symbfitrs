@@ -11,6 +11,7 @@ import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
+from time import perf_counter
 
 import numpy as np
 
@@ -48,7 +49,8 @@ class FitResult:
     steps: int = 0
     n_nonfinite: int = 0
     # (history, trace, starts, timing) as Rust returned them, or None when all four are: one field
-    # keeps the frozen dataclass as cheap to build as before. starts None means one start.
+    # keeps the frozen dataclass as cheap to build as before. starts None means one start; a
+    # timed `Model.fit` appends the ms it spent in Python.
     _extra: tuple | None = field(default=None, repr=False)
     reason: str = ""
 
@@ -81,9 +83,11 @@ class FitResult:
     @property
     def timing(self) -> dict[str, float] | None:
         """With `timing=True`, ms spent binding the data, improving the starts and solving (the
-        rest), over every start; they sum to `time_ms`. None otherwise."""
-        ms = self._extra and self._extra[3]
-        return None if ms is None else dict(zip(("bind", "estimators", "solve"), ms, strict=True))
+        rest), over every start: they sum to `time_ms`. `python` is the rest of a `Model.fit` call
+        (checks, conversion, building the result); `Pool` jobs share one call and lack it."""
+        ms = self._extra and self._extra[3] and (*self._extra[3], *self._extra[4:])
+        names = ("bind", "estimators", "solve", "python")
+        return dict(zip(names, ms, strict=False)) if ms else None
 
     @property
     def converged(self) -> bool:
@@ -188,7 +192,7 @@ def _budget(budget_ms, max_iterations, max_nfev):
     return (None if budget_ms is None else float(budget_ms), max_iterations, max_nfev)
 
 
-def _result(raw) -> FitResult:
+def _result(raw, start: float = 0.0) -> FitResult:
     # Fill __dict__ directly: the frozen __init__'s per-field object.__setattr__ cost ~0.5 µs
     # per fit, a visible share of small fits (FitResult has no __post_init__ to skip).
     names, params, loss, status, message, reason, (nfev, ms, steps, nonfinite, extra) = raw
@@ -206,6 +210,8 @@ def _result(raw) -> FitResult:
         _extra=extra,
         reason=reason,
     )
+    if start:  # a timed call: add its wall time outside Rust's `time_ms`
+        result.__dict__["_extra"] = (*extra, (perf_counter() - start) * 1e3 - ms)
     return result
 
 
@@ -257,9 +263,10 @@ class Model:
 
         A 2-D `p0` fits each row in turn with an equal share of the budget left; the lowest loss
         wins (`FitResult` says which fields cover every start and which only the winner).
-        `trace=True` records the winner's iterates in `FitResult.trace`, and `timing=True` splits
-        `time_ms` by phase in `FitResult.timing`. `max_steps=k` is `max_iterations` under another
+        `trace=True` records the winner's iterates in `FitResult.trace`; `timing=True` splits the
+        call's time by phase in `FitResult.timing`. `max_steps=k` is `max_iterations` under another
         name (status "max_iterations") and wins when both are given; the cap is per start."""
+        start = timing and perf_counter()
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
@@ -269,7 +276,7 @@ class Model:
             return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf, ftol, xtol, gtol))
         max_iterations = _max_steps(max_steps, max_iterations)
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace, timing))
+        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace, timing), start)
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
@@ -278,11 +285,12 @@ class Model:
     ) -> FitResult:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds`/`transforms`,
         work limits, tolerances, `step_limit` and `timing` as in `fit`."""
+        start = timing and perf_counter()
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, False, timing))
+        return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, False, timing), start)
     # fmt: on
 
     def _evaluate(self, x, params, jacobian):
@@ -323,9 +331,8 @@ class Model:
         viol = np.where(np.isfinite(values), np.maximum(lo - values, values - hi).clip(0), np.inf)
         i = int(np.argmax(viol))
         worst = float(viol[i])
-        worst_value = float(values[i]) if worst else None
-        n_nonfinite = int((~np.isfinite(values)).sum())
-        report = BoundsReport(worst == 0, i if worst else None, worst_value, worst, n_nonfinite)
+        at = (i, float(values[i])) if worst else (None, None)
+        report = BoundsReport(worst == 0, *at, worst, int((~np.isfinite(values)).sum()))
         if mode == "reject" and not report.feasible:
             error = ValueError(f"output bounds violated at grid index {report.worst_index}")
             error.report = report  # ty: ignore[missing-attribute]
@@ -407,10 +414,9 @@ class Pool:
     ) -> list[FitResult]:
         """Jobs are (expr_or_model, x, y[, p0[, weights[, bounds]]]). Results come back in
         job order; a job that cannot run gets status "error" instead of stopping the batch.
-        Each job's budget starts when a thread picks it up; `budget_ms=None` drops the deadline
-        and then requires `max_iterations`, `max_nfev` or `max_steps` (counted as in
-        `Model.fit`), per job.
-        Repeated expressions are compiled once.
+        Each job's budget starts when a thread picks it up; `budget_ms=None` drops the deadline and
+        then requires `max_iterations`, `max_nfev` or `max_steps` (counted as in `Model.fit`), per
+        job. Repeated expressions are compiled once.
 
         `bounds={name: (lo, hi)}` applies to every job whose parameters include `name`; a name
         that matches no job raises ValueError. A job's own `bounds` overrides the shared `bounds`
@@ -435,13 +441,9 @@ class Pool:
                     expr = ""
                 else:
                     model, names = None, variables
-                    if not bounds and not own:
-                        params = []
-                    else:
-                        key = (expr, tuple(names))
-                        if key not in params_cache:
-                            params_cache[key] = _core.compile(expr, names, None).params
-                        params = params_cache[key]
+                    if (bounds or own) and expr not in params_cache:
+                        params_cache[expr] = _core.compile(expr, names, None).params
+                    params = params_cache.get(expr, [])
                 job_bounds = None
                 if bounds or own:
                     seen.update(params)
@@ -452,10 +454,9 @@ class Pool:
             except (ValueError, TypeError) as e:  # e.g. a malformed p0: only this job fails
                 errors[i] = str(e)
                 raw.append((None, "", [], ([], b"", None, None), None))
-        if bounds:
-            missing = sorted(set(bounds) - seen)
-            if missing:
-                raise ValueError(f"no job has parameter {missing[0]!r}")
+        missing = sorted(set(bounds) - seen)
+        if missing:
+            raise ValueError(f"no job has parameter {missing[0]!r}")
         bar = None
         if progress:
             from tqdm.auto import tqdm
