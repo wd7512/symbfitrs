@@ -1,0 +1,21 @@
+# Profile where a fit spends its time
+
+One command runs the gate's timed cases and prints a table per case family:
+
+```sh
+uv run python -m bench.prepare        # once: unpack the bundled data
+uv run python -m bench.fetch_pstr     # once, optional: 16 more cases
+uv run python -m bench.profile_fits   # one to two minutes
+```
+
+`--stage stc` takes the short gate subset, `--every 8` every eighth case, and `--json rows.json`
+keeps the per-case rows. Like the gate, it passes each case's starts and weights as lists, so
+`python` includes converting them: arrays are cheaper. Run it on a quiet machine, and compare two builds only on the same one.
+It is a guide to where to look: only the [gate](../../CONTRIBUTING.md#what-the-gate-measures)
+decides whether a change is faster.
+
+For a single fit, ask for the same phases directly:
+
+```python
+model.fit(x, y, timing=True).timing     # bind, estimators, solve, python (ms)
+```

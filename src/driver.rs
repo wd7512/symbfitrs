@@ -63,6 +63,8 @@ pub struct FitOptions {
     pub step_limit: Option<f64>,
     /// Record the start and every accepted iterate of the winning start (`FitResult.trace`).
     pub trace: bool,
+    /// Time the fit's phases (`FitResult.timing`); no clock is read for it when `false`.
+    pub timing: bool,
 }
 
 impl Default for FitOptions {
@@ -86,6 +88,7 @@ impl FitOptions {
             gtol: None,
             step_limit: None,
             trace: false,
+            timing: false,
         }
     }
 }
@@ -134,7 +137,7 @@ fn solver_opts(p: usize, o: &FitOptions, has_xf: bool) -> Result<Opts, String> {
     Ok(opts)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct FitResult {
     /// Parameter names, in the order of `params`.
     pub names: Vec<String>,
@@ -159,6 +162,9 @@ pub struct FitResult {
     /// Final loss and parameters of every start, in order; empty for one start (the result).
     pub start_losses: Vec<f64>,
     pub start_params: Vec<Vec<f64>>,
+    /// `[bind, estimators, solve]` in ms over every start, summing to `time_ms` (`None` unless
+    /// timed): validating and binding the data, improving the starts, then everything else.
+    pub timing: Option<[f64; 3]>,
 }
 
 impl FitResult {
@@ -216,6 +222,10 @@ fn try_tanh_start(
     }
 }
 
+fn ms(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1e3
+}
+
 fn p0_error(got: usize, p: usize) -> String {
     format!("p0 has {got} values, the model has {p} parameters")
 }
@@ -250,6 +260,7 @@ impl StartCtx<'_> {
     /// Fit one start under `deadline`: structural estimators first, then the solver.
     fn run(&self, prob: &mut Problem, theta0: Vec<f64>, deadline: Option<Instant>) -> FitResult {
         let mut theta0 = theta0;
+        let clock = self.options.timing.then(Instant::now);
         if self.physical {
             if let (Some((sx, sy)), Some(det)) = (self.spec.as_ref(), &self.c.spectral) {
                 let start = crate::spectral::Start {
@@ -269,6 +280,7 @@ impl StartCtx<'_> {
                 self.expired.or(deadline),
             );
         }
+        let timing = clock.map(|t| [0.0, ms(t), 0.0]); // `fit_one` fills in the rest
         let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
         let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
             Some(opts) => fit_with(prob, &theta0, &mut tr, opts),
@@ -289,21 +301,19 @@ impl StartCtx<'_> {
         };
         let loss = tr.best_theta.as_ref().map_or(f64::NAN, |_| tr.best_loss);
         FitResult {
-            names: Vec::new(),
             params: tr.best_theta.unwrap_or(theta0),
             loss,
             status: status.kind(),
             reason,
             message,
             nfev: tr.nfev,
-            time_ms: 0.0,
             steps: tr.steps,
             n_nonfinite: tr.n_nonfinite,
             history_ms: tr.hist_t_ms,
             history_loss: tr.hist_loss,
             trace: tr.trace,
-            start_losses: Vec::new(),
-            start_params: Vec::new(),
+            timing,
+            ..FitResult::default()
         }
     }
 }
@@ -363,6 +373,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .flatten()
         .map(|sign| (sign, data.y.clone(), data.w.clone()));
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    let bind_ms = options.timing.then(|| ms(t0));
     let ctx = StartCtx {
         c,
         options,
@@ -378,9 +389,13 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         starts.insert(0, first);
         best_of(&ctx, &mut prob, starts, t0)
     };
+    let time_ms = ms(t0);
     Ok(FitResult {
         names: c.params.clone(),
-        time_ms: t0.elapsed().as_secs_f64() * 1e3,
+        time_ms,
+        timing: bind_ms
+            .zip(r.timing)
+            .map(|(bind, [_, est, _])| [bind, est, time_ms - bind - est]),
         ..r
     })
 }
@@ -394,32 +409,26 @@ fn best_of(
     t0: Instant,
 ) -> FitResult {
     let k = starts.len();
-    let (mut best, mut start_losses, mut start_params) = (
-        None::<FitResult>,
-        Vec::with_capacity(k),
-        Vec::with_capacity(k),
-    );
-    let (mut nfev, mut n_nonfinite) = (0, 0);
+    let mut best = None::<FitResult>;
+    let (mut start_losses, mut start_params) = (Vec::with_capacity(k), Vec::with_capacity(k));
+    let (mut nfev, mut n_nonfinite, mut estimators) = (0, 0, 0.0);
     for (i, theta0) in starts.into_iter().enumerate() {
-        let now = Instant::now();
-        let left = ctx.options.budget_ms - now.duration_since(t0).as_secs_f64() * 1e3;
-        let deadline = fit_deadline(now, left / (k - i) as f64);
+        let left = ctx.options.budget_ms - ms(t0);
+        let deadline = fit_deadline(Instant::now(), left / (k - i) as f64);
         let r = ctx.run(prob, theta0, deadline);
         (nfev, n_nonfinite) = (nfev + r.nfev, n_nonfinite + r.n_nonfinite);
+        estimators += r.timing.map_or(0.0, |t| t[1]);
         start_losses.push(r.loss);
         start_params.push(r.params.clone());
-        if best
-            .as_ref()
-            .is_none_or(|b| r.loss < b.loss || b.loss.is_nan())
-        {
+        let better = |b: &FitResult| r.loss < b.loss || b.loss.is_nan();
+        if best.as_ref().is_none_or(better) {
             best = Some(r);
         }
     }
     let mut r = best.expect("at least one start");
-    r.nfev = nfev;
-    r.n_nonfinite = n_nonfinite;
-    r.start_losses = start_losses;
-    r.start_params = start_params;
+    (r.nfev, r.n_nonfinite) = (nfev, n_nonfinite);
+    r.timing = r.timing.map(|_| [0.0, estimators, 0.0]);
+    (r.start_losses, r.start_params) = (start_losses, start_params);
     r
 }
 
@@ -449,19 +458,14 @@ pub fn fit_many(
     let slots: Vec<_> = jobs
         .into_iter()
         .map(|job| {
-            let FitJob {
-                model,
-                data,
-                options,
-            } = job;
-            let model = match model {
+            let model = match job.model {
                 FitModel::Expression(e, v) => models
                     .entry((e, v))
                     .or_insert_with_key(|(e, v)| compile(e, v, None).map(Arc::new))
                     .clone(),
                 FitModel::Compiled(c) => Ok(c),
             };
-            Mutex::new(Some((model, data, options)))
+            Mutex::new(Some((model, job.data, job.options)))
         })
         .collect();
     let results: Vec<_> = slots

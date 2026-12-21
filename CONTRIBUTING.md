@@ -48,8 +48,8 @@ Most PRs take one of two paths. Both start from the current baseline: the
 Both score each problem against one of three objectives: parameter recovery, a fixed
 reference loss, or the best loss found.
 
-**Make fitting faster.** Profile one of the panel's slower families or a frontier case and
-change the solver. Open the PR with `Gate: speed`. It passes only if no panel case is lost
+**Make fitting faster.** [Profile](docs/how-to/how-to-profile-fits.md) one of the panel's slower
+families or a frontier case and change the solver. Open the PR with `Gate: speed`. It passes only if no panel case is lost
 and the full panel is at least 1% faster across three runners. Run `uv run gate` first, and
 report the cost in lines as described under [Keep it lean](#keep-it-lean).
 
