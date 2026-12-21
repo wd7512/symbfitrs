@@ -63,6 +63,23 @@ pub struct FitOptions {
     pub step_limit: Option<f64>,
     /// Record the start and every accepted iterate of the winning start (`FitResult.trace`).
     pub trace: bool,
+    /// Enable phase-level timing breakdown (`FitResult.timing`). Zero overhead when `false`.
+    pub profile: bool,
+}
+
+/// Phase-level timing breakdown, populated when `FitOptions.profile` is `true`.
+#[derive(Clone, Debug, Default)]
+pub struct TimingBreakdown {
+    /// Time to bind data to tapes (`Problem::new`).
+    pub bind_ms: f64,
+    /// Time for routing classification.
+    pub route_ms: f64,
+    /// Time for structural estimators (spectral, tanh, shape starts).
+    pub estimators_ms: f64,
+    /// Time in the solver (LM iterations, linear solves).
+    pub solve_ms: f64,
+    /// Total fit time (same as `FitResult.time_ms`).
+    pub total_ms: f64,
 }
 
 impl Default for FitOptions {
@@ -86,6 +103,7 @@ impl FitOptions {
             gtol: None,
             step_limit: None,
             trace: false,
+            profile: false,
         }
     }
 }
@@ -159,6 +177,8 @@ pub struct FitResult {
     /// Final loss and parameters of every start, in order; empty for one start (the result).
     pub start_losses: Vec<f64>,
     pub start_params: Vec<Vec<f64>>,
+    /// Phase-level timing breakdown (`Some` only when `FitOptions.profile` is `true`).
+    pub timing: Option<TimingBreakdown>,
 }
 
 impl FitResult {
@@ -250,6 +270,10 @@ impl StartCtx<'_> {
     /// Fit one start under `deadline`: structural estimators first, then the solver.
     fn run(&self, prob: &mut Problem, theta0: Vec<f64>, deadline: Option<Instant>) -> FitResult {
         let mut theta0 = theta0;
+        let profile = self.options.profile;
+        let mut timing = profile.then(TimingBreakdown::default);
+
+        let estimators_start = profile.then(Instant::now);
         if self.physical {
             if let (Some((sx, sy)), Some(det)) = (self.spec.as_ref(), &self.c.spectral) {
                 let start = crate::spectral::Start {
@@ -269,7 +293,12 @@ impl StartCtx<'_> {
                 self.expired.or(deadline),
             );
         }
+        if let (Some(t), Some(start)) = (&mut timing, estimators_start) {
+            t.estimators_ms = start.elapsed().as_secs_f64() * 1e3;
+        }
+
         let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
+        let solve_start = profile.then(Instant::now);
         let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
             Some(opts) => fit_with(prob, &theta0, &mut tr, opts),
             None => fit(prob, &theta0, &mut tr),
@@ -282,6 +311,9 @@ impl StartCtx<'_> {
                 .unwrap_or_default();
             Status::Failure(format!("panicked: {msg}"))
         });
+        if let (Some(t), Some(start)) = (&mut timing, solve_start) {
+            t.solve_ms = start.elapsed().as_secs_f64() * 1e3;
+        }
         let (message, reason) = match &status {
             Status::Failure(m) => (m.clone(), ""),
             Status::Converged => (String::new(), tr.reason),
@@ -304,6 +336,7 @@ impl StartCtx<'_> {
             trace: tr.trace,
             start_losses: Vec::new(),
             start_params: Vec::new(),
+            timing,
         }
     }
 }
@@ -362,7 +395,9 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         .then(|| crate::tanh_init::root_sign(&c.f))
         .flatten()
         .map(|sign| (sign, data.y.clone(), data.w.clone()));
+    let bind_start = options.profile.then(Instant::now);
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
+    let bind_ms = bind_start.map(|s| s.elapsed().as_secs_f64() * 1e3).unwrap_or(0.0);
     let ctx = StartCtx {
         c,
         options,
@@ -378,11 +413,17 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         starts.insert(0, first);
         best_of(&ctx, &mut prob, starts, t0)
     };
-    Ok(FitResult {
+    let total_ms = t0.elapsed().as_secs_f64() * 1e3;
+    let mut result = FitResult {
         names: c.params.clone(),
-        time_ms: t0.elapsed().as_secs_f64() * 1e3,
+        time_ms: total_ms,
         ..r
-    })
+    };
+    if let Some(t) = &mut result.timing {
+        t.bind_ms = bind_ms;
+        t.total_ms = total_ms;
+    }
+    Ok(result)
 }
 
 /// Fit every start, each with an equal share of the budget left when it begins. Keep the lowest
@@ -902,5 +943,48 @@ mod tests {
         for (got, want) in free.params.iter().zip([2.0, 0.5, 0.1, 0.3]) {
             assert!((got - want).abs() < 1e-6, "{free:?}");
         }
+    }
+
+    #[test]
+    fn profiling_collects_phase_timings() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let o = c
+            .fit(
+                exp_data(2.0, 0.7, 0.3),
+                &FitOptions {
+                    budget_ms: 100.0,
+                    profile: true,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        let timing = o.timing.expect("timing should be present when profile=true");
+        assert!(timing.bind_ms >= 0.0, "bind_ms: {}", timing.bind_ms);
+        assert!(timing.estimators_ms >= 0.0, "estimators_ms: {}", timing.estimators_ms);
+        assert!(timing.solve_ms >= 0.0, "solve_ms: {}", timing.solve_ms);
+        assert!(timing.total_ms > 0.0, "total_ms: {}", timing.total_ms);
+        assert!(
+            (timing.total_ms - o.time_ms).abs() < 1e-6,
+            "total_ms ({}) should match time_ms ({})",
+            timing.total_ms,
+            o.time_ms
+        );
+    }
+
+    #[test]
+    fn profiling_disabled_by_default() {
+        let c = compile("a*exp(-b*x) + c", &["x".into()], None).unwrap();
+        let o = c
+            .fit(
+                exp_data(2.0, 0.7, 0.3),
+                &FitOptions {
+                    budget_ms: 100.0,
+                    ..FitOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(o.status, "converged", "{o:?}");
+        assert!(o.timing.is_none(), "timing should be None when profile=false");
     }
 }

@@ -62,11 +62,12 @@ fn data((x, y, w, starts): RawData) -> PyResult<Data> {
     })
 }
 
-/// History, trace and every start's (loss, params), each `None` when absent.
+/// History, trace, every start's (loss, params), and optional timing, each `None` when absent.
 type Extra = (
     Option<(Vec<f64>, Vec<f64>)>,
     Option<Vec<Vec<f64>>>,
     Option<(Vec<f64>, Vec<Vec<f64>>)>,
+    Option<(f64, f64, f64, f64, f64)>,
 );
 /// The extras are `None` together in the common fit, so it converts the same six fields as a
 /// fit without them.
@@ -85,8 +86,17 @@ fn out(r: FitResult) -> PyOutcome {
     let history = (!r.history_ms.is_empty()).then_some((r.history_ms, r.history_loss));
     // one start is the result itself: Python rebuilds it, so the common case converts nothing
     let starts = (!r.start_losses.is_empty()).then_some((r.start_losses, r.start_params));
-    let extra = (history.is_some() || r.trace.is_some() || starts.is_some())
-        .then_some((history, r.trace, starts));
+    let timing = r.timing.map(|t| {
+        (
+            t.bind_ms,
+            t.route_ms,
+            t.estimators_ms,
+            t.solve_ms,
+            t.total_ms,
+        )
+    });
+    let extra = (history.is_some() || r.trace.is_some() || starts.is_some() || timing.is_some())
+        .then_some((history, r.trace, starts, timing));
     let stats = (r.nfev, r.time_ms, r.steps, r.n_nonfinite, extra);
     (
         r.names, r.params, r.loss, r.status, r.message, r.reason, stats,
@@ -151,7 +161,7 @@ impl Model {
             .map_err(PyValueError::new_err)
     }
 
-    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None, step_limit=None, trace=false))]
+    #[pyo3(signature = (raw, budget_ms, history, lower=None, upper=None, transforms=None, ftol=None, xtol=None, gtol=None, max_iterations=None, max_nfev=None, step_limit=None, trace=false, profile=false))]
     #[allow(clippy::too_many_arguments)] // the PyO3 signature mirrors `Model.fit`
     fn fit(
         &self,
@@ -169,6 +179,7 @@ impl Model {
         max_nfev: Option<usize>,
         step_limit: Option<f64>,
         trace: bool,
+        profile: bool,
     ) -> PyResult<PyOutcome> {
         let d = data(raw)?;
         let transforms = transforms
@@ -203,6 +214,7 @@ impl Model {
                     gtol,
                     step_limit,
                     trace,
+                    profile,
                 },
             )
         })

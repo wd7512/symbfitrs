@@ -79,6 +79,22 @@ class FitResult:
         return np.asarray(history[1] if history else [])
 
     @property
+    def timing(self) -> dict[str, float] | None:
+        """Phase-level timing breakdown when `profile=True`. Keys: bind_ms, route_ms,
+        estimators_ms, solve_ms, total_ms."""
+        extra = self._extra
+        if not extra or len(extra) < 4 or extra[3] is None:
+            return None
+        bind, route, estimators, solve, total = extra[3]
+        return {
+            "bind_ms": bind,
+            "route_ms": route,
+            "estimators_ms": estimators,
+            "solve_ms": solve,
+            "total_ms": total,
+        }
+
+    @property
     def converged(self) -> bool:
         return self.status == "converged"
 
@@ -228,7 +244,7 @@ class Model:
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
         max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
         transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None,
-        trace: bool = False, max_steps: int | None = None
+        trace: bool = False, max_steps: int | None = None, profile: bool = False
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`, or with
         no deadline when `budget_ms=None` (which then requires `max_iterations`, `max_nfev` or
@@ -255,32 +271,34 @@ class Model:
         `trace=True` returns that start's initial point and every accepted iterate in
         `FitResult.trace`. `max_steps=k` stops a start after k accepted steps with status
         "max_iterations": the same accepted-step cap as `max_iterations`, applied per start, and
-        when both are given `max_steps` is the one that applies."""
+        when both are given `max_steps` is the one that applies. `profile=True` adds a
+        phase-level timing breakdown in `FitResult.timing` (bind, route, estimators, solve,
+        total); zero overhead when `False`."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
         if (budget_ms is not None and max_iterations is None and max_nfev is None
-                and step_limit is None and not trace and max_steps is None):
-            # the plain call: identical to a fit without trace/max_steps
+                and step_limit is None and not trace and max_steps is None and not profile):
+            # the plain call: identical to a fit without trace/max_steps/profile
             return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf, ftol, xtol, gtol))
         max_iterations = _max_steps(max_steps, max_iterations)
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace))
+        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace, profile))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
         max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
-        transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None
+        transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None, profile: bool = False
     ) -> FitResult:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds`/`transforms`,
-        work limits, tolerances and `step_limit` as in `fit`."""
+        work limits, tolerances and `step_limit` as in `fit`. `profile=True` adds phase timing."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
-        if budget_ms is not None and max_iterations is None and max_nfev is None and step_limit is None:
+        if budget_ms is not None and max_iterations is None and max_nfev is None and step_limit is None and not profile:
             return _result(self._core.fit(data, float(budget_ms), True, lower, upper, xf, ftol, xtol, gtol))
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit))
+        return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, False, profile))
     # fmt: on
 
     def _evaluate(self, x, params, jacobian):
