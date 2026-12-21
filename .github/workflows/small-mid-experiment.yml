@@ -34,7 +34,7 @@ jobs:
       # The evidence files as annotations, readable from the API where artifact storage is not.
       - run: |
           tar -C out -czf evidence.tgz cases.csv.gz run.json
-          base64 -w0 evidence.tgz | fold -w 6000 > parts
+          base64 -w0 evidence.tgz | fold -w 4000 > parts
           test "$(wc -l < parts)" -lt 10
           awk '{print "::notice title=part" 100+NR "::" $0}' parts
           sha256sum evidence.tgz
