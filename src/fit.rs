@@ -6,6 +6,8 @@
 //! [`Route::Full`] (LM over every parameter). A bin exists only when it selects a materially
 //! different algorithm; add future bins at [`route`], never as one-off branches in a solver.
 //!
+//! Ahead of these, [`fit`] offers large links of linear predictors to `solvers::links`.
+//!
 //! Extension points:
 //! * a bound on a linear parameter, a step limit, and a future prior, classify as `Full`;
 //! * `profile` fixes parameters before classification;
@@ -44,6 +46,12 @@ fn route(prob: &Problem, linear_constrained: bool) -> Route {
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
+    // Links of linear predictors need no Jacobian; if that gives up, continue from its best.
+    if let Some(status) = crate::solvers::links::fit(prob, theta0, tr) {
+        return status;
+    }
+    let best = tr.best_theta.clone();
+    let theta0 = best.as_deref().unwrap_or(theta0);
     fit_with(prob, theta0, tr, &Opts::default())
 }
 

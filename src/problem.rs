@@ -133,6 +133,7 @@ pub struct Problem {
     fj: Tape,
     fj_nonlin: Option<Tape>,
     pub sep: Option<Tape>,
+    pub(crate) links: Option<Arc<crate::solvers::links::Links>>,
 }
 
 impl Problem {
@@ -179,8 +180,19 @@ impl Problem {
             fj: tape(&c.fj)?,
             fj_nonlin: c.fj_nonlin.as_ref().map(tape).transpose()?,
             sep: c.sep.as_ref().map(tape).transpose()?,
+            links: c.links.clone(),
             x,
         })
+    }
+
+    pub(crate) fn weighted(&self) -> bool {
+        self.w.is_some()
+    }
+    pub(crate) fn variables(&self) -> &[Vec<f64>] {
+        &self.x
+    }
+    pub(crate) fn targets(&self) -> &[f64] {
+        &self.y_eff
     }
 
     /// r = w (f − y); returns Σ r² (non-finite if the model overflowed).

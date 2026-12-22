@@ -21,9 +21,9 @@ use std::sync::Arc;
 use crate::special::{expwerfc, modulo, sign, step, wrap, FUNCS};
 use crate::tape::{Bin, Op, Program, Un};
 
-type Id = u32;
+pub(crate) type Id = u32;
 
-type Node = Op<u64>;
+pub(crate) type Node = Op<u64>;
 
 impl<C> Op<C> {
     // Visit only actual operands; materialising three optional registers penalises every bind.
@@ -98,12 +98,12 @@ pub(crate) fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
 /// A hash-consed expression DAG over `n_vars` data variables and `n_params` parameters.
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
-    nodes: Vec<Node>,
+    pub(crate) nodes: Vec<Node>,
     memo: HashMap<Node, Id>,
 }
 
 impl Graph {
-    fn add(&mut self, n: Node) -> Id {
+    pub(crate) fn add(&mut self, n: Node) -> Id {
         if let Some(&id) = self.memo.get(&n) {
             return id;
         }
@@ -120,7 +120,7 @@ impl Graph {
         }
     }
 
-    fn c(&mut self, v: f64) -> Id {
+    pub(crate) fn c(&mut self, v: f64) -> Id {
         self.add(Node::Const((v + 0.0).to_bits())) // + 0.0 merges -0.0 into 0.0
     }
 
@@ -153,11 +153,11 @@ impl Graph {
         self.add(Node::Select(c, a, b))
     }
 
-    fn neg(&mut self, a: Id) -> Id {
+    pub(crate) fn neg(&mut self, a: Id) -> Id {
         self.un(Un::Neg, a)
     }
 
-    fn bin(&mut self, op: Bin, a: Id, b: Id) -> Id {
+    pub(crate) fn bin(&mut self, op: Bin, a: Id, b: Id) -> Id {
         let (ka, kb) = (self.konst(a), self.konst(b));
         if let (Some(x), Some(y)) = (ka, kb) {
             return self.c(bin_f(op, x, y));
@@ -203,7 +203,7 @@ impl Graph {
     }
 
     /// ∂(node)/∂(param j), memoised per call.
-    fn diff(&mut self, id: Id, j: u32, memo: &mut HashMap<Id, Id>) -> Id {
+    pub(crate) fn diff(&mut self, id: Id, j: u32, memo: &mut HashMap<Id, Id>) -> Id {
         if let Some(&d) = memo.get(&id) {
             return d;
         }
@@ -380,7 +380,7 @@ impl Graph {
     }
 
     /// Rebuild `id` with parameters in `zero` replaced by 0.
-    fn zeroed(&mut self, id: Id, zero: &[bool], memo: &mut HashMap<Id, Id>) -> Id {
+    pub(crate) fn zeroed(&mut self, id: Id, zero: &[bool], memo: &mut HashMap<Id, Id>) -> Id {
         if let Some(&r) = memo.get(&id) {
             return r;
         }
@@ -454,7 +454,7 @@ impl Graph {
     }
 
     /// Parameters each node depends on (bitsets over parameter indices).
-    fn depends(&self, n_params: usize) -> Vec<Vec<u64>> {
+    pub(crate) fn depends(&self, n_params: usize) -> Vec<Vec<u64>> {
         let words = n_params.div_ceil(64).max(1);
         let mut deps: Vec<Vec<u64>> = Vec::with_capacity(self.nodes.len());
         for n in &self.nodes {
@@ -796,6 +796,7 @@ pub struct Compiled {
     pub(crate) spectral: Option<crate::spectral::Detected>,
     /// Recognised single-variable shape for structural starts; None otherwise.
     pub(crate) shape: Option<crate::shape_start::Shape>,
+    pub(crate) links: Option<Arc<crate::solvers::links::Links>>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -841,7 +842,9 @@ pub fn compile(
     let model = Arc::new(g.program(&[f]));
     let spectral = crate::spectral::detect(&model, n);
     let shape = crate::shape_start::detect(&model, variables.len(), n);
+    let links = crate::solvers::links::detect(&mut g, f, n, variables.len()).map(Arc::new);
     Ok(Compiled {
+        links,
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),
