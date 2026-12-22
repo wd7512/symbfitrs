@@ -62,20 +62,62 @@
 <rect x="408.5" y="244" width="8" height="9" fill="#2166ac"><title>Optimistix LM: advantage</title></rect>
 <rect x="417.5" y="244" width="8" height="9" fill="#2166ac"><title>iminuit Migrad: advantage</title></rect>
 <rect x="426.5" y="244" width="8" height="9" fill="#2166ac"><title>PyTorch Adam: advantage</title></rect>
-<rect x="456" y="182" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="531.0" y="226" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="610" y="182" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="685.0" y="226" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="764" y="182" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="839.0" y="226" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="918" y="182" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="993.0" y="226" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="1072" y="182" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="1147.0" y="226" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="1226" y="182" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="1301.0" y="226" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="1380" y="182" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="1455.0" y="226" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
+<rect x="456" y="182" width="150" height="80" rx="5" fill="#2166ac"/>
+<text x="531.0" y="201" text-anchor="middle" font-weight="bold" fill="#ffffff">▲ advantage</text>
+<text x="531.0" y="219" text-anchor="middle" font-weight="normal" fill="#ffffff">Next best:</text>
+<text x="531.0" y="235" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="516.5" y="243" width="29" height="11" fill="#ffffff"/>
+<rect x="517.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): advantage</title></rect>
+<rect x="526.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="535.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
+<rect x="610" y="182" width="150" height="80" rx="5" fill="#d9d9d9"/>
+<text x="685.0" y="201" text-anchor="middle" font-weight="bold" fill="#191919">● parity</text>
+<text x="685.0" y="219" text-anchor="middle" font-weight="normal" fill="#191919">Parity with:</text>
+<text x="685.0" y="235" text-anchor="middle" font-weight="normal" fill="#191919">our VarPro</text>
+<rect x="670.5" y="243" width="29" height="11" fill="#ffffff"/>
+<rect x="671.5" y="244" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): parity</title></rect>
+<rect x="680.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="689.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
+<rect x="764" y="182" width="150" height="80" rx="5" fill="#b2182b"/>
+<text x="839.0" y="201" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
+<text x="839.0" y="219" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
+<text x="839.0" y="235" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="824.5" y="243" width="29" height="11" fill="#ffffff"/>
+<rect x="825.5" y="244" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
+<rect x="834.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="843.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
+<rect x="918" y="182" width="150" height="80" rx="5" fill="#b2182b"/>
+<text x="993.0" y="201" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
+<text x="993.0" y="219" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
+<text x="993.0" y="235" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="978.5" y="243" width="29" height="11" fill="#ffffff"/>
+<rect x="979.5" y="244" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
+<rect x="988.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="997.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
+<rect x="1072" y="182" width="150" height="80" rx="5" fill="#b2182b"/>
+<text x="1147.0" y="201" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
+<text x="1147.0" y="219" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
+<text x="1147.0" y="235" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="1132.5" y="243" width="29" height="11" fill="#ffffff"/>
+<rect x="1133.5" y="244" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
+<rect x="1142.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="1151.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
+<rect x="1226" y="182" width="150" height="80" rx="5" fill="#b2182b"/>
+<text x="1301.0" y="201" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
+<text x="1301.0" y="219" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
+<text x="1301.0" y="235" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="1286.5" y="243" width="29" height="11" fill="#ffffff"/>
+<rect x="1287.5" y="244" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
+<rect x="1296.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="1305.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
+<rect x="1380" y="182" width="150" height="80" rx="5" fill="#d9d9d9"/>
+<text x="1455.0" y="201" text-anchor="middle" font-weight="bold" fill="#191919">● parity</text>
+<text x="1455.0" y="219" text-anchor="middle" font-weight="normal" fill="#191919">Parity with:</text>
+<text x="1455.0" y="235" text-anchor="middle" font-weight="normal" fill="#191919">MINPACK</text>
+<rect x="1440.5" y="243" width="29" height="11" fill="#ffffff"/>
+<rect x="1441.5" y="244" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): parity</title></rect>
+<rect x="1450.5" y="244" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): parity</title></rect>
+<rect x="1459.5" y="244" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): parity</title></rect>
 <text x="14" y="301.5" font-weight="bold" fill="#243449">Structured equations / specialised</text>
 <text x="14" y="318.5" font-weight="bold" fill="#243449">starts</text>
 <rect x="302" y="266" width="150" height="80" rx="5" fill="#2166ac"/>
@@ -255,16 +297,46 @@
 <rect x="716.5" y="560" width="8" height="9" fill="#2166ac"><title>SciPy trf: advantage</title></rect>
 <rect x="725.5" y="560" width="8" height="9" fill="#2166ac"><title>PyTorch Adam: advantage</title></rect>
 <rect x="734.5" y="560" width="8" height="9" fill="#2166ac"><title>VarProPy: advantage</title></rect>
-<rect x="764" y="498" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="839.0" y="542" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="918" y="498" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="993.0" y="542" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="1072" y="498" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="1147.0" y="542" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="1226" y="498" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="1301.0" y="542" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
-<rect x="1380" y="498" width="150" height="80" rx="5" fill="#ffffff"/>
-<text x="1455.0" y="542" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
+<rect x="764" y="498" width="150" height="80" rx="5" fill="#b2182b"/>
+<text x="839.0" y="517" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
+<text x="839.0" y="535" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
+<text x="839.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="824.5" y="559" width="29" height="11" fill="#ffffff"/>
+<rect x="825.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
+<rect x="834.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): disadvantage</title></rect>
+<rect x="843.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="918" y="498" width="150" height="80" rx="5" fill="#b2182b"/>
+<text x="993.0" y="517" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
+<text x="993.0" y="535" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
+<text x="993.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="978.5" y="559" width="29" height="11" fill="#ffffff"/>
+<rect x="979.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
+<rect x="988.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): disadvantage</title></rect>
+<rect x="997.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="1072" y="498" width="150" height="80" rx="5" fill="#b2182b"/>
+<text x="1147.0" y="517" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
+<text x="1147.0" y="535" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
+<text x="1147.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="1132.5" y="559" width="29" height="11" fill="#ffffff"/>
+<rect x="1133.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
+<rect x="1142.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): disadvantage</title></rect>
+<rect x="1151.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="1226" y="498" width="150" height="80" rx="5" fill="#b2182b"/>
+<text x="1301.0" y="517" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
+<text x="1301.0" y="535" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
+<text x="1301.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="1286.5" y="559" width="29" height="11" fill="#ffffff"/>
+<rect x="1287.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
+<rect x="1296.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): disadvantage</title></rect>
+<rect x="1305.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="1380" y="498" width="150" height="80" rx="5" fill="#b2182b"/>
+<text x="1455.0" y="517" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
+<text x="1455.0" y="535" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
+<text x="1455.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">varpro crate</text>
+<rect x="1440.5" y="559" width="29" height="11" fill="#ffffff"/>
+<rect x="1441.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): disadvantage</title></rect>
+<rect x="1450.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
+<rect x="1459.5" y="560" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): parity</title></rect>
 <text x="14" y="617.5" font-weight="bold" fill="#243449">Structured equations / specialised</text>
 <text x="14" y="634.5" font-weight="bold" fill="#243449">starts</text>
 <rect x="302" y="582" width="150" height="80" rx="5" fill="#2166ac"/>

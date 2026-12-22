@@ -41,7 +41,7 @@ match = [
 
 [[row]]
 id = "separable"
-strong = ["varpro_rs", "varpropy", "ceres_rs_tight", "minpack_rs", "gslrs_lm"]  # variable projection first
+strong = ["vp_lapack", "varpro_rs", "varpropy", "ceres_rs_tight", "minpack_rs", "gslrs_lm"]  # variable projection first
 p_range = [1, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Linear and separable nonlinear"
@@ -50,6 +50,7 @@ match = [
   { suite = "synthetic_scale", models = ["exp_mixture", "sin_mixture"] },
   { suite = "r1_dense", models = ["exp_mixture"] },
   { suite = "r1_small", models = ["exp_mixture"] },
+  { suite = "r10_mixtures" },
 ]
 
 [[row]]
@@ -118,6 +119,7 @@ ceres_rs_tight = { short = "Ceres C++", label = "Ceres C++ autodiff, tight tol."
 ceres_lm = { short = "pyceres", label = "Ceres via pyceres", interface = "Python, finite differences" }
 minpack_rs = { short = "MINPACK", label = "MINPACK (Rust)", interface = "native, exact derivatives" }
 gslrs_lm = { short = "GSL (native)", label = "GSL LM (native)", interface = "native, exact derivatives" }
+vp_lapack = { short = "our VarPro", label = "Variable projection over LAPACK (our own)", interface = "native, exact derivatives" }
 varpro_rs = { short = "varpro crate", label = "varpro crate", interface = "native, exact derivatives" }
 scipy_lm = { short = "SciPy lm", label = "SciPy lm", interface = "Python, finite differences" }
 scipy_trf = { short = "SciPy trf", label = "SciPy trf", interface = "Python, finite differences" }
@@ -269,3 +271,15 @@ date = "2026-12-18"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, 4 vCPU"
 caveat = "R4 local_peaks and spline sparse-Jacobian problems, p from 50 to 10,000, n:p from 2 to 128, 3 seeds, absolute MSE targets 1e-8/1e-12, 60 s cap, one fit per fresh process under a 12 GiB address-space limit; symbfitrs fits the full expression densely; local_peaks full ran in run 50319432225, spline full and gaps in run 50340086534"
+
+[[source]]
+id = "r10-mixtures-0.4.0"
+kind = "sweep"
+cases = "evidence/r10-mixtures-0.4.0/cases.csv.gz"
+cap_ms = 60000
+interface = { "*" = "native, exact derivatives" }
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50923228216"
+date = "2026-12-21"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, Intel Xeon 6975P-C, pinned to one CPU"
+caveat = "Noise-free mixtures: R1's exp_mixture cases at p > 100 (scored on loss) and well separated sine and Lorentzian lines up to p = 5,200 (scored on parameter recovery). vp_lapack is our own variable projection over OpenBLAS, not a published library. symbfitrs hits are timed on the solver's clock. One fit per fresh process, 60 s cap, setup excluded"

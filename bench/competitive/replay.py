@@ -66,7 +66,13 @@ def plans(tax, rows, quick):
 
 
 def experiment(cases, solvers, cap):
-    from bench.competitive.experiments import r1_dense, r3_large_n, r4_sparse, r6_batched
+    from bench.competitive.experiments import (
+        r1_dense,
+        r3_large_n,
+        r4_sparse,
+        r6_batched,
+        r10_mixtures,
+    )
 
     if cases.suite.iloc[0] == "r6_batched":
         jobs = {
@@ -77,6 +83,7 @@ def experiment(cases, solvers, cap):
         return r6_batched._run_cases(
             [jobs[r.problem, r.start] for r in cases.itertuples()], solvers
         )
+    binary = r10_mixtures.build_binary() if cases.suite.iloc[0] == "r10_mixtures" else None
     results = []
     for r in cases.itertuples():
         seed = int(r.problem.rsplit("/s", 1)[1])
@@ -84,6 +91,10 @@ def experiment(cases, solvers, cap):
             if r.suite in ("r1_dense", "r1_small"):
                 spec = dict(family=r.model, p=r.p, n=r.m, seed=seed, suite=r.suite, deriv="numpy")
                 row, err = r1_dense.run_one(spec, solver)
+            elif r.suite == "r10_mixtures":
+                case = dict(family=r.model, p=r.p, n=r.m, seed=seed)
+                row = r10_mixtures.run_one(case, solver, binary)
+                err = row["outcome"]
             elif r.suite == "r3_large_n":
                 row, info = r3_large_n.run_one(r.model, r.p, r.m, seed, solver, cap)
                 err = info["message"]
