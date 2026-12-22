@@ -314,7 +314,7 @@ fn dot(x: &[f64], y: &[f64]) -> f64 {
 }
 
 /// Whether AᵀA of one unit-column block has no eigenvalue above `LINKS_MAX_SPREAD`, by power
-/// iteration. Independent columns give 1 to 4; columns that are all alike give their count.
+/// iteration. Independent columns give 1 to 3; columns that are all alike give their count.
 fn spread_out(columns: &[f64], m: usize) -> bool {
     let width = columns.len() / m;
     let mut v = DVector::from_fn(width, |i, _| 1.0 + ((i + 1) as f64).sin()).normalize();

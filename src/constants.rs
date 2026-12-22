@@ -51,5 +51,6 @@ pub const ERFCX_CF_SHORT_TERMS: i32 = 12;
 /// Smallest model that `solvers::links` fits; smaller ones keep the Jacobian routes.
 pub(crate) const LINKS_MIN_P: usize = 100;
 
-/// Largest design spread `solvers::links` takes on; independent columns give 1 to 4.
-pub(crate) const LINKS_MAX_SPREAD: f64 = 8.0;
+/// Largest design spread `solvers::links` takes on. Independent columns give at most 2.9 at its
+/// minimum of 2 rows per parameter; polynomial columns, which it cannot finish, give 4.2 or more.
+pub(crate) const LINKS_MAX_SPREAD: f64 = 4.0;
