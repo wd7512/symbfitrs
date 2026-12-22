@@ -102,6 +102,7 @@ impl Lsq for VarPro<'_> {
         }
         Ok(sse)
     }
+    #[inline]
     fn accept(&mut self) {
         if self.trial.is_some() {
             self.current = self.trial.take();

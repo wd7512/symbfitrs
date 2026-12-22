@@ -158,6 +158,14 @@ fn rotate(a: &mut DMatrix<f64>, [p, q]: [usize; 2], c: f64, s: f64) {
 }
 
 impl Factor {
+    /// U of a matrix that is not tall.
+    pub(crate) fn wide_basis(&self) -> Option<&DMatrix<f64>> {
+        match self.basis.as_ref()? {
+            Basis::Wide(u) => Some(u),
+            Basis::Tall(..) => None,
+        }
+    }
+
     /// The left singular vectors U, formed only when a projected Jacobian needs them.
     pub fn u(&self) -> Option<DMatrix<f64>> {
         match self.basis.as_ref()? {
@@ -210,7 +218,7 @@ impl LmFactor {
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
             let ata = if a.ncols() >= LARGE_COLUMNS {
-                blocked::tr_mul(a, a)
+                blocked::gram(a)
             } else {
                 gram(a)
             };
