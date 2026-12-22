@@ -3,7 +3,6 @@
 import json
 import os
 import platform
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +13,7 @@ import pandas as pd
 
 from bench.config import SINGLE_THREAD_ENV, benchmark_config
 
+from . import checkpoints
 from . import register as cm
 from .render import box_id
 
@@ -117,13 +117,16 @@ def experiment(cases, solvers, cap):
     return results
 
 
-def suite_fits(suite, cases, solvers, tmp):
-    """Build the complete seeded sequence before filtering, so random starts don't move."""
+def suite_fits(suite, cases, solvers, cap, tmp):
+    """Build the complete seeded sequence before filtering, so random starts don't move.
+
+    Returns one row per scored call, as a release sweep records them.
+    """
     from bench import prepare
     from bench.baselines import BASELINES
     from bench.experiment import load_config
     from bench.fitter.export import export_problems
-    from bench.fitter.run import bench_package, bench_varpro_rs
+    from bench.fitter.run import bench_package, bench_varpro_rs, merge_records
     from bench.report import load_records
     from bench.runner import run_job
     from bench.scoring import score
@@ -142,48 +145,60 @@ def suite_fits(suite, cases, solvers, tmp):
             f"{suite} fixtures differ from the archived IDs. Run python -m bench.prepare."
         )
     _prepare(problems)
-    path = tmp / "problems.json"
-    export_problems(problems, dict(config=cfg.model_dump(mode="json"), experiment=suite), path)
-    ours = bench_package(path, tmp / "ours.jsonl", cfg.budgets_ms, seed=cfg.seed)
-    fits = [r for r in ours if r["type"] == "fit"]
+    # Each cap is a fresh call and the map scores only the sweep's last one, so run just that.
+    path = tmp / f"{suite}.json"
+    config = cfg.model_dump(mode="json") | {"budgets_ms": [cap]}
+    export_problems(problems, dict(config=config, experiment=suite), path)
+    doc = json.loads(path.read_text())
+    plan = doc["meta"]
+    plan["roster"] = plan["config"]["solvers"] = solvers
+    path.write_text(json.dumps(doc))
     warm = make_warmup_fixture()
-    for solver in solvers[1:]:
-        if solver in BASELINES:
+    parts = []
+    for solver in solvers:
+        dest = tmp / f"{suite}-{solver}.jsonl"
+        parts.append((dest, [solver]))
+        if solver == OURS:
+            bench_package(path, dest, [cap], seed=cfg.seed)
+        elif solver in BASELINES:
             for start in warm.starts:
-                run_job(warm, start, solver, cfg.run_deadline_ms, cfg.budgets_ms)
-            fits.extend(
-                run_job(p, start, solver, cfg.run_deadline_ms, cfg.budgets_ms, cfg.full_history)
+                run_job(warm, start, solver, cap)
+            fits = [
+                run_job(p, start, solver, cap, cfg.full_history)
                 for p in problems
                 for start in p.starts
-            )
+            ]
+            meta = plan | {"type": "meta", "config": plan["config"] | {"solvers": [solver]}}
+            dest.write_text("".join(json.dumps(r) + "\n" for r in [meta, *fits, {"type": "end"}]))
         else:
-            dest = tmp / f"{solver}.jsonl"
             bench_varpro_rs(
                 path,
                 dest,
-                cfg.budgets_ms,
+                [cap],
                 ("--seed", str(cfg.seed)),
                 timeout=cfg.watchdog_s + 60,
                 solver=solver,
             )
-            fits.extend(load_records(dest)[1].to_dict("records"))
-    scored = score(pd.DataFrame(fits), cfg.budgets_ms, cfg.targets, cfg.success, cfg.relative_floor)
-    scored["suite"] = suite
-    scored["ttt_loose"] = scored[f"ttt_{max(cfg.targets):.0e}"]
-    scored["ttt_strict"] = scored[f"ttt_{min(cfg.targets):.0e}"]
-    return scored
+    records = tmp / f"{suite}.jsonl"
+    merge_records(plan, parts, records)
+    meta, fits, _ = load_records(records)
+    if meta["issues"]:
+        raise SystemExit(f"Incomplete {suite} run: {'; '.join(meta['issues'])}. No verdict.")
+    return score(meta, fits)
 
 
 def measure(tax, src, solvers, cases):
     if src.get("release"):
         with TemporaryDirectory() as tmp:
-            df = pd.concat(
-                [suite_fits(s, g, solvers, Path(tmp)) for s, g in cases.groupby("suite")]
-            )
-        err = df.error.fillna("").astype(str)
-        unsupported = err.str.contains("|".join(map(re.escape, tax["unsupported"]["patterns"])))
-        df["outcome"] = np.where(unsupported, "unsupported", np.where(err != "", "error", "ran"))
-        return df.merge(cases[cm.CASE_KEY], on=cm.CASE_KEY)[cm.CASE_COLS]
+            scored = Path(tmp) / "checkpoints.csv"
+            pd.concat(
+                [
+                    suite_fits(s, g, solvers, src["cap_ms"], Path(tmp))
+                    for s, g in cases.groupby("suite")
+                ]
+            ).to_csv(scored, index=False)
+            df = checkpoints.cases(scored, tax["datasets"])
+        return df.merge(cases[cm.CASE_KEY], on=cm.CASE_KEY)
     return pd.DataFrame(experiment(cases, solvers, src["cap_ms"]))
 
 
@@ -253,10 +268,13 @@ def report(old, new, args):
         "Ratios: competitor / symbfitrs (higher favours symbfitrs). Success: symbfitrs / competitor."
     )
     for _, r in new.iterrows():
-        base = old[(old.source == r.source) & (old.competitor == r.competitor)].iloc[0]
-        print(f"{r.source} / {r.competitor} / {r.cases} cases")
+        key = ["source", "competitor", "objective"]
+        base = old[(old[key] == r[key]).all(axis=1)].iloc[0]
+        print(f"{r.source} / {r.competitor} / {r.objective} / {r.cases} cases")
         print("  Published", summary(base))
         print("  Local    ", summary(r, args.quick))
+    if "competitive" in set(new.objective):
+        print("Best found is taken over the fitters run here, not the whole sweep.")
     if args.quick:
         print("Quick sample only. No box verdict.")
         return
