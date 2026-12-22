@@ -52,7 +52,7 @@ BUDGETS = {
     "src/driver.rs": 400,
     # +18 (#291): routes large fits to the kernels in blocked.rs.
     "src/linalg.rs": 338,
-    "src/blocked.rs": 110,
+    "src/blocked.rs": 115,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,

@@ -460,4 +460,21 @@ mod tests {
         let a = DMatrix::from_fn(320, 80, |i, j| if i % 80 == j { 1.0 } else { 0.0 });
         assert!(blocked::compress(&a, 1e-12, 20).is_none());
     }
+
+    #[test]
+    fn compressed_basis_stays_orthonormal_at_the_noise_floor() {
+        // Exponentials and a constant: pivots near the cut-off are mostly rounding.
+        let a = DMatrix::from_fn(1500, 151, |i, j| {
+            let x = 1.3 * i as f64 / 1499.0;
+            let rate = 0.15 * 60.0_f64.powf((j * 67 % 150) as f64 / 149.0);
+            if j == 150 {
+                1.0
+            } else {
+                (-rate * x).exp()
+            }
+        });
+        let (q, _) = blocked::compress(&a, 40.0 * 8.0 * f64::EPSILON, 37).unwrap();
+        let gram = q.transpose() * &q;
+        assert!((gram - DMatrix::identity(q.ncols(), q.ncols())).amax() < 1e-8);
+    }
 }

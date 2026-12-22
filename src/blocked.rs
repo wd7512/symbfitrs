@@ -32,8 +32,8 @@ pub(crate) fn compress(
     let mut rest = a.clone();
     let mut q = DMatrix::zeros(m, cap);
     let mut b = DMatrix::zeros(cap, n);
-    let mut first = 0.0;
-    for rank in 0..=cap {
+    let (mut rank, mut first) = (0, 0.0);
+    loop {
         let (mut pivot, mut norm) = (0, 0.0);
         for (j, column) in rest.column_iter().enumerate() {
             let length = column.norm();
@@ -52,19 +52,25 @@ pub(crate) fn compress(
         }
         // Low-rank columns decay fast. Stop early on a matrix that does not.
         if rank == cap || (rank == PROBE && cap < n && norm > 1e-2 * first) {
-            break;
+            return None;
         }
         let mut u = rest.column(pivot) / norm;
-        // Orthogonalise again: the pivot column may be mostly cancellation.
         let again = q.columns(0, rank).tr_mul(&u);
         u.gemv(-1.0, &q.columns(0, rank), &again, 1.0);
-        u.unscale_mut(u.norm());
+        let left = u.norm();
+        // Mostly cancelled: what remains of this column is rounding, and normalising it
+        // would give a vector that is not orthogonal to Q.
+        if left < 0.5 {
+            rest.column_mut(pivot).fill(0.0);
+            continue;
+        }
+        u.unscale_mut(left);
         let row = rest.tr_mul(&u);
         rest.ger(-1.0, &u, &row, 1.0);
         q.set_column(rank, &u);
         b.row_mut(rank).tr_copy_from(&row);
+        rank += 1;
     }
-    None
 }
 
 /// The projection of a large fit, both forms built from `gemm` products.
