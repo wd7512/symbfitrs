@@ -88,6 +88,8 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let target_sse = f.tracker().target_sse;
     // For small data, ten rounding errors relative to it.
     let floor = o.loss_floor * (100.0 * target_sse).min(m as f64);
+    // A loss, or a possible gain, below this is too small against the data to call a stall.
+    let negligible = (STALL_RATIO * o.xtol).powi(2) * target_sse;
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
@@ -109,29 +111,33 @@ fn run<F: Lsq, const BOUNDED: bool>(
         else {
             return Ok(f.tracker().nonfinite_abort(progressed));
         };
-        let (free, cosine) = if BOUNDED {
-            let b = bounds.as_ref().expect("bounded run has bounds");
+        let (free, cosine) = if let Some(b) = &bounds {
             let (free, cosine) = b.free_and_cosine(&x, &js, &r);
             (Some(free), cosine)
         } else {
             (None, base)
         };
+        let is_free = |&j: &usize| free.as_ref().is_none_or(|free| free.contains(&j));
         if cosine <= o.gtol {
-            return Ok(f.tracker().converged("gtol"));
+            // a free variable without any effect here says nothing about its optimum
+            let flat = (0..n).filter(is_free).any(|j| cnorm[j] == 0.0) && sse > negligible;
+            return Ok(settled(f, "gtol", flat));
         }
-        let selected = if BOUNDED {
-            let free = free.as_ref().expect("bounded run has a free set");
-            (free.len() < n).then(|| js.select_columns(free.iter()))
-        } else {
-            None
-        };
+        let selected = (free.as_ref())
+            .filter(|free| free.len() < n)
+            .map(|free| js.select_columns(free.iter()));
         let jsr = selected.as_ref().unwrap_or(&js);
         let Some((scale, fac)) = LmFactor::new(jsr, &r, selected.is_none().then_some(&grad)) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
         damping.initialize(o.tau, scale);
-        let mut retried = false;
+        // Against the largest column seen, one undamped step in variable j would still cut the
+        // loss by grad²: a tiny damped step is then a stall.
+        let stuck = || {
+            let gain = (STALL_RATIO * o.ftol * sse).max(negligible);
+            (0..n).filter(is_free).any(|j| grad[j].powi(2) > gain)
+        };
         let (pred, sse_t, clipped) = loop {
             let mut pred = if BOUNDED {
                 fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
@@ -139,12 +145,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 fac.step(jsr, damping.lambda, &mut step)
             };
             if step.norm() <= o.xtol * (o.xtol * target_sse.sqrt() + xs_norm) {
-                // after rejected capped trials, lambda was inflated by the retries: a tiny
-                // step is damping at work, not stationarity
-                if retried && capped {
-                    return Ok(Status::Stalled);
-                }
-                return Ok(f.tracker().converged("xtol"));
+                return Ok(settled(f, "xtol", stuck()));
             }
             if max_iterations.is_some_and(|m| f.tracker().steps >= m) {
                 return Ok(Status::Limit("max_iterations"));
@@ -152,11 +153,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             for i in 0..n {
                 xt[i] = x[i] + step[i] / d[i];
             }
-            let clipped = if BOUNDED {
-                let (b, free) = (
-                    bounds.as_ref().expect("bounded run has bounds"),
-                    free.as_ref().expect("bounded run has a free set"),
-                );
+            let clipped = if let (Some(b), Some(free)) = (&bounds, &free) {
                 free.iter().fold(false, |moved, &j| {
                     let mut value = xt[j].clamp(b.lo[j], b.hi[j]);
                     // A logit step crossing zero can overshoot into the flat
@@ -199,10 +196,10 @@ fn run<F: Lsq, const BOUNDED: bool>(
             if damping.exhausted(scale) {
                 return Ok(Status::Stalled);
             }
-            retried |= clipped;
         };
         // accepted; under a cap, a clipped step's tiny reduction is the clip, not convergence
         let small_f = !(clipped && capped) && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
+        let stuck = small_f && stuck();
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
@@ -210,9 +207,18 @@ fn run<F: Lsq, const BOUNDED: bool>(
         f.tracker().steps += 1;
         progressed = true;
         if small_f {
-            return Ok(f.tracker().converged("ftol"));
+            return Ok(settled(f, "ftol", stuck));
         }
     }
+}
+
+/// `converged`, unless the solver only got stuck there.
+#[cold]
+fn settled<F: Lsq>(f: &mut F, reason: &'static str, stuck: bool) -> Status {
+    if stuck {
+        return Status::Stalled;
+    }
+    f.tracker().converged(reason)
 }
 
 fn scale_and_max_cosine(
@@ -287,7 +293,7 @@ impl Damping {
 
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
-use crate::constants::{FTOL, GTOL, LAMBDA_CEIL, LOSS_FLOOR, TAU, XTOL};
+use crate::constants::{FTOL, GTOL, LAMBDA_CEIL, LOSS_FLOOR, STALL_RATIO, TAU, XTOL};
 
 #[cfg(test)]
 mod tests {

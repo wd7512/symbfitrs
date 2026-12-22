@@ -9,6 +9,8 @@ pub const FTOL: f64 = 1e-12;
 pub const XTOL: f64 = 1e-12;
 /// Largest scaled gradient cosine at which the iterate counts as converged (`gtol`).
 pub const GTOL: f64 = 1e-15;
+/// A stop on `ftol` or `xtol` is a stall if one undamped step still promises this many times both.
+pub const STALL_RATIO: f64 = 1e4;
 /// Initial damping, as a fraction of the largest squared singular value (`tau`).
 pub const TAU: f64 = 1e-3;
 /// Loss at or below which a fit stops as an exact solution (`loss_floor`), scaled down for

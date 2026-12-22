@@ -13,8 +13,8 @@ Every fit ends with exactly one `status`:
 
 | `status` | When | The answer you get |
 |---|---|---|
-| `converged` | A stopping tolerance (`ftol`, `xtol` or `gtol`) was met. | The best parameters found; the solver judged them to be at a minimum. |
-| `stalled` | The solver stopped on its own without meeting a tolerance: no smaller step improved the fit, or a later step produced non-finite numbers after the fit had already improved. | The best parameters found so far. Nothing is claimed about how good they are. |
+| `converged` | A stopping tolerance (`ftol`, `xtol` or `gtol`) was met, and the fit was not merely stuck (see `stalled`). | The best parameters found; the solver judged them to be at a minimum. |
+| `stalled` | The solver stopped on its own without meeting a tolerance: no smaller step improved the fit, a later step produced non-finite numbers after the fit had already improved, or a tolerance was met only because the fit was stuck: the steps had shrunk to nothing on a slope, or a free parameter had no effect at all on the model there. | The best parameters found so far. Nothing is claimed about how good they are. |
 | `deadline` | The time budget ran out. | The best parameters found so far. |
 | `max_iterations` | The accepted-step limit (`max_iterations` or its alias `max_steps`) ran out. | The best parameters found so far. |
 | `max_nfev` | The evaluation limit (`max_nfev`) ran out. | The best parameters found so far. |

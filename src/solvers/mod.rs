@@ -29,7 +29,7 @@ impl Bounds {
         }
     }
 
-    /// Variables not held by an active bound, and the gradient (cosine) test over them.
+    /// Variables not held by an active bound (nor fixed, lo = hi, whatever the gradient), and the gradient (cosine) test over them.
     fn free_and_cosine(
         &self,
         x: &DVector<f64>,
@@ -39,7 +39,7 @@ impl Bounds {
         let (grad, rn) = (js.tr_mul(r), r.norm());
         let free: Vec<_> = (0..x.len())
             .filter(|&j| {
-                !((x[j] <= self.lo[j] && grad[j] > 0.0) || (x[j] >= self.hi[j] && grad[j] < 0.0))
+                !((x[j] <= self.lo[j] && grad[j] > 0.0) || (x[j] >= self.hi[j] && grad[j] <= 0.0))
             })
             .collect();
         let cosine = free

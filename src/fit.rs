@@ -310,4 +310,41 @@ mod tests {
             assert!((theta[1] - 0.7).abs() < 1e-9, "{scale}: {theta:?}");
         }
     }
+
+    #[test]
+    fn stuck_and_flat_stops_are_stalled_not_converged() {
+        let x: Vec<f64> = (0..=120).map(|i| 1.0 + f64::from(i) / 12.0).collect();
+        let fit = |expr, truth: fn(f64) -> f64, p0: &[f64]| {
+            let y = x.iter().map(|&t| truth(t)).collect();
+            run(expr, x.clone(), y, p0).2
+        };
+        // The kink at b stops every step, far from the exact answer.
+        let kink = |t: f64| (t - 4.3).abs() + 2.0;
+        assert_eq!(
+            fit("a*abs(x-b) + c", kink, &[1.1, -1.5, 5.9]),
+            Status::Stalled
+        );
+        assert_eq!(
+            fit("a*abs(x-b) + c", kink, &[1.0, 4.3, 2.0]),
+            Status::Converged
+        );
+        // Every derivative underflows to zero.
+        let decay = |t: f64| 2.0 * (-0.7 * t).exp();
+        assert_eq!(fit("a*exp(-b*x)", decay, &[1.0, 1000.0]), Status::Stalled);
+    }
+
+    #[test]
+    fn a_fixed_parameter_without_effect_still_converges() {
+        let x: Vec<f64> = (0..20).map(f64::from).collect();
+        let y = x.iter().map(|&t| if t >= 5.0 { t } else { 1.0 }).collect();
+        let mut prob = problem("a*step(x-c) + b", x, y);
+        let mut tr = Tracker::new(1000.0, prob.inv_scale);
+        let opts = Opts {
+            lower: Some(vec![f64::NEG_INFINITY, 4.0, f64::NEG_INFINITY]),
+            upper: Some(vec![f64::INFINITY, 4.0, f64::INFINITY]),
+            ..Opts::default()
+        };
+        let status = fit_with(&mut prob, &[1.0, 4.0, 1.0], &mut tr, &opts);
+        assert_eq!(status, Status::Converged);
+    }
 }
