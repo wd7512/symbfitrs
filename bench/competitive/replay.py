@@ -65,7 +65,7 @@ def plans(tax, rows, quick):
         yield src, solvers, mine
 
 
-def experiment(cases, solvers, cap):
+def experiment(cases, solvers, cap, deriv=None):
     from bench.competitive.experiments import (
         r1_dense,
         r3_large_n,
@@ -80,9 +80,13 @@ def experiment(cases, solvers, cap):
             for grid in ("full", "gaps")
             for j in r6_batched._build_queue(False, grid)
         }
-        return r6_batched._run_cases(
-            [jobs[r.problem, r.start] for r in cases.itertuples()], solvers
-        )
+        if deriv == "native":
+            from bench.competitive.experiments import r10_native_batched
+
+            run = r10_native_batched.run_cases
+        else:
+            run = r6_batched._run_cases
+        return run([jobs[r.problem, r.start] for r in cases.itertuples()], solvers)
     binary = r10_mixtures.build_binary() if cases.suite.iloc[0] == "r10_mixtures" else None
     results = []
     for r in cases.itertuples():
@@ -96,7 +100,9 @@ def experiment(cases, solvers, cap):
                 row = r10_mixtures.run_one(case, solver, binary)
                 err = row["outcome"]
             elif r.suite == "r3_large_n":
-                row, info = r3_large_n.run_one(r.model, r.p, r.m, seed, solver, cap)
+                row, info = r3_large_n.run_one(
+                    r.model, r.p, r.m, seed, solver, cap, deriv or "model"
+                )
                 err = info["message"]
             elif r.suite == "r4_sparse":
                 # Recover the original seed input, before rounding peak counts.
@@ -199,7 +205,7 @@ def measure(tax, src, solvers, cases):
             ).to_csv(scored, index=False)
             df = checkpoints.cases(scored, tax["datasets"])
         return df.merge(cases[cm.CASE_KEY], on=cm.CASE_KEY)
-    return pd.DataFrame(experiment(cases, solvers, src["cap_ms"]))
+    return pd.DataFrame(experiment(cases, solvers, src["cap_ms"], src.get("deriv")))
 
 
 def pilot(tax, src, solvers, cases, out):
@@ -313,6 +319,9 @@ def replay(args, tax):
             )
     if args.estimate:
         return 0
+    for src, _, _ in jobs:
+        if src.get("replay") is False:
+            raise SystemExit(f"No replay adapter for {src['id']}. Select --against without it.")
     from bench.fitter.run import local_package
 
     if os.getenv("SYMBFITRS_BENCH_RELEASE"):
@@ -322,7 +331,8 @@ def replay(args, tax):
     from threadpoolctl import threadpool_limits
 
     threadpool_limits(1)
-    check_dependencies({s for _, solvers, _ in jobs for s in solvers})
+    # Native-derivative sources build their own rivals on first use.
+    check_dependencies({s for src, solvers, _ in jobs if not src.get("deriv") for s in solvers})
     root = cm.ROOT / "results" / "competitive"
     root.mkdir(parents=True, exist_ok=True)
     out = Path(mkdtemp(prefix=args.row + "-", dir=root))
