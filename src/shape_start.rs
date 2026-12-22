@@ -134,13 +134,12 @@ fn gauss_term(ops: &[Op], r: Reg) -> Option<(usize, usize, usize, f64)> {
 
 /// Flatten an `Add`/`Mul` tree into its leaf registers.
 fn flatten(ops: &[Op], r: Reg, bin: Bin, out: &mut Vec<Reg>) {
-    match ops.get(r as usize) {
-        Some(Op::Bin(op, a, b)) if *op == bin => {
-            flatten(ops, *a, bin, out);
-            flatten(ops, *b, bin, out);
+    let mut stack = vec![r];
+    while let Some(r) = stack.pop() {
+        match ops.get(r as usize) {
+            Some(Op::Bin(b, u, v)) if *b == bin => stack.extend([*v, *u]),
+            _ => out.push(r),
         }
-        Some(_) => out.push(r),
-        None => {}
     }
 }
 

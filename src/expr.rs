@@ -168,7 +168,7 @@ impl Graph {
             Bin::Sub if ka == Some(0.0) => return self.neg(b),
             Bin::Sub if a == b => return self.c(0.0),
             Bin::Mul | Bin::MulZ if ka == Some(0.0) || kb == Some(0.0) => return self.c(0.0),
-            Bin::Mul if ka == Some(1.0) => return b,
+            Bin::Mul | Bin::MulZ if ka == Some(1.0) => return b,
             Bin::Mul if kb == Some(1.0) => return a,
             Bin::Mul if ka == Some(-1.0) => return self.neg(b),
             Bin::Mul if kb == Some(-1.0) => return self.neg(a),
@@ -202,48 +202,38 @@ impl Graph {
         }
     }
 
-    /// ∂(node)/∂(param j), memoised per call.
-    fn diff(&mut self, id: Id, j: u32, memo: &mut HashMap<Id, Id>) -> Id {
-        if let Some(&d) = memo.get(&id) {
-            return d;
-        }
-        let d = match self.nodes[id as usize] {
-            Node::Const(_) | Node::Var(_) => self.c(0.0),
-            Node::Param(k) => self.c(if k == j { 1.0 } else { 0.0 }),
-            Node::PowI(a, n) => {
-                let da = self.diff(a, j, memo);
-                let p = self.powi(a, n - 1);
-                let k = self.c(n as f64);
-                let kp = self.bin(Bin::Mul, k, p);
-                self.bin(Bin::Mul, kp, da)
-            }
-            Node::Un(op, a) => {
-                let da = self.diff(a, j, memo);
-                if self.konst(da) == Some(0.0) {
-                    da
-                } else {
+    /// ∂f/∂(param j). Nodes are in topological order, so one pass needs no recursion.
+    fn diff(&mut self, f: Id, j: u32) -> Id {
+        let mut d: Vec<Id> = Vec::with_capacity(f as usize + 1);
+        for id in 0..=f {
+            let of = |a: Id| d[a as usize];
+            let derivative = match self.nodes[id as usize] {
+                Node::Const(_) | Node::Var(_) => self.c(0.0),
+                Node::Param(k) => self.c(if k == j { 1.0 } else { 0.0 }),
+                Node::PowI(a, n) => {
+                    let p = self.powi(a, n - 1);
+                    let k = self.c(n as f64);
+                    let kp = self.bin(Bin::Mul, k, p);
+                    self.bin(Bin::Mul, kp, of(a))
+                }
+                Node::Un(_, a) if self.konst(of(a)) == Some(0.0) => of(a),
+                Node::Un(op, a) => {
                     let g = self.un_deriv(op, a, id);
-                    self.bin(Bin::Mul, g, da)
+                    if op == Un::Sqrt {
+                        // infinite at a = 0, where a zero inner derivative must win
+                        self.bin(Bin::MulZ, of(a), g)
+                    } else {
+                        self.bin(Bin::Mul, g, of(a))
+                    }
                 }
-            }
-            Node::Select(c, a, b) => {
-                let da = self.diff(a, j, memo);
-                let db = self.diff(b, j, memo);
                 // Keep unrelated derivatives structurally zero for linear detection.
-                if da == db {
-                    da
-                } else {
-                    self.select(c, da, db)
-                }
-            }
-            Node::Bin(op, a, b) => {
-                let da = self.diff(a, j, memo);
-                let db = self.diff(b, j, memo);
-                self.bin_deriv(op, [a, b], [da, db], id)
-            }
-        };
-        memo.insert(id, d);
-        d
+                Node::Select(_, a, b) if of(a) == of(b) => of(a),
+                Node::Select(c, a, b) => self.select(c, of(a), of(b)),
+                Node::Bin(op, a, b) => self.bin_deriv(op, [a, b], [of(a), of(b)], id),
+            };
+            d.push(derivative);
+        }
+        d[f as usize]
     }
 
     /// d op(a) / da, given the node `f` = op(a).
@@ -379,35 +369,22 @@ impl Graph {
         }
     }
 
-    /// Rebuild `id` with parameters in `zero` replaced by 0.
-    fn zeroed(&mut self, id: Id, zero: &[bool], memo: &mut HashMap<Id, Id>) -> Id {
-        if let Some(&r) = memo.get(&id) {
-            return r;
+    /// Rebuild `f` with parameters in `zero` replaced by 0.
+    fn zeroed(&mut self, f: Id, zero: &[bool]) -> Id {
+        let mut new: Vec<Id> = Vec::with_capacity(f as usize + 1);
+        for id in 0..=f {
+            let of = |a: Id| new[a as usize];
+            let rebuilt = match self.nodes[id as usize] {
+                Node::Select(c, a, b) => self.select(c, of(a), of(b)),
+                Node::Param(k) if zero[k as usize] => self.c(0.0),
+                Node::Const(_) | Node::Var(_) | Node::Param(_) => id,
+                Node::Un(op, a) => self.un(op, of(a)),
+                Node::Bin(op, a, b) => self.bin(op, of(a), of(b)),
+                Node::PowI(a, n) => self.powi(of(a), n),
+            };
+            new.push(rebuilt);
         }
-        let r = match self.nodes[id as usize] {
-            Node::Select(c, a, b) => {
-                let a = self.zeroed(a, zero, memo);
-                let b = self.zeroed(b, zero, memo);
-                self.select(c, a, b)
-            }
-            Node::Param(k) if zero[k as usize] => self.c(0.0),
-            Node::Const(_) | Node::Var(_) | Node::Param(_) => id,
-            Node::Un(op, a) => {
-                let a = self.zeroed(a, zero, memo);
-                self.un(op, a)
-            }
-            Node::Bin(op, a, b) => {
-                let a = self.zeroed(a, zero, memo);
-                let b = self.zeroed(b, zero, memo);
-                self.bin(op, a, b)
-            }
-            Node::PowI(a, n) => {
-                let a = self.zeroed(a, zero, memo);
-                self.powi(a, n)
-            }
-        };
-        memo.insert(id, r);
-        r
+        new[f as usize]
     }
 
     fn nonlinear_derivatives(&self, grads: &[Id], linear: &[usize]) -> Option<Arc<Program>> {
@@ -427,14 +404,16 @@ impl Graph {
         let n = grads.len();
         // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
         let deps = self.depends(n);
-        // A switch parameter can have zero derivative without being linear, and one inside a
-        // mod argument a constant derivative: mod's jumps make it nonlinear.
+        // Jumps are nonlinear, but the derivative does not show it: it is zero for switches,
+        // step and sign, and constant for mod and wrap.
         let mut switches = vec![0u64; n.div_ceil(64)];
         for (i, node) in self.nodes[..=f as usize].iter().enumerate() {
             let cond = match *node {
                 Node::Select(c, _, _) => c as usize,
                 Node::Bin(Bin::Lt | Bin::Le, _, _) => i,
-                Node::Bin(Bin::Mod, a, _) => a as usize,
+                Node::Bin(Bin::Mod, a, _) | Node::Un(Un::Step | Un::Sign | Un::Wrap, a) => {
+                    a as usize
+                }
                 _ => continue,
             };
             for (word, bits) in switches.iter_mut().zip(&deps[cond]) {
@@ -579,6 +558,7 @@ struct Parser<'a> {
     vars: &'a [String],
     params: Vec<String>,
     fixed_params: bool,
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -629,6 +609,13 @@ impl Parser<'_> {
 
     fn arithmetic(&mut self, minimum: u8) -> Result<Id, String> {
         const POWER: u8 = 2;
+        // Every recursive path passes here, so this bounds the parser's stack.
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            return Err(format!(
+                "expression nested more than {MAX_NESTING} levels deep"
+            ));
+        }
         let mut left = if self.eat('-') {
             let value = self.arithmetic(POWER)?;
             self.g.neg(value)
@@ -644,16 +631,18 @@ impl Parser<'_> {
                 Some(Tok::Op('*')) => (Bin::Mul, 1),
                 Some(Tok::Op('/')) => (Bin::Div, 1),
                 Some(Tok::Op('^')) => (Bin::Pow, POWER),
-                _ => return Ok(left),
+                _ => break,
             };
             if precedence < minimum {
-                return Ok(left);
+                break;
             }
             self.pos += 1;
             // Powers associate to the right. The other operators associate to the left.
             let right = self.arithmetic(precedence + u8::from(op != Bin::Pow))?;
             left = self.g.bin(op, left, right);
         }
+        self.depth -= 1;
+        Ok(left)
     }
 
     fn atom(&mut self) -> Result<Id, String> {
@@ -772,7 +761,7 @@ fn separable_program(
     for &k in linear {
         zero[k] = true;
     }
-    let c = g.zeroed(f, &zero, &mut HashMap::new());
+    let c = g.zeroed(f, &zero);
     let mut outs = vec![c];
     outs.extend(linear.iter().map(|&k| grads[k]));
     Some(g.program(&outs))
@@ -819,6 +808,7 @@ pub fn compile(
         vars: variables,
         params: params.map(<[String]>::to_vec).unwrap_or_default(),
         fixed_params: params.is_some(),
+        depth: 0,
     };
     let f = ps.expression()?;
     if ps.pos < ps.toks.len() {
@@ -830,9 +820,7 @@ pub fn compile(
         return Err("the expression has no parameters".into());
     }
 
-    let grads: Vec<Id> = (0..n as u32)
-        .map(|j| g.diff(f, j, &mut HashMap::new()))
-        .collect();
+    let grads: Vec<Id> = (0..n as u32).map(|j| g.diff(f, j)).collect();
 
     let linear = g.linear_params(f, &grads);
     let sep = separable_program(&mut g, f, &grads, &linear, n);
@@ -856,7 +844,7 @@ pub fn compile(
 
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
-use crate::constants::POWI_MAX;
+use crate::constants::{MAX_NESTING, POWI_MAX};
 
 #[cfg(test)]
 mod tests {
@@ -896,6 +884,43 @@ mod tests {
         }
         let sep = eval(c.sep.as_ref().unwrap(), &x, &th);
         assert_eq!(sep[0], vec![0.0; 3]); // c(β) = 0
+    }
+
+    #[test]
+    fn parameters_inside_jumps_are_not_linear() {
+        for (expr, linear) in [
+            ("wrap(c*x)", vec![]),
+            ("a*step(x - c) + b", vec![0, 2]),
+            ("a*sign(x - c)", vec![0]),
+            ("a*x + wrap(x - c)", vec![0]),
+            ("a*wrap(x)", vec![0]),
+        ] {
+            assert_eq!(
+                compile(expr, &vars(), None).unwrap().linear,
+                linear,
+                "{expr}"
+            );
+        }
+    }
+
+    #[test]
+    fn sqrt_of_zero_has_a_finite_derivative_when_its_argument_is_stationary() {
+        let c = compile("sqrt(b*x) + sqrt(max(x - c, 0))", &vars(), None).unwrap();
+        let fj = eval(&c.fj, &[0.0, 4.0], &[1.0, 3.0]);
+        assert_eq!(fj[1], [0.0, 1.0]);
+        assert_eq!(fj[2], [0.0, -0.5]);
+    }
+
+    #[test]
+    fn deep_nesting_is_an_error_and_long_chains_compile() {
+        for (open, close) in [("(", ")"), ("sin(", ")"), ("-", ""), ("x^", "")] {
+            let nested = |n| format!("{}a{}", open.repeat(n), close.repeat(n));
+            assert!(compile(&nested(200), &vars(), None).is_ok(), "{open}");
+            let error = compile(&nested(100_000), &vars(), None).unwrap_err();
+            assert!(error.contains("levels deep"), "{error}");
+        }
+        let chain = "a".to_string() + &"*(b + x)".repeat(50_000);
+        assert!(compile(&chain, &vars(), None).is_ok());
     }
 
     #[test]

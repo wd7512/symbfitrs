@@ -37,6 +37,8 @@ pub const NORMAL_PIVOT_RATIO: f64 = 1e-5;
 
 // Expressions and special functions (`expr`, `special`).
 
+/// Deepest nesting the parser accepts; its recursion must fit a 2 MiB worker-thread stack.
+pub const MAX_NESTING: usize = 500;
 /// Constant integer exponents up to this magnitude become repeated multiplication (powi).
 pub const POWI_MAX: f64 = 64.0;
 /// erfcx(x) switches from exp(x²)·erfc(x) to the continued fraction at this x.
