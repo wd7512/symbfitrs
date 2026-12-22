@@ -66,7 +66,13 @@ def plans(tax, rows, quick):
 
 
 def experiment(cases, solvers, cap, deriv=None):
-    from bench.competitive.experiments import r1_dense, r3_large_n, r4_sparse, r6_batched
+    from bench.competitive.experiments import (
+        r1_dense,
+        r3_large_n,
+        r4_sparse,
+        r6_batched,
+        r10_mixtures,
+    )
 
     if cases.suite.iloc[0] == "r6_batched":
         jobs = {
@@ -81,6 +87,7 @@ def experiment(cases, solvers, cap, deriv=None):
         else:
             run = r6_batched._run_cases
         return run([jobs[r.problem, r.start] for r in cases.itertuples()], solvers)
+    binary = r10_mixtures.build_binary() if cases.suite.iloc[0] == "r10_mixtures" else None
     results = []
     for r in cases.itertuples():
         seed = int(r.problem.rsplit("/s", 1)[1])
@@ -88,6 +95,10 @@ def experiment(cases, solvers, cap, deriv=None):
             if r.suite in ("r1_dense", "r1_small"):
                 spec = dict(family=r.model, p=r.p, n=r.m, seed=seed, suite=r.suite, deriv="numpy")
                 row, err = r1_dense.run_one(spec, solver)
+            elif r.suite == "r10_mixtures":
+                case = dict(family=r.model, p=r.p, n=r.m, seed=seed)
+                row = r10_mixtures.run_one(case, solver, binary)
+                err = row["outcome"]
             elif r.suite == "r3_large_n":
                 row, info = r3_large_n.run_one(
                     r.model, r.p, r.m, seed, solver, cap, deriv or "model"
@@ -232,7 +243,7 @@ def check_dependencies(solvers):
     native = (
         solvers
         - BASELINES.keys()
-        - {OURS, "sarah", "scipy_l_bfgs", "scipy_trf_sparse", "ceres_sparse"}
+        - {OURS, "sarah", "scipy_l_bfgs", "scipy_trf_sparse", "ceres_sparse", "vp_lapack"}
     )
     if native:
         absent = native - set(native_solvers(ensure_binary()))
@@ -276,9 +287,8 @@ def report(old, new, args):
     if args.against:
         print("Single competitor only. No box verdict.")
         return
-    if set(old[old.status.isin(cm.ORDER)].competitor) - set(
-        new[new.status.isin(cm.ORDER)].competitor
-    ):
+    scored = [*cm.ORDER, "unsolved"]
+    if set(old[old.status.isin(scored)].competitor) - set(new[new.status.isin(scored)].competitor):
         print("Insufficient comparable results. No box verdict.")
         return
     for label, rows in (("Published", old), ("Local", new)):
