@@ -266,9 +266,7 @@ def decide(args, log=print) -> dict:
     if part:
         summary["part"] = part
     if getattr(args, "ledger", None):
-        earlier = ledger.failed(
-            ledger.read(args.ledger), q["runtime_cand"], args.mode, args.stage, PANEL_SHA256
-        )
+        earlier = ledger.failed(ledger.read(args.ledger), q["runtime_cand"], args.mode, args.stage)
         if earlier:
             failures.append(
                 f"build {q['runtime_cand'][:12]} already failed {args.mode} {args.stage} "

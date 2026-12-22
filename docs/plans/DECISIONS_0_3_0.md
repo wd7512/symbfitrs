@@ -186,3 +186,15 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
 2. Every change that does not claim a speed-up needs pooled M >= 0.998. The accuracy
    allowance (δ_acc) is gone. Speed mode's gain test now pools 4 runners.
 3. A PR that changes nothing in the build skips the speed test.
+
+### 6.9 Stricter rules
+
+**Date:** 2026-12-22. Waits for the owner: merging it is the approval.
+
+1. A failed build stays failed, also after a panel change.
+2. A PR with 3 failed builds does not merge automatically.
+3. Nor does one that changes a `mod tests` in `src/`.
+4. A PR that changes `.github/`, `bench/gate/` or `bench/panel/` needs the owner's approval
+   click (`gate-change.yml`). This needs two repository settings: an environment
+   `gate-change` with the owner as required reviewer, and `owner approval` as a required
+   check on dev.
