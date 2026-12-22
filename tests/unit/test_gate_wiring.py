@@ -20,6 +20,20 @@ def test_pr_options():
             pr.options(typo)
 
 
+@pytest.mark.parametrize(
+    "files,skip",
+    [
+        (["docs/a.md", "bench/competitive/x.py", ".github/changes/1.md", "README.md"], True),
+        (["docs/a.md", "src/fit.rs"], False),
+        (["uv.lock"], False),
+        (["python/symbfitrs/README.md"], False),
+        ([], False),
+    ],
+)
+def test_speed_test_is_skipped_only_when_nothing_reaches_the_build(files, skip):
+    assert pr.cannot_affect_speed(files) is skip
+
+
 def _file(name, status="modified", previous=None):
     entry = {"filename": name, "status": status}
     if previous:
@@ -169,6 +183,16 @@ def test_automerge_judges_the_mode_the_gate_ran_in():
     assert "GATE_MODE: ${{ needs.gate-v2-ltc.outputs.mode }}" in ci
     assert "value: ${{ jobs.plan.outputs.mode }}" in gate
     assert "mode_reasons(MODE)" in script
+
+
+def test_gate_runs_are_never_cancelled_and_take_turns_per_build():
+    ci = Path(".github/workflows/ci.yml").read_text()
+    # Only the static job cancels: a cancelled gate run would leave no ledger entry.
+    assert ci.count("cancel-in-progress: true") == 1
+    assert "group: static-" in ci
+    for stage in ("stc", "ltc"):
+        assert f"group: gate-{stage}-${{{{ needs.build-key.outputs.key }}}}" in ci
+    assert ci.count("cancel-in-progress: false") == 2
 
 
 def test_prerelease_reuses_native_workload_and_isolates_quality(monkeypatch):
