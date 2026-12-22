@@ -10,49 +10,38 @@ deadline_mult = 20.0
 rank_tol = 1e-8
 
 [timing]
-# Final (owner, signed off 2026-12-10, DECISIONS_0_3_0.md §6.5): the hosted A/A calibration
-# in docs/calibration/gate-v2.md, re-measured with the per-case order rule and checked against
-# planted slowdowns and speed-ups (docs/plans/GATE_V2_VALIDATION.md, fourth round). Changing
-# any value here needs a new calibration and the owner's approval.
+# DECISIONS_0_3_0.md, 2026-12-22. Evidence: hosted A/A and a real 0.35% slowdown, 8-10 runners
+# each. Changing any value here needs new measurements and the owner's approval.
 calibrated = true
+# Each decision pools `machines` hosted runners, each timing base and candidate on itself.
+# M is base time / candidate time (above 1 is faster). Every change that does not claim a
+# speed-up needs pooled M >= pass_m, whatever its mode. After `machines` runners, M at or
+# beyond an early limit decides at once; in between, `machines` more run and pass_m decides.
+machines = 4
+pass_m = 0.998
+early_pass_m = 0.9995
+early_fail_m = 0.9965
+# Speed mode's LTC gain test: a one-sided test at level alpha of "no speed-up" over `machines`
+# runners. sigma_runner is the between-runner SD (#154, fourth calibration round); sigma_floor
+# the pass SD floor; gain is only the speed-up the reported power refers to.
 alpha = 0.05
-beta = 0.05
-# Hypotheses: non-regression H0 mu = log(1 - delta) vs H1 mu = 0; gainer H0 mu = 0 vs
-# H1 mu = log(1 + gain). Accuracy mode buys solves with time: its non-regression test uses
-# delta_accuracy = 2 delta (PLAN §9 Q2).
-delta = 0.01
-delta_accuracy = 0.02
 gain = 0.01
-# No decision before this many passes: the sample variance needs a few points.
-min_passes = 4
+sigma_runner = 0.0025
+sigma_floor = 0.0048
 
-# Floors: the measured A/A pass SD with the per-case order rule (fourth round: STC 0.00602,
-# LTC 0.00484; first calibration 0.00503 and 0.00466). Caps: capped probability <= 1% (STC)
-# and <= 5.7% (LTC, at a true -0.5%, where inconclusive is the right answer; 0.5% at -1%).
+# Fixed passes per runner.
 [timing.stc]
-sigma_floor = 0.006
-max_passes = 30
+passes = 30
 
 [timing.ltc]
-sigma_floor = 0.0048
-max_passes = 16
-
-# Speed mode's LTC stage (owner, 2026-12-09): a speed-up's size depends on the runner's CPU
-# (#154: +0.85% to +1.4% by CPU model), so one runner's verdict depends on which machine
-# GitHub hands out. The gainer test runs on `runners` hosted runners, each timing base and
-# candidate on itself for `passes` fixed passes, and pools the runner means with a
-# between-runner SD of `sigma_runner` (measured: #154 on 14 runners, job-mean SD 0.31% against
-# 0.15% from pass noise, so about 0.25% between runners; fourth round: about 0.20%). With
-# these values the pooled test passes 1.8% of unchanged builds and 99.9% of 1% speed-ups.
-[timing.speed]
-runners = 3
-passes = 8
-sigma_runner = 0.0025
+passes = 10
 
 [prerelease]
 # Full-workload sign test (owner, 2026-12-09: DECISIONS_0_3_0.md §5.3): one-sided, overall
 # test blocks, per-stratum tests are reported only.
 sign_alpha = 0.05
+# The release is blocked when M's 95% interval lies wholly below 1 - delta.
+delta = 0.01
 # Fixed LTC passes against the last release: ±0.25% 95% interval at pass SD 0.0048
 # (1.96 * 0.0048 / sqrt(14)).
 passes = 14

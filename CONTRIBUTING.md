@@ -15,7 +15,7 @@ solve), **speed**, then **code quality**.
    |---|---|---|
    | `Gate: feature` | anything else (default) | no panel case lost, not slower |
    | `Gate: speed` | you made fitting faster | no panel case lost, S not lower, at least 1% faster across three runners |
-   | `Gate: accuracy` | more problems solve | no panel case lost, S rises, at most 2% slower |
+   | `Gate: accuracy` | more problems solve | no panel case lost, S rises, no slower |
    | `Gate: simplify` | you removed code | no panel case lost, not slower, fewer production lines |
 
    Timing is skipped when the compiled build is byte-identical to the base. Add `Perf: yes`
@@ -80,8 +80,10 @@ What a fit's `status` and `success` promise, and what counts as solved: [`docs/d
   S also counts a pinned frontier set of problems the last release doesn't solve.
 - **Speed:** base and candidate run on the same runner, warmed up, case by case in A-B-B-A
   order. M is the geometric mean of per-case base/candidate time ratios (above 1 means
-  faster). A sequential test (SPRT, 5% error each way) adds passes until it decides. A
-  short stage on a panel subset runs first; the full panel decides.
+  faster). Four runners are pooled, and four more when the answer is close. Every change that
+  does not claim a speed-up needs the same pooled M, accuracy changes included: run extra work
+  only on the fits that need it. A short stage on a panel subset runs first; the full panel
+  decides. A PR that changes nothing in the build skips the speed test.
 - **The judge comes from the base branch:** gate code, panel and policy are taken from the
   PR's base commit, and only the two solver builds come from your branch. Changing the panel:
   [`docs/how-to/how-to-change-the-panel.md`](docs/how-to/how-to-change-the-panel.md).

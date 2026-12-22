@@ -176,3 +176,13 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
    through the normal gate. #152 (Gaussian priors) was based on #151 and closes with it.
 3. **Optional features should cost nothing when switched off; decide per fit, not per
    step.** CONTRIBUTING.md records this as advice, not a gate rule.
+
+### 6.6 Pooled judging and one line (supersedes 6.4 and 6.5 for the PR gate)
+
+**Date:** 2026-12-22, owner: "our product can only get faster".
+
+1. Each decision pools 4 runners with fixed passes, and 4 more when close. The sequential
+   test on one runner is gone.
+2. Every change that does not claim a speed-up needs pooled M >= 0.998. The accuracy
+   allowance (δ_acc) is gone. Speed mode's gain test now pools 4 runners.
+3. A PR that changes nothing in the build skips the speed test.
