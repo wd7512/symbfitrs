@@ -71,7 +71,7 @@ def test_disjoint_solves_are_too_thin_for_parity():
 
     assert status(hits + misses, misses + hits) == "unverified"
     assert status(misses * 2, [1.0, 1.0] + [np.nan] * 10) == "unverified"
-    assert status(misses * 2, misses * 2) == "parity"
+    assert status(misses * 2, misses * 2) == "unsolved"
     assert status(hits * 2, misses * 2) == "advantage"
 
 
