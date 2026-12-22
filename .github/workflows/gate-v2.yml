@@ -7,8 +7,8 @@
 # credentials; only `ledger`, which runs the base commit's code on the decision, can push.
 # Runners are pinned to ubuntu-26.04, the image the timing thresholds were calibrated on
 # (docs/plans/GATE_V2_VALIDATION.md): moving the image needs a new calibration.
-# Speed mode's LTC stage runs on [timing.speed] runners hosted runners, each timing base and
-# candidate on itself, and the `pool` job decides over all of them (bench/gate/pool.py).
+# A decision pools [timing] machines hosted runners, each timing base and candidate on itself
+# (bench/gate/pool.py); when that is too close to call, `gate-more` adds as many again.
 name: Gate v2
 
 on:
@@ -45,7 +45,9 @@ on:
         default: ""
     outputs:
       result:
-        value: ${{ jobs.pool.outputs.result || jobs.gate.outputs.result }}
+        value: >-
+          ${{ jobs.pool-more.outputs.result || jobs.pool.outputs.result
+          || jobs.gate.outputs.result || jobs.plan.outputs.result }}
       mode:
         description: The gate mode the PR was judged in
         value: ${{ jobs.plan.outputs.mode }}
@@ -64,11 +66,15 @@ jobs:
       number: ${{ steps.inputs.outputs.number }}
       active: ${{ steps.inputs.outputs.active }}
       runs: ${{ steps.inputs.outputs.runs }}
+      extra: ${{ steps.inputs.outputs.extra }}
+      all: ${{ steps.inputs.outputs.all }}
       pooled: ${{ steps.inputs.outputs.pooled }}
+      result: ${{ steps.inputs.outputs.result }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 0
       - name: Resolve the inputs
         id: inputs
         env:
@@ -88,17 +94,20 @@ jobs:
               "$BASE" "$CANDIDATE" "$MODE" "$PERF" >> "$GITHUB_OUTPUT"
             mode=$MODE
           fi
-          # Speed mode on LTC: the pooled gainer test over several runners.
-          if [[ "$STAGE" == ltc && "$mode" == speed && -z "$PASSES" ]]; then
-            n=$(python3 -c 'import tomllib; print(tomllib.load(open("bench/gate/policy.toml", "rb"))["timing"]["speed"]["runners"])')
-            echo "runs=$(python3 -c "import json; print(json.dumps([str(i) for i in range(1, $n + 1)]))")" >> "$GITHUB_OUTPUT"
-            echo "pooled=true" >> "$GITHUB_OUTPUT"
+          # A decision (no fixed passes) pools several machines: `runs` first, `extra` if close.
+          k=$(python3 -c 'import tomllib; print(tomllib.load(open("bench/gate/policy.toml", "rb"))["timing"].get("machines", ""))')
+          if [[ -z "$PASSES" && -n "$k" ]]; then
+            ids() { python3 -c "import json; print(json.dumps([str(i) for i in range($1, $2 + 1)]))"; }
+            printf 'runs=%s\nextra=%s\nall=%s\npooled=true\n' \
+              "$(ids 1 "$k")" "$(ids "$k+1" "2*$k")" "$(ids 1 "2*$k")" >> "$GITHUB_OUTPUT"
           else
-            echo "runs=$RUNS" >> "$GITHUB_OUTPUT"
-            echo "pooled=false" >> "$GITHUB_OUTPUT"
+            printf 'runs=%s\npooled=false\n' "$RUNS" >> "$GITHUB_OUTPUT"
           fi
           calibrated=$(python3 -c 'import tomllib; print(str(tomllib.load(open("bench/gate/policy.toml", "rb"))["timing"]["calibrated"]).lower())')
-          if [[ -z "$PASSES" && "$calibrated" != true ]]; then
+          if grep -qx skip=true "$GITHUB_OUTPUT"; then
+            echo "No changed file reaches the build: speed test skipped." >> "$GITHUB_STEP_SUMMARY"
+            printf 'active=false\nresult=pass\n' >> "$GITHUB_OUTPUT"
+          elif [[ -z "$PASSES" && "$calibrated" != true ]]; then
             echo "Gate v2 timing is not calibrated yet: skipped." >> "$GITHUB_STEP_SUMMARY"
             echo "active=false" >> "$GITHUB_OUTPUT"
           else
@@ -110,19 +119,19 @@ jobs:
     if: needs.plan.outputs.active == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 100
-    name: Gate v2 ${{ inputs.stage }} ${{ matrix.run }}
+    name: &gate_name Gate v2 ${{ inputs.stage }} ${{ matrix.run }}
     # This job builds and runs the PR's code: no write access, and no token left in .git/config.
     # Its git fetches are anonymous, which works because the repository is public.
-    permissions:
+    permissions: &gate_permissions
       contents: read
-    outputs:
+    outputs: &gate_outputs
       result: ${{ steps.gate.outputs.result }}
       uploaded: ${{ steps.upload.outputs.artifact-id != '' }}
     strategy:
       fail-fast: false
       matrix:
         run: ${{ fromJSON(needs.plan.outputs.runs) }}
-    steps:
+    steps: &gate_steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
@@ -193,18 +202,18 @@ jobs:
 
   pool:
     needs: [plan, gate]
-    if: always() && needs.plan.outputs.pooled == 'true'
+    if: ${{ !cancelled() && needs.plan.outputs.pooled == 'true' && needs.plan.outputs.active == 'true' }}
     runs-on: ubuntu-26.04
-    # Pooling happens only at LTC; a skipped job shows its name unexpanded, so keep it literal.
-    name: Gate v2 ltc pooled
-    permissions:
+    name: Gate v2 ${{ inputs.stage }} pooled
+    permissions: &pool_permissions
       actions: read
       contents: read
-    outputs:
+    outputs: &pool_outputs
       result: ${{ steps.pool.outputs.result }}
       uploaded: ${{ steps.upload.outputs.artifact-id != '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - &pool_checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
@@ -223,7 +232,7 @@ jobs:
           if [[ "$RETRY" == true ]]; then delays+=(5 15 30); fi
           mkdir runners
           while IFS= read -r label; do
-            [[ "$label" =~ ^([0-9]+|pooled)$ ]] || exit 1
+            [[ "$label" =~ ^([0-9]+|first|pooled)$ ]] || exit 1
             name="gate-v2-$STAGE-$label"
             for delay in "${delays[@]}"; do
               sleep "$delay"
@@ -240,7 +249,7 @@ jobs:
           done <<< "$labels"
       - name: Decide over all runners
         id: pool
-        run: |
+        run: &decide |
           set +e
           python3 -m bench.gate.pool runners/*/summary.json \
             --summary-json gate/summary.json --summary-md gate/summary.md
@@ -253,20 +262,63 @@ jobs:
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          name: gate-v2-${{ inputs.stage }}-first
+          path: gate/
+          if-no-files-found: error
+
+  # Too close to call on the first machines: as many again, decided together.
+  gate-more:
+    needs: [plan, pool]
+    if: ${{ !cancelled() && needs.pool.outputs.result == 'more' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 100
+    name: *gate_name
+    permissions: *gate_permissions
+    outputs: *gate_outputs
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.plan.outputs.extra) }}
+    steps: *gate_steps
+
+  pool-more:
+    needs: [plan, pool, gate-more]
+    if: ${{ !cancelled() && needs.pool.outputs.result == 'more' }}
+    runs-on: ubuntu-26.04
+    name: Gate v2 ${{ inputs.stage }} pooled, all machines
+    permissions: *pool_permissions
+    outputs: *pool_outputs
+    steps:
+      - *pool_checkout
+      - name: Retrieve every summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ inputs.stage }}
+          RETRY: ${{ needs.gate-more.result == 'success' }}
+          LABELS: ${{ needs.plan.outputs.all }}
+        shell: bash
+        run: *summaries
+      - name: Decide over all runners
+        id: pool
+        run: *decide
+      - if: always()
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
           name: gate-v2-${{ inputs.stage }}-pooled
           path: gate/
           if-no-files-found: error
 
-  # The only job that can push: it appends the decision (the pooled one in speed mode) to the
-  # ledger, running the base commit's code on the summary artifact and never the PR's code.
+  # The only job that can push: it appends the final decision to the ledger, running the base
+  # commit's code on the summary artifact and never the PR's code.
   # A fork PR's token is read-only, so fork PRs are not recorded rather than failing here.
   # If the append fails, this stage fails, so a same-repository PR can't pass unrecorded.
   ledger:
-    needs: [plan, gate, pool]
+    needs: [plan, gate, pool, gate-more, pool-more]
     if: >-
-      always() && github.event_name == 'pull_request'
+      ${{ !cancelled() && github.event_name == 'pull_request'
       && needs.plan.outputs.active == 'true'
-      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -284,9 +336,12 @@ jobs:
           STAGE: ${{ inputs.stage }}
           # Fail and inconclusive decisions also need recording. Retry if their upload succeeded.
           RETRY: >-
-            ${{ (needs.plan.outputs.pooled == 'true' && needs.pool.outputs.uploaded == 'true')
+            ${{ (needs.plan.outputs.pooled == 'true'
+                 && (needs.pool-more.outputs.uploaded == 'true' || needs.pool.outputs.uploaded == 'true'))
              || (needs.plan.outputs.pooled != 'true' && needs.gate.outputs.uploaded == 'true') }}
-          LABELS: ${{ needs.plan.outputs.pooled == 'true' && '["pooled"]' || '["1"]' }}
+          LABELS: >-
+            ${{ needs.plan.outputs.pooled != 'true' && '["1"]'
+            || needs.pool.outputs.result == 'more' && '["pooled"]' || '["first"]' }}
         shell: bash
         run: *summaries
       - name: Record the decision in the gate ledger
@@ -303,6 +358,6 @@ jobs:
           # PR's own commits, stage and mode.
           jq -e --arg b "$BASE_SHA" --arg c "$CAND_SHA" --arg s "$STAGE" --arg m "$MODE" \
             '.base_sha == $b and .cand_sha == $c and .stage == $s and .mode == $m
-             and (.result | IN("pass", "fail", "inconclusive"))' "${summary[0]}" > /dev/null \
+             and (.result | IN("pass", "fail"))' "${summary[0]}" > /dev/null \
             || { echo "::error::the decision does not match this PR's commits, stage or mode"; exit 1; }
           bash .github/gate-ledger.sh append "$RUNNER_TEMP/gate-ledger" "${summary[0]}" "$PR" "$CAND_SHA"

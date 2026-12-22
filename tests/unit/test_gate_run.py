@@ -48,19 +48,6 @@ def test_rising_s_is_judged_on_non_regression():
             assert run.timing_test(mode, _q(), stage) == "non_regression"
 
 
-def test_accuracy_mode_uses_the_wider_delta():
-    assert run.hypotheses("non_regression", "accuracy").mu0 == pytest.approx(math.log(0.98))
-    assert run.hypotheses("non_regression", "feature").mu0 == pytest.approx(math.log(0.99))
-    assert run.hypotheses("gainer", "speed").mu1 == pytest.approx(math.log(1.01))
-
-
-def test_capped_tests():
-    assert run.verdict("gainer", "capped") == "fail"
-    assert run.verdict("non_regression", "capped") == "inconclusive"
-    assert run.verdict("gainer", "pass") == "pass"
-    assert run.verdict("non_regression", "fail") == "fail"
-
-
 def test_experiment_options_parse_strictly():
     assert run.Experiment.parse(None) == run.Experiment()
     exp = run.Experiment.parse("same-binary order=baab warmup=3 spawn=cand-first")
@@ -102,59 +89,57 @@ def test_ledger_rejects_a_build_that_failed_in_the_same_mode_and_stage(tmp_path)
     assert entries[0]["passes"] == 6
 
 
-def _runner(logs, result="pooled", model="cpu", failures=()):
+def _runner(m, test="non_regression", result="timed", failures=()):
+    logs = [math.log(m) + (0.004 if i % 2 else -0.004) for i in range(8)]
     return {
         "stage": "ltc",
-        "mode": "speed",
+        "mode": "feature",
         "quality": {"bench_cand": "b" * 64, "runtime_cand": "c" * 64},
-        "runner": {"model": model, "features": ["avx2"]},
+        "runner": {"model": "cpu", "features": []},
         "result": result,
         "failures": list(failures),
-        "timing": {"passes": [{"log_m": x} for x in logs]},
+        "timing": {"test": test, "passes": [{"log_m": x} for x in logs]},
     }
 
 
-def _pooled(*means, sd=0.004, n=8):
-    # n passes alternating mean +- sd, so each runner's sample SD is about sd
-    return [_runner([m + (sd if i % 2 else -sd) for i in range(n)]) for m in means]
+@pytest.mark.parametrize(
+    "m,first,doubled",
+    [
+        (1.0, "pass", "pass"),
+        (0.9985, "more", "pass"),
+        (0.9975, "more", "fail"),
+        (0.996, "fail", "fail"),
+    ],
+)
+def test_one_line_with_more_runners_when_close(m, first, doubled):
+    assert pool.combine([_runner(m)] * 4)["result"] == first
+    assert pool.combine([_runner(m)] * 8)["result"] == doubled
 
 
 def test_pooled_speed_test():
-    gain = math.log(1.01)
-    passed = pool.combine(_pooled(gain, gain * 0.9, gain * 1.1))
+    passed = pool.combine([_runner(1.01, "gainer")] * 4)
     assert passed["result"] == "pass"
-    assert passed["timing"]["power_at_gain"] > 0.95
-    assert passed["timing"]["m"]["m"] == pytest.approx(1.01, abs=1e-3)
-    assert len(passed["timing"]["runners"]) == 3
-    # No change: the pooled mean is far below the threshold.
-    assert pool.combine(_pooled(0.0, 0.0005, -0.0005))["result"] == "fail"
-    # The threshold is z(0.95) standard errors (sigma_runner dominates: 0.0025 / sqrt(3)).
-    threshold = passed["timing"]["threshold_log"]
-    assert 0.0024 < threshold < 0.0035
+    assert passed["timing"]["m"]["m"] == pytest.approx(1.01, abs=1e-4)
+    assert pool.combine([_runner(1.0, "gainer")] * 4)["result"] == "fail"
     # Runners that disagree widely widen the standard error beyond the model's.
-    spread = pool.combine(_pooled(0.0, 0.0, 0.03))
-    assert spread["timing"]["se_log"] > passed["timing"]["se_log"]
-    assert spread["result"] == "fail"
+    spread = [_runner(m, "gainer") for m in (1.0, 1.0, 1.0, 1.03)]
+    assert pool.combine(spread)["result"] == "fail"
 
 
 def test_pooled_failures():
-    gain = math.log(1.02)
-    runners = _pooled(gain, gain, gain)
-    assert pool.combine(runners[:2])["result"] == "fail"
-    lost = [*runners[:2], _runner([gain] * 8, "fail", failures=["panel case lost: p1"])]
+    assert pool.combine([_runner(1.02)] * 3)["result"] == "fail"
+    lost = [_runner(1.02)] * 3 + [_runner(1.02, result="fail", failures=["panel case lost: p1"])]
     assert pool.combine(lost)["failures"] == ["panel case lost: p1"]
-    # S rose: every runner ran non-regression on its own, and all passed.
-    rose = [_runner([gain] * 4, "pass") for _ in range(3)]
-    assert pool.combine(rose)["result"] == "pass"
-    mixed = [*rose[:2], _runner([gain] * 4, "inconclusive")]
-    assert pool.combine(mixed)["result"] == "fail"
+    identical = [_runner(1.0, result="pass")] * 4
+    assert pool.combine(identical)["result"] == "pass"
+    assert pool.combine([*identical[:3], _runner(1.0)])["result"] == "fail"
 
 
 def test_pooled_summary_is_a_ledger_entry():
-    summary = pool.combine(_pooled(0.01, 0.01, 0.01))
+    summary = pool.combine([_runner(1.01)] * 4)
     entry = ledger.entry(summary, 9, "f" * 40)
-    assert entry["result"] == "pass" and entry["passes"] == 24 and entry["cpu"] == "pooled"
-    assert "pooled gainer" in pool.markdown(pool.combine(_pooled(0.0, 0.0, 0.0)))
+    assert entry["result"] == "pass" and entry["passes"] == 32 and entry["cpu"] == "pooled"
+    assert "4 runners" in pool.markdown(summary)
 
 
 def test_every_case_alternates_abba_and_baab_between_passes(monkeypatch):

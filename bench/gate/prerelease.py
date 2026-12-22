@@ -116,8 +116,6 @@ def evidence(args, log=print) -> dict:
         args.base_python,
         args.cand_python,
         stage_cases("ltc", native)["timed"],
-        "non_regression",
-        "ltc",
         PRE["passes"],
         log,
     )
@@ -127,7 +125,7 @@ def evidence(args, log=print) -> dict:
     summary["seconds"] = time.perf_counter() - start
     failures = [f"panel case lost: {case}" for case in q["lost"]]
     high = timing["m"]["high"]
-    if POLICY["timing"]["calibrated"] and high < 1.0 - POLICY["timing"]["delta"]:
+    if POLICY["timing"]["calibrated"] and high < 1.0 - PRE["delta"]:
         failures.append(f"clearly slower: M upper bound {high:.4f} < 1 - delta")
     full = summary["full_workload"]
     if full["p_value"] < PRE["sign_alpha"]:

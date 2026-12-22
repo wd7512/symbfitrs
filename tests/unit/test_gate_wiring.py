@@ -20,6 +20,20 @@ def test_pr_options():
             pr.options(typo)
 
 
+@pytest.mark.parametrize(
+    "files,skip",
+    [
+        (["docs/a.md", "bench/competitive/x.py", ".github/changes/1.md", "README.md"], True),
+        (["docs/a.md", "src/fit.rs"], False),
+        (["uv.lock"], False),
+        (["python/symbfitrs/README.md"], False),
+        ([], False),
+    ],
+)
+def test_speed_test_is_skipped_only_when_nothing_reaches_the_build(files, skip):
+    assert pr.cannot_affect_speed(files) is skip
+
+
 def _file(name, status="modified", previous=None):
     entry = {"filename": name, "status": status}
     if previous:

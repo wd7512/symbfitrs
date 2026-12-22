@@ -1,21 +1,15 @@
-"""Speed mode's LTC decision, pooled over several hosted runners (owner, 2026-12-09).
+"""The timing decision, pooled over several hosted runners (DECISIONS_0_3_0.md, 2026-12-22).
 
-A speed-up's size depends on the runner's CPU: #154 measured +0.85% on one AMD model and
-+1.4% on another (GATE_V2_VALIDATION.md). One runner's gainer verdict therefore depends on
-which machine GitHub hands out. Instead, ``[timing.speed] runners`` jobs each time base and
-candidate on themselves for ``passes`` fixed passes (``run.decide`` returns ``pooled``), and
-this module combines them:
+One runner's M is off by its own amount (placement, CPU: the SD between runners is 0.15-0.3%,
+and no number of passes on that runner removes it). So ``[timing] machines`` runners each time
+base and candidate on themselves, and this module combines their mean log-ratios:
 
-* each runner's mean log-ratio ``m_r`` has variance ``sigma_runner**2 + s_r**2 / n_r``, with
-  the pass SD ``s_r`` floored at the LTC ``sigma_floor``;
-* the pooled mean is the plain mean of the ``m_r``; its standard error is the larger of the
-  model's and the one the runner means themselves show;
-* gainer: pass when the pooled mean exceeds ``z(1 - alpha)`` standard errors, a one-sided
-  fixed-sample test of H0 ``mu = 0`` at level ``alpha``. At the policy's values its power at
-  a ``gain`` speed-up is above ``1 - beta``.
+* non-regression: pooled M >= ``early_pass_m`` passes and <= ``early_fail_m`` fails at once;
+  in between the answer is ``more``, and with twice the runners M >= ``pass_m`` passes;
+* gain (speed mode's LTC): pass when the pooled mean exceeds ``z(1 - alpha)`` standard errors,
+  the larger of the model's and the one the runner means show.
 
-Any runner that failed (a lost case, a known-failed build) fails the decision. A rising S
-needs only non-regression: then every runner must pass it on its own.
+Any runner that failed (a lost case, a known-failed build) fails the decision.
 
 ``python -m bench.gate.pool SUMMARY_JSON... --summary-json OUT --summary-md OUT`` writes the
 pooled summary in the shape ``ledger.entry`` reads.
@@ -30,118 +24,90 @@ from pathlib import Path
 
 from .policy import POLICY
 
-EXIT = {"pass": 0, "fail": 1}
-
-
-def z_quantile(p: float) -> float:
-    return statistics.NormalDist().inv_cdf(p)
+EXIT = {"pass": 0, "fail": 1, "more": 0}
+KEYS = ("stage", "mode", "perf", "quality", "base_sha", "cand_sha", "delta_loc", "panel")
 
 
 def runner_stats(summary: dict, floor: float) -> dict:
     logs = [p["log_m"] for p in summary["timing"]["passes"]]
     n = len(logs)
-    sd = max(statistics.stdev(logs) if n > 1 else floor, floor)
+    mean = sum(logs) / n
     return {
         "cpu": (summary.get("runner") or {}).get("model"),
-        "features": (summary.get("runner") or {}).get("features", []),
         "passes": n,
-        "mean_log": sum(logs) / n,
-        "sd": sd,
+        "mean_log": mean,
+        "m": math.exp(mean),
+        "sd": max(statistics.stdev(logs) if n > 1 else floor, floor),
     }
+
+
+def decide(test: str, mean: float, se: float, runners: int) -> str:
+    timing = POLICY["timing"]
+    if test == "gainer":
+        passed = mean > statistics.NormalDist().inv_cdf(1 - timing["alpha"]) * se
+    else:
+        m = math.exp(mean)
+        if runners == timing["machines"] and timing["early_fail_m"] < m < timing["early_pass_m"]:
+            return "more"
+        passed = m >= timing["early_pass_m" if runners == timing["machines"] else "pass_m"]
+    return "pass" if passed else "fail"
 
 
 def combine(summaries: list[dict]) -> dict:
-    timing = POLICY["timing"]
-    speed, floor = timing["speed"], timing["ltc"]["sigma_floor"]
-    first = summaries[0]
-    out = {
-        key: first.get(key)
-        for key in (
-            "stage",
-            "mode",
-            "perf",
-            "quality",
-            "base_sha",
-            "cand_sha",
-            "delta_loc",
-            "panel",
-        )
-    }
+    timing, k = POLICY["timing"], POLICY["timing"]["machines"]
+    out = {key: summaries[0].get(key) for key in KEYS}
     out["runner"] = {"model": "pooled", "features": []}
-    failures = [f for s in summaries for f in s.get("failures", [])]
+    failures = list(dict.fromkeys(f for s in summaries for f in s.get("failures", [])))
     results = {s.get("result") for s in summaries}
-    if len(summaries) != speed["runners"]:
-        failures.append(f"{len(summaries)} runner summaries, expected {speed['runners']}")
-    elif not failures and results == {"pass"}:
-        # S rose: non-regression only, and it passed on every runner.
-        out["timing"] = {"test": "non_regression", "outcome": "pass", "pooled": False}
-        out["runners"] = [s.get("runner") for s in summaries]
-        out["failures"] = []
-        out["result"] = "pass"
-        return out
-    elif not failures and results != {"pooled"}:
-        failures.append(f"runner results {sorted(map(str, results))}: not all pooled")
+    if len(summaries) not in (k, 2 * k):
+        failures.append(f"{len(summaries)} runner summaries, expected {k} or {2 * k}")
+    elif not failures and results == {"pass"}:  # identical builds: nothing was timed
+        return out | {"timing": summaries[0].get("timing"), "failures": [], "result": "pass"}
+    elif not failures and results != {"timed"}:
+        failures.append(f"runner results {sorted(map(str, results))}: not all timed")
     if failures:
-        out["failures"] = failures
-        out["result"] = "fail"
-        out["runners"] = [s.get("runner") for s in summaries]
-        return out
-    stats = [runner_stats(s, floor) for s in summaries]
-    k = len(stats)
-    pooled_mean = sum(r["mean_log"] for r in stats) / k
-    model_var = sum(speed["sigma_runner"] ** 2 + r["sd"] ** 2 / r["passes"] for r in stats) / k**2
-    observed_var = statistics.variance([r["mean_log"] for r in stats]) / k if k > 1 else 0.0
-    se = math.sqrt(max(model_var, observed_var))
-    threshold = z_quantile(1 - timing["alpha"]) * se
-    power = 1 - statistics.NormalDist().cdf((threshold - math.log1p(timing["gain"])) / se)
-    passed = pooled_mean > threshold
-    half = 1.96 * se
+        return out | {"failures": failures, "result": "fail"}
+    stats = [runner_stats(s, timing["sigma_floor"]) for s in summaries]
+    n = len(stats)
+    mean = sum(r["mean_log"] for r in stats) / n
+    model_var = sum(timing["sigma_runner"] ** 2 + r["sd"] ** 2 / r["passes"] for r in stats) / n**2
+    se = math.sqrt(max(model_var, statistics.variance([r["mean_log"] for r in stats]) / n))
+    test = summaries[0]["timing"]["test"]
+    result = decide(test, mean, se, n)
     out["timing"] = {
-        "test": "gainer",
-        "outcome": "pass" if passed else "fail",
-        "pooled": True,
-        "threshold_log": threshold,
-        "se_log": se,
-        "power_at_gain": power,
-        "llr": None,
+        "test": test,
+        "outcome": result,
         "passes": [p for s in summaries for p in s["timing"]["passes"]],
         "m": {
-            "m": math.exp(pooled_mean),
-            "low": math.exp(pooled_mean - half),
-            "high": math.exp(pooled_mean + half),
+            "m": math.exp(mean),
+            "low": math.exp(mean - 1.96 * se),
+            "high": math.exp(mean + 1.96 * se),
             "passes": sum(r["passes"] for r in stats),
         },
-        "runners": [r | {"m": math.exp(r["mean_log"])} for r in stats],
+        "runners": stats,
     }
     out["failures"] = (
-        []
-        if passed
-        else [
-            f"pooled gainer test failed: M {math.exp(pooled_mean):.4f} over {k} runners, "
-            f"needs above {math.exp(threshold):.4f}"
-        ]
+        [f"{test} test failed: pooled M {math.exp(mean):.4f} over {n} runners"]
+        if result == "fail"
+        else []
     )
-    out["result"] = "pass" if passed else "fail"
+    out["result"] = result
     return out
 
 
 def markdown(summary: dict) -> str:
-    lines = [f"# Gate v2 LTC (pooled speed test) · {summary['result'].upper()}", ""]
-    timing = summary.get("timing")
-    if timing and timing.get("pooled"):
+    lines = [f"# Gate v2 {summary['stage'].upper()} pooled · {summary['result'].upper()}", ""]
+    timing = summary.get("timing") or {}
+    if "runners" in timing:
         m = timing["m"]
         lines += [
-            f"Gainer test over {len(timing['runners'])} runners: pooled M {m['m']:.4f} "
-            f"[{m['low']:.4f}, {m['high']:.4f}], pass above "
-            f"{math.exp(timing['threshold_log']):.4f} "
-            f"(power at the {POLICY['timing']['gain']:.0%} speed-up: "
-            f"{timing['power_at_gain']:.2f}).",
+            f"{timing['test']} over {len(timing['runners'])} runners: M {m['m']:.4f} "
+            f"[{m['low']:.4f}, {m['high']:.4f}].",
             "",
-            "| Runner CPU | Features | Passes | M | Pass SD |",
-            "| --- | --- | ---: | ---: | ---: |",
+            "| Runner CPU | Passes | M | Pass SD |",
+            "| --- | ---: | ---: | ---: |",
             *(
-                f"| {r['cpu']} | {' '.join(r['features'])} | {r['passes']} | {r['m']:.4f} | "
-                f"{r['sd']:.4f} |"
+                f"| {r['cpu']} | {r['passes']} | {r['m']:.4f} | {r['sd']:.4f} |"
                 for r in timing["runners"]
             ),
         ]
@@ -161,7 +127,7 @@ def main(argv=None):
         path.parent.mkdir(parents=True, exist_ok=True)
     args.summary_json.write_text(json.dumps(summary, indent=1, allow_nan=False))
     args.summary_md.write_text(markdown(summary))
-    print(f"gate v2 pooled ltc {summary['result'].upper()}")
+    print(f"gate v2 pooled {summary['stage']} {summary['result'].upper()}")
     return EXIT[summary["result"]]
 
 

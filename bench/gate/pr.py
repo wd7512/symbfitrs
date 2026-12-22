@@ -9,6 +9,7 @@ the bench hash depends on the machine, so an author's value cannot match CI's; o
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,6 +30,25 @@ def options(body: str) -> tuple[str, bool]:
     return mode, bool(PERF.search(body or ""))
 
 
+# Nothing under these reaches the wheel, so both builds would be identical.
+OUTSIDE_BUILD = ("docs/", "tests/", "examples/", "bench/", ".github/")
+
+
+def cannot_affect_speed(files: list[str]) -> bool:
+    """Every changed path is outside the build. Unknown paths count as inside."""
+    return bool(files) and all(
+        f.startswith(OUTSIDE_BUILD) or ("/" not in f and f.endswith((".md", ".cff"))) for f in files
+    )
+
+
+def _changed(base: str, head: str) -> list[str]:
+    command = ["git", "diff", "--no-renames", "--name-only", base, head, "--"]
+    try:
+        return subprocess.check_output(command, text=True).splitlines()
+    except subprocess.CalledProcessError:  # e.g. a fork's head is not fetched: time it
+        return []
+
+
 def _inputs():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     pr = event["pull_request"]
@@ -39,6 +59,11 @@ def _inputs():
         "mode": mode,
         "perf": str(perf).lower(),
         "number": pr["number"],
+        "skip": str(
+            mode == "feature"
+            and not perf
+            and cannot_affect_speed(_changed(pr["base"]["sha"], pr["head"]["sha"]))
+        ).lower(),
     }
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in values.items():

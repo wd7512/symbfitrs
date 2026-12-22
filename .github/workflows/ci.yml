@@ -43,6 +43,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a PR replaces the runs still testing the older one.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   static:
     if: github.event_name != 'workflow_dispatch' || inputs.gate_v2_stage == ''

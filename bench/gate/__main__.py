@@ -10,7 +10,7 @@ from pathlib import Path
 from .policy import POLICY
 from .run import MODES, decide
 
-EXIT = {"pass": 0, "fail": 1, "inconclusive": 2, "fixed": 0, "pooled": 0}
+EXIT = {"pass": 0, "fail": 1, "fixed": 0, "timed": 0}
 
 
 def _loc_change(base_sha, cand_sha):
@@ -53,20 +53,18 @@ def markdown(summary: dict) -> str:
         m = timing["m"]
         lines += [
             "",
-            f"Timing ({timing['test']}): {timing['outcome']} after {m['passes']} passes, "
-            f"LLR {timing['llr']:+.3f} (bounds {timing['bounds'][0]:+.3f}, "
-            f"{timing['bounds'][1]:+.3f}). M {m['m']:.4f} "
-            f"[{_ratio(m.get('low'))}, {_ratio(m.get('high'))}].",
+            f"Timing: M {m['m']:.4f} [{_ratio(m.get('low'))}, {_ratio(m.get('high'))}] over "
+            f"{m['passes']} passes on this runner.",
             "",
-            "| Pass | M | LLR | Seconds |",
-            "| ---: | ---: | ---: | ---: |",
+            "| Pass | M | Seconds |",
+            "| ---: | ---: | ---: |",
             *(
-                f"| {i} | {math.exp(p['log_m']):.5f} | {p['llr']:+.3f} | {p['seconds']:.1f} |"
+                f"| {i} | {math.exp(p['log_m']):.5f} | {p['seconds']:.1f} |"
                 for i, p in enumerate(timing["passes"], 1)
             ),
         ]
-    if summary["result"] == "pooled":
-        lines += ["", "Speed mode on LTC: this runner's passes go to the pooled gainer test."]
+    if summary["result"] == "timed":
+        lines += ["", "This runner's passes go to the pooled decision."]
     if summary.get("failures"):
         lines += ["", "## Findings", "", *(f"- {f}" for f in summary["failures"])]
     for key in ("lost", "lost_frontier", "gained"):
