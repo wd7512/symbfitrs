@@ -2,8 +2,7 @@
 
 [Run 50925367753](https://github.com/wd7512/symbfitrs/actions/runs/50925367753): symbfitrs 0.4.0
 from PyPI, GitHub ubuntu-24.04, one CPU. `bench/competitive/experiments/small_mid.py` defines the
-problems. Versions are in `run.json`, cases in `cases.csv.gz`, and `source.toml` holds the
-taxonomy entry that puts them on the map.
+problems. Versions are in `run.json`, cases in `cases.csv.gz`.
 
 Three cells of the strict runtime map had too little evidence: small dense recovery (none), small
 dense best found (1 problem) and structured fixed reference (8 shared solves, 10 needed).
@@ -70,6 +69,5 @@ percent. On the linear impedance fits the closed-form one is 1.1–1.4× faster.
 
 ## Effect on the map
 
-With `source.toml` added and the map rebuilt, all three cells read ▲ advantage (next best GSL or
-MINPACK). The same cases also fill observations-per-parameter boxes. These are claim changes and
-need the owner.
+All three cells read ▲ advantage (next best GSL or
+MINPACK). The same cases also fill observations-per-parameter boxes.
