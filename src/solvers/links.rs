@@ -5,6 +5,7 @@
 //! has not converged within its evaluation limit, the ordinary route takes over from its best point.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use nalgebra::{DMatrix, DVector, DVectorView};
@@ -17,8 +18,10 @@ use crate::tape::{Bin, Bound, Op, Program, Un};
 use crate::tracker::Tracker;
 
 const MAX_PREDICTORS: usize = 4;
-/// Rows per block: 512 rows of a few hundred columns fit in a typical L2 cache.
-const BLOCK: usize = 512;
+/// Columns of a predictor screened before the rest of its design is built.
+const SCREEN_FIRST: usize = 32;
+/// Rows per block of an evaluation: each block's link values stay in cache.
+const BLOCK: usize = 2048;
 
 /// The compile-time decomposition of a model.
 #[derive(Debug)]
@@ -33,13 +36,26 @@ pub(crate) struct Links {
     widths: Vec<usize>,
 }
 
+impl Links {
+    /// The design columns of each predictor.
+    fn blocks(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        self.widths.iter().scan(0, |end, &width| {
+            *end += width;
+            Some(*end - width..*end)
+        })
+    }
+}
+
 /// Recognise `f` as a link of at most `MAX_PREDICTORS` linear predictors with disjoint parameters.
 pub(crate) fn detect(g: &mut Graph, f: Id, n: usize, variables: usize) -> Option<Links> {
     if n < LINKS_MIN_P {
         return None;
     }
     let deps = g.depends(n);
-    let predictors = predictors(g, f, &deps)?;
+    let mut predictors = predictors(g, f, &deps)?;
+    // Widest first: it is the likeliest to be rejected, and costs least to reject early.
+    let width = |z: Id| deps[z as usize].iter().map(|w| w.count_ones()).sum::<u32>();
+    predictors.sort_by_key(|&z| std::cmp::Reverse(width(z)));
     let (mut params, mut widths) = (Vec::with_capacity(n), Vec::new());
     for &z in &predictors {
         let before = params.len();
@@ -189,29 +205,105 @@ pub(crate) fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Optio
 
 /// The design with unit-norm columns, and the norms; `None` if it is not worth using.
 fn design(links: &Links, prob: &Problem) -> Option<(DMatrix<f64>, Vec<f64>)> {
-    let tape = Bound::new(links.design.clone(), prob.variables(), prob.m, 0).ok()?;
-    let mut a = DMatrix::zeros(prob.m, prob.p);
+    let (m, x) = (prob.m, prob.variables());
+    let mut a = DMatrix::zeros(m, prob.p);
     let mut norm = vec![1.0; prob.p];
-    for (c, mut column) in a.column_iter_mut().enumerate() {
-        tape.output_into(c, column.as_mut_slice());
-        let n = column.norm();
-        if !n.is_finite() {
-            return None;
+    let mut tape = None;
+    for block in links.blocks() {
+        for c in block.clone() {
+            let mut column = a.column_mut(c);
+            // Most columns are a variable itself and need no tape.
+            match links.design.ops[links.design.outputs[c][0] as usize] {
+                Op::Var(j) => column.copy_from_slice(&x[j as usize]),
+                _ => {
+                    if tape.is_none() {
+                        tape = Some(Bound::new(links.design.clone(), x, m, 0).ok()?);
+                    }
+                    tape.as_ref()?.output_into(c, column.as_mut_slice());
+                }
+            }
+            let n = dot(column.as_slice(), column.as_slice()).sqrt();
+            if !n.is_finite() {
+                return None;
+            }
+            if n > 0.0 {
+                norm[c] = n;
+                column /= n;
+            }
+            // Nearly collinear columns need far more gradient steps than a Jacobian costs. Some
+            // columns' largest eigenvalue never exceeds their block's, so look early too.
+            let built = c + 1 - block.start;
+            if (built == SCREEN_FIRST || c + 1 == block.end)
+                && !spread_out(&a.as_slice()[block.start * m..(c + 1) * m], m)
+            {
+                return None;
+            }
         }
-        if n > 0.0 {
-            norm[c] = n;
-            column /= n;
-        }
-    }
-    // Nearly collinear columns need far more gradient steps than a Jacobian costs.
-    let mut first = 0;
-    for &width in &links.widths {
-        if spread(&a, first, width) > LINKS_MAX_SPREAD {
-            return None;
-        }
-        first += width;
     }
     Some((a, norm))
+}
+
+/// out += Σⱼ bⱼ columnⱼ[row..], over the column-major `columns` of `m` rows each.
+fn add_columns(columns: &[f64], m: usize, row: usize, b: &[f64], out: &mut [f64]) {
+    let len = out.len();
+    let column = |j: usize| &columns[j * m + row..][..len];
+    let mut j = 0;
+    while j + 4 <= b.len() {
+        let (c0, c1, c2, c3) = (column(j), column(j + 1), column(j + 2), column(j + 3));
+        for (i, o) in out.iter_mut().enumerate() {
+            *o += b[j] * c0[i] + b[j + 1] * c1[i] + b[j + 2] * c2[i] + b[j + 3] * c3[i];
+        }
+        j += 4;
+    }
+    for (j, &b) in b.iter().enumerate().skip(j) {
+        for (o, c) in out.iter_mut().zip(column(j)) {
+            *o += b * c;
+        }
+    }
+}
+
+/// outⱼ += columnⱼ[row..]ᵀ d.
+fn add_dots(columns: &[f64], m: usize, row: usize, d: &[f64], out: &mut [f64]) {
+    for (j, out) in out.iter_mut().enumerate() {
+        *out += dot(&columns[j * m + row..][..d.len()], d);
+    }
+}
+
+/// xᵀy in eight independent lanes, which the compiler turns into vector instructions.
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    let ((x8, x), (y8, y)) = (x.as_chunks::<8>(), y.as_chunks::<8>());
+    let tail: f64 = x.iter().zip(y).map(|(a, b)| a * b).sum();
+    let mut lanes = [0.0; 8];
+    for (x, y) in x8.iter().zip(y8) {
+        for i in 0..8 {
+            lanes[i] += x[i] * y[i];
+        }
+    }
+    lanes.iter().sum::<f64>() + tail
+}
+
+/// Whether AᵀA of one unit-column block has no eigenvalue above `LINKS_MAX_SPREAD`, by power
+/// iteration. Independent columns give 1 to 4; columns that are all alike give their count.
+fn spread_out(columns: &[f64], m: usize) -> bool {
+    let width = columns.len() / m;
+    let mut v = DVector::from_fn(width, |i, _| 1.0 + ((i + 1) as f64).sin()).normalize();
+    let mut eigenvalue = 0.0;
+    for step in 0..8 {
+        let mut image = vec![0.0; m];
+        add_columns(columns, m, 0, v.as_slice(), &mut image);
+        let next = DVector::from_iterator(width, columns.chunks(m).map(|c| dot(c, &image)));
+        // The estimate never exceeds the largest eigenvalue, so this exit is safe.
+        let last = std::mem::replace(&mut eigenvalue, next.norm());
+        if eigenvalue > LINKS_MAX_SPREAD {
+            return false;
+        }
+        // Stop once it has settled.
+        if eigenvalue == 0.0 || step >= 2 && eigenvalue < 1.05 * last {
+            break;
+        }
+        v = next / eigenvalue;
+    }
+    true
 }
 
 /// The link bound to one fit's data.
@@ -220,6 +312,7 @@ struct Link<'a> {
     a: &'a DMatrix<f64>,
     variables: &'a [Vec<f64>],
     y: &'a [f64],
+    used: Vec<usize>,
     /// The current block of the variables, then of each predictor.
     inputs: Vec<Vec<f64>>,
 }
@@ -228,7 +321,12 @@ impl<'a> Link<'a> {
     fn new(links: &'a Links, a: &'a DMatrix<f64>, prob: &'a Problem) -> Self {
         let variables = prob.variables();
         let inputs = vec![Vec::new(); variables.len() + links.widths.len()];
+        let used = links.link.ops.iter().filter_map(|op| match *op {
+            Op::Var(j) if (j as usize) < variables.len() => Some(j as usize),
+            _ => None,
+        });
         Link {
+            used: used.collect(),
             links,
             a,
             variables,
@@ -242,50 +340,38 @@ impl<'a> Link<'a> {
         let (mut sse, mut grad) = (0.0, DVector::zeros(beta.len()));
         for (row, y) in (0..).step_by(BLOCK).zip(self.y.chunks(BLOCK)) {
             let len = y.len();
-            for (input, full) in self.inputs.iter_mut().zip(self.variables) {
-                input.clear();
-                input.extend_from_slice(&full[row..row + len]);
+            // Only the variables the link itself reads; the rest went into the design.
+            for &j in &self.used {
+                self.inputs[j].clear();
+                self.inputs[j].extend_from_slice(&self.variables[j][row..row + len]);
             }
-            let mut first = 0;
-            for (k, &width) in self.links.widths.iter().enumerate() {
-                let b = DVectorView::from_slice(&beta[first..first + width], width);
-                let z = self.a.view((row, first), (len, width)) * b;
-                self.inputs[self.variables.len() + k] = z.data.into();
-                first += width;
+            let (m, a) = (self.a.nrows(), self.a.as_slice());
+            for (k, block) in self.links.blocks().enumerate() {
+                let z = &mut self.inputs[self.variables.len() + k];
+                z.clear();
+                z.resize(len, 0.0);
+                add_columns(&a[block.start * m..], m, row, &beta[block], z);
             }
             let tape = Bound::new(self.links.link.clone(), &self.inputs, len, 0).ok()?;
             let (mut r, mut d) = (DVector::zeros(len), DVector::zeros(len));
             tape.output_into(0, r.as_mut_slice());
             r -= DVectorView::from_slice(y, len);
             sse += r.norm_squared();
-            let mut first = 0;
-            for (k, &width) in self.links.widths.iter().enumerate() {
+            for (k, block) in self.links.blocks().enumerate() {
                 tape.output_into(k + 1, d.as_mut_slice());
                 d.component_mul_assign(&r);
-                let block = self.a.view((row, first), (len, width));
-                grad.rows_mut(first, width).gemv_tr(1.0, &block, &d, 1.0);
-                first += width;
+                let columns = &a[block.start * m..];
+                add_dots(
+                    columns,
+                    m,
+                    row,
+                    d.as_slice(),
+                    &mut grad.as_mut_slice()[block],
+                );
             }
         }
         Some((sse, grad))
     }
-}
-
-/// Largest eigenvalue of AᵀA over one unit-column block, by power iteration. It is 1 for
-/// orthogonal columns and near the column count when they are all alike.
-fn spread(a: &DMatrix<f64>, first: usize, width: usize) -> f64 {
-    let block = a.columns(first, width);
-    let mut v = DVector::from_fn(width, |i, _| 1.0 + ((i + 1) as f64).sin()).normalize();
-    let mut eigenvalue = 0.0;
-    for _ in 0..8 {
-        let next = block.tr_mul(&(block * &v));
-        eigenvalue = next.norm();
-        if eigenvalue == 0.0 {
-            break;
-        }
-        v = next / eigenvalue;
-    }
-    eigenvalue
 }
 
 /// L-BFGS with ten pairs and backtracking; `None` when it gives up.

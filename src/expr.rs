@@ -842,9 +842,7 @@ pub fn compile(
     let model = Arc::new(g.program(&[f]));
     let spectral = crate::spectral::detect(&model, n);
     let shape = crate::shape_start::detect(&model, variables.len(), n);
-    let links = crate::solvers::links::detect(&mut g, f, n, variables.len()).map(Arc::new);
     Ok(Compiled {
-        links,
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),
@@ -854,6 +852,8 @@ pub fn compile(
         params,
         variables: variables.to_vec(),
         linear,
+        // Last: it adds nodes to the graph.
+        links: crate::solvers::links::detect(&mut g, f, n, variables.len()).map(Arc::new),
     })
 }
 
