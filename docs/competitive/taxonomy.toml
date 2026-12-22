@@ -269,3 +269,42 @@ date = "2026-12-18"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, 4 vCPU"
 caveat = "R4 local_peaks and spline sparse-Jacobian problems, p from 50 to 10,000, n:p from 2 to 128, 3 seeds, absolute MSE targets 1e-8/1e-12, 60 s cap, one fit per fresh process under a 12 GiB address-space limit; symbfitrs fits the full expression densely; local_peaks full ran in run 50319432225, spline full and gaps in run 50340086534"
+
+[[source]]
+id = "r10-native-0.4.0"
+kind = "sweep"
+cases = "evidence/r10-native-0.4.0/cases.csv.gz"
+cap_ms = 100
+deriv = "native"
+# Small-fit speed depends on where each clock starts (evidence notes.md).
+unsettled = { p = ["1–8"], np = ["n:p 16–64", "n:p > 64"] }
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50924447634"
+date = "2026-12-21"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "The R6 queue (500 fits, 25 models) and its 512-point gap fits against native rivals with their own SymPy and gcc derivatives, one fit per fresh process after one warm-up fit, 100 ms budget, setup excluded; symbfitrs times include the time after its last improvement, rival times are exact first hits; pooled throughput is in throughput.csv"
+
+[[source]]
+id = "r3-native-0.4.0"
+kind = "sweep"
+cases = "evidence/r3-native-0.4.0/cases.csv.gz"
+cap_ms = 30000
+deriv = "native"
+interface = { "*" = "Python, exact derivatives", ceres_rs_tight = "native, exact derivatives", minpack_rs = "native, exact derivatives" }
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50924447634"
+date = "2026-12-21"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, 4 vCPU"
+caveat = "R3 rerun with every rival given SymPy and gcc derivatives that owe nothing to symbfitrs, plus native Ceres and MINPACK; same cases, targets and 30 s cap; PyTorch Adam not rerun"
+
+[[source]]
+id = "small-mid-0.4.0"
+replay = false
+kind = "sweep"
+cases = "evidence/small-mid-0.4.0/cases.csv.gz"
+cap_ms = 10
+url = "https://github.com/wd7512/symbfitrs/actions/runs/50925367753"
+date = "2026-12-21"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "GitHub ubuntu-24.04, pinned to one CPU"
+caveat = "Small models at p 9-32: R1 tanh_sin and rational, noise-free (recovery) and with 0.1 x RMS Gaussian noise (best found, synthetic), n = 4p, R1 and far starts; impedance with fixed relaxation times (7-10 RC terms, linear least squares) and free times on noise-free generated spectra (4-10 terms). minpack_rs uses closed-form native derivatives; Ceres, GSL and varpro use symbfitrs' derivative tape; L-BFGS-B is SciPy with a NumPy gradient, timed to its first strict pass. Independent 1 and 10 ms calls, setup excluded"
