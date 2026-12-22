@@ -113,7 +113,9 @@ PANEL_V5_FILE_SHA256 = "7514d81ee18ae54d497160a696137135d7c7822fc228f9217062b036
 PANEL_V4_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa"
 PANEL_FILE_SHA256 = "df5896daac5c5ab5180636f4fa9d0798df2cbdc9750e5b5ff50e8f0b564dbb7e"
 SETTLE_FILE_SHA256 = "8abed687cff1cdf009e6206be86e725e2c96dd695387c433b243dd05bfa7fe8d"
-PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256, SETTLE_SHA256])
+# The ledger's key covers the timed blocks only: v7 leaves them alone, so a failure
+# recorded before it still counts.
+PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256])
 
 
 def stratum(case_id: str) -> str:

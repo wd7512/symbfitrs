@@ -29,6 +29,9 @@ needed, as for [panel v5](panel-v5.md).
 | STC | 122 | 24 | 27 |
 | LTC | 1,064 | 239 | 267 |
 
+The ledger's panel key is also unchanged. It covers the timed cases, so a build
+that failed before v7 is still rejected in the same mode and stage.
+
 ## What it protects
 
 A frontier case counts in S, and S may not fall in any mode. A change that loses
