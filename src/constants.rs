@@ -11,7 +11,8 @@ pub const XTOL: f64 = 1e-12;
 pub const GTOL: f64 = 1e-15;
 /// Initial damping, as a fraction of the largest squared singular value (`tau`).
 pub const TAU: f64 = 1e-3;
-/// Loss at or below which a fit stops as an exact solution (`loss_floor`).
+/// Loss at or below which a fit stops as an exact solution (`loss_floor`), scaled down for
+/// data whose mean square is below 0.01.
 pub const LOSS_FLOOR: f64 = 1e-32;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;

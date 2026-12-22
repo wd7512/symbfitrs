@@ -25,6 +25,8 @@ pub struct Tracker {
     /// `sampled_check` calls still to skip before the clock is sampled again.
     checks_to_skip: u32,
     pub(crate) inv_scale: f64,
+    /// Sum of squared targets, which the `exact` stop is relative to (mean 1 if all are zero).
+    pub(crate) target_sse: f64,
     /// Caps on accepted steps and residual evaluations; `None` leaves a counter uncapped.
     /// Counting is the counters' own: the initial evaluation, every rejected trial and every
     /// non-finite trial each spend one evaluation, while only accepted steps spend an iteration.
@@ -54,6 +56,7 @@ impl Tracker {
             check_every: None,
             checks_to_skip: 0,
             inv_scale,
+            target_sse: 1.0 / inv_scale,
             max_iterations: None,
             max_nfev: None,
             best_loss: f64::INFINITY,
@@ -144,10 +147,9 @@ impl Tracker {
                 trace.push(theta.to_vec());
             }
             self.best_loss = loss;
-            match &mut self.best_theta {
-                Some(b) if b.len() == theta.len() => b.copy_from_slice(theta),
-                _ => self.best_theta = Some(theta.to_vec()),
-            }
+            let best = self.best_theta.get_or_insert_with(Vec::new);
+            best.clear();
+            best.extend_from_slice(theta);
         }
         loss
     }

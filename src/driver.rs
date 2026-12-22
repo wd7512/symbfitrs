@@ -46,8 +46,8 @@ pub struct FitOptions {
     /// * `ftol` stops after an accepted step whose actual and predicted SSE reductions
     ///   are both at most `ftol * sse` — purely relative, so near an exact fit the
     ///   threshold shrinks with `sse` (and the loss floor reports `exact` first);
-    /// * `xtol` stops when the scaled step norm is at most `xtol * (xtol + ‖x∘d‖)`,
-    ///   tending to an `xtol²` floor as `x` approaches zero rather than to `xtol`;
+    /// * `xtol` stops when the scaled step norm is at most `xtol * (xtol * ‖y‖ + ‖x∘d‖)`,
+    ///   tending to a small floor as `x` approaches zero rather than to zero;
     /// * `gtol` stops when the largest gradient cosine `|J_jᵀr| / (‖J_j‖·‖r‖)` over the
     ///   free variables is at most `gtol`; variables held at an active bound with the
     ///   gradient pointing out of the box are excluded, so a bound-held optimum can

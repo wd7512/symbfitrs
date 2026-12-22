@@ -11,7 +11,7 @@
 //! * `profile` fixes parameters before classification;
 //! * `diagnose` reuses the selected route's factorisation instead of adding a route.
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::{DMatrix, DVector, DVectorView};
 
 use crate::linalg::linear_fit;
 use crate::problem::Problem;
@@ -61,6 +61,10 @@ pub(crate) fn fit_with(
 ) -> Status {
     tr.size_check_every(prob.m, prob.p);
     let xf = opts.transforms.as_deref();
+    let target_sse = DVectorView::from_slice(&prob.y_eff, prob.m).norm_squared();
+    if target_sse > 0.0 {
+        tr.target_sse = target_sse.min(f64::MAX);
+    }
     // A bound on a linear parameter, or a transform on one (which makes it
     // nonlinear in the optimised variable), turns variable projection off. A step
     // limit does too, so linear parameters are capped as ordinary LM variables.
@@ -104,26 +108,22 @@ fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
     }
     let solved = tr.timed(|| {
         let (m, k) = (prob.m, prob.lin.len());
-        let theta0 = vec![0.0; prob.p];
+        let mut theta = vec![0.0; prob.p];
         let mut target = DVector::zeros(m);
         let mut phi = DMatrix::zeros(m, k);
-        prob.separable_target(&theta0, target.as_mut_slice(), &mut phi);
+        prob.separable_target(&theta, target.as_mut_slice(), &mut phi);
         let mut residual = DVector::zeros(m);
         let alpha = linear_fit(&phi, &target, &mut residual)?;
-        let mut theta = theta0;
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             theta[i] = a;
         }
-        Some((theta, residual.norm_squared()))
+        let sse = residual.norm_squared();
+        sse.is_finite().then_some((theta, sse))
     });
     match solved {
         Ok(Some((theta, sse))) => {
             tr.record(&theta, sse);
-            if sse.is_finite() {
-                tr.converged("linear")
-            } else {
-                Status::Failure("non-finite linear solve".into())
-            }
+            tr.converged("linear")
         }
         Ok(None) => {
             tr.n_nonfinite += 1;
@@ -296,5 +296,18 @@ mod tests {
         }
         let want = (20.0 - sum * sum / ss) / 20.0;
         assert!((tr.best_loss - want).abs() < 1e-12);
+    }
+
+    #[test]
+    fn small_valued_data_is_fitted_to_the_same_relative_accuracy() {
+        let x: Vec<f64> = (0..50).map(|i| f64::from(i) * 0.1).collect();
+        for scale in [1e-150, 1e-28, 1e-17, 1.0, 1e17, 1e150] {
+            let y = x.iter().map(|t| scale * (2.0 * (-0.7 * t).exp() + 0.3));
+            let p0 = [scale, 0.1, 0.0];
+            let (_, tr, status) = run("a*exp(-b*x) + c", x.clone(), y.collect(), &p0);
+            let theta = tr.best_theta.unwrap();
+            assert_eq!(status, Status::Converged, "{scale}");
+            assert!((theta[1] - 0.7).abs() < 1e-9, "{scale}: {theta:?}");
+        }
     }
 }

@@ -54,10 +54,7 @@ pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     } else {
         run::<F, true>(f, x0, o)
     };
-    match solved {
-        Ok(s) => s,
-        Err(Stop::Deadline) => Status::Deadline,
-    }
+    solved.unwrap_or(Status::Deadline)
 }
 
 /// The LM loop. `BOUNDED` is a const parameter so the default unbounded path compiles to the
@@ -88,7 +85,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
         return Ok(Status::Failure("non-finite initial residual".into()));
     }
     f.accept();
-    let floor = o.loss_floor / f.tracker().inv_scale;
+    let target_sse = f.tracker().target_sse;
+    // For small data, ten rounding errors relative to it.
+    let floor = o.loss_floor * (100.0 * target_sse).min(m as f64);
     let mut js = DMatrix::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
@@ -139,7 +138,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             } else {
                 fac.step(jsr, damping.lambda, &mut step)
             };
-            if step.norm() <= o.xtol * (o.xtol + xs_norm) {
+            if step.norm() <= o.xtol * (o.xtol * target_sse.sqrt() + xs_norm) {
                 // after rejected capped trials, lambda was inflated by the retries: a tiny
                 // step is damping at work, not stationarity
                 if retried && capped {
