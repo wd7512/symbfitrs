@@ -8,8 +8,9 @@ base and candidate on themselves, and this module combines their mean log-ratios
   in between the answer is ``more``, and with twice the runners M >= ``pass_m`` passes;
 * gain (speed mode's LTC): pass when the pooled mean exceeds ``z(1 - alpha)`` standard errors,
   the larger of the model's and the one the runner means show;
-* areas (``area``): each also needs M >= ``area_m`` (below it, ``more`` runners first). A
-  speed-up may instead show in one area, at level alpha / areas, with overall M >= ``pass_m``.
+* areas (``area``), LTC only (STC has as few as one case in an area): each also needs
+  M >= ``area_m`` (below it, ``more`` runners first). A speed-up may instead show in one area,
+  as M >= ``area_gain_m`` at level alpha / areas, with overall M >= ``pass_m``.
 
 One more runner does the quality check alone. A decision needs its summary, and any runner
 that failed (a lost case, a known-failed build) fails it.
@@ -106,7 +107,10 @@ def gained(mean: float, se: float, tests: int = 1) -> bool:
 def judge_areas(test: str, result: str, mean: float, runners: int, areas: dict) -> str:
     """``result`` with each area's (mean, se) taken into account."""
     timing = POLICY["timing"]
-    in_one = any(gained(m, se, len(areas)) for m, se in areas.values())
+    in_one = any(
+        math.exp(m) >= timing["area_gain_m"] and gained(m, se, len(areas))
+        for m, se in areas.values()
+    )
     if test == "gainer" and in_one and math.exp(mean) >= timing["pass_m"]:
         result = "pass"
     if result != "fail" and any(math.exp(m) < timing["area_m"] for m, _ in areas.values()):
@@ -152,7 +156,9 @@ def combine(summaries: list[dict]) -> dict:
     n = len(stats)
     areas = {name: pooled(cut)[1:] for name, cut in by_area(timed).items()}
     test = timing_test(first["mode"], first["quality"], first["stage"])
-    result = judge_areas(test, decide(test, mean, se, n), mean, n, areas)
+    result = decide(test, mean, se, n)
+    if first["stage"] == "ltc":
+        result = judge_areas(test, result, mean, n, areas)
     out["timing"] = {
         "test": test,
         "outcome": result,
@@ -166,7 +172,8 @@ def combine(summaries: list[dict]) -> dict:
         "runners": stats,
         "areas": {name: math.exp(m) for name, (m, _) in areas.items()},
     }
-    low = [f"{k} {v:.4f}" for k, v in out["timing"]["areas"].items() if v < timing["area_m"]]
+    judged = out["timing"]["areas"] if first["stage"] == "ltc" else {}
+    low = [f"{k} {v:.4f}" for k, v in judged.items() if v < timing["area_m"]]
     out["failures"] = (
         [f"{test} test failed: pooled M {math.exp(mean):.4f} over {n} runners"]
         + [f"area below {timing['area_m']}: {', '.join(low)}"] * bool(low)

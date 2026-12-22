@@ -195,6 +195,6 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
    dense, sparse, separable and structured models up to 504 parameters, and up to 200,000
    observations. The larger sizes are timed in LTC only. Nothing above 1,000 parameters is
    timed: one such fit takes several seconds.
-2. Each area also needs pooled M >= 0.99.
-3. A speed-up may show in one area instead of overall (level 0.05 / areas), if overall M
-   still passes 0.998. Without this, a faster large model cannot pass as a speed-up.
+2. In LTC each area also needs pooled M >= 0.99.
+3. A speed-up may show in one area instead of overall (M >= 1.01, level 0.05 / areas), if
+   overall M still passes 0.998. Without this, a faster large model cannot pass as a speed-up.

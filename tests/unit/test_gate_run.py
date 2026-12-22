@@ -230,10 +230,17 @@ def test_each_area_has_its_own_line():
 def test_a_speed_up_may_show_in_one_area():
     assert _combine([_with_areas(1.0, sparse=1.02)] * 4, "speed")["result"] == "pass"
     assert _combine([_with_areas(1.0, sparse=1.0)] * 4, "speed")["result"] == "fail"
+    # A small one is not enough, however clear.
+    assert _combine([_with_areas(1.0, sparse=1.008)] * 4, "speed")["result"] == "fail"
     # Not at the price of the whole, or of another area.
     assert _combine([_with_areas(0.99, sparse=1.02)] * 4, "speed")["result"] == "fail"
     both = [_with_areas(1.0, sparse=1.02, large_n=0.98)]
     assert _combine(both * 4, "speed")["result"] == "fail"
+
+
+def test_stc_has_no_area_lines():
+    slow = [_with_areas(1.0, sparse=0.98) | {"stage": "stc"}] * 4
+    assert _combine(slow, stage="stc")["result"] == "pass"
 
 
 def test_areas_follow_the_map():
