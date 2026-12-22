@@ -287,9 +287,8 @@ def report(old, new, args):
     if args.against:
         print("Single competitor only. No box verdict.")
         return
-    if set(old[old.status.isin(cm.ORDER)].competitor) - set(
-        new[new.status.isin(cm.ORDER)].competitor
-    ):
+    scored = [*cm.ORDER, "unsolved"]
+    if set(old[old.status.isin(scored)].competitor) - set(new[new.status.isin(scored)].competitor):
         print("Insufficient comparable results. No box verdict.")
         return
     for label, rows in (("Published", old), ("Local", new)):

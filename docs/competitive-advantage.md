@@ -39,7 +39,7 @@ by symbfitrs time on shared solves. Larger than 1 favours symbfitrs. Brackets gi
 | Soil physics (Hohenbrink retention) | competitive | 1–8 | advantage | GSL LM (native) | 80 / 160 | 91% vs 95% | 4.47× [4.09, 4.86] |
 | Chemistry (XPS spectra) | competitive | 1–8 | advantage | MINPACK (Rust) | 35 / 70 | 66% vs 70% | 3.59× [3.30, 3.91] |
 | Chemistry (XPS spectra) | competitive | 9–32 | advantage | MINPACK (Rust) | 84 / 168 | 25% vs 7% | – |
-| Chemistry (XPS spectra) | competitive | 33–100 | parity | Ceres C++ autodiff, tight tol. | 7 / 14 | 0% vs 0% | – |
+| Chemistry (XPS spectra) | competitive | 33–100 | unsolved | Ceres C++ autodiff, tight tol. | 7 / 14 | 0% vs 0% | – |
 <!-- /generated -->
 
 Read the success rates first. For soil retention, native GSL solved 95% of starts against
@@ -49,7 +49,7 @@ These results describe the tested datasets, starts and time limits.
 
 ## Runtime and success map
 
-<img alt="Runtime and success at the strict target by problem structure and parameter count, in four panels. Parameter recovery: small dense mixed at p 1–8 (faster, but fewer noisy fits recovered than native GSL), small dense advantage at 9–32, separable advantage at p 1–32, parity at 33–100, disadvantage at 101–5,000 and parity above, where no solver succeeds, structured advantage at p 1–100. Fixed reference loss: small dense advantage at p 1–8 and parity at 9–32, separable advantage at p 1–100 and disadvantage above, structured advantage at p 1–32. Best found: small dense and structured advantage at p 1–32, structured parity at 33–100. Loss target only, from before the split: structured and large dense disadvantage from p 101 against L-BFGS-B, sparse advantage at p 33–250 and disadvantage from 251, large observation counts disadvantage at p 1–8 and advantage at 9–32, batched throughput unsettled at p 1–8 and advantage at 9–100, and separable with no strong rival (older runs)." src="competitive/runtime-map.svg">
+<img alt="Runtime and success at the strict target by problem structure and parameter count, in four panels. Parameter recovery: small dense mixed at p 1–8 (faster, but fewer noisy fits recovered than native GSL), small dense advantage at 9–32, separable advantage at p 1–32, parity at 33–100, disadvantage at 101–5,000 and unsolved above, structured advantage at p 1–100. Fixed reference loss: small dense advantage at p 1–8 and parity at 9–32, separable advantage at p 1–100 and disadvantage above, structured advantage at p 1–32. Best found: small dense and structured advantage at p 1–32, structured unsolved at 33–100. Loss target only, from before the split: structured and large dense disadvantage from p 101 against L-BFGS-B, sparse advantage at p 33–250 and disadvantage from 251, large observation counts disadvantage at p 1–8 and advantage at 9–32, batched throughput unsettled at p 1–8 and advantage at 9–100, and separable with no strong rival (older runs)." src="competitive/runtime-map.svg">
 
 Each workload declares its **strong** competitors in advance: the state of the art for
 that problem, run with exact derivatives. The least favourable strong comparison sets the

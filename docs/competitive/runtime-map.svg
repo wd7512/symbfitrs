@@ -118,14 +118,14 @@
 <rect x="1287.5" y="244" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
 <rect x="1296.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
 <rect x="1305.5" y="244" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
-<rect x="1380" y="182" width="150" height="80" rx="5" fill="#d9d9d9"/>
-<text x="1455.0" y="201" text-anchor="middle" font-weight="bold" fill="#191919">● parity</text>
-<text x="1455.0" y="219" text-anchor="middle" font-weight="normal" fill="#191919">Parity with:</text>
-<text x="1455.0" y="235" text-anchor="middle" font-weight="normal" fill="#191919">MINPACK</text>
+<rect x="1380" y="182" width="150" height="80" rx="5" fill="#4d4d4d"/>
+<text x="1455.0" y="201" text-anchor="middle" font-weight="bold" fill="#ffffff">∅ unsolved</text>
+<text x="1455.0" y="219" text-anchor="middle" font-weight="normal" fill="#ffffff">Nobody reaches</text>
+<text x="1455.0" y="235" text-anchor="middle" font-weight="normal" fill="#ffffff">the target</text>
 <rect x="1440.5" y="243" width="29" height="11" fill="#ffffff"/>
-<rect x="1441.5" y="244" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): parity</title></rect>
-<rect x="1450.5" y="244" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): parity</title></rect>
-<rect x="1459.5" y="244" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): parity</title></rect>
+<rect x="1441.5" y="244" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): unsolved</title></rect>
+<rect x="1450.5" y="244" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): unsolved</title></rect>
+<rect x="1459.5" y="244" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): unsolved</title></rect>
 <text x="14" y="301.5" font-weight="bold" fill="#243449">Structured equations / specialised</text>
 <text x="14" y="318.5" font-weight="bold" fill="#243449">starts</text>
 <rect x="302" y="266" width="150" height="80" rx="5" fill="#2166ac"/>
@@ -344,7 +344,7 @@
 <rect x="1440.5" y="559" width="29" height="11" fill="#ffffff"/>
 <rect x="1441.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): disadvantage</title></rect>
 <rect x="1450.5" y="560" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): disadvantage</title></rect>
-<rect x="1459.5" y="560" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): parity</title></rect>
+<rect x="1459.5" y="560" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): unsolved</title></rect>
 <text x="14" y="617.5" font-weight="bold" fill="#243449">Structured equations / specialised</text>
 <text x="14" y="634.5" font-weight="bold" fill="#243449">starts</text>
 <rect x="302" y="582" width="150" height="80" rx="5" fill="#2166ac"/>
@@ -479,24 +479,24 @@
 <rect x="562.5" y="876" width="8" height="9" fill="#2166ac"><title>SciPy trf: advantage</title></rect>
 <rect x="571.5" y="876" width="8" height="9" fill="#2166ac"><title>PyTorch Adam: advantage</title></rect>
 <rect x="580.5" y="876" width="8" height="9" fill="#2166ac"><title>VarProPy: advantage</title></rect>
-<rect x="610" y="814" width="150" height="80" rx="5" fill="#d9d9d9"/>
-<text x="685.0" y="833" text-anchor="middle" font-weight="bold" fill="#191919">● parity</text>
-<text x="685.0" y="851" text-anchor="middle" font-weight="normal" fill="#191919">Parity with:</text>
-<text x="685.0" y="867" text-anchor="middle" font-weight="normal" fill="#191919">Ceres C++</text>
+<rect x="610" y="814" width="150" height="80" rx="5" fill="#4d4d4d"/>
+<text x="685.0" y="833" text-anchor="middle" font-weight="bold" fill="#ffffff">∅ unsolved</text>
+<text x="685.0" y="851" text-anchor="middle" font-weight="normal" fill="#ffffff">Nobody reaches</text>
+<text x="685.0" y="867" text-anchor="middle" font-weight="normal" fill="#ffffff">the target</text>
 <rect x="625.5" y="875" width="119" height="11" fill="#ffffff"/>
-<rect x="626.5" y="876" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, tight tol. (strong): parity</title></rect>
-<rect x="635.5" y="876" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>GSL LM (native) (strong): parity</title></rect>
-<rect x="644.5" y="876" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): parity</title></rect>
-<rect x="653.5" y="876" width="8" height="9" fill="#d9d9d9"><title>Ceres via pyceres: parity</title></rect>
-<rect x="662.5" y="876" width="8" height="9" fill="#d9d9d9"><title>GSL LM (Python): parity</title></rect>
-<rect x="671.5" y="876" width="8" height="9" fill="#d9d9d9"><title>iminuit Migrad: parity</title></rect>
-<rect x="680.5" y="876" width="8" height="9" fill="#d9d9d9"><title>lmfit: parity</title></rect>
-<rect x="689.5" y="876" width="8" height="9" fill="#d9d9d9"><title>Optimistix LM: parity</title></rect>
-<rect x="698.5" y="876" width="8" height="9" fill="#d9d9d9"><title>SciPy lm: parity</title></rect>
-<rect x="707.5" y="876" width="8" height="9" fill="#d9d9d9"><title>SciPy trf: parity</title></rect>
-<rect x="716.5" y="876" width="8" height="9" fill="#d9d9d9"><title>PyTorch Adam: parity</title></rect>
-<rect x="725.5" y="876" width="8" height="9" fill="#d9d9d9"><title>varpro crate: parity</title></rect>
-<rect x="734.5" y="876" width="8" height="9" fill="#d9d9d9"><title>VarProPy: parity</title></rect>
+<rect x="626.5" y="876" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, tight tol. (strong): unsolved</title></rect>
+<rect x="635.5" y="876" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>GSL LM (native) (strong): unsolved</title></rect>
+<rect x="644.5" y="876" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): unsolved</title></rect>
+<rect x="653.5" y="876" width="8" height="9" fill="#4d4d4d"><title>Ceres via pyceres: unsolved</title></rect>
+<rect x="662.5" y="876" width="8" height="9" fill="#4d4d4d"><title>GSL LM (Python): unsolved</title></rect>
+<rect x="671.5" y="876" width="8" height="9" fill="#4d4d4d"><title>iminuit Migrad: unsolved</title></rect>
+<rect x="680.5" y="876" width="8" height="9" fill="#4d4d4d"><title>lmfit: unsolved</title></rect>
+<rect x="689.5" y="876" width="8" height="9" fill="#4d4d4d"><title>Optimistix LM: unsolved</title></rect>
+<rect x="698.5" y="876" width="8" height="9" fill="#4d4d4d"><title>SciPy lm: unsolved</title></rect>
+<rect x="707.5" y="876" width="8" height="9" fill="#4d4d4d"><title>SciPy trf: unsolved</title></rect>
+<rect x="716.5" y="876" width="8" height="9" fill="#4d4d4d"><title>PyTorch Adam: unsolved</title></rect>
+<rect x="725.5" y="876" width="8" height="9" fill="#4d4d4d"><title>varpro crate: unsolved</title></rect>
+<rect x="734.5" y="876" width="8" height="9" fill="#4d4d4d"><title>VarProPy: unsolved</title></rect>
 <rect x="764" y="814" width="150" height="80" rx="5" fill="#ffffff"/>
 <text x="839.0" y="858" text-anchor="middle" font-weight="bold" fill="#191919">? unverified</text>
 <rect x="918" y="814" width="150" height="80" rx="5" fill="#ffffff"/>
@@ -617,11 +617,11 @@
 <text x="1455.0" y="1083" text-anchor="middle" font-weight="normal" fill="#191919">Only weaker</text>
 <text x="1455.0" y="1099" text-anchor="middle" font-weight="normal" fill="#191919">solvers run</text>
 <rect x="1431.5" y="1107" width="47" height="11" fill="#ffffff"/>
-<rect x="1432.5" y="1108" width="8" height="9" fill="#d9d9d9"><title>Ceres via pyceres: parity</title></rect>
-<rect x="1441.5" y="1108" width="8" height="9" fill="#d9d9d9"><title>SARAH (NumPy): parity</title></rect>
-<rect x="1450.5" y="1108" width="8" height="9" fill="#d9d9d9"><title>SciPy L-BFGS-B: parity</title></rect>
-<rect x="1459.5" y="1108" width="8" height="9" fill="#d9d9d9"><title>SciPy lm: parity</title></rect>
-<rect x="1468.5" y="1108" width="8" height="9" fill="#d9d9d9"><title>SciPy trf: parity</title></rect>
+<rect x="1432.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>Ceres via pyceres: unsolved</title></rect>
+<rect x="1441.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>SARAH (NumPy): unsolved</title></rect>
+<rect x="1450.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>SciPy L-BFGS-B: unsolved</title></rect>
+<rect x="1459.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>SciPy lm: unsolved</title></rect>
+<rect x="1468.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>SciPy trf: unsolved</title></rect>
 <text x="14" y="1165.5" font-weight="bold" fill="#243449">Structured equations / specialised</text>
 <text x="14" y="1182.5" font-weight="bold" fill="#243449">starts</text>
 <rect x="302" y="1130" width="150" height="80" rx="5" fill="#ffffff"/>
@@ -684,10 +684,10 @@
 <text x="1455.0" y="1183" text-anchor="middle" font-weight="normal" fill="#ffffff">L-BFGS-B</text>
 <rect x="1431.5" y="1191" width="47" height="11" fill="#ffffff"/>
 <rect x="1432.5" y="1192" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): disadvantage</title></rect>
-<rect x="1441.5" y="1192" width="8" height="9" fill="#d9d9d9"><title>Ceres via pyceres: parity</title></rect>
-<rect x="1450.5" y="1192" width="8" height="9" fill="#d9d9d9"><title>SARAH (NumPy): parity</title></rect>
-<rect x="1459.5" y="1192" width="8" height="9" fill="#d9d9d9"><title>SciPy lm: parity</title></rect>
-<rect x="1468.5" y="1192" width="8" height="9" fill="#d9d9d9"><title>SciPy trf: parity</title></rect>
+<rect x="1441.5" y="1192" width="8" height="9" fill="#4d4d4d"><title>Ceres via pyceres: unsolved</title></rect>
+<rect x="1450.5" y="1192" width="8" height="9" fill="#4d4d4d"><title>SARAH (NumPy): unsolved</title></rect>
+<rect x="1459.5" y="1192" width="8" height="9" fill="#4d4d4d"><title>SciPy lm: unsolved</title></rect>
+<rect x="1468.5" y="1192" width="8" height="9" fill="#4d4d4d"><title>SciPy trf: unsolved</title></rect>
 <text x="14" y="1258.0" font-weight="bold" fill="#243449">Large dense nonlinear</text>
 <rect x="302" y="1214" width="150" height="80" rx="5" fill="#f2f2f2"/>
 <text x="377.0" y="1258" text-anchor="middle" font-weight="bold" fill="#999999">— n/a</text>
@@ -749,10 +749,10 @@
 <text x="1455.0" y="1267" text-anchor="middle" font-weight="normal" fill="#ffffff">L-BFGS-B</text>
 <rect x="1431.5" y="1275" width="47" height="11" fill="#ffffff"/>
 <rect x="1432.5" y="1276" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): disadvantage</title></rect>
-<rect x="1441.5" y="1276" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): parity</title></rect>
-<rect x="1450.5" y="1276" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): parity</title></rect>
-<rect x="1459.5" y="1276" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): parity</title></rect>
-<rect x="1468.5" y="1276" width="8" height="9" fill="#d9d9d9"><title>SARAH (NumPy): parity</title></rect>
+<rect x="1441.5" y="1276" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): unsolved</title></rect>
+<rect x="1450.5" y="1276" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): unsolved</title></rect>
+<rect x="1459.5" y="1276" width="8" height="9" fill="#4d4d4d" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): unsolved</title></rect>
+<rect x="1468.5" y="1276" width="8" height="9" fill="#4d4d4d"><title>SARAH (NumPy): unsolved</title></rect>
 <text x="14" y="1342.0" font-weight="bold" fill="#243449">Sparse / local parameter dependencies</text>
 <rect x="302" y="1298" width="150" height="80" rx="5" fill="#f2f2f2"/>
 <text x="377.0" y="1342" text-anchor="middle" font-weight="bold" fill="#999999">— n/a</text>
@@ -809,8 +809,8 @@
 <rect x="1436.0" y="1359" width="38" height="11" fill="#ffffff"/>
 <rect x="1437.0" y="1360" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres, sparse normal Cholesky (strong): disadvantage</title></rect>
 <rect x="1446.0" y="1360" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy trf with LSMR and Jacobian sparsity (strong): disadvantage</title></rect>
-<rect x="1455.0" y="1360" width="8" height="9" fill="#d9d9d9"><title>Ceres via pyceres: parity</title></rect>
-<rect x="1464.0" y="1360" width="8" height="9" fill="#d9d9d9"><title>SciPy lm: parity</title></rect>
+<rect x="1455.0" y="1360" width="8" height="9" fill="#4d4d4d"><title>Ceres via pyceres: unsolved</title></rect>
+<rect x="1464.0" y="1360" width="8" height="9" fill="#4d4d4d"><title>SciPy lm: unsolved</title></rect>
 <text x="14" y="1417.5" font-weight="bold" fill="#243449">Large observation counts (n</text>
 <text x="14" y="1434.5" font-weight="bold" fill="#243449">independent of p)</text>
 <rect x="302" y="1382" width="150" height="80" rx="5" fill="#b2182b"/>
@@ -890,5 +890,5 @@
 <text x="1301.0" y="1510" text-anchor="middle" font-weight="bold" fill="#999999">— n/a</text>
 <rect x="1380" y="1466" width="150" height="80" rx="5" fill="#f2f2f2"/>
 <text x="1455.0" y="1510" text-anchor="middle" font-weight="bold" fill="#999999">— n/a</text>
-<text x="10" y="1574" fill="#666666">▲ advantage   ● parity   ▼ disadvantage   ◆ mixed   ≈ unsettled   — n/a   ✕ unsupported   ? unverified   ◌ no strong rival (only weaker solvers run). One square per competitor: outlined strong ones first, each group worst to best.</text>
+<text x="10" y="1574" fill="#666666">▲ advantage   ● parity   ▼ disadvantage   ◆ mixed   ≈ unsettled   ∅ unsolved   — n/a   ✕ unsupported   ? unverified   ◌ no strong rival (only weaker solvers run). One square per competitor: outlined strong ones first, each group worst to best.</text>
 <text x="10" y="1592" fill="#666666">The least favourable strong competitor (declared per row, exact derivatives) or any competitor that beats symbfitrs sets the colour. Rows without evidence for an objective are left out.</text></svg>

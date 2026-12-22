@@ -10,15 +10,16 @@ import pandas as pd
 
 from .register import LEGACY, OBJECTIVES, ORDER, RANK, bin_label, least_favourable, verdicts
 
-SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "unsettled": "≈", "n/a": "—",
+SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "unsettled": "≈", "unsolved": "∅", "n/a": "—",
           "unsupported": "✕", "unverified": "?", "weak_field": "◌"}  # fmt: skip
 WORD = {"weak_field": "no strong rival"}
 FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b", "mixed": "#f4a582", "unsettled": "#f3e3a3",
-        "unsupported": "#8073ac", "unverified": "#ffffff", "n/a": "#f2f2f2", "weak_field": "#fff7d6"}  # fmt: skip
+        "unsolved": "#4d4d4d",        "unsupported": "#8073ac", "unverified": "#ffffff", "n/a": "#f2f2f2", "weak_field": "#fff7d6"}  # fmt: skip
 INK = {
     "advantage": "#ffffff",
     "disadvantage": "#ffffff",
     "unsupported": "#ffffff",
+    "unsolved": "#ffffff",
     "n/a": "#999999",
 }
 
@@ -69,6 +70,8 @@ def caption(comps: dict, status: str, per: list) -> tuple[str, str] | None:
     A box decided by no strong competitor says so instead."""
     if status == "weak_field":
         return ("Only weaker", "solvers run")
+    if status == "unsolved":
+        return ("Nobody reaches", "the target")
     decider = next((c for c, s, _, decisive in per if decisive and s in ORDER), None)
     return (f"{ROLE[status]}:", comps[decider]["short"]) if decider in comps else None
 
