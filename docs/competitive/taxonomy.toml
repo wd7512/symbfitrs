@@ -318,6 +318,8 @@ caveat = "Small models at p 9-32: R1 tanh_sin and rational, noise-free (recovery
 [[source]]
 id = "r10-mixtures-291"
 kind = "sweep"
+# symbfitrs overran the 60 s cap at 5,200 (about 86 s) and only the grace period records it.
+unsettled = { p = [">5,000"] }
 cases = "evidence/r10-mixtures-291/cases.csv.gz"
 memory = false  # a Python process against bare Rust programs: not like for like
 cap_ms = 60000

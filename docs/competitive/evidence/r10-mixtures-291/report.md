@@ -22,9 +22,9 @@ Ratios move with the hosted CPU: an earlier run of the same kernels read 1.10–
   look much better on the line problems.
 - At p = 5,200 no solver finishes the line problems within 60 s. On exponential mixtures symbfitrs
   reaches the target after 1.7 s here but does not stop: it returns after about 86 s, past its 60 s
-  budget and only inside the 30 s grace, during one uninterruptible SVD of the Jacobian. **The
-  map's advantage above 5,000 is therefore not reliable:** the earlier run, on a slower CPU, was
-  killed, and local runs are killed too.
+  budget and only inside the 30 s grace, during one uninterruptible SVD of the Jacobian. So the map marks
+  fixed loss above 5,000 unsettled, not ahead: the earlier run, on a slower CPU, was killed, and
+  local runs are killed too.
 - Memory is not scored on the map: symbfitrs' process includes Python and NumPy, the rivals are bare
   Rust programs. Peak RSS is in `cases.csv.gz`; the rivals' was far lower.
 - Exponential mixtures are unidentifiable (Jacobian condition 45 at p = 4, 1e16 at p = 12), so they
