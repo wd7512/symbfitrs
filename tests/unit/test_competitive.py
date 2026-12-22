@@ -197,6 +197,14 @@ def test_full_replay_and_partial_verdicts(tmp_path, monkeypatch, capsys):
         cli.main(args)
 
 
+def test_quick_replay_fits_a_release_sweep_box(tmp_path, monkeypatch, capsys):
+    """Unlike the tests above, this runs the real fits."""
+    monkeypatch.setattr(register, "ROOT", tmp_path)
+    args = ["run", "dense_small", "np-16-64", "--against", "scipy_lm", "--quick"]
+    assert cli.main(args) == 0
+    assert "Local " in capsys.readouterr().out
+
+
 def test_checkpoint_cases_take_the_final_cap_and_its_elapsed_time(tmp_path):
     from bench.competitive import checkpoints
 
