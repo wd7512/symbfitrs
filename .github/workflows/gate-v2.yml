@@ -185,7 +185,7 @@ jobs:
           PERF: ${{ needs.plan.outputs.perf }}
           PASSES: ${{ inputs.passes }}
           EXPERIMENT: ${{ inputs.experiment }}
-          BASE_SHA: ${{ needs.plan.outputs.base }}
+          BASE_SHA: ${{ matrix.run != 'quality' && needs.plan.outputs.record || needs.plan.outputs.base }}
           CAND_SHA: ${{ needs.plan.outputs.candidate }}
           RUN: ${{ matrix.run }}
           POOLED: ${{ needs.plan.outputs.pooled }}

@@ -232,3 +232,9 @@ def test_prerelease_reuses_native_workload_and_isolates_quality(monkeypatch):
     calls["stage_cases"].assert_called_once_with("ltc", native)
     for name in ("timing_run", "batch", "full_workload"):
         assert calls[name].call_args.args[2] is native
+
+
+def test_behind_the_record_runners_report_the_base_they_time():
+    gate = Path(".github/workflows/gate-v2.yml").read_text()
+    timed = "matrix.run != 'quality' && needs.plan.outputs.record || needs.plan.outputs.base"
+    assert gate.count("BASE_SHA: ${{ " + timed + " }}") == 2  # the install and the run
