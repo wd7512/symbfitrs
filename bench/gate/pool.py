@@ -7,7 +7,9 @@ base and candidate on themselves, and this module combines their mean log-ratios
 * non-regression: pooled M >= ``early_pass_m`` passes and <= ``early_fail_m`` fails at once;
   in between the answer is ``more``, and with twice the runners M >= ``pass_m`` passes;
 * gain (speed mode's LTC): pass when the pooled mean exceeds ``z(1 - alpha)`` standard errors,
-  the larger of the model's and the one the runner means show.
+  the larger of the model's and the one the runner means show;
+* areas (``area``): each also needs M >= ``area_m`` (below it, ``more`` runners first). A
+  speed-up may instead show in one area, at level alpha / areas, with overall M >= ``pass_m``.
 
 One more runner does the quality check alone. A decision needs its summary, and any runner
 that failed (a lost case, a known-failed build) fails it.
@@ -27,6 +29,43 @@ from .policy import POLICY
 
 EXIT = {"pass": 0, "fail": 1, "more": 0}
 KEYS = ("stage", "mode", "perf", "quality", "base_sha", "cand_sha", "delta_loc", "panel")
+
+
+# Suites of the map's structured row (docs/competitive/taxonomy.toml).
+STRUCTURED = frozenset(
+    {"shapes", "stringer2019", "xps_spectra", "soil_retention", "impedance", "ecoli_growth"}
+)
+
+
+def area(case_id: str) -> str | None:
+    """The kind of problem a timed case counts towards, as on the competitive map.
+    Separable and structured models above 99 parameters are areas of their own, so that
+    the many small ones cannot hide them."""
+    head, _, rest = case_id.partition("/")
+    if head == "area":
+        kind, size = rest.split("/")
+        large = int(size[1:].split("-")[0]) > 99
+        return f"{kind}_large" if large and kind in ("separable", "structured") else kind
+    if head == "compact_scale":
+        return "structured" if rest.startswith("coupled_tanh") else "separable"
+    if head in STRUCTURED:
+        return "structured"
+    return None if head == "pstr_investment" else "dense_small"
+
+
+def by_area(summaries: list[dict]) -> dict[str, list[dict]]:
+    """``summaries`` cut down to each area's cases: per pass, the mean of their log ratios."""
+    out = {}
+    for summary in summaries:
+        passes = summary["timing"]["passes"]
+        groups = {}
+        for case in passes[0].get("cases", {}):
+            groups.setdefault(area(case), []).append(case)
+        groups.pop(None, None)
+        for name, ids in groups.items():
+            logs = [{"log_m": statistics.fmean(p["cases"][i] for i in ids)} for p in passes]
+            out.setdefault(name, []).append(summary | {"timing": {"passes": logs}})
+    return dict(sorted(out.items()))
 
 
 def runner_stats(summary: dict, floor: float) -> dict:
@@ -49,10 +88,36 @@ def timing_test(mode: str, q: dict, stage: str) -> str:
     return "gainer"
 
 
+def pooled(summaries: list[dict]) -> tuple[list[dict], float, float]:
+    """Each runner's statistics, their mean log M and its standard error."""
+    timing = POLICY["timing"]
+    stats = [runner_stats(s, timing["sigma_floor"]) for s in summaries]
+    n = len(stats)
+    mean = sum(r["mean_log"] for r in stats) / n
+    model_var = sum(timing["sigma_runner"] ** 2 + r["sd"] ** 2 / r["passes"] for r in stats) / n**2
+    se = math.sqrt(max(model_var, statistics.variance([r["mean_log"] for r in stats]) / n))
+    return stats, mean, se
+
+
+def gained(mean: float, se: float, tests: int = 1) -> bool:
+    return mean > statistics.NormalDist().inv_cdf(1 - POLICY["timing"]["alpha"] / tests) * se
+
+
+def judge_areas(test: str, result: str, mean: float, runners: int, areas: dict) -> str:
+    """``result`` with each area's (mean, se) taken into account."""
+    timing = POLICY["timing"]
+    in_one = any(gained(m, se, len(areas)) for m, se in areas.values())
+    if test == "gainer" and in_one and math.exp(mean) >= timing["pass_m"]:
+        result = "pass"
+    if result != "fail" and any(math.exp(m) < timing["area_m"] for m, _ in areas.values()):
+        return "more" if test != "gainer" and runners == timing["machines"] else "fail"
+    return result
+
+
 def decide(test: str, mean: float, se: float, runners: int) -> str:
     timing = POLICY["timing"]
     if test == "gainer":
-        passed = mean > statistics.NormalDist().inv_cdf(1 - timing["alpha"]) * se
+        passed = gained(mean, se)
     else:
         m = math.exp(mean)
         if runners == timing["machines"] and timing["early_fail_m"] < m < timing["early_pass_m"]:
@@ -83,13 +148,11 @@ def combine(summaries: list[dict]) -> dict:
         failures.append(f"runner results {sorted(map(str, results))}: not all timed")
     if failures:
         return out | {"failures": failures, "result": "fail"}
-    stats = [runner_stats(s, timing["sigma_floor"]) for s in timed]
+    stats, mean, se = pooled(timed)
     n = len(stats)
-    mean = sum(r["mean_log"] for r in stats) / n
-    model_var = sum(timing["sigma_runner"] ** 2 + r["sd"] ** 2 / r["passes"] for r in stats) / n**2
-    se = math.sqrt(max(model_var, statistics.variance([r["mean_log"] for r in stats]) / n))
+    areas = {name: pooled(cut)[1:] for name, cut in by_area(timed).items()}
     test = timing_test(first["mode"], first["quality"], first["stage"])
-    result = decide(test, mean, se, n)
+    result = judge_areas(test, decide(test, mean, se, n), mean, n, areas)
     out["timing"] = {
         "test": test,
         "outcome": result,
@@ -101,9 +164,12 @@ def combine(summaries: list[dict]) -> dict:
             "passes": sum(r["passes"] for r in stats),
         },
         "runners": stats,
+        "areas": {name: math.exp(m) for name, (m, _) in areas.items()},
     }
+    low = [f"{k} {v:.4f}" for k, v in out["timing"]["areas"].items() if v < timing["area_m"]]
     out["failures"] = (
         [f"{test} test failed: pooled M {math.exp(mean):.4f} over {n} runners"]
+        + [f"area below {timing['area_m']}: {', '.join(low)}"] * bool(low)
         if result == "fail"
         else []
     )
@@ -126,6 +192,10 @@ def markdown(summary: dict) -> str:
                 f"| {r['cpu']} | {r['passes']} | {r['m']:.4f} | {r['sd']:.4f} |"
                 for r in timing["runners"]
             ),
+            "",
+            "| Area | M |",
+            "| --- | ---: |",
+            *(f"| {k} | {v:.4f} |" for k, v in timing.get("areas", {}).items()),
         ]
     if summary.get("failures"):
         lines += ["", "## Findings", "", *(f"- {f}" for f in summary["failures"])]

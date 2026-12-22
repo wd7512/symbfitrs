@@ -21,6 +21,9 @@ machines = 4
 pass_m = 0.998
 early_pass_m = 0.9995
 early_fail_m = 0.9965
+# Every area of the competitive map (pool.area) also needs pooled M >= area_m. Looser than
+# pass_m, because an area has far fewer timings than the whole panel.
+area_m = 0.99
 # Speed mode's LTC gain test: a one-sided test at level alpha of "no speed-up" over `machines`
 # runners. sigma_runner is the between-runner SD (#154, fourth calibration round); sigma_floor
 # the pass SD floor; gain is only the speed-up the reported power refers to.

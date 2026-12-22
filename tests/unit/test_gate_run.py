@@ -207,3 +207,42 @@ def test_portable_pin_error_stops_timing(monkeypatch):
     monkeypatch.setattr(run, "portable_stage_cases", invalid)
     with pytest.raises(ValueError, match="digest mismatch"):
         run.stage_inputs("stc", run.Experiment())
+
+
+def _with_areas(overall, **areas):
+    """A runner whose passes carry case log ratios: the areas' own, and the rest at ``overall``."""
+    runner = _runner(overall)
+    for p in runner["timing"]["passes"]:
+        cases = {"mgh/a": p["log_m"]}
+        cases |= {f"area/{k}/p50-n1": p["log_m"] + math.log(m / overall) for k, m in areas.items()}
+        p["cases"] = cases
+    return runner
+
+
+def test_each_area_has_its_own_line():
+    slow = [_with_areas(1.0, sparse=0.98)]
+    assert _combine(slow * 4)["result"] == "more"
+    failed = _combine(slow * 8)
+    assert failed["result"] == "fail" and "sparse" in failed["failures"][-1]
+    assert _combine([_with_areas(1.0, sparse=0.995)] * 4)["result"] == "pass"
+
+
+def test_a_speed_up_may_show_in_one_area():
+    assert _combine([_with_areas(1.0, sparse=1.02)] * 4, "speed")["result"] == "pass"
+    assert _combine([_with_areas(1.0, sparse=1.0)] * 4, "speed")["result"] == "fail"
+    # Not at the price of the whole, or of another area.
+    assert _combine([_with_areas(0.99, sparse=1.02)] * 4, "speed")["result"] == "fail"
+    both = [_with_areas(1.0, sparse=1.02, large_n=0.98)]
+    assert _combine(both * 4, "speed")["result"] == "fail"
+
+
+def test_areas_follow_the_map():
+    ids = {
+        "compact_scale/coupled_tanh_p99/0/near": "structured",
+        "compact_scale/exp_mixture_p2/0/near": "separable",
+        "area/separable/p160-n960": "separable_large",
+        "area/sparse/p504-n1512": "sparse",
+        "mgh/x": "dense_small",
+        "pstr_investment/x": None,
+    }
+    assert {i: pool.area(i) for i in ids} == ids
