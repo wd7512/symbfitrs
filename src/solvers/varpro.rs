@@ -5,9 +5,9 @@
 //! scored on the original residual. Jacobian (Kaufman): J = (I − U Uᵀ) ∂f/∂β at (α(β), β),
 //! with U an orthonormal basis of range(Φ).
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView};
 
-use super::Lsq;
+use super::{Lsq, Status};
 use crate::linalg::{projected_fit, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
@@ -146,5 +146,114 @@ impl Lsq for VarPro<'_> {
             }
         }
         Ok(true)
+    }
+}
+
+use crate::constants::{FTOL, LOSS_FLOOR, XTOL};
+use crate::tape::{Bound, Op};
+use crate::Model;
+
+type Design = DMatrix<f64>;
+type Outcome = Result<Status, String>;
+
+/// Rows per block: 512 rows of a few hundred columns fit in a typical L2 cache.
+const BLOCK: usize = 512;
+
+// The compiled link already has symbolic partials. Bind each scalar parameter
+// to a column of predictions, so we only need one derivative per predictor.
+pub(crate) fn fit(link: &Model, a: &Design, y: &[f64], b0: &[f64], tr: &mut Tracker) -> Outcome {
+    let mut program = link.fj.clone();
+    for op in &mut std::sync::Arc::make_mut(&mut program).ops {
+        if let Op::Param(j) = *op {
+            *op = Op::Var(j);
+        }
+    }
+    minimize(b0, tr, |trial| {
+        let b = DMatrixView::from_slice(trial, a.ncols(), link.params.len());
+        let (mut sse, mut grad) = (0., DMatrix::zeros(b.nrows(), b.ncols()));
+        // Predict and accumulate Jᵀr one row block at a time, so each evaluation
+        // streams the design matrix from memory once instead of twice per predictor.
+        for (row, y) in (0..).step_by(BLOCK).zip(y.chunks(BLOCK)) {
+            let (a, m) = (a.rows(row, y.len()), y.len());
+            let z: Vec<Vec<f64>> = b.column_iter().map(|b| (a * b).data.into()).collect();
+            // All inputs are now columns, so binding evaluates the whole link.
+            let tape = Bound::new(program.clone(), &z, m, 0)?;
+            let (mut r, mut d) = (DVector::zeros(m), DVector::zeros(m));
+            tape.output_into(0, r.as_mut_slice());
+            r -= DVectorView::from_slice(y, m);
+            sse += r.norm_squared();
+            for (k, mut block) in grad.column_iter_mut().enumerate() {
+                tape.output_into(k + 1, d.as_mut_slice());
+                d.component_mul_assign(&r);
+                block.gemv_tr(1., &a, &d, 1.);
+            }
+        }
+        Ok((sse, DVector::from_vec(grad.data.into())))
+    })
+}
+
+// The callback returns SSE and the gradient of half SSE, Jᵀr.
+type Evaluation = Result<(f64, DVector<f64>), String>;
+
+fn minimize(x: &[f64], tr: &mut Tracker, mut f: impl FnMut(&[f64]) -> Evaluation) -> Outcome {
+    let mut x = DVector::from_column_slice(x);
+    let (mut direction, mut g) = (DVector::<f64>::zeros(x.len()), DVector::zeros(x.len()));
+    let (mut prev, mut step) = (f64::INFINITY, 0.0_f64);
+    // (coefficient step, gradient change, reciprocal curvature, scratch scalar)
+    let mut memory: Vec<(DVector<f64>, DVector<f64>, f64, f64)> = Vec::new();
+    loop {
+        let trial = &x + step * &direction;
+        let Ok(result) = tr.timed(|| f(trial.as_slice())) else {
+            return Ok(Status::Deadline);
+        };
+        let (sse, grad) = result?;
+        tr.record(trial.as_slice(), sse);
+        if !sse.is_finite() || sse >= prev {
+            if tr.nfev == 1 {
+                return Ok(Status::Failure("non-finite start".into()));
+            }
+            step *= 0.5;
+            if step < 1e-14 {
+                return Ok(Status::Stalled);
+            }
+            continue;
+        }
+        tr.steps += usize::from(tr.nfev > 1);
+        if tr.best_loss <= LOSS_FLOOR {
+            return Ok(tr.converged("exact"));
+        }
+        // Store only positive-curvature secant pairs for the two-loop recursion.
+        // For a scaled isometry this initial inverse curvature is exact.
+        let mut scale = sse / grad.norm_squared();
+        if tr.steps > 0 {
+            let s = &trial - &x;
+            let delta = &grad - &g;
+            let sy = s.dot(&delta);
+            if sy > 0. && sy.is_finite() {
+                scale = sy / delta.norm_squared();
+                memory.drain(..memory.len().saturating_sub(9));
+                memory.push((s, delta, 1. / sy, 0.));
+            }
+        }
+        (x, prev, g, step) = (trial, sse, grad, 1.);
+        direction = -&g;
+        for (s, y, rho, alpha) in memory.iter_mut().rev() {
+            *alpha = *rho * s.dot(&direction);
+            direction.axpy(-*alpha, y, 1.);
+        }
+        direction *= scale;
+        for (s, y, rho, alpha) in &memory {
+            direction.axpy(alpha - rho * y.dot(&direction), s, 1.);
+        }
+        // The quasi-Newton model predicts that a full step lowers the SSE by -gᵀd.
+        if g.norm() == 0. || direction.dot(&g).abs() <= FTOL * sse {
+            return Ok(tr.converged("ftol"));
+        }
+        if direction.norm() <= XTOL * (XTOL + x.norm()) {
+            return Ok(tr.converged("xtol"));
+        }
+        if !direction.iter().all(|v| v.is_finite()) {
+            return Ok(tr.nonfinite_abort(tr.steps > 0));
+        }
     }
 }
