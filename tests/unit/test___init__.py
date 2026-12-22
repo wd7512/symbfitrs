@@ -24,6 +24,25 @@ def test_xtol_stops_before_the_trial_step_is_taken():
     assert r.status == "converged" and r.reason == "xtol" and r.steps == 0
 
 
+@pytest.mark.parametrize("seed", [56, 80, 110, 112, 136, 399])
+def test_noisy_fits_stop_once_the_parameters_settle_not_only_the_loss(seed):
+    # Near a nonzero optimum the loss error is the square of the parameter error: stopping
+    # on the loss alone left each of these samples 2.8e-6 to 4.9e-6 from its optimum.
+    model = sf.compile("a/(1+b*(x-c)**2) + d")
+    x, truth = np.linspace(0.05, 2.0, 40), np.array([1.2, 1.5, 0.9, 0.6])
+    noise = 0.15 * np.random.default_rng(seed).standard_normal(x.size)
+    y = model.predict(x, truth) + noise
+    best = model.fit(x, y, p0=1.1 * truth, budget_ms=1000, ftol=0.0)
+    fit = model.fit(x, y, p0=1.1 * truth, budget_ms=1000)
+    np.testing.assert_allclose(fit.params, best.params, rtol=1.5e-6)
+
+
+def test_a_loose_ftol_still_stops_early():
+    loose = MODEL.fit(X, Y + 0.1 * np.sin(9 * X), p0=P0, budget_ms=1000, ftol=1e-4)
+    tight = MODEL.fit(X, Y + 0.1 * np.sin(9 * X), p0=P0, budget_ms=1000)
+    assert loose.reason == "ftol" and loose.steps < tight.steps
+
+
 def test_ftol_stops_after_one_improving_step():
     r = MODEL.fit(X, Y, p0=P0, budget_ms=100, ftol=2.0, xtol=1e-300, gtol=1e-300)
     assert r.status == "converged" and r.reason == "ftol" and r.steps == 1

@@ -99,6 +99,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     let mut rt = DVector::zeros(m);
     let mut damping = Damping::default();
     let mut progressed = false;
+    let mut last_pred = f64::INFINITY;
     loop {
         if sse <= floor {
             return Ok(f.tracker().converged("exact"));
@@ -203,7 +204,11 @@ fn run<F: Lsq, const BOUNDED: bool>(
             retried |= clipped;
         };
         // accepted; under a cap, a clipped step's tiny reduction is the clip, not convergence
-        let small_f = !(clipped && capped) && sse - sse_t <= o.ftol * sse && pred <= o.ftol * sse;
+        let small_f = !(clipped && capped)
+            && sse - sse_t <= o.ftol * sse
+            && pred <= o.ftol * sse
+            && (pred <= f64::EPSILON * sse || settled(&x, &xt, (pred / last_pred).sqrt(), o.ftol));
+        last_pred = pred;
         std::mem::swap(&mut x, &mut xt);
         std::mem::swap(&mut r, &mut rt);
         sse = sse_t;
@@ -214,6 +219,21 @@ fn run<F: Lsq, const BOUNDED: bool>(
             return Ok(f.tracker().converged("ftol"));
         }
     }
+}
+
+/// Whether the parameters, not only the loss, are within `ftol` of the optimum. Near a nonzero
+/// optimum the loss error is the square of the parameter error, so a small reduction alone
+/// can stop early. There the steps shrink by a steady factor `rate` (the square root of the
+/// ratio of successive predicted reductions), leaving about `step * rate / (1 - rate)` to go.
+/// A crawling fit (`rate` near 1) gains too little per step to be worth continuing.
+/// Out of line: it runs about once per fit, and inlining it slowed the loop around it.
+#[cold]
+#[inline(never)]
+fn settled(x: &DVector<f64>, xt: &DVector<f64>, rate: f64, ftol: f64) -> bool {
+    let limit = ftol.sqrt() * (1.0 - rate);
+    rate.is_nan()
+        || rate >= CRAWL
+        || (x.iter().zip(xt)).all(|(a, b)| (b - a).abs() * rate <= limit * b.abs())
 }
 
 fn scale_and_max_cosine(
@@ -288,7 +308,7 @@ impl Damping {
 
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
-use crate::constants::{FTOL, GTOL, LAMBDA_CEIL, LOSS_FLOOR, TAU, XTOL};
+use crate::constants::{CRAWL, FTOL, GTOL, LAMBDA_CEIL, LOSS_FLOOR, TAU, XTOL};
 
 #[cfg(test)]
 mod tests {
