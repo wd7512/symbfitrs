@@ -9,6 +9,38 @@ module sf_eval
   ! Vectorised exp/sin/cos over one register column (fortran/sf_vec.c).
   ! Offsets are element offsets into the flat register file.
   interface
+    pure subroutine c_add_vv(x, y, z, n) bind(C, name="sf_add_vv")
+      import :: c_int, c_double
+      real(c_double), intent(in) :: x(*), y(*)
+      real(c_double), intent(inout) :: z(*)
+      integer(c_int), value :: n
+    end subroutine c_add_vv
+    pure subroutine c_mul_vv(x, y, z, n) bind(C, name="sf_mul_vv")
+      import :: c_int, c_double
+      real(c_double), intent(in) :: x(*), y(*)
+      real(c_double), intent(inout) :: z(*)
+      integer(c_int), value :: n
+    end subroutine c_mul_vv
+    pure subroutine c_sub_vv(x, y, z, n) bind(C, name="sf_sub_vv")
+      import :: c_int, c_double
+      real(c_double), intent(in) :: x(*), y(*)
+      real(c_double), intent(inout) :: z(*)
+      integer(c_int), value :: n
+    end subroutine c_sub_vv
+    pure subroutine c_add_vs(x, s, z, n) bind(C, name="sf_add_vs")
+      import :: c_int, c_double
+      real(c_double), intent(in) :: x(*)
+      real(c_double), value :: s
+      real(c_double), intent(inout) :: z(*)
+      integer(c_int), value :: n
+    end subroutine c_add_vs
+    pure subroutine c_mul_vs(x, s, z, n) bind(C, name="sf_mul_vs")
+      import :: c_int, c_double
+      real(c_double), intent(in) :: x(*)
+      real(c_double), value :: s
+      real(c_double), intent(inout) :: z(*)
+      integer(c_int), value :: n
+    end subroutine c_mul_vs
     subroutine c_sf_vec_exp(base, out_off, in_off, n) bind(C, name="sf_vec_exp")
       import c_double, c_int, c_int64_t
       real(c_double), intent(inout) :: base(*)
@@ -212,6 +244,76 @@ contains
     ok = all(ws%last_theta == theta)
   end function ws_theta_matches
 
+  ! Elementwise binary ops over whole registers. Explicit-shape arguments
+  ! give the compiler plain contiguous, non-overlapping loops (z is never x
+  ! or y: an op's register differs from its operands').
+  subroutine bin_vv(m, op, x, y, z)
+    integer, intent(in) :: m, op
+    real(real64), intent(in) :: x(m), y(m)
+    real(real64), intent(inout) :: z(m)
+    integer :: r
+    select case (op)
+    case (BIN_ADD)
+      call c_add_vv(x, y, z, m)
+    case (BIN_SUB)
+      call c_sub_vv(x, y, z, m)
+    case (BIN_MUL)
+      call c_mul_vv(x, y, z, m)
+    case (BIN_MULZ)
+      do r = 1, m; z(r) = merge(0.0_real64, x(r) * y(r), x(r) == 0.0_real64); end do
+    case (BIN_DIV)
+      do r = 1, m; z(r) = x(r) / y(r); end do
+    case default
+      do r = 1, m; z(r) = bin_scalar(op, x(r), y(r)); end do
+    end select
+  end subroutine bin_vv
+
+  subroutine bin_sv(m, op, x, y, z)
+    integer, intent(in) :: m, op
+    real(real64), intent(in) :: x, y(m)
+    real(real64), intent(inout) :: z(m)
+    integer :: r
+    select case (op)
+    case (BIN_ADD)
+      call c_add_vs(y, x, z, m)
+    case (BIN_SUB)
+      do r = 1, m; z(r) = x - y(r); end do
+    case (BIN_MUL)
+      call c_mul_vs(y, x, z, m)
+    case (BIN_MULZ)
+      if (x == 0.0_real64) then
+        do r = 1, m; z(r) = 0.0_real64; end do
+      else
+        do r = 1, m; z(r) = x * y(r); end do
+      end if
+    case (BIN_DIV)
+      do r = 1, m; z(r) = x / y(r); end do
+    case default
+      do r = 1, m; z(r) = bin_scalar(op, x, y(r)); end do
+    end select
+  end subroutine bin_sv
+
+  subroutine bin_vs(m, op, x, y, z)
+    integer, intent(in) :: m, op
+    real(real64), intent(in) :: x(m), y
+    real(real64), intent(inout) :: z(m)
+    integer :: r
+    select case (op)
+    case (BIN_ADD)
+      call c_add_vs(x, y, z, m)
+    case (BIN_SUB)
+      do r = 1, m; z(r) = x(r) - y; end do
+    case (BIN_MUL)
+      call c_mul_vs(x, y, z, m)
+    case (BIN_MULZ)
+      do r = 1, m; z(r) = merge(0.0_real64, x(r) * y, x(r) == 0.0_real64); end do
+    case (BIN_DIV)
+      do r = 1, m; z(r) = x(r) / y; end do
+    case default
+      do r = 1, m; z(r) = bin_scalar(op, x(r), y); end do
+    end select
+  end subroutine bin_vs
+
   subroutine eval_tape(ws, prog, xmat, theta, donor, use_donor)
     type(sf_workspace), intent(inout) :: ws
     type(sf_program), intent(in) :: prog
@@ -367,69 +469,25 @@ contains
       case (OP_BIN)
         a = prog%a(i); b = prog%b(i)
         if (ws%is_scal(i)) then
-          ws%sval(i) = bin_scalar(prog%sub(i), ws%sval(a), ws%sval(b))
-        else if (ws%is_scal(a)) then
-          av = ws%sval(a)
-          if (ws%is_scal(b)) then
-            ! unreachable (both scalar => scal(i)), kept for safety
-            do r = 1, m; ws%regs(r, i) = bin_scalar(prog%sub(i), av, ws%sval(b)); end do
+          ! constant subexpressions are common: keep + - * / out of a call
+          av = ws%sval(a); bv = ws%sval(b)
+          select case (prog%sub(i))
+          case (BIN_ADD); ws%sval(i) = av + bv
+          case (BIN_SUB); ws%sval(i) = av - bv
+          case (BIN_MUL); ws%sval(i) = av * bv
+          case (BIN_DIV); ws%sval(i) = av / bv
+          case default; ws%sval(i) = bin_scalar(prog%sub(i), av, bv)
+          end select
+        else if (m > 0) then
+          if (ws%is_scal(a)) then
+            av = ws%sval(a)
+            call bin_sv(m, prog%sub(i), av, ws%regs(1, b), ws%regs(1, i))
+          else if (ws%is_scal(b)) then
+            bv = ws%sval(b)
+            call bin_vs(m, prog%sub(i), ws%regs(1, a), bv, ws%regs(1, i))
           else
-            select case (prog%sub(i))
-            case (BIN_ADD)
-              do r = 1, m; ws%regs(r, i) = av + ws%regs(r, b); end do
-            case (BIN_SUB)
-              do r = 1, m; ws%regs(r, i) = av - ws%regs(r, b); end do
-            case (BIN_MUL)
-              do r = 1, m; ws%regs(r, i) = av * ws%regs(r, b); end do
-            case (BIN_MULZ)
-              if (av == 0.0_real64) then
-                do r = 1, m; ws%regs(r, i) = 0.0_real64; end do
-              else
-                do r = 1, m; ws%regs(r, i) = av * ws%regs(r, b); end do
-              end if
-            case (BIN_DIV)
-              do r = 1, m; ws%regs(r, i) = av / ws%regs(r, b); end do
-            case default
-              do r = 1, m; ws%regs(r, i) = bin_scalar(prog%sub(i), av, ws%regs(r, b)); end do
-            end select
+            call bin_vv(m, prog%sub(i), ws%regs(1, a), ws%regs(1, b), ws%regs(1, i))
           end if
-        else if (ws%is_scal(b)) then
-          bv = ws%sval(b)
-          select case (prog%sub(i))
-          case (BIN_ADD)
-            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) + bv; end do
-          case (BIN_SUB)
-            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) - bv; end do
-          case (BIN_MUL)
-            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) * bv; end do
-          case (BIN_MULZ)
-            do r = 1, m
-              ws%regs(r, i) = merge(0.0_real64, ws%regs(r, a) * bv, &
-                ws%regs(r, a) == 0.0_real64)
-            end do
-          case (BIN_DIV)
-            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) / bv; end do
-          case default
-            do r = 1, m; ws%regs(r, i) = bin_scalar(prog%sub(i), ws%regs(r, a), bv); end do
-          end select
-        else
-          select case (prog%sub(i))
-          case (BIN_ADD)
-            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) + ws%regs(r, b); end do
-          case (BIN_SUB)
-            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) - ws%regs(r, b); end do
-          case (BIN_MUL)
-            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) * ws%regs(r, b); end do
-          case (BIN_MULZ)
-            do r = 1, m
-              ws%regs(r, i) = merge(0.0_real64, ws%regs(r, a) * ws%regs(r, b), &
-                ws%regs(r, a) == 0.0_real64)
-            end do
-          case (BIN_DIV)
-            do r = 1, m; ws%regs(r, i) = ws%regs(r, a) / ws%regs(r, b); end do
-          case default
-            do r = 1, m; ws%regs(r, i) = bin_scalar(prog%sub(i), ws%regs(r, a), ws%regs(r, b)); end do
-          end select
         end if
       case (OP_SELECT)
         ! prog operands are (a=condition, b=true branch, c=false branch),

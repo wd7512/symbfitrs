@@ -288,37 +288,32 @@ contains
     id = graph_add(g, OP_BIN, op, aa, bb, 0, 0.0_real64)
   end function graph_bin
 
-  ! memo helpers (open lists)
-  subroutine memo_put(keys, vals, n, key, val)
-    integer, allocatable, intent(inout) :: keys(:), vals(:)
-    integer, intent(inout) :: n
+  ! Memo for one graph traversal, indexed by node id + 1; -1 marks absent.
+  subroutine memo_put(memo, key, val)
+    integer, allocatable, intent(inout) :: memo(:)
     integer, intent(in) :: key, val
-    integer, allocatable :: nk(:), nv(:)
-    integer :: i
-    do i = 1, n
-      if (keys(i) == key) then; vals(i) = val; return; end if
-    end do
-    if (.not. allocated(keys)) then
-      allocate(keys(16), vals(16))
-    else if (n >= size(keys)) then
-      allocate(nk(2 * size(keys)), nv(2 * size(keys)))
-      nk(1:n) = keys(1:n); nv(1:n) = vals(1:n)
-      call move_alloc(nk, keys); call move_alloc(nv, vals)
+    integer, allocatable :: grown(:)
+    if (.not. allocated(memo)) then
+      allocate(memo(max(64, 2 * (key + 1))))
+      memo = -1
+    else if (key >= size(memo)) then
+      allocate(grown(max(2 * size(memo), key + 1)))
+      grown = -1
+      grown(1:size(memo)) = memo
+      call move_alloc(grown, memo)
     end if
-    n = n + 1
-    keys(n) = key; vals(n) = val
+    memo(key + 1) = val
   end subroutine memo_put
 
-  logical function memo_get(keys, vals, n, key, val) result(found)
-    integer, allocatable, intent(in) :: keys(:), vals(:)
-    integer, intent(in) :: n, key
+  logical function memo_get(memo, key, val) result(found)
+    integer, allocatable, intent(in) :: memo(:)
+    integer, intent(in) :: key
     integer, intent(out) :: val
-    integer :: i
     found = .false.; val = 0
-    if (.not. allocated(keys)) return
-    do i = 1, n
-      if (keys(i) == key) then; val = vals(i); found = .true.; return; end if
-    end do
+    if (.not. allocated(memo)) return
+    if (key >= size(memo)) return
+    if (memo(key + 1) < 0) return
+    val = memo(key + 1); found = .true.
   end function memo_get
 
   integer function graph_un_deriv(g, op, a, f) result(id)
@@ -420,14 +415,13 @@ contains
     id = graph_const(g, 0.0_real64)
   end function graph_bin_deriv
 
-  recursive integer function graph_diff(g, id0, j, mkeys, mvals, nmemo) result(d)
+  recursive integer function graph_diff(g, id0, j, memo) result(d)
     type(sf_graph_t), intent(inout) :: g
     integer, intent(in) :: id0, j
-    integer, allocatable, intent(inout) :: mkeys(:), mvals(:)
-    integer, intent(inout) :: nmemo
+    integer, allocatable, intent(inout) :: memo(:)
     integer :: hit, a, b, da, db, kp, nn
     logical :: found
-    found = memo_get(mkeys, mvals, nmemo, id0, hit)
+    found = memo_get(memo, id0, hit)
     if (found) then; d = hit; return; end if
     select case (g%kind(id0 + 1))
     case (OP_CONST, OP_VAR)
@@ -437,65 +431,64 @@ contains
       else; d = graph_const(g, 0.0_real64); end if
     case (OP_POWI)
       a = g%a(id0 + 1); nn = g%sub(id0 + 1)
-      da = graph_diff(g, a, j, mkeys, mvals, nmemo)
+      da = graph_diff(g, a, j, memo)
       kp = graph_bin(g, BIN_MUL, graph_const(g, real(nn, real64)), graph_powi(g, a, nn - 1))
       d = graph_bin(g, BIN_MUL, kp, da)
     case (OP_UN)
       a = g%a(id0 + 1)
-      da = graph_diff(g, a, j, mkeys, mvals, nmemo)
+      da = graph_diff(g, a, j, memo)
       if (graph_is_konst(g, da) .and. graph_konst(g, da) == 0.0_real64) then
         d = da
       else
         d = graph_bin(g, BIN_MUL, graph_un_deriv(g, g%sub(id0 + 1), a, id0), da)
       end if
     case (OP_SELECT)
-      da = graph_diff(g, g%b(id0 + 1), j, mkeys, mvals, nmemo)
-      db = graph_diff(g, g%c(id0 + 1), j, mkeys, mvals, nmemo)
+      da = graph_diff(g, g%b(id0 + 1), j, memo)
+      db = graph_diff(g, g%c(id0 + 1), j, memo)
       if (da == db) then; d = da
       else; d = graph_select(g, g%a(id0 + 1), da, db); end if
     case (OP_BIN)
       a = g%a(id0 + 1); b = g%b(id0 + 1)
-      da = graph_diff(g, a, j, mkeys, mvals, nmemo)
-      db = graph_diff(g, b, j, mkeys, mvals, nmemo)
+      da = graph_diff(g, a, j, memo)
+      db = graph_diff(g, b, j, memo)
       d = graph_bin_deriv(g, g%sub(id0 + 1), a, b, da, db, id0)
     case default
       d = graph_const(g, 0.0_real64)
     end select
-    call memo_put(mkeys, mvals, nmemo, id0, d)
+    call memo_put(memo, id0, d)
   end function graph_diff
 
-  recursive integer function graph_zeroed(g, id0, zero, mkeys, mvals, nmemo) result(r)
+  recursive integer function graph_zeroed(g, id0, zero, memo) result(r)
     type(sf_graph_t), intent(inout) :: g
     integer, intent(in) :: id0
     logical, intent(in) :: zero(:)
-    integer, allocatable, intent(inout) :: mkeys(:), mvals(:)
-    integer, intent(inout) :: nmemo
+    integer, allocatable, intent(inout) :: memo(:)
     integer :: hit
     logical :: found
-    found = memo_get(mkeys, mvals, nmemo, id0, hit)
+    found = memo_get(memo, id0, hit)
     if (found) then; r = hit; return; end if
     select case (g%kind(id0 + 1))
     case (OP_SELECT)
       r = graph_select(g, g%a(id0 + 1), &
-        graph_zeroed(g, g%b(id0 + 1), zero, mkeys, mvals, nmemo), &
-        graph_zeroed(g, g%c(id0 + 1), zero, mkeys, mvals, nmemo))
+        graph_zeroed(g, g%b(id0 + 1), zero, memo), &
+        graph_zeroed(g, g%c(id0 + 1), zero, memo))
     case (OP_PARAM)
       if (zero(g%sub(id0 + 1) + 1)) then; r = graph_const(g, 0.0_real64)
       else; r = id0; end if
     case (OP_CONST, OP_VAR)
       r = id0
     case (OP_UN)
-      r = graph_un(g, g%sub(id0 + 1), graph_zeroed(g, g%a(id0 + 1), zero, mkeys, mvals, nmemo))
+      r = graph_un(g, g%sub(id0 + 1), graph_zeroed(g, g%a(id0 + 1), zero, memo))
     case (OP_BIN)
       r = graph_bin(g, g%sub(id0 + 1), &
-        graph_zeroed(g, g%a(id0 + 1), zero, mkeys, mvals, nmemo), &
-        graph_zeroed(g, g%b(id0 + 1), zero, mkeys, mvals, nmemo))
+        graph_zeroed(g, g%a(id0 + 1), zero, memo), &
+        graph_zeroed(g, g%b(id0 + 1), zero, memo))
     case (OP_POWI)
-      r = graph_powi(g, graph_zeroed(g, g%a(id0 + 1), zero, mkeys, mvals, nmemo), g%sub(id0 + 1))
+      r = graph_powi(g, graph_zeroed(g, g%a(id0 + 1), zero, memo), g%sub(id0 + 1))
     case default
       r = id0
     end select
-    call memo_put(mkeys, mvals, nmemo, id0, r)
+    call memo_put(memo, id0, r)
   end function graph_zeroed
 
   subroutine graph_linear_params(g, f, grads, n, linear, nlin)

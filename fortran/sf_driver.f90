@@ -48,8 +48,8 @@ contains
     logical, intent(out) :: ok
     type(sf_graph_t), target :: g
     type(sf_parser) :: parser
-    integer, allocatable :: grads(:), outs(:), mkeys(:), mvals(:), linall(:), nouts(:)
-    integer :: f, i, j, n, nlin, nmemo, c_id, cnt, kk
+    integer, allocatable :: grads(:), outs(:), memo(:), linall(:), nouts(:)
+    integer :: f, i, j, n, nlin, c_id, cnt, kk
     logical :: lexok
     logical, allocatable :: zero(:), islin(:)
     ok = .false.
@@ -108,9 +108,8 @@ contains
     call parser_free(parser)
     allocate(grads(n))
     do j = 0, n - 1
-      nmemo = 0
-      grads(j + 1) = graph_diff(g, f, j, mkeys, mvals, nmemo)
-      if (allocated(mkeys)) deallocate(mkeys, mvals)
+      grads(j + 1) = graph_diff(g, f, j, memo)
+      if (allocated(memo)) deallocate(memo)
     end do
     call graph_linear_params(g, f, grads, n, linall, nlin)
     allocate(model%linear(nlin))
@@ -143,9 +142,8 @@ contains
       do i = 1, nlin
         zero(model%linear(i) + 1) = .true.
       end do
-      nmemo = 0
-      c_id = graph_zeroed(g, f, zero, mkeys, mvals, nmemo)
-      if (allocated(mkeys)) deallocate(mkeys, mvals)
+      c_id = graph_zeroed(g, f, zero, memo)
+      if (allocated(memo)) deallocate(memo)
       outs(1) = c_id
       do i = 1, nlin
         outs(i + 1) = grads(model%linear(i) + 1)

@@ -93,7 +93,7 @@ addopts = "-ra --dist=loadgroup"
 [tool.uv]
 default-groups = ["dev", "bench"]
 # rebuild the extension when the Fortran/C sources change
-cache-keys = [{ file = "pyproject.toml" }, { file = "CMakeLists.txt" }, { file = "fortran/**/*.f90" }, { file = "csrc/**/*.c" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "CMakeLists.txt" }, { file = "fortran/**/*.f90" }, { file = "fortran/**/*.c" }, { file = "csrc/**/*.c" }]
 
 [tool.uv.sources]
 wills-agentic-tools = { git = "https://github.com/wd7512/wills-agentic-tools", tag = "v0.2.1" }

@@ -68,6 +68,8 @@ module sf_linalg
   public :: normal_fit, projected_fit, linear_fit
   public :: lmfac_new, lmfac_step
 
+  integer, parameter :: TINY_SVD_N = 6
+
 contains
 
   ! Grow the cached workspace buffers to at least need doubles / needi ints.
@@ -671,6 +673,8 @@ contains
     if (.not. ok) return
     do q = 1, n
       sloc(q) = sqrt(max(0.0_real64, nrm(q)))
+      ! one column needs no rotations, and squaring it can underflow
+      if (n == 1) sloc(q) = abs(w(1, q))
       if (.not. is_finite(sloc(q)) .or. sloc(q) <= 0.0_real64) then
         ok = .false.; return
       end if
@@ -699,8 +703,12 @@ contains
       s = sloc(q)
       fac%s(q) = s
       fac%v(:, q) = vv(:, q)
-      fac%g(q) = dot8(n, w(:, q), qtb) / s
       fac%qr_ur(:, q) = w(:, q) / s
+      if (n == 1) then
+        fac%g(q) = fac%qr_ur(1, q) * qtb(1)
+      else
+        fac%g(q) = dot8(n, w(:, q), qtb) / s
+      end if
     end do
     if (allocated(fac%v_warm)) then
       if (size(fac%v_warm, 1) /= n .or. size(fac%v_warm, 2) /= n) then
@@ -717,6 +725,94 @@ contains
     ok = .true.
   end subroutine factor_rsvd_jacobi
 
+  ! Reciprocal 1-norm condition number of a small lower-triangular matrix,
+  ! from its explicit inverse: what dtrcon estimates, without its overhead.
+  real(real64) function tiny_rcond(n, l) result(rc)
+    integer, intent(in) :: n
+    real(real64), intent(in) :: l(n, n)
+    real(real64) :: x(TINY_SVD_N), anorm, inorm, colsum
+    integer :: i, j
+    rc = 0.0_real64
+    anorm = 0.0_real64; inorm = 0.0_real64
+    do j = 1, n
+      anorm = max(anorm, sum(abs(l(j:n, j))))
+      x(j) = 1.0_real64 / l(j, j)
+      colsum = abs(x(j))
+      do i = j + 1, n
+        x(i) = -dot_product(l(i, j:i - 1), x(j:i - 1)) / l(i, i)
+        colsum = colsum + abs(x(i))
+      end do
+      inorm = max(inorm, colsum)
+    end do
+    if (anorm > 0.0_real64 .and. inorm > 0.0_real64) rc = (1.0_real64 / inorm) / anorm
+  end function tiny_rcond
+
+  ! One-sided Jacobi SVD of a small square matrix: r = ur diag(s) vt with s
+  ! descending, as LAPACK returns it. ok = .false. (rank deficient, non-finite
+  ! or not converged) leaves the caller to use LAPACK; r is never modified.
+  subroutine tiny_svd(n, r, s, ur, vt, ok)
+    integer, intent(in) :: n
+    real(real64), intent(in) :: r(n, n)
+    real(real64), intent(out) :: s(n), ur(n, n), vt(n, n)
+    logical, intent(out) :: ok
+    integer, parameter :: max_sweeps = 30
+    real(real64) :: w(TINY_SVD_N, TINY_SVD_N), v(TINY_SVD_N, TINY_SVD_N), tmp(TINY_SVD_N)
+    real(real64) :: c, ap, aq, zeta, t, cs, sn, sv
+    integer :: p, q, i, sweep
+    logical :: rotated
+    ok = .false.
+    w(1:n, 1:n) = r
+    v = 0.0_real64
+    do i = 1, n
+      v(i, i) = 1.0_real64
+    end do
+    do sweep = 1, max_sweeps
+      rotated = .false.
+      do p = 1, n - 1
+        do q = p + 1, n
+          c = dot_product(w(1:n, p), w(1:n, q))
+          ap = dot_product(w(1:n, p), w(1:n, p))
+          aq = dot_product(w(1:n, q), w(1:n, q))
+          if (.not. abs(c) > 1.0e-15_real64 * sqrt(ap) * sqrt(aq)) cycle
+          zeta = (aq - ap) / (2.0_real64 * c)
+          if (abs(zeta) > 1.0e150_real64) then
+            t = 0.5_real64 / zeta
+          else
+            t = sign(1.0_real64, zeta) / (abs(zeta) + sqrt(1.0_real64 + zeta * zeta))
+          end if
+          cs = 1.0_real64 / sqrt(1.0_real64 + t * t); sn = cs * t
+          tmp(1:n) = w(1:n, p)
+          w(1:n, p) = cs * tmp(1:n) - sn * w(1:n, q)
+          w(1:n, q) = sn * tmp(1:n) + cs * w(1:n, q)
+          tmp(1:n) = v(1:n, p)
+          v(1:n, p) = cs * tmp(1:n) - sn * v(1:n, q)
+          v(1:n, q) = sn * tmp(1:n) + cs * v(1:n, q)
+          rotated = .true.
+        end do
+      end do
+      if (.not. rotated) exit
+    end do
+    if (rotated) return
+    do q = 1, n
+      s(q) = norm2(w(1:n, q))
+      if (.not. (s(q) > 0.0_real64 .and. s(q) <= huge(1.0_real64))) return
+    end do
+    do p = 1, n
+      q = p
+      do i = p + 1, n
+        if (s(i) > s(q)) q = i
+      end do
+      if (q /= p) then
+        sv = s(p); s(p) = s(q); s(q) = sv
+        tmp(1:n) = w(1:n, p); w(1:n, p) = w(1:n, q); w(1:n, q) = tmp(1:n)
+        tmp(1:n) = v(1:n, p); v(1:n, p) = v(1:n, q); v(1:n, q) = tmp(1:n)
+      end if
+      ur(:, p) = w(1:n, p) / s(p)
+      vt(p, :) = v(1:n, p)
+    end do
+    ok = .true.
+  end subroutine tiny_svd
+
   ! Tall path (m > n), mirroring Rust factor(): Householder QR of A, then an
   ! SVD of the small n x n triangular factor R instead of a full SVD of the
   ! tall A. A = Q R with R = Ur S Vt, so U = Q Ur and g = Ur^T (Q^T b)[1:n].
@@ -730,6 +826,7 @@ contains
     real(real64), allocatable :: tau(:), qtb(:)
     integer, allocatable :: iwork(:)
     real(real64) :: dqtb
+    logical :: tiny
     m = size(a, 1); n = size(a, 2)
     allocate(awork(m, n), tau(n), qtb(m), rwork(n, n), ur(n, n), vt(n, n), &
       fac%s(n), fac%v(n, n), fac%g(n))
@@ -765,21 +862,27 @@ contains
       qtb(j + 1:m) = qtb(j + 1:m) - dqtb * awork(j + 1:m, j)
     end do
 
-    ! SVD of R: R = Ur S Vt (dgesdd: ~2x faster on these factors)
-    if (fac%lw_svd == 0) then
-      allocate(iwork(8 * n))
-      allocate(work(1)); lwork = -1
-      call dgesdd('S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, iwork, info)
-      fac%lw_svd = int(work(1)) + 1; deallocate(work, iwork)
-      do j = 1, n
-        do i = 1, n
-          rwork(i, j) = 0.0_real64
-          if (i <= j) rwork(i, j) = awork(i, j)
+    ! Tiny factors: LAPACK's argument checks and workspace queries cost far
+    ! more than the rotations, so decompose them in place.
+    tiny = .false.; info = 0
+    if (n <= TINY_SVD_N) call tiny_svd(n, rwork, fac%s, ur, vt, tiny)
+    if (.not. tiny) then
+      ! SVD of R: R = Ur S Vt (dgesdd: ~2x faster on these factors)
+      if (fac%lw_svd == 0) then
+        allocate(iwork(8 * n))
+        allocate(work(1)); lwork = -1
+        call dgesdd('S', n, n, rwork, n, fac%s, ur, n, vt, n, work, lwork, iwork, info)
+        fac%lw_svd = int(work(1)) + 1; deallocate(work, iwork)
+        do j = 1, n
+          do i = 1, n
+            rwork(i, j) = 0.0_real64
+            if (i <= j) rwork(i, j) = awork(i, j)
+          end do
         end do
-      end do
+      end if
+      call fac_ws_grow(fac, fac%lw_svd, 8 * n)
+      call dgesdd('S', n, n, rwork, n, fac%s, ur, n, vt, n, fac%ws, size(fac%ws), fac%iws, info)
     end if
-    call fac_ws_grow(fac, fac%lw_svd, 8 * n)
-    call dgesdd('S', n, n, rwork, n, fac%s, ur, n, vt, n, fac%ws, size(fac%ws), fac%iws, info)
     deallocate(rwork)
 
     if (info /= 0) then
@@ -1175,7 +1278,10 @@ contains
         thresh = max(1.0e-7_real64, 1.0e5_real64 * real(max(m, n), real64) * RANK_RTOL_CONST)
         accept1 = is_finite(hi) .and. lo > thresh * hi
         if (accept1 .and. lo <= FAST_PIVOT * hi) then
-          if (n <= 512) then
+          if (n <= TINY_SVD_N) then
+            rcond = tiny_rcond(n, fac%wl)
+            info_d = 0
+          else if (n <= 512) then
             block
               real(real64) :: dwork_s(3 * n)
               integer :: diwork_s(n)

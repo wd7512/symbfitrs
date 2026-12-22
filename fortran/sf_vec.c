@@ -138,3 +138,35 @@ void sf_vec_cos(double *base, int64_t out_off, int64_t in_off, int n)
     out[i] = cos(in[i]);
 #endif
 }
+
+/* Elementwise register arithmetic for the tape. On x86-64 GNU/Linux the
+ * loader picks an AVX2 clone when the CPU has it. FMA is not enabled and
+ * each element is one IEEE operation, so results match the SSE2 clone bit
+ * for bit. */
+#if defined(__x86_64__) && defined(__linux__) && defined(__GNUC__)
+#define SF_CLONES __attribute__((target_clones("avx2", "default")))
+#else
+#define SF_CLONES
+#endif
+
+#define SF_BINOP(name, expr_vv)                                              \
+  SF_CLONES void name(const double *restrict x, const double *restrict y,     \
+                      double *restrict z, int n)                             \
+  {                                                                          \
+    for (int i = 0; i < n; i++)                                              \
+      z[i] = expr_vv;                                                        \
+  }
+#define SF_SCALOP(name, expr)                                                \
+  SF_CLONES void name(const double *restrict x, double s,                    \
+                      double *restrict z, int n)                             \
+  {                                                                          \
+    for (int i = 0; i < n; i++)                                              \
+      z[i] = expr;                                                           \
+  }
+
+/* x and y may be the same register: both are only read. */
+SF_BINOP(sf_add_vv, x[i] + y[i])
+SF_BINOP(sf_mul_vv, x[i] * y[i])
+SF_BINOP(sf_sub_vv, x[i] - y[i])
+SF_SCALOP(sf_add_vs, x[i] + s)
+SF_SCALOP(sf_mul_vs, x[i] * s)
