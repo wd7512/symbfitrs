@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use symbfitrs in your research, please cite it as below."
+type: software
+title: "symbfitrs"
+abstract: "A fast CPU fitter for nonlinear equations, written in Rust, for symbolic regression."
+authors:
+  - family-names: "Dennis"
+    given-names: "William"
+    affiliation: "University of Bristol"
+    orcid: "https://orcid.org/0009-0005-4769-3136"
+    website: "https://wd7512.github.io/homepage/"
+repository-code: "https://github.com/wd7512/symbfitrs"
+license: MIT
+keywords:
+  - curve fitting
+  - nonlinear least squares
+  - levenberg-marquardt
+  - variable projection
+  - symbolic regression
