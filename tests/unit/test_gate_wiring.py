@@ -34,6 +34,14 @@ def test_speed_test_is_skipped_only_when_nothing_reaches_the_build(files, skip):
     assert pr.cannot_affect_speed(files) is skip
 
 
+def test_build_key_ignores_what_cannot_reach_the_build():
+    def tree(docs, src):
+        return f"040000 tree {docs}\tdocs\n040000 tree {src}\tsrc\n100644 blob c\tREADME.md\n"
+
+    assert pr.build_key(tree("a", "s")) == pr.build_key(tree("b", "s"))
+    assert pr.build_key(tree("a", "s")) != pr.build_key(tree("a", "t"))
+
+
 def _file(name, status="modified", previous=None):
     entry = {"filename": name, "status": status}
     if previous:

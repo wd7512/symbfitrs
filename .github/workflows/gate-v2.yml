@@ -70,6 +70,7 @@ jobs:
       all: ${{ steps.inputs.outputs.all }}
       pooled: ${{ steps.inputs.outputs.pooled }}
       result: ${{ steps.inputs.outputs.result }}
+      record: ${{ steps.record.outputs.record }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -116,6 +117,19 @@ jobs:
             echo "active=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # While dev is behind the speed record, the timing runners use the record as their base.
+      - name: Is dev behind the speed record?
+        id: record
+        if: github.event_name == 'pull_request'
+        run: |
+          [[ -f bench/gate/record.py ]] || exit 0
+          bash .github/gate-ledger.sh checkout "$RUNNER_TEMP/gate-ledger"
+          record=$(python3 -m bench.gate.record behind --ledger "$RUNNER_TEMP/gate-ledger/ledger.jsonl")
+          echo "record=$record" >> "$GITHUB_OUTPUT"
+          if [[ -n "$record" ]]; then
+            echo "dev is behind the speed record: timing against $record." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   gate:
     needs: plan
     if: needs.plan.outputs.active == 'true'
@@ -148,7 +162,7 @@ jobs:
       - run: uv sync --locked --no-install-project
       - name: Install paired builds
         env:
-          BASE_SHA: ${{ needs.plan.outputs.base }}
+          BASE_SHA: ${{ matrix.run != 'quality' && needs.plan.outputs.record || needs.plan.outputs.base }}
           CAND_SHA: ${{ needs.plan.outputs.candidate }}
         run: |
           # The workspace is the base commit; make sure the PR's commit is present too.

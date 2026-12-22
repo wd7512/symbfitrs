@@ -186,3 +186,12 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
 2. Every change that does not claim a speed-up needs pooled M >= 0.998. The accuracy
    allowance (δ_acc) is gone. Speed mode's gain test now pools 4 runners.
 3. A PR that changes nothing in the build skips the speed test.
+
+### 6.7 Speed ratchet
+
+**Date:** 2026-12-22, owner: "It can only get faster".
+
+The record is the fastest commit of dev so far, re-timed beside dev after each merge that
+changes the build. If dev fails the pass line against it, pull requests are timed against the
+record until one wins the speed back. The record moves only on a pooled M >= 1.003. Only the
+owner resets it (the `Speed record` workflow).

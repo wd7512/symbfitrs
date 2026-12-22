@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from bench.gate import ledger, pool, run
+from bench.gate import ledger, pool, record, run
 
 
 def _q(**extra):
@@ -144,6 +144,13 @@ def test_pooled_failures():
     identical = [_runner(1.0, result="pass")] * 4
     assert _combine(identical)["result"] == "pass"
     assert _combine([*identical[:3], _runner(1.0)])["result"] == "fail"
+    # Behind the speed record the timing runners share a base the quality runner doesn't.
+    against_record = [_runner(1.0) for _ in range(4)]
+    for runner in against_record:
+        runner["quality"]["runtime_base"] = "9" * 64
+    assert _combine(against_record)["result"] == "pass"
+    against_record[0]["quality"]["runtime_base"] = "1" * 64
+    assert _combine(against_record)["result"] == "fail"
 
 
 def test_pooled_summary_is_a_ledger_entry():
@@ -152,6 +159,36 @@ def test_pooled_summary_is_a_ledger_entry():
     assert entry["result"] == "pass" and entry["passes"] == 32 and entry["cpu"] == "pooled"
     assert entry["bench"] == "b" * 64
     assert "4 runners" in pool.markdown(summary)
+
+
+def _compared(result, m=None):
+    return {"result": result, "timing": None if m is None else {"m": {"m": m}}}
+
+
+def test_the_record_moves_only_on_a_clear_win():
+    first = record.update(None, "a", None)
+    assert (first["record"], first["behind"]) == ("a", False)
+    for m in (1.0, 1.0029, None):
+        assert record.update(first, "b", _compared("pass", m))["record"] == "a"
+    assert record.update(first, "b", _compared("pass", 1.004))["record"] == "b"
+    slower = record.update(first, "b", _compared("fail", 0.997))
+    assert (slower["record"], slower["behind"]) == ("a", True)
+    # A run that timed nothing says nothing about dev.
+    for undecided in (_compared("fail"), _compared("more", 0.997)):
+        with pytest.raises(ValueError, match="no decision"):
+            record.update(first, "b", undecided)
+
+
+def test_record_cli_reads_and_appends_the_ledger(tmp_path, capsys):
+    path, summary = tmp_path / "ledger.jsonl", tmp_path / "summary.json"
+    path.write_text(json.dumps({"stage": "stc"}) + "\n")
+    record.main(["append", "--ledger", str(path), "--head", "a"])
+    record.main(["behind", "--ledger", str(path)])
+    assert capsys.readouterr().out == ""
+    summary.write_text(json.dumps(_compared("fail", 0.99)))
+    record.main(["append", "--ledger", str(path), "--head", "b", "--summary", str(summary)])
+    record.main(["behind", "--ledger", str(path)])
+    assert capsys.readouterr().out == "a\n"
 
 
 def test_every_case_alternates_abba_and_baab_between_passes(monkeypatch):

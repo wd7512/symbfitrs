@@ -6,6 +6,7 @@ the bench hash depends on the machine, so an author's value cannot match CI's; o
 2026-12-09.)
 """
 
+import hashlib
 import json
 import os
 import re
@@ -39,6 +40,16 @@ def cannot_affect_speed(files: list[str]) -> bool:
     return bool(files) and all(
         f.startswith(OUTSIDE_BUILD) or ("/" not in f and f.endswith((".md", ".cff"))) for f in files
     )
+
+
+def build_key(tree: str) -> str:
+    """A hash of the ``git ls-tree HEAD`` entries that reach the wheel."""
+    inside = []
+    for line in tree.splitlines():
+        kind, name = line.split()[1], line.split("\t", 1)[1]
+        if not cannot_affect_speed([name + "/" if kind == "tree" else name]):
+            inside.append(line)
+    return hashlib.sha256("\n".join(inside).encode()).hexdigest()[:16]
 
 
 def _changed(base: str, head: str) -> list[str]:
@@ -75,7 +86,10 @@ def main(argv=None):
     if argv[:1] == ["inputs"]:
         _inputs()
         return 0
-    print("usage: python -m bench.gate.pr inputs", file=sys.stderr)
+    if argv[:1] == ["key"]:
+        print(build_key(subprocess.check_output(["git", "ls-tree", "HEAD"], text=True)))
+        return 0
+    print("usage: python -m bench.gate.pr inputs|key", file=sys.stderr)
     return 2
 
 
