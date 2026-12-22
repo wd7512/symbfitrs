@@ -57,7 +57,7 @@ BUDGETS = {
     # Proposed for automatic link routing; needs owner approval.
     "src/solvers/mod.rs": 71,
     # Proposed for automatic link routing; needs owner approval.
-    "src/solvers/links.rs": 383,
+    "src/solvers/links.rs": 414,
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.

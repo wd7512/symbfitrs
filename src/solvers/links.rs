@@ -274,10 +274,29 @@ fn add_columns(columns: &[f64], m: usize, row: usize, b: &[f64], out: &mut [f64]
     }
 }
 
-/// outⱼ += columnⱼ[row..]ᵀ d.
+/// outⱼ += columnⱼ[row..]ᵀ d, four columns at a time so that `d` is read once for all four.
 fn add_dots(columns: &[f64], m: usize, row: usize, d: &[f64], out: &mut [f64]) {
-    for (j, out) in out.iter_mut().enumerate() {
-        *out += dot(&columns[j * m + row..][..d.len()], d);
+    let column = |j: usize| &columns[j * m + row..][..d.len()];
+    let quads = out.len() / 4 * 4;
+    let (chunks, _) = out.as_chunks_mut::<4>();
+    for (q, out) in chunks.iter_mut().enumerate() {
+        let four: [&[f64]; 4] = std::array::from_fn(|k| column(4 * q + k));
+        let mut lanes = [[0.0; 4]; 4];
+        let (d4, tail) = d.as_chunks::<4>();
+        let cols = four.map(|c| c.as_chunks::<4>().0);
+        for (i, y) in d4.iter().enumerate() {
+            for (lanes, x) in lanes.iter_mut().zip(cols) {
+                for k in 0..4 {
+                    lanes[k] += x[i][k] * y[k];
+                }
+            }
+        }
+        for ((out, lanes), x) in out.iter_mut().zip(lanes).zip(four) {
+            *out += lanes.iter().sum::<f64>() + dot(&x[x.len() - tail.len()..], tail);
+        }
+    }
+    for (j, out) in out.iter_mut().enumerate().skip(quads) {
+        *out += dot(column(j), d);
     }
 }
 
@@ -303,7 +322,8 @@ fn spread_out(columns: &[f64], m: usize) -> bool {
     for step in 0..8 {
         let mut image = vec![0.0; m];
         add_columns(columns, m, 0, v.as_slice(), &mut image);
-        let next = DVector::from_iterator(width, columns.chunks(m).map(|c| dot(c, &image)));
+        let mut next = DVector::zeros(width);
+        add_dots(columns, m, 0, &image, next.as_mut_slice());
         // The estimate never exceeds the largest eigenvalue, so this exit is safe.
         let last = std::mem::replace(&mut eigenvalue, next.norm());
         if eigenvalue > LINKS_MAX_SPREAD {
@@ -480,7 +500,7 @@ mod tests {
         prob.residual(&truth, &mut y);
         let mut prob = Problem::new(&c, x, y, None).unwrap();
         let mut tr = Tracker::new(10_000.0, prob.inv_scale);
-        let status = fit(&mut prob, &vec![0.0; truth.len()], &mut tr);
+        let status = attempt(&mut prob, &vec![0.0; truth.len()], &mut tr);
         (status, tr)
     }
 
