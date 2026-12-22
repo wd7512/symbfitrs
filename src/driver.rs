@@ -378,7 +378,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         starts.insert(0, first);
         best_of(&ctx, &mut prob, starts, t0)
     };
-    let spin_until = t0.elapsed().mul_f64(1.003); // planted slowdown, gate test only
+    let spin_until = t0.elapsed().mul_f64(1.008); // planted slowdown, gate test only
     while t0.elapsed() < spin_until {}
     Ok(FitResult {
         names: c.params.clone(),
