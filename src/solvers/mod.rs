@@ -7,6 +7,7 @@
 
 pub mod core;
 pub mod full;
+pub(crate) mod links;
 pub mod varpro;
 
 use nalgebra::{DMatrix, DVector};

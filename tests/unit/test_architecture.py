@@ -34,7 +34,8 @@ BUDGETS = {
     "src/special.rs": 81,
     # +8 (owner-approved, #276): transformed starts and bounds in the fit entry point.
     # +1 (owner-approved, #271): passes the step limit into the solver options.
-    "src/fit.rs": 121,
+    # Proposed for automatic link routing; needs owner approval.
+    "src/fit.rs": 125,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
     # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
     "src/tracker.rs": 162,
@@ -45,14 +46,18 @@ BUDGETS = {
     # +33 (owner-approved, #183): multi-start RawData/RawOptions and the trace binding.
     "src/python.rs": 298,
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
-    "src/problem.rs": 299,
+    # Proposed for automatic link routing; needs owner approval.
+    "src/problem.rs": 309,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
     "src/driver.rs": 400,
     "src/linalg.rs": 320,
     "src/tape.rs": 380,
-    "src/solvers/mod.rs": 70,
+    # Proposed for automatic link routing; needs owner approval.
+    "src/solvers/mod.rs": 71,
+    # Proposed for automatic link routing; needs owner approval.
+    "src/solvers/links.rs": 414,
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
@@ -65,7 +70,8 @@ BUDGETS = {
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
-    "src/expr.rs": 768,
+    # Proposed for automatic link routing; needs owner approval.
+    "src/expr.rs": 769,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
