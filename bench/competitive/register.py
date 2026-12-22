@@ -228,7 +228,20 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
                 if other is None:
                     continue
                 if target:
-                    res = compare(cell, other[fields], col, pol, rng)
+                    # A source's `retimed` rows: above that p its times no longer count.
+                    timed = cell[cell.p <= src.get("retimed", {}).get(row, np.inf)]
+                    if timed.empty:
+                        continue
+                    res = compare(timed, other[fields], col, pol, rng)
+                    # A source with a second clock (first hit) only claims what both agree on.
+                    first = f"first_{target}"
+                    if res and first in timed:
+                        known = timed[timed[col].isna() | timed[first].notna()]
+                        alt = compare(known.assign(**{col: known[first]}),
+                                      other.assign(**{col: other[first]})[fields], col, pol,
+                                      np.random.default_rng(0))  # fmt: skip
+                        if alt and alt["status"] != res["status"]:
+                            res["status"] = "unsettled"
                 else:
                     res = mem_compare(cell, other[fields], pol, rng)
                 if res:
