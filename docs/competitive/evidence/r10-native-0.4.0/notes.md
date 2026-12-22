@@ -13,7 +13,8 @@ Ceres, both targets.
 
 "Like for like" spans whole call to whole call, and time to target plus each side's Python
 overhead. The rivals' Python wrapper is this benchmark's own, so a lead that depends on
-counting it is not settled. The map draws the two queue rows as unsettled.
+counting it is not settled. The map draws the two queue rows as unsettled. The check did not include Ceres with Cholesky, which
+the map treats the same way.
 
 Large n is clearly behind at n = 300 and 1000 (0.36-0.71), and close at n = 50 and 10^4.
 symbfitrs' own history reaches the target early there, so the time goes into work before and
