@@ -197,9 +197,7 @@ class Bound:
         """Fill the data-only table. The native rivals fill their own inside their clock."""
         if self.k.table_len:
             self.table = np.empty(self.k.table_len * self.n)
-            self.k._lib.prepare(
-                ct.c_long(self.n), self.x, ct.c_void_p(self.table.ctypes.data)
-            )
+            self.k._lib.prepare(ct.c_long(self.n), self.x, ct.c_void_p(self.table.ctypes.data))
         return self
 
     def _call(self, theta, r=None, jac=None, layout=0, g=None) -> float:

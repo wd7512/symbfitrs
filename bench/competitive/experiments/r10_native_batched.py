@@ -245,7 +245,9 @@ def pysr_tree(expr, variables, params, cols):
             free = [walk(a) for a in e.args if a.free_symbols & set(ps)]
             if fixed == [sp.S.NegativeOne] and e.is_Mul:
                 return ["neg", fold("*", free)]
-            return fold("+" if e.is_Add else "*", [*free, *([feature(e.func(*fixed))] if fixed else [])])
+            return fold(
+                "+" if e.is_Add else "*", [*free, *([feature(e.func(*fixed))] if fixed else [])]
+            )
         if e.is_Pow:
             if e.exp == 2:
                 return ["square", walk(e.base)]
