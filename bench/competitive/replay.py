@@ -222,7 +222,7 @@ def check_dependencies(solvers):
     native = (
         solvers
         - BASELINES.keys()
-        - {OURS, "sarah", "scipy_l_bfgs", "scipy_trf_sparse", "ceres_sparse"}
+        - {OURS, "sarah", "scipy_l_bfgs", "scipy_trf_sparse", "ceres_sparse", "vp_lapack"}
     )
     if native:
         absent = native - set(native_solvers(ensure_binary()))
