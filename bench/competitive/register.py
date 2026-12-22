@@ -224,7 +224,11 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
                 if other is None:
                     continue
                 if target:
-                    res = compare(cell, other[fields], col, pol, rng)
+                    # A source's `retimed` rows: above that p its times no longer count.
+                    timed = cell[cell.p <= src.get("retimed", {}).get(row, np.inf)]
+                    if timed.empty:
+                        continue
+                    res = compare(timed, other[fields], col, pol, rng)
                 else:
                     res = mem_compare(cell, other[fields], pol, rng)
                 if res:
