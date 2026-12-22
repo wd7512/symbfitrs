@@ -28,7 +28,7 @@ np_bins = [[0, 4], [4, 16], [16, 64], [64, 0]]
 # A bin no planned experiment reaches gets no pointer.
 [[row]]
 id = "dense_small"
-strong = ["ceres_rs_tight", "minpack_rs", "gslrs_lm"]  # native LM, exact derivatives
+strong = ["ceres_rs_tight", "ceres_rs_chol", "minpack_rs", "gslrs_lm"]  # native LM, exact derivatives
 p_range = [1, 32]  # p > 32 is the large dense row
 fills = { runtime = "R1", np = "R1", memory = "R5" }
 label = "Small dense nonlinear curve fitting"
@@ -41,7 +41,7 @@ match = [
 
 [[row]]
 id = "separable"
-strong = ["vp_lapack", "varpro_rs", "varpropy", "ceres_rs_tight", "minpack_rs", "gslrs_lm"]  # variable projection first
+strong = ["vp_lapack", "varpro_rs", "varpropy", "ceres_rs_tight", "ceres_rs_chol", "minpack_rs", "gslrs_lm"]  # variable projection first
 p_range = [1, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Linear and separable nonlinear"
@@ -55,7 +55,7 @@ match = [
 
 [[row]]
 id = "structured"
-strong = ["ceres_rs_tight", "minpack_rs", "gslrs_lm", "scipy_l_bfgs"]
+strong = ["ceres_rs_tight", "ceres_rs_chol", "minpack_rs", "gslrs_lm", "scipy_l_bfgs"]
 p_range = [1, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "R3" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Structured equations / specialised starts"
@@ -71,7 +71,7 @@ match = [
 
 [[row]]
 id = "large_dense"
-strong = ["scipy_l_bfgs", "ceres_rs_tight", "minpack_rs", "ceres_lm", "scipy_trf", "scipy_lm"]
+strong = ["scipy_l_bfgs", "ceres_rs_tight", "ceres_rs_chol", "minpack_rs", "ceres_lm", "scipy_trf", "scipy_lm"]
 p_range = [33, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Large dense nonlinear"
@@ -89,7 +89,7 @@ match = [{ suite = "r4_sparse" }]
 
 [[row]]
 id = "large_n"
-strong = ["ceres_rs_tight", "minpack_rs", "ceres_lm", "scipy_lm", "scipy_trf", "scipy_l_bfgs"]
+strong = ["ceres_rs_tight", "ceres_rs_chol", "minpack_rs", "ceres_lm", "scipy_lm", "scipy_trf", "scipy_l_bfgs"]
 p_range = [1, 32]  # large n with large p is the large dense row
 fills = { runtime = "R3", np = "R3", memory = "R3" }
 label = "Large observation counts (n independent of p)"
@@ -98,7 +98,7 @@ match = [{ suite = "r3_large_n" }]
 
 [[row]]
 id = "batched"
-strong = ["ceres_rs_tight", "minpack_rs", "optx_lm", "ceres_lm", "scipy_lm"]  # a batched run, exact derivatives
+strong = ["ceres_rs_tight", "ceres_rs_chol", "minpack_rs", "optx_lm", "ceres_lm", "scipy_lm"]  # a batched run, exact derivatives
 p_range = [1, 100]  # symbolic-regression candidates are small; R6 runs p ≤ 99
 fills = { runtime = "R6", np = "R6", memory = "R6" }
 label = "Repeated fits / symbolic regression / batched throughput"
@@ -112,8 +112,9 @@ soil_retention = "Soil physics (Hohenbrink retention)"
 impedance = "Electrical physics (measured impedance)"
 xps_spectra = "Chemistry (XPS spectra)"
 
-# One setting per library, fixed before looking at cells (the README chart's best settings
-# plus the native crates), so the least-favourable comparison is not a search over variants.
+# One setting per library (the README chart's best settings plus the native crates), except
+# Ceres C++, which counts with both of its solvers: tight tolerances and Cholesky. Keep new
+# entries last: rivals share a bootstrap sequence, so inserting one shifts later intervals.
 [competitors]
 ceres_rs_tight = { short = "Ceres C++", label = "Ceres C++ autodiff, tight tol.", interface = "native, exact derivatives" }
 ceres_lm = { short = "pyceres", label = "Ceres via pyceres", interface = "Python, finite differences" }
@@ -133,6 +134,7 @@ scipy_l_bfgs = { short = "L-BFGS-B", label = "SciPy L-BFGS-B", interface = "Pyth
 sarah = { short = "SARAH", label = "SARAH (NumPy)", interface = "Python, hand-vectorised gradient" }
 ceres_sparse = { short = "pyceres sparse", label = "Ceres via pyceres, sparse normal Cholesky", interface = "Python, exact derivatives" }
 scipy_trf_sparse = { short = "SciPy trf sparse", label = "SciPy trf with LSMR and Jacobian sparsity", interface = "Python, exact derivatives" }
+ceres_rs_chol = { short = "Ceres Cholesky", label = "Ceres C++ autodiff, Cholesky", interface = "native, exact derivatives" }
 
 # Scored comparisons (#236) name problems by dataset; rows match on the suite.
 [datasets]
@@ -292,7 +294,7 @@ kind = "sweep"
 cases = "evidence/r3-native-0.4.0/cases.csv.gz"
 cap_ms = 30000
 deriv = "native"
-interface = { "*" = "Python, exact derivatives", ceres_rs_tight = "native, exact derivatives", minpack_rs = "native, exact derivatives" }
+interface = { "*" = "Python, exact derivatives", ceres_rs_tight = "native, exact derivatives", ceres_rs_chol = "native, exact derivatives", minpack_rs = "native, exact derivatives" }
 url = "https://github.com/wd7512/symbfitrs/actions/runs/50924447634"
 date = "2026-12-21"
 symbfitrs = "0.4.0 (PyPI)"
