@@ -616,4 +616,3 @@ def test_large_exponential_mixture_with_offset_fits_to_rounding():
     model = sf.compile(terms[0] + "+d", variables=["x"], params=params)
     result = model.fit(x, np.exp(-np.outer(x, b)) @ a + 0.7, p0=start, budget_ms=None, max_nfev=200)
     assert result.loss < 1e-20
-
