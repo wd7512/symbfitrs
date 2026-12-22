@@ -36,25 +36,18 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
     }
+    let svd = if verify { verified_svd } else { plain_svd };
     let (s, v, g, basis) = if m > n {
         let qr = a.clone().qr();
         let r = qr.r();
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
-        let (ur, s, v) = if verify {
-            verified_svd(&r)?
-        } else {
-            plain_svd(&r)?
-        };
+        let (ur, s, v) = svd(&r)?;
         let g = ur.tr_mul(&qtb.rows(0, n));
         let basis = want_u.then_some(Basis::Tall(qr, ur));
         (s, v, g, basis)
     } else {
-        let (u, s, v) = if verify {
-            verified_svd(a)?
-        } else {
-            plain_svd(a)?
-        };
+        let (u, s, v) = svd(a)?;
         let g = u.tr_mul(b);
         (s, v, g, want_u.then_some(Basis::Wide(u)))
     };
@@ -284,11 +277,33 @@ pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Projec
     if let Some((x, chol)) = normal_fit(a, b) {
         return Some((x, Projection::Normal(chol)));
     }
-    let fac = factor_with(a, b, true, false)?;
-    let mut x = DVector::zeros(a.ncols());
-    fac.solve_with_g(&mut x);
+    let (x, fac) = ranked_fit(a, b, true)?;
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
     Some((x, Projection::Svd(fac, keep)))
+}
+
+/// Minimum-norm least-squares solution through the SVD. A column much smaller than the others
+/// looks like rank deficiency, so if the rank grows with every column scaled to 1, use that.
+fn ranked_fit(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<(DVector<f64>, Factor)> {
+    let rank = |f: &Factor| f.s.iter().filter(|&&s| s > f.tol).count();
+    let mut x = DVector::zeros(a.ncols());
+    let fac = factor_with(a, b, want_u, !want_u)?;
+    if rank(&fac) < fac.s.len() {
+        let largest = |j, _| a.column(j).amax().max(f64::MIN_POSITIVE);
+        let size = DVector::from_fn(a.ncols(), largest);
+        let small = SCALE_GAP * size.max();
+        if (size.iter()).any(|&s| f64::MIN_POSITIVE < s && s < small) {
+            let scaled = DMatrix::from_fn(a.nrows(), a.ncols(), |i, j| a[(i, j)] / size[j]);
+            let refit = factor_with(&scaled, b, want_u, !want_u)?;
+            if rank(&refit) > rank(&fac) {
+                refit.solve_with_g(&mut x);
+                x.component_div_assign(&size);
+                return Some((x, refit));
+            }
+        }
+    }
+    fac.solve_with_g(&mut x);
+    Some((x, fac))
 }
 
 /// Least-squares solution of `a x = b` without the left basis: the same numerical path as
@@ -298,15 +313,8 @@ pub(crate) fn linear_fit(
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
 ) -> Option<DVector<f64>> {
-    let x = match normal_fit(a, b) {
-        Some((x, _)) => x,
-        None => {
-            let fac = factor(a, b, false)?;
-            let mut x = DVector::zeros(a.ncols());
-            fac.solve_with_g(&mut x);
-            x
-        }
-    };
+    let normal = normal_fit(a, b).map(|(x, _)| x);
+    let x = normal.or_else(|| Some(ranked_fit(a, b, false)?.0))?;
     residual.copy_from(b);
     residual.gemv(-1.0, a, &x, 1.0);
     x.iter().all(|v| v.is_finite()).then_some(x)
@@ -365,7 +373,7 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
 // panic locations, and so the build hash, stay unchanged.
 use crate::constants::{
     FAST_PATH_PIVOT_RATIO, JACOBI_MAX_SWEEPS, JACOBI_ORTHO_EPS, NORMAL_PIVOT_RATIO, RANK_RTOL,
-    SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
+    SCALE_GAP, SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
 };
 
 #[cfg(test)]
@@ -410,5 +418,20 @@ mod tests {
             assert!((&step - want).norm() < 1e-12);
             assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn badly_scaled_columns_are_not_dropped_but_dependent_ones_are() {
+        let t = |i: usize| 1.7e9 + i as f64;
+        let a = DMatrix::from_fn(100, 2, |i, j| if j == 0 { t(i) } else { 1.0 });
+        let b = DVector::from_fn(100, |i, _| 0.5 * i as f64 + 3.0);
+        let mut r = DVector::zeros(100);
+        linear_fit(&a, &b, &mut r).unwrap();
+        assert!(r.amax() < 1e-6, "{}", r.amax());
+        // x and 2x are dependent at any scale: keep the minimum-norm answer (1, 2).
+        let a = DMatrix::from_fn(100, 2, |i, j| (i * (j + 1)) as f64);
+        let b = DVector::from_fn(100, |i, _| 5.0 * i as f64);
+        let x = linear_fit(&a, &b, &mut r).unwrap();
+        assert!((x[0] - 1.0).abs() + (x[1] - 2.0).abs() < 1e-12, "{x}");
     }
 }

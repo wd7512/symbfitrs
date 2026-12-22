@@ -1,0 +1,1 @@
+Keep linear terms whose columns are much smaller than the others, such as the intercept in `a*x + b` with timestamps for `x`; they were dropped as rank deficient, giving wrong answers reported as `converged`.

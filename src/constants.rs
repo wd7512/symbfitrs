@@ -20,6 +20,9 @@ pub const LAMBDA_CEIL: f64 = 1e32;
 
 /// Singular values below this × σ_max × max(m, n) count as zero (rank cut-off).
 pub const RANK_RTOL: f64 = f64::EPSILON;
+/// Rank deficiency is checked again on scaled columns if their sizes differ by this factor:
+/// scaling can lift a singular value by no more than that.
+pub const SCALE_GAP: f64 = 1e-3;
 /// Convergence tolerance passed to nalgebra's SVD.
 pub const SVD_EPS: f64 = f64::EPSILON;
 /// Iteration cap passed to nalgebra's SVD.
