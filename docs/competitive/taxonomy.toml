@@ -241,6 +241,8 @@ caveat = "R1 dense families (tanh_sin, rational, exp_mixture, coupled_tanh), noi
 [[source]]
 id = "r1n-0.4.0"
 kind = "sweep"
+# symbfitrs' times here include work after convergence; structured-0.4.0 re-measured these.
+retimed = { structured = 32 }
 cases = "evidence/r1n-0.4.0/cases.csv.gz"
 cap_ms = 60000
 interface = "Python, closed-form NumPy derivatives"
@@ -325,3 +327,15 @@ date = "2026-12-21"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, Intel Xeon 6975P-C, pinned to one CPU"
 caveat = "Noise-free mixtures: R1's exp_mixture cases at p > 100 (scored on loss) and well separated sine and Lorentzian lines up to p = 5,200 (scored on parameter recovery). vp_lapack is our own variable projection over OpenBLAS, not a published library. symbfitrs hits are timed on the solver's clock. One fit per fresh process, 60 s cap, setup excluded"
+
+[[source]]
+id = "structured-0.4.0"
+replay = false
+kind = "sweep"
+cases = "evidence/structured-0.4.0/cases.csv.gz"
+cap_ms = 60000
+url = "https://github.com/wd7512/symbfitrs/blob/dev/docs/competitive/evidence/structured-0.4.0/report.md"
+date = "2026-12-22"
+symbfitrs = "0.4.0 (PyPI)"
+hardware = "cloud container, Intel Xeon 2.80 GHz, 4 vCPU, one fit at a time"
+caveat = "R1 coupled tanh problems above 32 parameters, one family, whole-call time, 60 s cap; native rivals use symbfitrs' derivative tape; not a GitHub runner; see evidence report.md"
