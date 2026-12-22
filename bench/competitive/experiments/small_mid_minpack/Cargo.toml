@@ -1,0 +1,20 @@
+# small_mid's independent rival: MINPACK's LM (the `levenberg-marquardt` crate) on closed-form
+# residuals and Jacobians. Separate from bench/native: it neither links symbfitrs nor evaluates
+# models through its tapes.
+[package]
+name = "small-mid-minpack"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+levenberg-marquardt = "0.15"
+nalgebra = "0.34"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
