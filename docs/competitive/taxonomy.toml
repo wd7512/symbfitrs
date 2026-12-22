@@ -322,11 +322,11 @@ cases = "evidence/r10-mixtures-291/cases.csv.gz"
 memory = false  # a Python process against bare Rust programs: not like for like
 cap_ms = 60000
 interface = { "*" = "native, exact derivatives" }
-url = "https://github.com/wd7512/symbfitrs/actions/runs/51059771625"
+url = "https://github.com/wd7512/symbfitrs/actions/runs/51098476599"
 date = "2026-12-22"
-symbfitrs = "0.4.0 plus large-mixture kernels (722d8ec)"
-hardware = "GitHub ubuntu-24.04, pinned to one CPU (Xeon 6975P-C, EPYC 7763, EPYC 9V45 by family)"
-caveat = "Noise-free mixtures: R1's exp_mixture cases at p > 100 (scored on loss) and well separated sine and Lorentzian lines up to p = 5,200 (scored on parameter recovery). vp_lapack is our own variable projection over OpenBLAS, not a published library. symbfitrs hits are timed on the solver's clock. One fit per fresh process, 60 s cap, setup excluded"
+symbfitrs = "0.4.0 plus large-mixture kernels (126b8f5)"
+hardware = "GitHub ubuntu-24.04, pinned to one CPU (EPYC 7763, EPYC 9V45, Xeon 6975P-C by family)"
+caveat = "Noise-free mixtures: R1's exp_mixture cases at p > 100 (scored on loss) and well separated sine and Lorentzian lines up to p = 5,200 (scored on parameter recovery). vp_lapack is our own variable projection over OpenBLAS, not a published library. symbfitrs hits are timed on the solver's clock. One fit per fresh process, 60 s cap, setup excluded. At p = 5,200 symbfitrs' exponential fits overran the cap (about 86 s) and count only because of the harness's 30 s grace"
 
 [[source]]
 id = "structured-0.4.0"
