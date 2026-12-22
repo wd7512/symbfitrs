@@ -1,0 +1,44 @@
+{
+ "version": 7,
+ "source": {
+  "base": "df5896daac5c5ab5180636f4fa9d0798df2cbdc9750e5b5ff50e8f0b564dbb7e",
+  "build": "symbfitrs 0.4.0 PyPI, local Linux x86_64",
+  "runs": 3,
+  "evidence_sha256": "01540d99c89b86b052767a96e00c7fa0bf66c7735b9970dee31f5c76a2cae5fe"
+ },
+ "frontier": [
+  "settle/rational/uniform/0.1/n42/0/near",
+  "settle/damped/gaussian/0.1/n42/0/near",
+  "settle/damped/uniform/0.1/n512/0/near",
+  "settle/damped/multiplicative/0.1/n512/0/near",
+  "settle/sigmoid/gaussian/0.1/n42/0/near",
+  "settle/sigmoid/uniform/0.1/n42/0/near",
+  "settle/sigmoid/laplace/0.1/n42/0/near",
+  "settle/sigmoid/gaussian/0.01/n128/0/near",
+  "settle/sigmoid/laplace/0.1/n128/0/near",
+  "settle/sigmoid/gaussian/0.1/n512/0/near",
+  "settle/logarithmic/gaussian/0.1/n42/0/near",
+  "settle/logarithmic/uniform/0.1/n42/0/near",
+  "settle/lorentzian/gaussian/0.1/n42/0/near",
+  "settle/lorentzian/laplace/0.1/n42/0/near",
+  "settle/lorentzian/multiplicative/0.1/n42/0/near",
+  "settle/lorentzian/uniform/0.1/n128/0/near",
+  "settle/lorentzian/laplace/0.1/n128/0/near",
+  "settle/lorentzian/multiplicative/0.1/n128/0/near",
+  "settle/lorentzian/gaussian/0.1/n512/0/near",
+  "settle/lorentzian/uniform/0.1/n512/0/near",
+  "settle/lorentzian/multiplicative/0.1/n512/0/near",
+  "settle/biexponential/laplace/0.1/n42/0/near",
+  "settle/biexponential/multiplicative/0.1/n42/0/near",
+  "settle/biexponential/gaussian/0.1/n128/0/near",
+  "settle/biexponential/uniform/0.01/n128/0/near",
+  "settle/biexponential/laplace/0.1/n128/0/near",
+  "settle/biexponential/multiplicative/0.01/n128/0/near",
+  "settle/biexponential/uniform/0.1/n512/0/near"
+ ],
+ "frontier_stc": [
+  "settle/rational/uniform/0.1/n42/0/near",
+  "settle/logarithmic/gaussian/0.1/n42/0/near",
+  "settle/lorentzian/multiplicative/0.1/n512/0/near"
+ ]
+}

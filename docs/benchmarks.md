@@ -252,7 +252,7 @@ out of that pair.
   comparison between solvers within one sweep is what the charts show.
 
 Each run also writes per-objective charts, `success.csv`, `checkpoints.csv` and a summary to
-`results/comparison/`. The [calibrated gate](calibration/panel-v6.md) runs separately.
+`results/comparison/`. The [calibrated gate](calibration/panel-v7.md) runs separately.
 
 The synthetic `--fitter` run also writes `results/synthetic_scale_rust/scale.jsonl`.
 This separate package-only diagnostic fits one near start for coupled tanh and exponential
