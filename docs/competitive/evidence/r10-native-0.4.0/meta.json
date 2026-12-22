@@ -1,0 +1,41 @@
+{
+  "experiment": "r10_native_batched",
+  "queue_fits": 500,
+  "case_fits": 680,
+  "cap_per_fit_ms": 100.0,
+  "targets": {
+    "loose": 1e-06,
+    "strict": 1e-10,
+    "kind": "normalised MSE, reference 0"
+  },
+  "kernels": {
+    "source": "SymPy derivatives, gcc",
+    "cflags": [
+      "-O3",
+      "-march=native",
+      "-ffast-math",
+      "-fPIC"
+    ],
+    "gcc": "13.3.0"
+  },
+  "ceres": "2.2.0",
+  "library_versions": {
+    "symbfitrs": "0.4.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "sympy": "1.14.0",
+    "pyceres": "2.6"
+  },
+  "lscpu": {
+    "CPU(s)": "4",
+    "Model name": "Intel(R) Xeon(R) 6975P-C",
+    "Thread(s) per core": "2",
+    "Core(s) per socket": "2"
+  },
+  "pysr": {
+    "julia": "1.13.4",
+    "symbolic_regression": "2.7.2",
+    "optim": "2.2.2",
+    "note": "JIT compilation is warmed off the clock; queue rows are amortised only"
+  }
+}
