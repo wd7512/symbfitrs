@@ -25,9 +25,6 @@ pub struct Opts {
     /// Per-variable reparameterisation in optimised space; bounds above are
     /// already mapped into that space by the caller.
     pub transforms: Option<Vec<Option<Transform>>>,
-    /// Relative step cap r: |Δxᵢ| ≤ r · (1 + |xᵢ|) per step. `None` is uncapped,
-    /// except that logit-transformed columns are always capped at r ≤ 1.
-    pub step_limit: Option<f64>,
 }
 
 impl Default for Opts {
@@ -41,7 +38,6 @@ impl Default for Opts {
             lower: None,
             upper: None,
             transforms: None,
-            step_limit: None,
         }
     }
 }
@@ -49,7 +45,7 @@ impl Default for Opts {
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     // A step cap runs in the bounded loop (with infinite bounds if none are given), so the
     // default unbounded loop stays exactly as it was.
-    let solved = if o.lower.is_none() && o.upper.is_none() && o.step_limit.is_none() {
+    let solved = if o.lower.is_none() && o.upper.is_none() {
         run::<F, false>(f, x0, o)
     } else {
         run::<F, true>(f, x0, o)
@@ -75,8 +71,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     // Steps can be capped (step_limit, or the logit tail cap): a clipped step is then not
     // evidence of convergence.
     let capped = BOUNDED
-        && (o.step_limit.is_some()
-            || (o.transforms.iter().flatten()).any(|t| matches!(t, Some(Transform::Logit(..)))));
+        && (o.transforms.iter().flatten()).any(|t| matches!(t, Some(Transform::Logit(..))));
     let mut x = x0.clone(); // the driver clamps the start into any bounds
     let (max_iterations, max_nfev) = (f.tracker().max_iterations, f.tracker().max_nfev);
     let mut r = DVector::zeros(m);
@@ -163,8 +158,8 @@ fn run<F: Lsq, const BOUNDED: bool>(
                     // A logit step crossing zero can overshoot into the flat
                     // opposite tail. Allow at most one log-odds unit past zero.
                     let limit = match o.transforms.as_ref().and_then(|v| v[j]) {
-                        Some(Transform::Logit(..)) => Some(o.step_limit.unwrap_or(1.0).min(1.0)),
-                        _ => o.step_limit,
+                        Some(Transform::Logit(..)) => Some(1.0),
+                        _ => None,
                     };
                     if let Some(limit) = limit {
                         let cap = limit * (1.0 + x[j].abs());

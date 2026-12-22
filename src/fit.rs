@@ -70,8 +70,7 @@ pub(crate) fn fit_with(
                 .as_ref()
                 .is_some_and(|b| b[i] != f64::NEG_INFINITY)
                 || opts.upper.as_ref().is_some_and(|b| b[i] != f64::INFINITY)
-        })
-        || opts.step_limit.is_some();
+        });
     let Some((theta0, opts_z)) = z_space(opts, theta0) else {
         return Status::Failure("start outside a transformed parameter's domain".into());
     };
