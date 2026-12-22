@@ -276,6 +276,7 @@ caveat = "R4 local_peaks and spline sparse-Jacobian problems, p from 50 to 10,00
 id = "r10-mixtures-0.4.0"
 kind = "sweep"
 cases = "evidence/r10-mixtures-0.4.0/cases.csv.gz"
+memory = false  # a Python process against bare Rust programs: not like for like
 cap_ms = 60000
 interface = { "*" = "native, exact derivatives" }
 url = "https://github.com/wd7512/symbfitrs/actions/runs/50923228216"

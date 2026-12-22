@@ -210,7 +210,7 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
     iface = iface if isinstance(iface, dict) else {"*": iface}
     by_solver = {k: g for k, g in cases.groupby(["row", "objective", "solver"], sort=False)}
     views = [("p", "loose"), ("p", "strict"), ("np", "strict")]
-    if "rss_mib" in cases:
+    if "rss_mib" in cases and src.get("memory", True):
         views.insert(0, ("p", ""))
     out = []
     for kind, target in views:

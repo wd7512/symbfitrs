@@ -257,18 +257,6 @@ model it takes derivatives from, so those cells overstate any symbfitrs lead. R1
 
 
 <!-- generated:memory -->
-**Parameter recovery (known generating parameters)**
-
-| Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
-|---|---|---|---|---|---|---|---|---|
-| Linear and separable nonlinear | ? unverified<br>→ R5 | ▼ disadvantage<br>Beaten by: MINPACK<br>3▼ | ▼ disadvantage<br>Beaten by: MINPACK<br>3▼ | ▼ disadvantage<br>Beaten by: MINPACK<br>3▼ | ▼ disadvantage<br>Beaten by: MINPACK<br>3▼ | ▼ disadvantage<br>Beaten by: MINPACK<br>3▼ | ▼ disadvantage<br>Beaten by: varpro crate<br>3▼ | ? unverified |
-
-**Fixed reference loss (certified, published or known zero)**
-
-| Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
-|---|---|---|---|---|---|---|---|---|
-| Linear and separable nonlinear | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ? unverified<br>→ R5 | ▼ disadvantage<br>Beaten by: MINPACK<br>3▼ | ▼ disadvantage<br>Beaten by: MINPACK<br>3▼ | ▼ disadvantage<br>Beaten by: MINPACK<br>3▼ | ▼ disadvantage<br>Beaten by: MINPACK<br>3▼ | ? unverified |
-
 **Loss target only (evidence from before the objective split)**
 
 | Problem / workload | 1–8 | 9–32 | 33–100 | 101–250 | 251–500 | 501–1,000 | 1,001–5,000 | >5,000 |
@@ -434,7 +422,7 @@ more (L). See the [results](#results-040) and [opportunities for improvement](..
 | R7 | Done | **Partly confirmed.** Iteration counts match MINPACK (median ratio 1.08). The gap is a fixed ~12 µs per step, decisive when MINPACK's whole fit takes 0.01–0.25 ms, plus the indicator-column harness MGH uses. Two start points stop just short of the strict target, worth 1–2 success points. | `r7-0.4.0/report.md` |
 | R8 | Done | **Confirmed.** Reference split: with a known zero reference (synthetic coupled tanh and shapes) structured p 9–32 strict success is 100%, against 43% on measured data scored to the best loss found; both halves keep ▲ (186× faster than native GSL LM on the known-reference problems, +7 points and 2.0× on the measured ones). Recovery: R1 records every fit's relative parameter error against the known truth (permutation- and sign-aware). On tanh/sin, rational and coupled tanh every strict solve by every solver recovers the parameters to ≤ 1e-4, so loss-based success is not hiding wrong answers. Exp-mixture parameters are not identifiable above p = 8: every solver but SARAH reaches the loss there, with median errors of 0.15–0.33. | `r8-0.4.0/report.md`, `r1n-0.4.0` (`param_err`) |
 | R9 | Done (owner scope: the 4 domains #228 has built; sorption and economics are #228 follow-ups) | **Mostly confirmed.** At p ≤ 32 symbfitrs keeps ▲ on biology (E. coli growth: 98% vs 100% success, 50× faster), electrical physics (impedance: 3.2–5.1× against MINPACK) and chemistry (XPS: 3.8× against native GSL LM at p 1–8, +5 points at 9–32). On soil physics (Hohenbrink retention) it is **◆ mixed**: 85× faster than VarProPy but solving 91% against 99%. Chemistry sorption has no suite yet, and the economics suite (PSTR) runs but its results are not published, for data-rights reasons. | `r9-0.4.0/report.md` (`bench/competitive/experiments/r9_domains.py`) |
-| R10 | Done | **symbfitrs is behind on large mixtures.** Variable projection over LAPACK (our own, not a published library) is faster from about 200 parameters: up to 4× on exponential mixtures and 3× on sine and Lorentzian lines. At 33–100 they are level. Native solvers also use far less memory than a Python process running symbfitrs. | `r10-mixtures-0.4.0` ([run 50923228216](https://github.com/wd7512/symbfitrs/actions/runs/50923228216)) |
+| R10 | Done | **symbfitrs is behind on large mixtures.** Variable projection over LAPACK (our own, not a published library) is faster from about 200 parameters: up to 4× on exponential mixtures and 3× on sine and Lorentzian lines. At 33–100 they are level. Memory is not scored: the rivals are bare Rust programs, symbfitrs runs inside Python. | `r10-mixtures-0.4.0` ([run 50923228216](https://github.com/wd7512/symbfitrs/actions/runs/50923228216)) |
 
 ### Non-goals (revisit when the evidence changes)
 
