@@ -6,7 +6,7 @@
     "loose": 1e-08,
     "strict": 1e-12
   },
-  "cpu": "Intel(R) Xeon(R) 6975P-C",
+  "cpu": "all: AMD EPYC 7763 64-Core Processor, lorentz_lines: AMD EPYC 9V45 96-Core Processor, sin_lines: Intel(R) Xeon(R) 6975P-C",
   "solvers": [
     "symbfitrs",
     "vp_lapack",
@@ -17,7 +17,7 @@
   "library_versions": {
     "python": "3.12.3",
     "numpy": "2.5.5",
-    "symbfitrs": "0.4.0",
+    "symbfitrs": "0.4.0 + #291 (722d8ec)",
     "varpro": "0.14",
     "levenberg_marquardt": "0.15",
     "openblas": "system"
