@@ -4,8 +4,8 @@
 Release sweep · [symbfitrs 0.4.0](https://github.com/wd7512/symbfitrs/actions/runs/50530858589) · 2026-12-19
 <!-- /generated -->
 
-The strongest results come from **many small fits**, **separable models** and
-**large datasets with relatively few parameters**. If your problem
+The strongest results come from **many small fits**, **small separable models** and
+**large datasets with 9–32 parameters**. If your problem
 looks like one of these, the measurements below give you a starting point for a trial
 with your own data.
 
@@ -13,10 +13,10 @@ with your own data.
 
 | Your workload | What the 0.4.0 experiments found | What to check on your data |
 |---|---|---|
-| Many small nonlinear fits | At 1–8 parameters, symbfitrs led every compared solver on the small dense row. At 9–32 it was level with native MINPACK. | Include setup time if you only fit a model once. |
-| A queue of related fits | A 500-fit queue took 0.5–2.0 s and reached the strict target 495 times. SciPy LM and Ceres took 4.5–18 s and reached it 363–413 times with matching worker counts, but both used finite differences, so no strong rival has been run on this row yet. | Try reusing the compiled model and time the whole queue, including preparation. |
-| A sum of exponentials with unknown amplitudes and rates | Up to 100 parameters, symbfitrs led the variable projection and native LM solvers. Above 100, it was 8× faster than L-BFGS-B, but variable projection has not been measured there, so those boxes have no strong rival yet. | Check whether you need the individual rates. Several parameter sets can produce almost the same curve. |
-| Many observations, few parameters | With 4 or 32 parameters and up to ten million observations, symbfitrs led on time. At ten million, it used 2.7 GB against 4.5 GB for the other LM solvers and 0.3 GB for SARAH. | Measure peak memory alongside time if you have a tight RAM budget. |
+| Many small nonlinear fits | At 1–8 parameters, symbfitrs was faster than every compared solver on the small dense row, though native GSL recovered more noisy fits. At 9–32 it led native MINPACK on recovery and best-found loss and was level on fixed reference loss. | Include setup time if you only fit a model once. |
+| A queue of related fits | A 500-fit queue reached the strict target 495 times, against 448–449 for native Ceres and MINPACK, and took 0.5 s on 4 workers against 2.8–3.3 s with their models precompiled. A rival that could stop the moment it hit the target, which a real caller cannot, would take as little as 0.33 s. Fit by fit, speed is unsettled at 1–8 parameters; at 9–100 symbfitrs was over 2× faster. | Try reusing the compiled model and time the whole queue, including preparation. |
+| A sum of exponentials with unknown amplitudes and rates | Up to 100 parameters, symbfitrs led or matched every strong solver. Above 100, variable projection was 2–4× faster on exponential sums with the same data, and at 5,200 parameters only the two variable projection solvers finished. | Check whether you need the individual rates. Several parameter sets can produce almost the same curve. |
+| Many observations, few parameters | With 4 parameters, native MINPACK and Ceres were faster, mostly at 300–1,000 observations. With 32, symbfitrs was over 3× faster. In an earlier run at ten million observations it used 2.7 GB, against 4.5 GB for the other LM solvers and 0.3 GB for SARAH. | Measure peak memory alongside time if you have a tight RAM budget. |
 
 ## Measured applications
 
@@ -39,7 +39,7 @@ by symbfitrs time on shared solves. Larger than 1 favours symbfitrs. Brackets gi
 | Soil physics (Hohenbrink retention) | competitive | 1–8 | advantage | GSL LM (native) | 80 / 160 | 91% vs 95% | 4.47× [4.09, 4.86] |
 | Chemistry (XPS spectra) | competitive | 1–8 | advantage | MINPACK (Rust) | 35 / 70 | 66% vs 70% | 3.59× [3.30, 3.91] |
 | Chemistry (XPS spectra) | competitive | 9–32 | advantage | MINPACK (Rust) | 84 / 168 | 25% vs 7% | – |
-| Chemistry (XPS spectra) | competitive | 33–100 | parity | Ceres C++ autodiff, tight tol. | 7 / 14 | 0% vs 0% | – |
+| Chemistry (XPS spectra) | competitive | 33–100 | unsolved | Ceres C++ autodiff, tight tol. | 7 / 14 | 0% vs 0% | – |
 <!-- /generated -->
 
 Read the success rates first. For soil retention, native GSL solved 95% of starts against
@@ -49,7 +49,7 @@ These results describe the tested datasets, starts and time limits.
 
 ## Runtime and success map
 
-<img alt="Runtime and success at the strict target by problem structure and parameter count, in four panels. Parameter recovery: small dense mixed at p 1–8 (faster, but fewer noisy fits recovered than native GSL), separable advantage at p 1–8, structured advantage at p 1–100. Fixed reference loss: small dense advantage at p 1–8 and parity at 9–32, separable advantage at p 1–100, structured advantage at p 1–8 and no strong rival at 9–32. Best found: small dense and structured advantage at p 1–32, structured parity at 33–100. Loss target only, from before the split: structured and large dense disadvantage from p 101 against L-BFGS-B, sparse advantage at p 33–250 and disadvantage from 251, large observation counts advantage, separable above p 100 and batched throughput with no strong rival." src="competitive/runtime-map.svg">
+<img alt="Runtime and success at the strict target by problem structure and parameter count, in four panels. Parameter recovery: small dense mixed at p 1–8 (faster, but fewer noisy fits recovered than native GSL), small dense advantage at 9–32, separable advantage at p 1–32, parity at 33–100, disadvantage at 101–5,000 and unsolved above, structured advantage at p 1–100. Fixed reference loss: small dense advantage at p 1–8 and parity at 9–32, separable advantage at p 1–100 and disadvantage above, structured advantage at p 1–32. Best found: small dense and structured advantage at p 1–32, structured unsolved at 33–100. Loss target only, from before the split: structured and large dense disadvantage from p 101 against L-BFGS-B, sparse advantage at p 33–250 and disadvantage from 251, large observation counts disadvantage at p 1–8 and advantage at 9–32, batched throughput unsettled at p 1–8 and advantage at 9–100, and separable with no strong rival (older runs)." src="competitive/runtime-map.svg">
 
 Each workload declares its **strong** competitors in advance: the state of the art for
 that problem, run with exact derivatives. The least favourable strong comparison sets the
@@ -76,6 +76,8 @@ explains how to compare the entire field and interpret the result.
   was 3.4–28× faster on dense problems with 101–5,000 parameters and 1.7–13× faster
   on structured problems with 33–5,000. The derivative implementation changed the
   outcome, so use the derivatives you would actually deploy.
+- **Large separable models.** Above 100 parameters, variable projection was 1.2–4× faster
+  on exponential, sine and Lorentzian mixtures.
 - **Sparse models.** At 251–1,000 parameters, sparse Ceres and SciPy TRF with LSMR were
   13–67× faster. At 10,000 parameters the dense fit ran out of memory under a 12 GiB cap.
 
