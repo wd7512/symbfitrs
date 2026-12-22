@@ -166,17 +166,31 @@ def _compared(result, m=None):
 
 
 def test_the_record_moves_only_on_a_clear_win():
-    first = record.update(None, "a", None)
+    first = record.update([], "a", None)
     assert (first["record"], first["behind"]) == ("a", False)
     for m in (1.0, 1.0029, None):
-        assert record.update(first, "b", _compared("pass", m))["record"] == "a"
-    assert record.update(first, "b", _compared("pass", 1.004))["record"] == "b"
-    slower = record.update(first, "b", _compared("fail", 0.997))
+        assert record.update([first], "b", _compared("pass", m))["record"] == "a"
+    assert record.update([first], "b", _compared("pass", 1.004))["record"] == "b"
+    slower = record.update([first], "b", _compared("fail", 0.997))
     assert (slower["record"], slower["behind"]) == ("a", True)
     # A run that timed nothing says nothing about dev.
     for undecided in (_compared("fail"), _compared("more", 0.997)):
         with pytest.raises(ValueError, match="no decision"):
-            record.update(first, "b", undecided)
+            record.update([first], "b", undecided)
+
+
+def test_a_compared_head_is_not_judged_again():
+    first = record.update([], "a", None)
+    slower = record.update([first], "b", _compared("fail", 0.997))
+    with pytest.raises(ValueError, match="stands"):
+        record.update([first, slower], "b", _compared("pass", 1.0))
+    assert record.update([first, slower], "b", None)["record"] == "b"  # the owner's reset
+
+
+def test_a_lost_case_leaves_dev_behind():
+    first = record.update([], "a", None)
+    lost = {"result": "fail", "quality": {"lost": ["x"], "s_base": 10, "s_cand": 9}}
+    assert record.update([first], "b", lost)["behind"]
 
 
 def test_record_cli_reads_and_appends_the_ledger(tmp_path, capsys):

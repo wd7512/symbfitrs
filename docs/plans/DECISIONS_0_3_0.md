@@ -194,4 +194,6 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
 The record is the fastest commit of dev so far, re-timed beside dev after each merge that
 changes the build. If dev fails the pass line against it, pull requests are timed against the
 record until one wins the speed back. The record moves only on a pooled M >= 1.003. Only the
-owner resets it (the `Speed record` workflow).
+owner resets it (the `Speed record` workflow). A commit is compared once, and a case lost against the record
+also counts as behind. While behind, every PR must pass against the record, correctness fixes
+included, and a fail stays in the ledger like any other.

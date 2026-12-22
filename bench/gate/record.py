@@ -6,7 +6,7 @@ clear win (``[ratchet] move_m``). While dev is behind it, pull requests are time
 record instead of dev, so only a change that wins the speed back passes.
 
 ``python -m bench.gate.record show|behind --ledger L`` prints the record (``behind``: only if
-dev is behind it); ``append --ledger L --head SHA [--summary JSON]`` records a comparison of
+dev is behind it, which also covers a case lost against it); ``append --ledger L --head SHA [--summary JSON]`` records a comparison of
 the record with ``SHA``, or without a summary makes ``SHA`` the record.
 """
 
@@ -24,12 +24,20 @@ def latest(entries: list[dict]) -> dict | None:
     return next((e for e in reversed(entries) if e["stage"] == "record"), None)
 
 
-def update(previous: dict | None, head: str, summary: dict | None) -> dict:
+def update(entries: list[dict], head: str, summary: dict | None) -> dict:
+    """The entry for comparing the record with ``head``; without a summary, a new record."""
+    previous = latest(entries)
     record, behind, m = head, False, None
     if previous and summary:
+        # A second draw could clear a "behind" or move the record on luck.
+        if any(e["stage"] == "record" and e["head"] == head for e in entries):
+            raise ValueError(f"{head} was already compared: that decision stands")
         m = ((summary.get("timing") or {}).get("m") or {}).get("m")
         behind = summary["result"] != "pass"
-        if summary["result"] == "more" or behind and m is None:
+        quality = summary.get("quality") or {}
+        # A lost case is a decision too, though nothing was timed for it.
+        lost = quality.get("lost") or quality.get("s_cand", 0) < quality.get("s_base", 0)
+        if summary["result"] == "more" or behind and m is None and not lost:
             raise ValueError(f"no decision: {summary['result']} {summary.get('failures')}")
         if behind or m is None or m < POLICY["ratchet"]["move_m"]:
             record = previous["record"]
@@ -50,13 +58,14 @@ def main(argv=None):
     parser.add_argument("--head")
     parser.add_argument("--summary", type=Path)
     args = parser.parse_args(argv)
-    previous = latest(read(args.ledger))
+    entries = read(args.ledger)
+    previous = latest(entries)
     if args.action != "append":
         if previous and (args.action == "show" or previous["behind"]):
             print(previous["record"])
         return 0
     summary = json.loads(args.summary.read_text()) if args.summary else None
-    entry = update(previous, args.head, summary)
+    entry = update(entries, args.head, summary)
     with args.ledger.open("a") as handle:
         handle.write(json.dumps(entry) + "\n")
     return 0

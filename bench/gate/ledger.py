@@ -49,6 +49,7 @@ def entry(summary: dict, pr, head_sha: str) -> dict:
         "pr": pr,
         "head_sha": head_sha,
         "base_sha": summary.get("base_sha"),
+        "timed_base": summary.get("timed_base"),
         "bench": summary["quality"]["bench_cand"],
         "runtime": summary["quality"]["runtime_cand"],
         "cpu": (summary.get("runner") or {}).get("model"),

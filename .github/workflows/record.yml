@@ -6,7 +6,7 @@ name: Speed record
 on:
   push:
     branches: [dev]
-    paths: ["src/**", "python/**", "Cargo.toml", "Cargo.lock", "pyproject.toml", ".github/workflows/record.yml"]
+    paths: ["src/**", "python/**", "Cargo.toml", "Cargo.lock", "pyproject.toml", "build.rs", "rust-toolchain.toml", ".cargo/**", ".github/workflows/record.yml"]
   workflow_dispatch:
     inputs:
       reset:
@@ -77,6 +77,6 @@ jobs:
           bash .github/gate-ledger.sh record "$RUNNER_TEMP/gate-ledger" "$GITHUB_SHA" "${summary[@]}"
           behind=$(python3 -m bench.gate.record behind --ledger "$RUNNER_TEMP/gate-ledger/ledger.jsonl")
           if [[ -n "$behind" ]]; then
-            echo "::error::dev is slower than the record $behind: only a change that wins it back passes the gate"
+            echo "::error::dev is behind the record $behind (slower, or a case lost): until then PRs are timed against it. Reset if the trade is wanted."
             exit 1
           fi
