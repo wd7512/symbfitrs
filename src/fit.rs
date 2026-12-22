@@ -46,12 +46,10 @@ fn route(prob: &Problem, linear_constrained: bool) -> Route {
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    // Links of linear predictors need no Jacobian; if that gives up, continue from its best.
-    if let Some(status) = crate::solvers::links::fit(prob, theta0, tr) {
-        return status;
+    // Out of line, so that other fits run the code they ran without it.
+    if prob.links.is_some() {
+        return crate::solvers::links::fit(prob, theta0, tr);
     }
-    let best = tr.best_theta.clone();
-    let theta0 = best.as_deref().unwrap_or(theta0);
     fit_with(prob, theta0, tr, &Opts::default())
 }
 

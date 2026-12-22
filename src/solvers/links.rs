@@ -10,9 +10,11 @@ use std::sync::Arc;
 
 use nalgebra::{DMatrix, DVector, DVectorView};
 
+use super::core::Opts;
 use super::Status;
 use crate::constants::{FTOL, LINKS_MAX_SPREAD, LINKS_MIN_P, LOSS_FLOOR, XTOL};
 use crate::expr::{Graph, Id, Node};
+use crate::fit::fit_with;
 use crate::problem::Problem;
 use crate::tape::{Bin, Bound, Op, Program, Un};
 use crate::tracker::Tracker;
@@ -176,9 +178,19 @@ fn coefficients(g: &mut Graph, i: Id, factor: Id, deps: &[Vec<u64>], columns: &m
     }
 }
 
-/// Fit `prob` by L-BFGS if it has a decomposition; `None` leaves it to the ordinary route,
-/// which then continues from the best point recorded here.
-pub(crate) fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Option<Status> {
+/// Fit a `prob` that has a decomposition: by L-BFGS, and if that gives up, by the ordinary
+/// route from the best point recorded so far.
+#[inline(never)]
+pub(crate) fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
+    if let Some(status) = attempt(prob, theta0, tr) {
+        return status;
+    }
+    let best = tr.best_theta.clone();
+    let theta0 = best.as_deref().unwrap_or(theta0);
+    fit_with(prob, theta0, tr, &Opts::default())
+}
+
+fn attempt(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Option<Status> {
     let links = prob.links.clone()?;
     let limited = tr.max_nfev.is_some() || tr.max_iterations.is_some();
     if limited || prob.m < 2 * prob.p || prob.weighted() || tr.check().is_err() {
