@@ -10,10 +10,10 @@ import pandas as pd
 
 from .register import LEGACY, OBJECTIVES, ORDER, RANK, bin_label, least_favourable, verdicts
 
-SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "n/a": "—",
+SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "unsettled": "≈", "n/a": "—",
           "unsupported": "✕", "unverified": "?", "weak_field": "◌"}  # fmt: skip
 WORD = {"weak_field": "no strong rival"}
-FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b", "mixed": "#f4a582",
+FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b", "mixed": "#f4a582", "unsettled": "#f3e3a3",
         "unsupported": "#8073ac", "unverified": "#ffffff", "n/a": "#f2f2f2", "weak_field": "#fff7d6"}  # fmt: skip
 INK = {
     "advantage": "#ffffff",
@@ -61,7 +61,7 @@ def matrix(
 
 # What the deciding competitor is to symbfitrs, by verdict.
 ROLE = {"advantage": "Next best", "disadvantage": "Beaten by", "parity": "Parity with",
-        "mixed": "Trade-off with"}  # fmt: skip
+        "mixed": "Trade-off with", "unsettled": "Speed unclear vs"}  # fmt: skip
 
 
 def caption(comps: dict, status: str, per: list) -> tuple[str, str] | None:

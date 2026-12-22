@@ -25,11 +25,11 @@ from .experiments import CASE_COLS
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / "docs" / "competitive"
 DOC = ROOT / "docs" / "competitive-advantage.md"
-ORDER = ["disadvantage", "mixed", "parity", "advantage"]  # least favourable first
+ORDER = ["disadvantage", "unsettled", "mixed", "parity", "advantage"]  # least favourable first
 RANK = {s: i for i, s in enumerate([*ORDER, "unsupported", "unverified"])}  # sort key, worst first
-SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "n/a": "—",
+SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "unsettled": "≈", "n/a": "—",
           "unsupported": "✕", "unverified": "?"}  # fmt: skip
-FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b", "mixed": "#f4a582",
+FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b", "mixed": "#f4a582", "unsettled": "#f3e3a3",
         "unsupported": "#8073ac", "unverified": "#ffffff", "n/a": "#f2f2f2"}  # fmt: skip
 INK = {
     "advantage": "#ffffff",
@@ -228,6 +228,15 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
                 else:
                     res = mem_compare(cell, other[fields], pol, rng)
                 if res:
+                    # Speed comparisons the source says its timing can't settle.
+                    if (
+                        target
+                        and b in src.get("unsettled", {}).get(kind, [])
+                        and is_strong(
+                            tax, home[row], c, iface.get(c, iface.get("*", comps[c]["interface"]))
+                        )
+                    ):
+                        res["status"] = "unsettled"
                     interface = iface.get(c, iface.get("*", comps[c]["interface"]))
                     strong = is_strong(tax, home[row], c, interface)
                     out.append(dict(view=view, row=row, objective=obj, bin_kind=kind, bin=b, target=target,
