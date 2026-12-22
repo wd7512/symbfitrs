@@ -1,12 +1,11 @@
-"""One gate v2 decision: quality, signature, then sequential timing (PLAN_0_3_0.md §6).
+"""One gate v2 decision: quality, signature, then timing (PLAN_0_3_0.md §6).
 
-Acceptance (DECISIONS_0_3_0.md §3.6-3.7):
+Acceptance (DECISIONS_0_3_0.md §3.6-3.7, 2026-12-22):
 
 * no panel case lost, in any mode, and S may not fall;
-* S rises: M must pass non-regression;
-* S unchanged: M must pass the mode's test. ``speed``: non-regression on STC (a screen), and
-  on LTC a gainer test pooled over several runners (``pool.py``; a speed-up's size depends on
-  the runner's CPU). Other modes: non-regression, with ``delta_accuracy`` in accuracy mode;
+* M must pass the one non-regression line, pooled over several runners (``pool.py``). The
+  exception is ``speed`` with S unchanged: non-regression on STC (a screen), and on LTC a
+  gain test (a speed-up's size depends on the runner's CPU);
 * ``accuracy`` additionally requires S to rise; ``speed`` requires a changed build;
   ``simplify`` requires production lines to fall;
 * a byte-identical build (``runtime_sha256``: the compiled extension and the Python package,
@@ -37,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import fingerprint, ledger, sprt
+from . import fingerprint, ledger
 from .panel import PANEL_SHA256, stage_cases, stc_ids
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature
@@ -131,30 +130,6 @@ def runner_cpu() -> dict:
     return {"model": model.group(1).strip() if model else None, "features": features}
 
 
-def design(stage: str) -> sprt.Design:
-    timing = POLICY["timing"]
-    return sprt.Design(
-        alpha=timing["alpha"],
-        beta=timing["beta"],
-        sigma_floor=timing[stage]["sigma_floor"],
-        min_passes=timing["min_passes"],
-        max_passes=timing[stage]["max_passes"],
-    )
-
-
-def hypotheses(test: str, mode: str = "feature") -> sprt.Hypotheses:
-    timing = POLICY["timing"]
-    if test == "gainer":
-        return sprt.Hypotheses.gainer(timing["gain"])
-    delta = timing["delta_accuracy"] if mode == "accuracy" else timing["delta"]
-    return sprt.Hypotheses.non_regression(delta)
-
-
-def pooled(mode: str, stage: str) -> bool:
-    """Speed mode's LTC gainer test runs on several runners and is decided by ``pool.py``."""
-    return mode == "speed" and stage == "ltc"
-
-
 def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
     rows = cases + frontier
     with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
@@ -196,19 +171,8 @@ def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
     return result, sides
 
 
-def timing_run(
-    base_python,
-    cand_python,
-    timed,
-    test,
-    stage,
-    fixed_passes=None,
-    log=print,
-    exp=Experiment(),
-    mode="feature",
-):
-    """Sequential passes until the SPRT decides, or ``fixed_passes`` without a decision."""
-    hyp, plan = hypotheses(test, mode), design(stage)
+def timing_run(base_python, cand_python, timed, passes, log=print, exp=Experiment()):
+    """``passes`` passes, each on a fresh pair of workers."""
     first, second = (
         (cand_python, base_python)
         if exp.spawn == "cand-first"
@@ -220,7 +184,7 @@ def timing_run(
     xs, history = [], []
     with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
         casefile = write_cases(timed, Path(tmp) / "timed.json")
-        while True:
+        for _ in range(passes):
             start = time.perf_counter()
             with worker(first, casefile) as one, worker(second, casefile) as two:
                 base, cand = (two, one) if exp.spawn == "cand-first" else (one, two)
@@ -229,33 +193,16 @@ def timing_run(
                     ask(two, "warm")
                 result = one_pass(base, cand, timed, len(xs), exp.order)
             xs.append(result["log_m"])
-            outcome, llr = sprt.state(xs, hyp, plan)
             history.append(
                 {
                     "log_m": result["log_m"],
-                    "llr": llr,
                     "seconds": time.perf_counter() - start,
                     # Per-case log ratios, to trace a bias to the cases that carry it.
                     "cases": {k: round(v, 6) for k, v in result["cases"].items()},
                 }
             )
-            log(f"pass {len(xs)}: M {math.exp(result['log_m']):.5f}  LLR {llr:+.3f}  {outcome}")
-            if fixed_passes is not None:
-                if len(xs) >= fixed_passes:
-                    outcome = "fixed"
-                    break
-            elif outcome != "continue":
-                break
-    return {
-        "test": test,
-        "outcome": outcome,
-        "llr": llr,
-        "bounds": [plan.lower, plan.upper],
-        "mu0": hyp.mu0,
-        "mu1": hyp.mu1,
-        "passes": history,
-        "m": summarise(xs),
-    }
+            log(f"pass {len(xs)}: M {math.exp(result['log_m']):.5f}")
+    return {"passes": history, "m": summarise(xs)}
 
 
 def quality_failures(mode, q, delta_loc):
@@ -269,21 +216,6 @@ def quality_failures(mode, q, delta_loc):
     if mode == "simplify" and (delta_loc is None or delta_loc >= 0):
         failures.append(f"simplify mode needs production lines to fall (change {delta_loc})")
     return failures
-
-
-def timing_test(mode, q, stage="ltc"):
-    """Which test applies: ``gainer`` (speed mode's pooled LTC) or ``non_regression``."""
-    if q["s_cand"] > q["s_base"] or not pooled(mode, stage):
-        return "non_regression"
-    return "gainer"
-
-
-def verdict(test, outcome):
-    if outcome == "pass":
-        return "pass"
-    if outcome == "capped" and test == "non_regression":
-        return "inconclusive"  # PLAN §9 Q3 (owner to confirm): route to the owner
-    return "fail"
 
 
 def stage_inputs(stage: str, exp: Experiment):
@@ -316,14 +248,23 @@ def decide(args, log=print) -> dict:
     env = {} if exp.native else dict(PORTABLE_ENV)
     if exp.tunables:
         env["GLIBC_TUNABLES"] = exp.tunables
-    start = time.perf_counter()
-    q, _ = quality_run(
-        args.base_python, cand_python, cases["timed"], frontier, stc_ids(), env or None
-    )
-    summary["quality_s"] = time.perf_counter() - start
-    summary["quality"] = q
+    part = getattr(args, "part", None)  # None: both halves, on one runner
     summary["delta_loc"] = getattr(args, "delta_loc", None)
-    failures = quality_failures(args.mode, q, summary["delta_loc"])
+    if part == "timing":
+        # The quality runner judges the cases; this one only needs to know which builds it has.
+        base, cand = fingerprint.build(args.base_python), fingerprint.build(cand_python)
+        q = {f"{k}_base": v for k, v in base.items()} | {f"{k}_cand": v for k, v in cand.items()}
+        failures = []
+    else:
+        start = time.perf_counter()
+        q, _ = quality_run(
+            args.base_python, cand_python, cases["timed"], frontier, stc_ids(), env or None
+        )
+        summary["quality_s"] = time.perf_counter() - start
+        failures = quality_failures(args.mode, q, summary["delta_loc"])
+    summary["quality"] = q
+    if part:
+        summary["part"] = part
     if getattr(args, "ledger", None):
         earlier = ledger.failed(
             ledger.read(args.ledger), q["runtime_cand"], args.mode, args.stage, PANEL_SHA256
@@ -344,24 +285,18 @@ def decide(args, log=print) -> dict:
     if failures:
         summary["result"] = "fail"
         return summary
+    if part == "quality":
+        summary["result"] = "checked"
+        return summary
     if identical and not args.perf and args.passes is None:
         summary["result"] = "pass"
         summary["timing"] = {"skipped": "build byte-identical (runtime_sha256): nothing to time"}
         return summary
-    test = timing_test(args.mode, q, args.stage)
-    # The pooled gainer test: fixed passes here, the decision over all runners in pool.py.
-    share = test == "gainer" and args.passes is None
-    passes = POLICY["timing"]["speed"]["passes"] if share else args.passes
+    passes = args.passes or POLICY["timing"][args.stage]["passes"]
     start = time.perf_counter()
-    timing = timing_run(
-        args.base_python, cand_python, timed, test, args.stage, passes, log, exp, args.mode
-    )
+    timing = timing_run(args.base_python, cand_python, timed, passes, log, exp)
     timing["seconds"] = time.perf_counter() - start
     summary["timing"] = timing
-    if share:
-        summary["result"] = "pooled"
-        return summary
-    summary["result"] = "fixed" if args.passes else verdict(test, timing["outcome"])
-    if summary["result"] == "fail":
-        failures.append(f"{test} timing test failed: M {timing['m']['m']:.4f}")
+    # One runner decides nothing: pool.py does.
+    summary["result"] = "fixed" if args.passes else "timed"
     return summary

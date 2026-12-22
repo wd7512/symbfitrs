@@ -48,6 +48,11 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.gate_v2_stage == ''
     # Pinned: some ubuntu-26.04 images had no Ubuntu apt sources, so libgsl-dev was missing.
     runs-on: ubuntu-24.04
+    # A newer push replaces the checks still running on the older one. Gate runs are never
+    # cancelled: an unrecorded decision would give the same build a fresh try.
+    concurrency:
+      group: static-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -86,8 +91,28 @@ jobs:
 
   # Gate v2 on pull requests (PLAN_0_3_0.md §6.7-6.8): STC on every push, LTC once STC passes,
   # then auto-merge (or a label for the owner). Skipped until the timing policy is calibrated.
-  gate-v2-stc:
+  # What goes into the build. Gate runs of the same build take turns, so each one sees the
+  # decision the one before it recorded.
+  build-key:
     if: github.event_name == 'pull_request' && github.base_ref != 'main'
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - id: key
+        run: |
+          tree=$(git ls-tree HEAD src python Cargo.toml Cargo.lock pyproject.toml build.rs rust-toolchain.toml .cargo)
+          echo "key=$(sha256sum <<< "$tree" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+  gate-v2-stc:
+    needs: build-key
+    if: github.event_name == 'pull_request' && github.base_ref != 'main'
+    concurrency:
+      group: gate-stc-${{ needs.build-key.outputs.key }}
+      cancel-in-progress: false
     uses: ./.github/workflows/gate-v2.yml
     permissions:
       actions: read
@@ -96,8 +121,11 @@ jobs:
       stage: stc
 
   gate-v2-ltc:
-    needs: gate-v2-stc
+    needs: [build-key, gate-v2-stc]
     if: needs.gate-v2-stc.outputs.result == 'pass'
+    concurrency:
+      group: gate-ltc-${{ needs.build-key.outputs.key }}
+      cancel-in-progress: false
     uses: ./.github/workflows/gate-v2.yml
     permissions:
       actions: read
