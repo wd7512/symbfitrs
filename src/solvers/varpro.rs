@@ -53,7 +53,11 @@ impl<'a> VarPro<'a> {
     pub(crate) fn zero_rank(&self) -> bool {
         self.current
             .as_ref()
-            .is_some_and(|p| matches!(&p.projection, Projection::Svd(_, keep) if keep.is_empty()))
+            .is_some_and(|p| match &p.projection {
+                Projection::Svd(_, keep) => keep.is_empty(),
+                Projection::Blocked(qr) => qr.rank() == 0,
+                Projection::Normal(_) => false,
+            })
     }
 
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
@@ -126,6 +130,7 @@ impl Lsq for VarPro<'_> {
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
+            Projection::Blocked(qr) => qr.project_out(&self.dnl, j),
             Projection::Normal(chol) => {
                 let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
                 j.copy_from(&self.dnl);

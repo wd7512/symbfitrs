@@ -7,6 +7,8 @@
 use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
 
+use crate::blocked::{self, Qr};
+
 /// The left basis, kept unfused so a residual evaluation does not form Q: `U = Q U_r`
 /// on the tall path, and U itself on the wide path.
 pub(crate) enum Basis {
@@ -201,13 +203,16 @@ impl LmFactor {
     ) -> Option<(f64, Self)> {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
+        if a.nrows() > a.ncols() && a.ncols() >= large() {
+            let ata = blocked::tr_mul(a, a);
+            let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
+            return Some((row_sum_bound(&ata).sqrt(), Self::Normal { ata, g }));
+        }
         if a.nrows() > a.ncols() && a.ncols() > 0 {
             let ata = gram(a);
             if checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some() {
                 let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
-                let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
-                    m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
-                });
+                let smax2 = row_sum_bound(&ata);
                 return Some((smax2.sqrt(), Self::Normal { ata, g }));
             }
         }
@@ -270,17 +275,33 @@ impl LmFactor {
     }
 }
 
+/// Columns from which the blocked kernels are used (scratch override).
+fn large() -> usize {
+    std::env::var("LARGE").ok().and_then(|v| v.parse().ok()).unwrap_or(64)
+}
+
+fn row_sum_bound(a: &DMatrix<f64>) -> f64 {
+    (0..a.ncols()).fold(0.0, |m, i| {
+        m.max((0..a.ncols()).map(|j| a[(i, j)].abs()).sum())
+    })
+}
+
 /// The projection operator behind a variable-projection factor: the normal equations keep
 /// their Cholesky factor, so `J = D − Φ (ΦᵀΦ)⁻¹ Φᵀ D` matches the released fitter exactly.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Projection {
     Normal(Cholesky<f64, Dyn>),
     Svd(Factor, Vec<usize>),
+    Blocked(Qr),
 }
 
 type ProjectedFit = (DVector<f64>, Projection);
 
 pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
+    if a.ncols() >= large() && a.nrows() > a.ncols() {
+        let qr = Qr::new(a)?;
+        return Some((qr.solve(b)?, Projection::Blocked(qr)));
+    }
     if let Some((x, chol)) = normal_fit(a, b) {
         return Some((x, Projection::Normal(chol)));
     }
