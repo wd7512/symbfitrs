@@ -26,7 +26,9 @@ ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / "docs" / "competitive"
 DOC = ROOT / "docs" / "competitive-advantage.md"
 ORDER = ["disadvantage", "unsettled", "mixed", "parity", "advantage"]  # least favourable first
-RANK = {s: i for i, s in enumerate([*ORDER, "unsupported", "unverified"])}  # sort key, worst first
+RANK = {
+    s: i for i, s in enumerate([*ORDER, "unsolved", "unsupported", "unverified"])
+}  # sort key, worst first
 SYMBOL = {"advantage": "▲", "parity": "●", "disadvantage": "▼", "mixed": "◆", "unsettled": "≈", "n/a": "—",
           "unsupported": "✕", "unverified": "?"}  # fmt: skip
 FILL = {"advantage": "#2166ac", "parity": "#d9d9d9", "disadvantage": "#b2182b", "mixed": "#f4a582", "unsettled": "#f3e3a3",
@@ -145,10 +147,12 @@ def compare(cell: pd.DataFrame, comp: pd.DataFrame, col: str, policy: dict, rng)
         out["status"] = "unsupported"
     elif out["problems"] < policy["min_problems"]:
         out["status"] = "unverified"
+    elif t.s_all + t.c == 0:  # nothing to compare: not a tie
+        out["status"] = "unsolved"
     else:
         succ = direction(out, "delta_pp", "delta", 0, policy["success_margin_pp"])
         time = direction(out, "time_ratio", "ratio", 1, policy["time_band"])
-        # Zero overlap can mean disjoint solves. Only two complete failures tie by default.
+        # Zero overlap can mean disjoint solves.
         thin = not succ and "time_ratio" not in out and (t.s_sup + t.c > 0)
         out["status"] = "unverified" if thin else status_of(succ, time)
     out["grade"] = "measured" if out["status"] != "unverified" else "thin"
@@ -210,7 +214,7 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
     iface = iface if isinstance(iface, dict) else {"*": iface}
     by_solver = {k: g for k, g in cases.groupby(["row", "objective", "solver"], sort=False)}
     views = [("p", "loose"), ("p", "strict"), ("np", "strict")]
-    if "rss_mib" in cases:
+    if "rss_mib" in cases and src.get("memory", True):
         views.insert(0, ("p", ""))
     out = []
     for kind, target in views:
@@ -277,7 +281,7 @@ def pilot_rows(tax: dict, src: dict, recs: list[dict]) -> list[dict]:
             band = pol["time_band"]
             time = 0 if ratio is None else (ratio >= band) - (ratio <= 1 / band)
             rss = r["rss_mib"] / s["rss_mib"]
-            status = "unverified" if ts is None and tc is None else status_of(succ, time)
+            status = "unsolved" if ts is None and tc is None else status_of(succ, time)
             mem = (rss >= band) - (rss <= 1 / band)
             for kind, b in bins.items():
                 common = dict(row=src["row"], objective=LEGACY, bin_kind=kind, bin=b, target=src["target"], competitor=c,

@@ -1,0 +1,22 @@
+# R10's native specialist: the `varpro` crate on closed-form mixture bases. It is separate from
+# bench/native so that it neither links symbfitrs nor evaluates models through its tapes.
+[package]
+name = "r10-varpro"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+blas = "0.23"
+lapack = "0.20"
+levenberg-marquardt = "0.15"
+nalgebra = "0.34"
+# LAPACK comes from the system OpenBLAS (see build.rs)
+varpro = { version = "0.14", features = ["lapack-custom"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
