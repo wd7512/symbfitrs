@@ -299,7 +299,7 @@ def main(argv=None) -> int:
 
     import symbfitrs
 
-    cpu = next((line.split(":", 1)[1].strip() for line in open("/proc/cpuinfo")
+    cpu = next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
                 if line.startswith("model name")), "unknown")  # fmt: skip
     meta = dict(
         experiment_id="R10", family=name, cap_per_fit_s=CAP_S, targets=LOSS, cpu=cpu,
