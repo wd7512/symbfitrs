@@ -599,3 +599,20 @@ def test_quotient_by_an_infinite_power_has_a_finite_derivative():
     assert r.status == "converged" and r.loss < 1e-20
     # a/(u**-p + 1) = a - a/(u**p + 1), so (-a, c, -p, a + b) fits as well: compare the curve
     np.testing.assert_allclose(m.predict(x, r.params), y, atol=1e-12)
+
+
+def test_large_exponential_mixture_with_offset_fits_to_rounding():
+    # A non-orthogonal basis in the low-rank path once ended this at 1e-5, "converged".
+    k = 150
+    rng = np.random.default_rng([77, 1, k, len("expoff")])
+    a = rng.uniform(0.3, 3.0, k)
+    x = np.linspace(0, 1.3, 10 * k)
+    b = np.exp(rng.uniform(np.log(0.15), np.log(9.0), k))
+    start = np.r_[a, b * np.exp(0.2 * rng.standard_normal(k)), 0.0]
+    terms = [f"a{i}*(1.0*exp(-b{i}*x))" for i in range(k)]
+    while len(terms) > 1:  # a balanced sum keeps the expression shallow
+        terms = [f"({'+'.join(terms[i : i + 2])})" for i in range(0, len(terms), 2)]
+    params = [f"a{i}" for i in range(k)] + [f"b{i}" for i in range(k)] + ["d"]
+    model = sf.compile(terms[0] + "+d", variables=["x"], params=params)
+    result = model.fit(x, np.exp(-np.outer(x, b)) @ a + 0.7, p0=start, budget_ms=None, max_nfev=200)
+    assert result.loss < 1e-20
