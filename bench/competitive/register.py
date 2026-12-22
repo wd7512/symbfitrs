@@ -233,6 +233,15 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
                     if timed.empty:
                         continue
                     res = compare(timed, other[fields], col, pol, rng)
+                    # A source with a second clock (first hit) only claims what both agree on.
+                    first = f"first_{target}"
+                    if res and first in timed:
+                        known = timed[timed[col].isna() | timed[first].notna()]
+                        alt = compare(known.assign(**{col: known[first]}),
+                                      other.assign(**{col: other[first]})[fields], col, pol,
+                                      np.random.default_rng(0))  # fmt: skip
+                        if alt and alt["status"] != res["status"]:
+                            res["status"] = "unsettled"
                 else:
                     res = mem_compare(cell, other[fields], pol, rng)
                 if res:

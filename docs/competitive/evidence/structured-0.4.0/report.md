@@ -12,23 +12,41 @@ starts at the solution, this overstated its time about 2 to 6 times.
 
 ## Result
 
-SciPy L-BFGS-B time over symbfitrs time (above 1: symbfitrs is faster), strict target, 60 s cap.
-It is the fastest rival at every size.
+SciPy L-BFGS-B time over symbfitrs time (above 1: symbfitrs is faster), 60 s cap. L-BFGS-B is
+the fastest rival at every size.
 
-| Parameters | Problems | Whole call (the grid) | First time at the loss target |
-|---|---|---|---|
-| 33–100 | 30 | 2.2× | 1.8× |
-| 101–250 | 15 | 1.8× | 1.2× |
-| 251–500 | 15 | 1.07× (parity) | 0.76× |
-| 501–1,000 | 10 | 0.60× | 1.08× |
-| 1,001–5,000 | 10 | 0.29× | not measured |
-| >5,000 | 3 | symbfitrs solves 0, L-BFGS-B 3 | — |
+Neither clock is neutral. The whole call also charges L-BFGS-B for work after convergence (it
+runs with `ftol=0`, `gtol=1e-15`). The first hit charges symbfitrs for data binding, which the
+rivals' clocks leave out. So a box whose two verdicts differ shows "unsettled".
 
-The two timing rules disagree from 251 to 1,000 parameters. The grid uses the whole call, as
-the release sweep does for parameter recovery.
+| Parameters | Problems | Strict: whole call / first hit | Loose: whole call / first hit | Strict box | Loose box |
+|---|---|---|---|---|---|
+| 33–100 | 30 | 2.23× / 1.75× | 2.23× / 1.33× | ahead | ahead |
+| 101–250 | 15 | 1.81× / 1.23× | 1.81× / 0.84× | unsettled | unsettled |
+| 251–500 | 15 | 1.07× / 0.76× | 1.07× / 0.58× | parity | unsettled |
+| 501–1,000 | 10 | 0.60× / 1.08× | 0.60× / 0.68× | unsettled | behind |
+| 1,001–5,000 | 10 | 0.29× / not measured | 0.29× / not measured | behind | behind |
+| >5,000 | 3 | symbfitrs solves 0, L-BFGS-B 3 | same | behind | behind |
 
-At 5,200 parameters one symbfitrs call with a 60 s budget took 464 s and returned the right
-answer, so the fit does not honour its budget there.
+## Budget overrun at 5,200 parameters
+
+One call with `budget_ms=60000` took 464 s and returned `converged` with the right answer.
+
+```python
+import numpy as np, symbfitrs as sf
+from bench.competitive.experiments.r1_dense import balanced, build_case
+
+p = 5200
+c = build_case("coupled_tanh", p, 4 * p, 0, "numpy")
+z = balanced([f"t{i}*cos({i}*pi*x)" for i in range(p)])
+m = sf.compile(f"tanh(({z})/{np.sqrt(p):.17g})", variables=["x"], params=[f"t{i}" for i in range(p)])
+m.fit(c["xarg"], c["y"], p0=c["theta0"], budget_ms=60000)
+```
+
+The deadline is checked only between evaluations, and one Jacobian and solver step at this size
+takes that long. At 2,000 parameters the same call with `max_nfev=1` (start estimators off, one
+evaluation) takes 29 s, and an 8 s budget takes 33 s. Data binding takes under 1 s. Cubic growth
+from 29 s gives about 500 s at 5,200. The Jacobian and the solve were not timed apart.
 
 ## Limits
 
