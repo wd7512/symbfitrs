@@ -8,6 +8,9 @@ use crate::linalg::{checked_cholesky, factor_with};
 /// Pivots after which `compress` expects the remainder to have shrunk.
 const PROBE: usize = 8;
 
+/// A low estimate of the m n² per second that an SVD of an m × n matrix gets through.
+const SVD_RATE: f64 = 1e9;
+
 /// Aᵀ B through `gemm`, which is cache-blocked, unlike nalgebra's `tr_mul`.
 fn tr_mul(a: &DMatrix<f64>, b: &DMatrix<f64>) -> DMatrix<f64> {
     a.transpose() * b
@@ -82,6 +85,13 @@ pub(crate) enum Large {
 }
 
 impl Large {
+    /// Whether the LM step on this m × q Jacobian cannot finish in `seconds`. An
+    /// ill-conditioned Φ gives an ill-conditioned J, whose SVD cannot be interrupted.
+    pub(crate) fn step_overruns(&self, m: usize, q: usize, seconds: f64) -> bool {
+        let needed = (m * q) as f64 * q as f64 / SVD_RATE;
+        matches!(self, Large::LowRank(_)) && needed > 1.0 && needed > seconds
+    }
+
     /// J = D − P D, with P the projector onto range(Φ).
     #[cold]
     #[inline(never)]

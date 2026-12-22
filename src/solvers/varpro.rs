@@ -10,7 +10,7 @@ use nalgebra::{DMatrix, DVector};
 use super::Lsq;
 use crate::linalg::{projected_fit, Projection};
 use crate::problem::Problem;
-use crate::tracker::{Res, Tracker};
+use crate::tracker::{Res, Stop, Tracker};
 
 struct Proj {
     alpha: DVector<f64>,
@@ -127,7 +127,13 @@ impl Lsq for VarPro<'_> {
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
-            Projection::Large(large) => large.project(&self.phi, &self.dnl, j),
+            Projection::Large(large) => {
+                let (m, q) = self.dnl.shape();
+                if large.step_overruns(m, q, self.tr.remaining_s()) {
+                    return Err(Stop::Deadline);
+                }
+                large.project(&self.phi, &self.dnl, j);
+            }
             Projection::Normal(chol) => {
                 let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
                 j.copy_from(&self.dnl);

@@ -477,4 +477,12 @@ mod tests {
         let gram = q.transpose() * &q;
         assert!((gram - DMatrix::identity(q.ncols(), q.ncols())).amax() < 1e-8);
     }
+
+    #[test]
+    fn an_svd_that_cannot_finish_in_time_is_not_started() {
+        let low = Large::LowRank(DMatrix::zeros(1, 1));
+        assert!(low.step_overruns(20_800, 2_600, 60.0));
+        assert!(!low.step_overruns(8_000, 1_000, 60.0));
+        assert!(!low.step_overruns(400, 100, 0.005));
+    }
 }
