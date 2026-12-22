@@ -10,7 +10,7 @@ from pathlib import Path
 from .policy import POLICY
 from .run import MODES, decide
 
-EXIT = {"pass": 0, "fail": 1, "fixed": 0, "timed": 0}
+EXIT = {"pass": 0, "fail": 1, "fixed": 0, "timed": 0, "checked": 0}
 
 
 def _loc_change(base_sha, cand_sha):
@@ -36,12 +36,15 @@ def markdown(summary: dict) -> str:
         f"Mode **{summary['mode']}**. Base `{summary.get('base_sha')}` · "
         f"candidate `{summary.get('cand_sha')}`.",
         "",
-        f"Bench hash {q.get('bench_base', '')[:12]} → {q.get('bench_cand', '')[:12]}. "
-        f"S {q.get('s_base')} → {q.get('s_cand')} (panel {q.get('panel_size')}, frontier "
-        f"{q.get('frontier_size')}). Lost: {len(q.get('lost', []))}. "
-        f"Gained: {len(q.get('gained', []))}. "
         f"Build {q.get('runtime_base', '')[:12]} → {q.get('runtime_cand', '')[:12]}.",
     ]
+    if "s_base" in q:
+        lines += [
+            "",
+            f"Bench hash {q['bench_base'][:12]} → {q['bench_cand'][:12]}. "
+            f"S {q['s_base']} → {q['s_cand']} (panel {q.get('panel_size')}, frontier "
+            f"{q.get('frontier_size')}). Lost: {len(q['lost'])}. Gained: {len(q['gained'])}.",
+        ]
     cpu = summary.get("runner") or {}
     lines += ["", f"Runner CPU: {cpu.get('model')} ({' '.join(cpu.get('features', []))})."]
     if summary.get("experiment"):
@@ -104,6 +107,7 @@ def main(argv=None):
     run.add_argument("--perf", action="store_true", help="time an identical build (Perf: yes)")
     run.add_argument("--passes", type=int, help="calibration: this many passes, no decision")
     run.add_argument("--ledger", type=Path, help="ledger.jsonl: reject builds that already failed")
+    run.add_argument("--part", choices=("quality", "timing"), help="one half, for pool.py")
     run.add_argument("--experiment", help="calibration-only measurement variants (run.Experiment)")
     run.add_argument("--summary-json", type=Path, required=True)
     run.add_argument("--summary-md", type=Path, required=True)

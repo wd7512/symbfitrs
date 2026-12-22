@@ -218,13 +218,6 @@ def quality_failures(mode, q, delta_loc):
     return failures
 
 
-def timing_test(mode, q, stage="ltc"):
-    """Which test applies: ``gainer`` (speed mode's LTC) or ``non_regression``."""
-    if q["s_cand"] > q["s_base"] or mode != "speed" or stage != "ltc":
-        return "non_regression"
-    return "gainer"
-
-
 def stage_inputs(stage: str, exp: Experiment):
     """Prepare both pinned workloads before starting any quality or timing workers."""
     if exp.native or exp.portable_timing:
@@ -255,14 +248,23 @@ def decide(args, log=print) -> dict:
     env = {} if exp.native else dict(PORTABLE_ENV)
     if exp.tunables:
         env["GLIBC_TUNABLES"] = exp.tunables
-    start = time.perf_counter()
-    q, _ = quality_run(
-        args.base_python, cand_python, cases["timed"], frontier, stc_ids(), env or None
-    )
-    summary["quality_s"] = time.perf_counter() - start
-    summary["quality"] = q
+    part = getattr(args, "part", None)  # None: both halves, on one runner
     summary["delta_loc"] = getattr(args, "delta_loc", None)
-    failures = quality_failures(args.mode, q, summary["delta_loc"])
+    if part == "timing":
+        # The quality runner judges the cases; this one only needs to know which builds it has.
+        base, cand = fingerprint.build(args.base_python), fingerprint.build(cand_python)
+        q = {f"{k}_base": v for k, v in base.items()} | {f"{k}_cand": v for k, v in cand.items()}
+        failures = []
+    else:
+        start = time.perf_counter()
+        q, _ = quality_run(
+            args.base_python, cand_python, cases["timed"], frontier, stc_ids(), env or None
+        )
+        summary["quality_s"] = time.perf_counter() - start
+        failures = quality_failures(args.mode, q, summary["delta_loc"])
+    summary["quality"] = q
+    if part:
+        summary["part"] = part
     if getattr(args, "ledger", None):
         earlier = ledger.failed(
             ledger.read(args.ledger), q["runtime_cand"], args.mode, args.stage, PANEL_SHA256
@@ -283,6 +285,9 @@ def decide(args, log=print) -> dict:
     if failures:
         summary["result"] = "fail"
         return summary
+    if part == "quality":
+        summary["result"] = "checked"
+        return summary
     if identical and not args.perf and args.passes is None:
         summary["result"] = "pass"
         summary["timing"] = {"skipped": "build byte-identical (runtime_sha256): nothing to time"}
@@ -291,7 +296,6 @@ def decide(args, log=print) -> dict:
     start = time.perf_counter()
     timing = timing_run(args.base_python, cand_python, timed, passes, log, exp)
     timing["seconds"] = time.perf_counter() - start
-    timing["test"] = timing_test(args.mode, q, args.stage)
     summary["timing"] = timing
     # One runner decides nothing: pool.py does.
     summary["result"] = "fixed" if args.passes else "timed"

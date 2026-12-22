@@ -185,6 +185,16 @@ def test_automerge_judges_the_mode_the_gate_ran_in():
     assert "mode_reasons(MODE)" in script
 
 
+def test_gate_runs_are_never_cancelled_and_take_turns_per_build():
+    ci = Path(".github/workflows/ci.yml").read_text()
+    # Only the static job cancels: a cancelled gate run would leave no ledger entry.
+    assert ci.count("cancel-in-progress: true") == 1
+    assert "group: static-" in ci
+    for stage in ("stc", "ltc"):
+        assert f"group: gate-{stage}-${{{{ needs.build-key.outputs.key }}}}" in ci
+    assert ci.count("cancel-in-progress: false") == 2
+
+
 def test_prerelease_reuses_native_workload_and_isolates_quality(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock

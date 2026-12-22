@@ -98,8 +98,10 @@ jobs:
           k=$(python3 -c 'import tomllib; print(tomllib.load(open("bench/gate/policy.toml", "rb"))["timing"].get("machines", ""))')
           if [[ -z "$PASSES" && -n "$k" ]]; then
             ids() { python3 -c "import json; print(json.dumps([str(i) for i in range($1, $2 + 1)]))"; }
-            printf 'runs=%s\nextra=%s\nall=%s\npooled=true\n' \
-              "$(ids 1 "$k")" "$(ids "$k+1" "2*$k")" "$(ids 1 "2*$k")" >> "$GITHUB_OUTPUT"
+            # One more runner does the quality check alone, so no timing runner waits for it.
+            with_quality() { jq -c '["quality"] + .' <<< "$1"; }
+            printf 'runs=%s\nextra=%s\nall=%s\npooled=true\n' "$(with_quality "$(ids 1 "$k")")" \
+              "$(ids "$k+1" "2*$k")" "$(with_quality "$(ids 1 "2*$k")")" >> "$GITHUB_OUTPUT"
           else
             printf 'runs=%s\npooled=false\n' "$RUNS" >> "$GITHUB_OUTPUT"
           fi
@@ -171,8 +173,15 @@ jobs:
           EXPERIMENT: ${{ inputs.experiment }}
           BASE_SHA: ${{ needs.plan.outputs.base }}
           CAND_SHA: ${{ needs.plan.outputs.candidate }}
+          RUN: ${{ matrix.run }}
+          POOLED: ${{ needs.plan.outputs.pooled }}
         run: |
           extra=()
+          if [[ "$POOLED" == true ]]; then
+            part=timing
+            [[ "$RUN" == quality ]] && part=quality
+            extra+=(--part "$part")
+          fi
           [[ -n "$EXPERIMENT" && "$GITHUB_EVENT_NAME" != pull_request ]] && extra+=(--experiment "$EXPERIMENT")
           [[ "$PERF" == "true" ]] && extra+=(--perf)
           [[ -n "$PASSES" ]] && extra+=(--passes "$PASSES")
@@ -202,7 +211,7 @@ jobs:
 
   pool:
     needs: [plan, gate]
-    if: ${{ !cancelled() && needs.plan.outputs.pooled == 'true' && needs.plan.outputs.active == 'true' }}
+    if: always() && needs.plan.outputs.pooled == 'true' && needs.plan.outputs.active == 'true'
     runs-on: ubuntu-26.04
     name: Gate v2 ${{ inputs.stage }} pooled
     permissions: &pool_permissions
@@ -232,7 +241,7 @@ jobs:
           if [[ "$RETRY" == true ]]; then delays+=(5 15 30); fi
           mkdir runners
           while IFS= read -r label; do
-            [[ "$label" =~ ^([0-9]+|first|pooled)$ ]] || exit 1
+            [[ "$label" =~ ^([0-9]+|quality|first|pooled)$ ]] || exit 1
             name="gate-v2-$STAGE-$label"
             for delay in "${delays[@]}"; do
               sleep "$delay"
@@ -316,9 +325,9 @@ jobs:
   ledger:
     needs: [plan, gate, pool, gate-more, pool-more]
     if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request'
+      always() && github.event_name == 'pull_request'
       && needs.plan.outputs.active == 'true'
-      && github.event.pull_request.head.repo.full_name == github.repository }}
+      && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
