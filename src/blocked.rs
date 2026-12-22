@@ -72,7 +72,7 @@ pub(crate) fn low_rank_fit(
     }
     let largest = a.column_iter().map(|c| c.norm()).fold(0.0, f64::max);
     let cut = largest * COMPRESS_RTOL;
-    let (q, small) = blocked::compress(a, cut, n / 4)?;
+    let (q, small) = compress(a, cut, n / 4)?;
     if q.ncols() == 0 {
         return None;
     }

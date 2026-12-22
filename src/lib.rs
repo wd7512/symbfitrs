@@ -10,8 +10,8 @@
 //! * [`expr`]     expression strings → tapes (parsing, differentiation, linear detection)
 //! * [`driver`]   single fits and threaded batches of (expression, data) jobs
 
-pub mod blocked;
-mod constants;
+mod blocked;
+pub mod constants;
 pub mod driver;
 pub mod expr;
 pub mod fit;
