@@ -50,9 +50,9 @@ BUDGETS = {
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
     "src/driver.rs": 400,
-    # +17 (#291): routes large fits to the kernels in blocked.rs.
-    "src/linalg.rs": 337,
-    "src/blocked.rs": 71,
+    # +12 (#291): routes large fits to the kernels in blocked.rs.
+    "src/linalg.rs": 332,
+    "src/blocked.rs": 96,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,

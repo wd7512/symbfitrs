@@ -7,7 +7,7 @@
 use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
 
-use crate::blocked;
+use crate::blocked::{self, Large};
 
 /// The left basis, kept unfused so a residual evaluation does not form Q: `U = Q U_r`
 /// on the tall path, and U itself on the wide path.
@@ -209,7 +209,11 @@ impl LmFactor {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
-            let ata = gram_of(a);
+            let ata = if a.ncols() >= LARGE_COLUMNS {
+                blocked::tr_mul(a, a)
+            } else {
+                gram(a)
+            };
             if checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some() {
                 let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
                 let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
@@ -283,18 +287,20 @@ impl LmFactor {
 pub(crate) enum Projection {
     Normal(Cholesky<f64, Dyn>),
     Svd(Factor, Vec<usize>),
-    /// The explicit basis of a large, numerically low-rank Φ.
-    LowRank(DMatrix<f64>),
+    /// [`LARGE_COLUMNS`] or more columns: see [`blocked`].
+    Large(Large),
 }
 
 type ProjectedFit = (DVector<f64>, Projection);
 
 pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
+    if a.ncols() >= LARGE_COLUMNS {
+        if let Some((x, large)) = blocked::fit(a, b) {
+            return Some((x, Projection::Large(large)));
+        }
+    }
     if let Some((x, chol)) = normal_fit(a, b) {
         return Some((x, Projection::Normal(chol)));
-    }
-    if let Some((x, u)) = blocked::low_rank_fit(a, b) {
-        return Some((x, Projection::LowRank(u)));
     }
     let fac = factor_with(a, b, true, false)?;
     let mut x = DVector::zeros(a.ncols());
@@ -324,14 +330,6 @@ pub(crate) fn linear_fit(
     x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
-fn gram_of(a: &DMatrix<f64>) -> DMatrix<f64> {
-    if a.ncols() >= LARGE_COLUMNS {
-        blocked::tr_mul(a, a)
-    } else {
-        gram(a)
-    }
-}
-
 /// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
 /// released fitter instead of computing the full matrix product.
 fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
@@ -346,7 +344,7 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
 }
 
 // Scan the Cholesky diagonal in place instead of allocating a pivot vector per fit step.
-fn checked_cholesky(gram: DMatrix<f64>, ratio: f64) -> Option<Cholesky<f64, Dyn>> {
+pub(crate) fn checked_cholesky(gram: DMatrix<f64>, ratio: f64) -> Option<Cholesky<f64, Dyn>> {
     let chol = gram.cholesky()?;
     let l = chol.l_dirty();
     let (mut lo, mut hi) = (f64::INFINITY, 0.0_f64);
@@ -365,13 +363,7 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
     if a.ncols() == 0 || a.nrows() <= a.ncols() {
         return None;
     }
-    // Pivots of a leading block are pivots of the whole, so a large ill-conditioned matrix
-    // is rejected without forming all of AᵀA.
-    if a.ncols() >= LARGE_COLUMNS {
-        let lead = a.columns(0, LARGE_COLUMNS / 2).into_owned();
-        checked_cholesky(gram_of(&lead), NORMAL_PIVOT_RATIO)?;
-    }
-    let chol = checked_cholesky(gram_of(a), NORMAL_PIVOT_RATIO)?;
+    let chol = checked_cholesky(gram(a), NORMAL_PIVOT_RATIO)?;
     let g = a.tr_mul(b);
     let mut x = chol.solve(&g);
     // Refine with the residual of the original (unsquared) system, as the released fitter does.
@@ -446,11 +438,11 @@ mod tests {
             (-(i as f64 / 319.0) * (1.0 + j as f64 / 16.0)).exp()
         });
         let b = DVector::from_fn(320, |i, _| (i as f64 / 50.0).sin());
-        let (x, u) = blocked::low_rank_fit(&a, &b).unwrap();
+        let (x, large) = blocked::fit(&a, &b).unwrap();
         let fac = factor(&a, &b, false).unwrap();
         let mut want = DVector::zeros(80);
         fac.solve_with_g(&mut want);
-        assert!(u.ncols() < 20);
+        assert!(matches!(large, Large::LowRank(ref u) if u.ncols() < 20));
         assert!(((&a * &x - &b).norm() - (&a * &want - &b).norm()).abs() < 1e-9);
         assert!(x.norm() < 2.0 * want.norm());
     }

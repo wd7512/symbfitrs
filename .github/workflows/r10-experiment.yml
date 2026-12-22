@@ -1,6 +1,6 @@
 name: R10 mixtures (temporary)
 
-# Runs experiment R10 on this branch's build. Temporary: removed before the PR.
+# Runs experiment R10 on this branch's build. Temporary: removed before the PR opens.
 
 on:
   push:

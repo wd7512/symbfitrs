@@ -8,8 +8,6 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
-use crate::blocked;
-use crate::constants::LARGE_COLUMNS;
 use crate::linalg::{projected_fit, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
@@ -128,18 +126,9 @@ impl Lsq for VarPro<'_> {
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
-            Projection::LowRank(u) => {
-                let utd = blocked::tr_mul(u, &self.dnl);
-                j.copy_from(&self.dnl);
-                j.gemm(-1.0, u, &utd, 1.0);
-            }
+            Projection::Large(large) => large.project(&self.phi, &self.dnl, j),
             Projection::Normal(chol) => {
-                let xtd = if self.phi.ncols() >= LARGE_COLUMNS {
-                    blocked::tr_mul(&self.phi, &self.dnl)
-                } else {
-                    self.phi.tr_mul(&self.dnl)
-                };
-                let xtd = chol.solve(&xtd);
+                let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &self.phi, &xtd, 1.0);
             }

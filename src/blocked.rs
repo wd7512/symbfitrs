@@ -1,9 +1,10 @@
 //! Kernels for large variable-projection fits (64 linear terms or more).
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::linalg::Cholesky;
+use nalgebra::{DMatrix, DVector, Dyn};
 
-use crate::constants::{COMPRESS_RTOL, LARGE_COLUMNS, RANK_RTOL};
-use crate::linalg::factor_with;
+use crate::constants::{COMPRESS_RTOL, LARGE_COLUMNS, NORMAL_PIVOT_RATIO, RANK_RTOL};
+use crate::linalg::{checked_cholesky, factor_with};
 
 /// Pivots after which `compress` expects the remainder to have shrunk.
 const PROBE: usize = 8;
@@ -60,16 +61,52 @@ pub(crate) fn compress(
     None
 }
 
-/// The same truncated, minimum-norm solution as the SVD of `a`, found through its numerical
-/// rank: exponential mixtures have hundreds of columns and a rank near ten.
-pub(crate) fn low_rank_fit(
-    a: &DMatrix<f64>,
-    b: &DVector<f64>,
-) -> Option<(DVector<f64>, DMatrix<f64>)> {
-    let (m, n) = a.shape();
-    if n < LARGE_COLUMNS || m <= n || !a.iter().chain(b.iter()).all(|v| v.is_finite()) {
+/// The projection of a large fit, both forms built from `gemm` products.
+pub(crate) enum Large {
+    /// The normal equations, as for small fits.
+    Normal(Cholesky<f64, Dyn>),
+    /// The explicit basis of a numerically low-rank Φ.
+    LowRank(DMatrix<f64>),
+}
+
+impl Large {
+    /// J = D − P D, with P the projector onto range(Φ).
+    pub(crate) fn project(&self, phi: &DMatrix<f64>, d: &DMatrix<f64>, j: &mut DMatrix<f64>) {
+        j.copy_from(d);
+        match self {
+            Large::Normal(chol) => j.gemm(-1.0, phi, &chol.solve(&tr_mul(phi, d)), 1.0),
+            Large::LowRank(u) => j.gemm(-1.0, u, &tr_mul(u, d), 1.0),
+        }
+    }
+}
+
+/// Least squares for a tall Φ with many columns, or `None` to leave it to the SVD.
+pub(crate) fn fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Large)> {
+    if a.nrows() <= a.ncols() || !a.iter().chain(b.iter()).all(|v| v.is_finite()) {
         return None;
     }
+    normal_fit(a, b).or_else(|| low_rank_fit(a, b))
+}
+
+fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Large)> {
+    // Pivots of a leading block are pivots of the whole, so an ill-conditioned matrix is
+    // rejected without forming all of AᵀA.
+    let lead = a.columns(0, LARGE_COLUMNS / 2).into_owned();
+    checked_cholesky(tr_mul(&lead, &lead), NORMAL_PIVOT_RATIO)?;
+    let chol = checked_cholesky(tr_mul(a, a), NORMAL_PIVOT_RATIO)?;
+    let g = a.tr_mul(b);
+    let mut x = chol.solve(&g);
+    // One refinement step against the original (unsquared) system.
+    x += chol.solve(&(g - a.tr_mul(&(a * &x))));
+    x.iter()
+        .all(|v| v.is_finite())
+        .then_some((x, Large::Normal(chol)))
+}
+
+/// The same truncated, minimum-norm solution as the SVD of `a`, found through its numerical
+/// rank: exponential mixtures have hundreds of columns and a rank near ten.
+fn low_rank_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Large)> {
+    let (m, n) = a.shape();
     let largest = a.column_iter().map(|c| c.norm()).fold(0.0, f64::max);
     let cut = largest * COMPRESS_RTOL;
     let (q, small) = compress(a, cut, n / 4)?;
@@ -84,5 +121,5 @@ pub(crate) fn low_rank_fit(
     fac.solve_with_g(&mut z);
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
     let u = q * fac.u()?.select_columns(&keep);
-    Some((lq.q() * z, u))
+    Some((lq.q() * z, Large::LowRank(u)))
 }
