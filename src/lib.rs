@@ -27,3 +27,12 @@ pub mod tape;
 pub mod tracker;
 
 pub use driver::{compile, fit_many, CompiledModel as Model, Data, FitJob, FitOptions, FitResult};
+
+/// Calibration only, reverted in the next commit: never called, it just shifts where code lies.
+#[no_mangle]
+pub extern "C" fn gate_calibration_padding(mut x: f64) -> f64 {
+    for i in 1..64 {
+        x += (x * f64::from(i)).sin().exp().ln_1p().sqrt().atan().tanh().cbrt();
+    }
+    x
+}
