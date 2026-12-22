@@ -4,7 +4,7 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
-use nalgebra::linalg::{Cholesky, QR};
+use nalgebra::linalg::{Cholesky, QR, SVD};
 use nalgebra::{DMatrix, DVector, Dyn};
 
 /// The left basis, kept unfused so a residual evaluation does not form Q: `U = Q U_r`
@@ -51,12 +51,10 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
         let g = u.tr_mul(b);
         (s, v, g, want_u.then_some(Basis::Wide(u)))
     };
-    if !s.iter().all(|x| x.is_finite()) {
-        return None;
-    }
+    let finite = s.iter().all(|x| x.is_finite());
     let smax = s.iter().cloned().fold(0.0, f64::max);
     let tol = smax * (m.max(n) as f64) * RANK_RTOL;
-    Some(Factor {
+    finite.then_some(Factor {
         s,
         v,
         g,
@@ -67,9 +65,7 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
 }
 
 fn plain_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
-    let svd = a
-        .clone()
-        .try_svd_unordered(true, true, SVD_EPS, SVD_MAX_ITERS)?;
+    let svd = SVD::try_new_unordered(a.clone(), true, true, SVD_EPS, SVD_MAX_ITERS)?;
     Some((svd.u?, svd.singular_values, svd.v_t?.transpose()))
 }
 
@@ -277,31 +273,35 @@ pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<Projec
     if let Some((x, chol)) = normal_fit(a, b) {
         return Some((x, Projection::Normal(chol)));
     }
-    let (x, fac) = ranked_fit(a, b, true)?;
+    let (x, fac) = ranked_fit(a, b, false)?;
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
     Some((x, Projection::Svd(fac, keep)))
 }
 
 /// Minimum-norm least-squares solution through the SVD. A column much smaller than the others
 /// looks like rank deficiency, so if the rank grows with every column scaled to 1, use that.
-fn ranked_fit(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<(DVector<f64>, Factor)> {
-    let rank = |f: &Factor| f.s.iter().filter(|&&s| s > f.tol).count();
-    let mut x = DVector::zeros(a.ncols());
-    let fac = factor_with(a, b, want_u, !want_u)?;
-    if rank(&fac) < fac.s.len() {
-        let largest = |j, _| a.column(j).amax().max(f64::MIN_POSITIVE);
-        let size = DVector::from_fn(a.ncols(), largest);
-        let small = SCALE_GAP * size.max();
-        if (size.iter()).any(|&s| f64::MIN_POSITIVE < s && s < small) {
-            let scaled = DMatrix::from_fn(a.nrows(), a.ncols(), |i, j| a[(i, j)] / size[j]);
-            let refit = factor_with(&scaled, b, want_u, !want_u)?;
-            if rank(&refit) > rank(&fac) {
-                refit.solve_with_g(&mut x);
-                x.component_div_assign(&size);
-                return Some((x, refit));
+fn ranked_fit(a: &DMatrix<f64>, b: &DVector<f64>, verify: bool) -> Option<(DVector<f64>, Factor)> {
+    let mut fac = factor_with(a, b, true, verify)?;
+    let rank = |s: &DVector<f64>, tol| s.iter().filter(|&&s| s > tol).count();
+    let kept = rank(&fac.s, fac.tol);
+    if let (true, Some(basis)) = (kept < fac.s.len(), &mut fac.basis) {
+        // `a = q r`, so scaling the columns of the small `r` is enough.
+        let (r, left) = match basis {
+            Basis::Tall(qr, left) => (&qr.r(), left),
+            Basis::Wide(left) => (a, left),
+        };
+        let size = DVector::from_fn(a.ncols(), |j, _| r.column(j).amax().max(f64::MIN_POSITIVE));
+        if (size.iter()).any(|&s| f64::MIN_POSITIVE < s && s < SCALE_GAP * size.max()) {
+            let scale = DMatrix::from_diagonal(&size.map(f64::recip));
+            let (u, s, v) = verified_svd(&(r * &scale))?;
+            let (smax, tol) = (s.amax(), s.amax() * fac.tol / fac.smax);
+            if rank(&s, tol) > kept {
+                fac.g = u.tr_mul(&(&*left * &fac.g));
+                (*left, fac.s, fac.v, fac.smax, fac.tol) = (u, s, scale * v, smax, tol);
             }
         }
     }
+    let mut x = DVector::zeros(a.ncols());
     fac.solve_with_g(&mut x);
     Some((x, fac))
 }
@@ -314,7 +314,7 @@ pub(crate) fn linear_fit(
     residual: &mut DVector<f64>,
 ) -> Option<DVector<f64>> {
     let normal = normal_fit(a, b).map(|(x, _)| x);
-    let x = normal.or_else(|| Some(ranked_fit(a, b, false)?.0))?;
+    let x = normal.or_else(|| Some(ranked_fit(a, b, true)?.0))?;
     residual.copy_from(b);
     residual.gemv(-1.0, a, &x, 1.0);
     x.iter().all(|v| v.is_finite()).then_some(x)
@@ -428,6 +428,13 @@ mod tests {
         let mut r = DVector::zeros(100);
         linear_fit(&a, &b, &mut r).unwrap();
         assert!(r.amax() < 1e-6, "{}", r.amax());
+        let (x, projection) = projected_fit(&a, &b).unwrap();
+        assert!((&a * x - &b).amax() < 1e-6);
+        assert!(matches!(projection, Projection::Svd(_, keep) if keep.len() == 2));
+        // As many rows as columns takes the direct SVD.
+        let (a, b) = (a.rows(0, 2).into_owned(), b.rows(0, 2).into_owned());
+        let (x, _) = projected_fit(&a, &b).unwrap();
+        assert!((&a * x - &b).amax() < 1e-6);
         // x and 2x are dependent at any scale: keep the minimum-norm answer (1, 2).
         let a = DMatrix::from_fn(100, 2, |i, j| (i * (j + 1)) as f64);
         let b = DVector::from_fn(100, |i, _| 5.0 * i as f64);
