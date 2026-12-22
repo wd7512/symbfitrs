@@ -227,7 +227,7 @@ class Model:
     def fit(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
         max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
-        transforms=None, ftol=None, xtol=None, gtol=None,
+        transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None,
         trace: bool = False, max_steps: int | None = None
     ) -> FitResult:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`, or with
@@ -260,27 +260,27 @@ class Model:
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
         if (budget_ms is not None and max_iterations is None and max_nfev is None
-                and not trace and max_steps is None):
+                and step_limit is None and not trace and max_steps is None):
             # the plain call: identical to a fit without trace/max_steps
             return _result(self._core.fit(data, float(budget_ms), False, lower, upper, xf, ftol, xtol, gtol))
         max_iterations = _max_steps(max_steps, max_iterations)
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, trace))
+        return _result(self._core.fit(data, budget_ms, False, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit, trace))
 
     def fit_with_history(  # noqa: PLR0913
         self, x, y, *, p0=None, weights=None, budget_ms: float | None = 5.0,
         max_iterations: int | None = None, max_nfev: int | None = None, bounds=None,
-        transforms=None, ftol=None, xtol=None, gtol=None
+        transforms=None, ftol=None, xtol=None, gtol=None, step_limit=None
     ) -> FitResult:
         """Fit, record elapsed times and strictly improving losses, and allow `bounds`/`transforms`,
         work limits, tolerances and `step_limit` as in `fit`."""
         lower, upper = (None, None) if bounds is None else _bounds(self.params, bounds)
         xf = None if transforms is None else _transforms(self.params, transforms)
         data = _args(self.variables, x, y, weights, p0)
-        if budget_ms is not None and max_iterations is None and max_nfev is None:
+        if budget_ms is not None and max_iterations is None and max_nfev is None and step_limit is None:
             return _result(self._core.fit(data, float(budget_ms), True, lower, upper, xf, ftol, xtol, gtol))
         budget_ms, max_iterations, max_nfev = _budget(budget_ms, max_iterations, max_nfev)
-        return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev))
+        return _result(self._core.fit(data, budget_ms, True, lower, upper, xf, ftol, xtol, gtol, max_iterations, max_nfev, step_limit))
     # fmt: on
 
     def _evaluate(self, x, params, jacobian):
@@ -344,11 +344,11 @@ class Model:
     # fmt: off
     def profile(  # noqa: PLR0913
         self, x, y, fix, *, p0=None, weights=None, bounds=None, budget_ms: float = 5.0,
-        threads: int | None = None
+        threads: int | None = None, step_limit=None
     ) -> ProfileResult:
         """The best fit at every point of a grid of fixed parameters (see `ProfileResult`)."""
         return profile(self, x, y, fix, p0=p0, weights=weights, bounds=bounds,
-                       budget_ms=budget_ms, threads=threads)
+                       budget_ms=budget_ms, threads=threads, step_limit=step_limit)
     # fmt: on
 
     def __repr__(self) -> str:
@@ -398,6 +398,7 @@ class Pool:
         ftol=None,
         xtol=None,
         gtol=None,
+        step_limit=None,
         trace: bool = False,
         max_steps: int | None = None,
     ) -> list[FitResult]:
@@ -461,7 +462,7 @@ class Pool:
             bar = tqdm(total=len(raw), unit="fit")
         try:
             budget = _budget(budget_ms, max_iterations, max_nfev)
-            options = (*budget, record_history, ftol, xtol, gtol, trace)
+            options = (*budget, record_history, ftol, xtol, gtol, step_limit, trace)
             out = _core.fit_many(raw, options, self.threads, bar.update if bar else None)
         finally:
             if bar is not None:
