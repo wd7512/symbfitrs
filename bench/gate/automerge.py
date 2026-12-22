@@ -77,7 +77,11 @@ def inline_test_reasons(files: list[dict], read) -> list[str]:
         if not name.startswith("src/") or entry["status"] == "added":
             continue
         head, marker, _ = read(name).partition("\n#[cfg(test)]\nmod ")
-        if marker and _touches(entry.get("patch"), head.count("\n") + 2):
+        if not marker:
+            continue
+        patch = entry.get("patch")
+        # A conditional attribute added anywhere above can switch the tests off.
+        if _touches(patch, head.count("\n") + 2) or any(map(GATED.search, _added(entry))):
             reasons.append(f"{name}: changes the solver's own tests")
     return reasons
 
@@ -103,6 +107,7 @@ def _touches(patch: str | None, first: int) -> bool:
 
 
 HUNK = re.compile(r"@@ -(\d+)")
+GATED = re.compile(r"#!?\[\s*(?:cfg|cfg_attr|ignore)\b")
 
 
 def check_reasons(check_runs: list[dict], own_names: tuple[str, ...]) -> list[str]:

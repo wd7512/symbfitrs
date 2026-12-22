@@ -191,10 +191,11 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
 
 **Date:** 2026-12-22. Waits for the owner: merging it is the approval.
 
-1. A failed build stays failed, also after a panel change.
+1. A failed build stays failed, also after a panel change, and a failed non-regression test
+   stays failed in every mode.
 2. A PR with 3 failed builds does not merge automatically.
 3. Nor does one that changes a `mod tests` in `src/`.
-4. A PR that changes `.github/`, `bench/gate/` or `bench/panel/` needs the owner's approval
+4. A PR that changes `.github/` or `bench/` (not `bench/competitive/`) needs the owner's approval
    click (`gate-change.yml`). This needs two repository settings: an environment
    `gate-change` with the owner as required reviewer, and `owner approval` as a required
    check on dev.

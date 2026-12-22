@@ -80,6 +80,8 @@ def test_ledger_rejects_a_build_that_failed_in_the_same_mode_and_stage(tmp_path)
     assert ledger.failed(entries, "c" * 64, "speed", "ltc")
     assert not ledger.failed(entries, "c" * 64, "feature", "ltc")
     assert not ledger.failed(entries, "c" * 64, "speed", "stc")
+    slower = [entries[0] | {"test": "non_regression"}]
+    assert ledger.failed(slower, "c" * 64, "feature", "ltc")
     assert entries[0]["passes"] == 6
 
 

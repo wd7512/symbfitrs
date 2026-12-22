@@ -6,8 +6,9 @@ without timing: a decided test is final (DECISIONS_0_3_0.md §3.4), so resubmitt
 code changes nothing. The key is the build, not the bench hash: the hash depends on the
 runner's CPU (docs/plans/GATE_V2_VALIDATION.md), the build does not.
 
-A failure stands when the panel changes: a new panel is no second try. ``panel`` records
-which one was measured.
+A failure stands when the panel changes (a new panel is no second try; ``panel`` records
+which one was measured), and a failed non-regression test stands in every mode: changing the
+``Gate:`` line is no second try either.
 """
 
 import argparse
@@ -24,13 +25,13 @@ def read(path: Path) -> list[dict]:
 
 
 def failed(entries: list[dict], runtime: str, mode: str, stage: str) -> dict | None:
-    """The earlier failed decision for this build, mode and stage, if any."""
+    """The earlier failure that decides this build's ``stage`` in ``mode``, if any."""
     return next(
         (
             e
             for e in entries
             if e.get("runtime") == runtime
-            and e["mode"] == mode
+            and (e["mode"] == mode or e.get("test") == "non_regression")
             and e["stage"] == stage
             and e["result"] == "fail"
         ),

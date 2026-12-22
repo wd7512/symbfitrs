@@ -23,7 +23,7 @@ jobs:
         run: |
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)')
-          if grep -v '^\.github/changes/' <<< "$files" | grep -qE '^(\.github/|bench/gate/|bench/panel/)'; then
+          if grep -vE '^(\.github/changes|bench/competitive)/' <<< "$files" | grep -qE '^(\.github|bench)/'; then
             echo "gate=true" >> "$GITHUB_OUTPUT"
           fi
 

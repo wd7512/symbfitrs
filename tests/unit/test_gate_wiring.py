@@ -157,6 +157,7 @@ def test_changes_to_the_solvers_own_tests_go_to_the_owner():
     assert reasons("@@ -4,3 +4,3 @@\n mod tests {\n-    fn t() {}\n+    fn t() { return; }\n }")
     assert reasons("@@ -5,2 +5,3 @@\n     fn t() {}\n+    fn u() {}\n }")
     assert reasons(None)
+    assert reasons("@@ -1,2 +1,3 @@\n+#[cfg(any())]\n fn a() {}\n ")
 
 
 def test_three_failed_builds_go_to_the_owner():
