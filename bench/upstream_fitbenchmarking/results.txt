@@ -1,0 +1,210 @@
+
+fits (problem x start): 143 total, 136 symbfitrs can run
+by set: {'CUTEst': 5, 'Mantid_System_Test_Data': 42, 'Muon': 1, 'NIST_average_difficulty': 18, 'NIST_high_difficulty': 16, 'NIST_low_difficulty': 16, 'Neutron': 15, 'Poisson': 3, 'simple_tests': 20}
+never returned a result (excluded): ['bumps/scipy-leastsq', 'galahad/arc', 'galahad/tru', 'gofit/regularisation']
+
+=== solved = chi_sq within 0.0001 (relative) of the best any solver found ===
+symbfitrs/symbfitrs-converge                129/136  94.9%  median ms when solved     0.160
+symbfitrs/symbfitrs-default                 129/136  94.9%  median ms when solved     0.184
+bumps/lm-bumps                              124/136  91.2%  median ms when solved    16.656
+mantid/Levenberg-Marquardt                  122/136  89.7%  median ms when solved     2.227
+lmfit/leastsq                               120/136  88.2%  median ms when solved    17.271
+gsl/lmder                                   114/136  83.8%  median ms when solved     2.718
+gsl/lmsder                                  113/136  83.1%  median ms when solved     2.525
+mantid/Levenberg-MarquardtMD                111/136  81.6%  median ms when solved     2.023
+scipy_ls/dogbox                             111/136  81.6%  median ms when solved     7.071
+scipy_ls/trf                                111/136  81.6%  median ms when solved     9.456
+scipy_ls/lm-scipy                           110/136  80.9%  median ms when solved     4.705
+ceres/Levenberg_Marquardt                   109/136  80.1%  median ms when solved     4.028
+scipy_leastsq/lm-leastsq                    109/136  80.1%  median ms when solved     5.461
+ceres/Dogleg                                108/136  79.4%  median ms when solved     3.263
+mantid/Trust Region                         103/136  75.7%  median ms when solved     2.103
+minuit/migrad                               101/136  74.3%  median ms when solved    27.093
+scipy/Powell                                 93/136  68.4%  median ms when solved    80.907
+galahad/nls                                  85/136  62.5%  median ms when solved     3.434
+scipy/Nelder-Mead                            80/136  58.8%  median ms when solved   151.723
+scipy/BFGS                                   66/136  48.5%  median ms when solved     7.335
+aoclda/gn                                    59/136  43.4%  median ms when solved     0.571
+mantid/Damped GaussNewton                    59/136  43.4%  median ms when solved     1.949
+lmfit/least_squares                          58/136  42.6%  median ms when solved     4.071
+aoclda/hybrid                                56/136  41.2%  median ms when solved     0.901
+aoclda/newton                                52/136  38.2%  median ms when solved     2.413
+dfo/dfols                                    52/136  38.2%  median ms when solved    75.965
+scipy/TNC                                    37/136  27.2%  median ms when solved     6.518
+scipy/L-BFGS-B                               30/136  22.1%  median ms when solved     3.315
+mantid/BFGS                                  28/136  20.6%  median ms when solved     3.369
+nlopt/LD_SLSQP                               24/136  17.6%  median ms when solved   618.150
+nlopt/LD_VAR2                                20/136  14.7%  median ms when solved     4.681
+scipy/SLSQP                                  19/136  14.0%  median ms when solved     3.112
+nlopt/LD_LBFGS                               17/136  12.5%  median ms when solved     4.043
+bumps/newton                                  7/136   5.1%  median ms when solved    12.082
+nlopt/LN_BOBYQA                               0/136   0.0%  median ms when solved       nan
+
+=== solved = chi_sq within 0.1 (relative) of the best any solver found ===
+symbfitrs/symbfitrs-converge                131/136  96.3%  median ms when solved     0.162
+symbfitrs/symbfitrs-default                 131/136  96.3%  median ms when solved     0.186
+mantid/Levenberg-Marquardt                  126/136  92.6%  median ms when solved     2.238
+bumps/lm-bumps                              126/136  92.6%  median ms when solved    16.785
+lmfit/leastsq                               121/136  89.0%  median ms when solved    17.294
+gsl/lmsder                                  116/136  85.3%  median ms when solved     2.663
+gsl/lmder                                   116/136  85.3%  median ms when solved     2.740
+mantid/Levenberg-MarquardtMD                115/136  84.6%  median ms when solved     2.071
+scipy_ls/lm-scipy                           114/136  83.8%  median ms when solved     5.179
+scipy_leastsq/lm-leastsq                    113/136  83.1%  median ms when solved     5.944
+scipy_ls/dogbox                             113/136  83.1%  median ms when solved     7.732
+scipy_ls/trf                                113/136  83.1%  median ms when solved     9.984
+ceres/Dogleg                                112/136  82.4%  median ms when solved     4.034
+ceres/Levenberg_Marquardt                   112/136  82.4%  median ms when solved     4.119
+minuit/migrad                               111/136  81.6%  median ms when solved    28.633
+scipy/Powell                                109/136  80.1%  median ms when solved    80.907
+mantid/Trust Region                         106/136  77.9%  median ms when solved     2.131
+galahad/nls                                 101/136  74.3%  median ms when solved    15.569
+scipy/Nelder-Mead                            93/136  68.4%  median ms when solved   149.861
+dfo/dfols                                    87/136  64.0%  median ms when solved   230.010
+scipy/BFGS                                   68/136  50.0%  median ms when solved     7.335
+mantid/Damped GaussNewton                    67/136  49.3%  median ms when solved     1.908
+aoclda/gn                                    59/136  43.4%  median ms when solved     0.571
+lmfit/least_squares                          58/136  42.6%  median ms when solved     4.071
+aoclda/hybrid                                56/136  41.2%  median ms when solved     0.901
+aoclda/newton                                52/136  38.2%  median ms when solved     2.413
+scipy/TNC                                    40/136  29.4%  median ms when solved     6.949
+scipy/L-BFGS-B                               36/136  26.5%  median ms when solved     4.134
+mantid/BFGS                                  34/136  25.0%  median ms when solved     3.639
+nlopt/LD_SLSQP                               24/136  17.6%  median ms when solved   618.150
+scipy/SLSQP                                  22/136  16.2%  median ms when solved     1.819
+nlopt/LD_VAR2                                20/136  14.7%  median ms when solved     4.681
+bumps/newton                                 17/136  12.5%  median ms when solved     2.926
+nlopt/LD_LBFGS                               17/136  12.5%  median ms when solved     4.043
+nlopt/LN_BOBYQA                               1/136   0.7%  median ms when solved   460.614
+
+=== head to head, symbfitrs/symbfitrs-default (tol 1e-4): only-us / only-them / both (us faster) ===
+aoclda/gn                                    70     0    59 (59)
+aoclda/hybrid                                73     0    56 (56)
+aoclda/newton                                77     0    52 (52)
+bumps/lm-bumps                                9     4   120 (120)
+bumps/newton                                122     0     7 (7)
+ceres/Dogleg                                 22     1   107 (107)
+ceres/Levenberg_Marquardt                    22     2   107 (107)
+dfo/dfols                                    78     1    51 (51)
+galahad/nls                                  46     2    83 (83)
+gsl/lmder                                    20     5   109 (106)
+gsl/lmsder                                   20     4   109 (107)
+lmfit/least_squares                          72     1    57 (57)
+lmfit/leastsq                                12     3   117 (117)
+mantid/BFGS                                 101     0    28 (28)
+mantid/Damped GaussNewton                    70     0    59 (59)
+mantid/Levenberg-Marquardt                   11     4   118 (118)
+mantid/Levenberg-MarquardtMD                 19     1   110 (110)
+mantid/Trust Region                          26     0   103 (103)
+minuit/migrad                                31     3    98 (98)
+nlopt/LD_LBFGS                              112     0    17 (17)
+nlopt/LD_SLSQP                              105     0    24 (24)
+nlopt/LD_VAR2                               109     0    20 (20)
+nlopt/LN_BOBYQA                             129     0     0 (0)
+scipy/BFGS                                   63     0    66 (66)
+scipy/L-BFGS-B                               99     0    30 (30)
+scipy/Nelder-Mead                            50     1    79 (79)
+scipy/Powell                                 37     1    92 (92)
+scipy/SLSQP                                 110     0    19 (19)
+scipy/TNC                                    92     0    37 (37)
+scipy_leastsq/lm-leastsq                     23     3   106 (106)
+scipy_ls/dogbox                              20     2   109 (109)
+scipy_ls/lm-scipy                            22     3   107 (107)
+scipy_ls/trf                                 21     3   108 (108)
+
+=== head to head, symbfitrs/symbfitrs-converge (tol 1e-4): only-us / only-them / both (us faster) ===
+aoclda/gn                                    70     0    59 (59)
+aoclda/hybrid                                73     0    56 (56)
+aoclda/newton                                77     0    52 (52)
+bumps/lm-bumps                                9     4   120 (120)
+bumps/newton                                122     0     7 (7)
+ceres/Dogleg                                 22     1   107 (107)
+ceres/Levenberg_Marquardt                    22     2   107 (107)
+dfo/dfols                                    78     1    51 (51)
+galahad/nls                                  46     2    83 (83)
+gsl/lmder                                    20     5   109 (109)
+gsl/lmsder                                   20     4   109 (109)
+lmfit/least_squares                          72     1    57 (57)
+lmfit/leastsq                                12     3   117 (117)
+mantid/BFGS                                 101     0    28 (28)
+mantid/Damped GaussNewton                    70     0    59 (59)
+mantid/Levenberg-Marquardt                   11     4   118 (118)
+mantid/Levenberg-MarquardtMD                 19     1   110 (110)
+mantid/Trust Region                          26     0   103 (103)
+minuit/migrad                                31     3    98 (98)
+nlopt/LD_LBFGS                              112     0    17 (17)
+nlopt/LD_SLSQP                              105     0    24 (24)
+nlopt/LD_VAR2                               109     0    20 (20)
+nlopt/LN_BOBYQA                             129     0     0 (0)
+scipy/BFGS                                   63     0    66 (66)
+scipy/L-BFGS-B                               99     0    30 (30)
+scipy/Nelder-Mead                            50     1    79 (79)
+scipy/Powell                                 37     1    92 (92)
+scipy/SLSQP                                 110     0    19 (19)
+scipy/TNC                                    92     0    37 (37)
+scipy_leastsq/lm-leastsq                     23     3   106 (106)
+scipy_ls/dogbox                              20     2   109 (109)
+scipy_ls/lm-scipy                            22     3   107 (107)
+scipy_ls/trf                                 21     3   108 (108)
+
+=== 7 fits symbfitrs/symbfitrs-converge did not solve ===
+ours=269 best=3.38e-14 CUTEst__YFITU_dat       YFITU                                          ours/best=7.938e+15  best by gsl/lmsder
+ours=2.43e+04 best=1.89e+03 Mantid_System_Test_Data__spectrum_7osi97935_graphite002_red.nxs(Spectrum 07)      ours/best=12.84  best by minuit/migrad
+ours=3.98e+04 best=806 Muon__Muon_67068_coadd_67108_longEMU 67068 coadd 67108                          ours/best=49.33  best by mantid/Levenberg-Marquardt
+ours=15.2 best=14.6 Neutron__ENGINX193749_calibration_peak5ENGINX 193749 calibration, spectrum 651, pea   ours/best=1.041  best by galahad/nls
+ours=25.3 best=23.5 Neutron__ENGINX193749_calibration_peak6ENGINX 193749 calibration, spectrum 651, pea   ours/best=1.076  best by bumps/lm-bumps
+ours=93.1 best=4.28e-10 simple_tests__gauss_exact-fba_txtgauss-exact-fba                                ours/best=2.173e+11  best by gsl/lmder
+ours=93.1 best=4.28e-10 simple_tests__gauss_exact_datgauss_exact, Start 2                           ours/best=2.173e+11  best by gsl/lmder
+
+=== fits with no finite result (crash, hang or unsupported), per solver ===
+aoclda/gn                                   54 {'Mantid_System_Test_Data': 41, 'Muon': 1, 'Neutron': 4, 'Poisson': 2, 'simple_tests': 6}
+aoclda/hybrid                               55 {'CUTEst': 1, 'Mantid_System_Test_Data': 41, 'Muon': 1, 'Neutron': 4, 'Poisson': 2, 'simple_tests': 6}
+aoclda/newton                               55 {'CUTEst': 1, 'Mantid_System_Test_Data': 41, 'Muon': 1, 'Neutron': 4, 'Poisson': 2, 'simple_tests': 6}
+bumps/newton                                13 {'Muon': 1, 'NIST_high_difficulty': 2, 'Neutron': 8, 'Poisson': 1, 'simple_tests': 1}
+ceres/Dogleg                                 3 {'CUTEst': 3}
+ceres/Levenberg_Marquardt                    2 {'CUTEst': 2}
+lmfit/least_squares                          3 {'NIST_average_difficulty': 1, 'Neutron': 1, 'Poisson': 1}
+lmfit/leastsq                                7 {'CUTEst': 3, 'NIST_average_difficulty': 1, 'Neutron': 3}
+mantid/Damped GaussNewton                    8 {'NIST_average_difficulty': 1, 'NIST_high_difficulty': 2, 'Neutron': 4, 'Poisson': 1}
+mantid/Levenberg-MarquardtMD                 3 {'CUTEst': 3}
+nlopt/LD_LBFGS                             104 {'CUTEst': 5, 'Mantid_System_Test_Data': 42, 'Muon': 1, 'NIST_average_difficulty': 10, 'NIST_high_difficulty': 6, 'NIST_low_difficulty': 12, 'Neutron': 15, 'Poisson': 2, 'simple_tests': 11}
+nlopt/LD_SLSQP                              85 {'CUTEst': 4, 'Mantid_System_Test_Data': 42, 'Muon': 1, 'NIST_average_difficulty': 6, 'NIST_high_difficulty': 3, 'NIST_low_difficulty': 1, 'Neutron': 15, 'Poisson': 3, 'simple_tests': 10}
+nlopt/LD_VAR2                              105 {'CUTEst': 5, 'Mantid_System_Test_Data': 42, 'Muon': 1, 'NIST_average_difficulty': 9, 'NIST_high_difficulty': 8, 'NIST_low_difficulty': 12, 'Neutron': 15, 'Poisson': 2, 'simple_tests': 11}
+nlopt/LN_BOBYQA                            128 {'CUTEst': 5, 'Mantid_System_Test_Data': 42, 'Muon': 1, 'NIST_average_difficulty': 14, 'NIST_high_difficulty': 14, 'NIST_low_difficulty': 14, 'Neutron': 15, 'Poisson': 3, 'simple_tests': 20}
+scipy/BFGS                                   3 {'CUTEst': 3}
+scipy/Powell                                 5 {'CUTEst': 3, 'NIST_average_difficulty': 2}
+scipy/SLSQP                                  6 {'CUTEst': 3, 'Neutron': 3}
+
+=== median speed ratio (their time / ours) on fits both solved, symbfitrs-default ===
+aoclda/gn                                      6.4x  n=59
+aoclda/hybrid                                 10.3x  n=56
+aoclda/newton                                 23.4x  n=52
+bumps/lm-bumps                                46.7x  n=120
+bumps/newton                                  46.0x  n=7
+ceres/Dogleg                                  14.7x  n=107
+ceres/Levenberg_Marquardt                     11.0x  n=107
+dfo/dfols                                    845.2x  n=51
+galahad/nls                                   24.0x  n=83
+gsl/lmder                                      6.2x  n=109
+gsl/lmsder                                     5.9x  n=109
+lmfit/least_squares                           48.7x  n=57
+lmfit/leastsq                                 47.4x  n=117
+mantid/BFGS                                   65.2x  n=28
+mantid/Damped GaussNewton                     26.4x  n=59
+mantid/Levenberg-Marquardt                    21.8x  n=118
+mantid/Levenberg-MarquardtMD                  20.9x  n=110
+mantid/Trust Region                           21.7x  n=103
+minuit/migrad                                 61.9x  n=98
+nlopt/LD_LBFGS                                44.2x  n=17
+nlopt/LD_SLSQP                              8012.8x  n=24
+nlopt/LD_VAR2                                 64.4x  n=20
+scipy/BFGS                                    82.3x  n=66
+scipy/L-BFGS-B                                41.5x  n=30
+scipy/Nelder-Mead                            309.9x  n=79
+scipy/Powell                                 218.5x  n=92
+scipy/SLSQP                                   24.5x  n=19
+scipy/TNC                                     50.8x  n=37
+scipy_leastsq/lm-leastsq                      19.8x  n=106
+scipy_ls/dogbox                               31.0x  n=109
+scipy_ls/lm-scipy                             22.5x  n=107
+scipy_ls/trf                                  30.8x  n=108
