@@ -7,7 +7,7 @@
 use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
 
-use crate::blocked::{self, Qr};
+use crate::blocked;
 
 /// The left basis, kept unfused so a residual evaluation does not form Q: `U = Q U_r`
 /// on the tall path, and U itself on the wide path.
@@ -33,7 +33,12 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
     factor_with(a, b, want_u, true)
 }
 
-fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -> Option<Factor> {
+pub(crate) fn factor_with(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    want_u: bool,
+    verify: bool,
+) -> Option<Factor> {
     let (m, n) = a.shape();
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
@@ -203,16 +208,13 @@ impl LmFactor {
     ) -> Option<(f64, Self)> {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
-        if a.nrows() > a.ncols() && a.ncols() >= large() {
-            let ata = blocked::tr_mul(a, a);
-            let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
-            return Some((row_sum_bound(&ata).sqrt(), Self::Normal { ata, g }));
-        }
         if a.nrows() > a.ncols() && a.ncols() > 0 {
-            let ata = gram(a);
+            let ata = gram_of(a);
             if checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some() {
                 let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
-                let smax2 = row_sum_bound(&ata);
+                let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
+                    m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
+                });
                 return Some((smax2.sqrt(), Self::Normal { ata, g }));
             }
         }
@@ -275,35 +277,24 @@ impl LmFactor {
     }
 }
 
-/// Columns from which the blocked kernels are used (scratch override).
-fn large() -> usize {
-    std::env::var("LARGE").ok().and_then(|v| v.parse().ok()).unwrap_or(64)
-}
-
-fn row_sum_bound(a: &DMatrix<f64>) -> f64 {
-    (0..a.ncols()).fold(0.0, |m, i| {
-        m.max((0..a.ncols()).map(|j| a[(i, j)].abs()).sum())
-    })
-}
-
 /// The projection operator behind a variable-projection factor: the normal equations keep
 /// their Cholesky factor, so `J = D − Φ (ΦᵀΦ)⁻¹ Φᵀ D` matches the released fitter exactly.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Projection {
     Normal(Cholesky<f64, Dyn>),
     Svd(Factor, Vec<usize>),
-    Blocked(Qr),
+    /// The explicit basis of a large, numerically low-rank Φ.
+    LowRank(DMatrix<f64>),
 }
 
 type ProjectedFit = (DVector<f64>, Projection);
 
 pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
-    if a.ncols() >= large() && a.nrows() > a.ncols() {
-        let qr = Qr::new(a)?;
-        return Some((qr.solve(b)?, Projection::Blocked(qr)));
-    }
     if let Some((x, chol)) = normal_fit(a, b) {
         return Some((x, Projection::Normal(chol)));
+    }
+    if let Some((x, u)) = blocked::low_rank_fit(a, b) {
+        return Some((x, Projection::LowRank(u)));
     }
     let fac = factor_with(a, b, true, false)?;
     let mut x = DVector::zeros(a.ncols());
@@ -331,6 +322,14 @@ pub(crate) fn linear_fit(
     residual.copy_from(b);
     residual.gemv(-1.0, a, &x, 1.0);
     x.iter().all(|v| v.is_finite()).then_some(x)
+}
+
+fn gram_of(a: &DMatrix<f64>) -> DMatrix<f64> {
+    if a.ncols() >= LARGE_COLUMNS {
+        blocked::tr_mul(a, a)
+    } else {
+        gram(a)
+    }
 }
 
 /// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
@@ -366,7 +365,13 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
     if a.ncols() == 0 || a.nrows() <= a.ncols() {
         return None;
     }
-    let chol = checked_cholesky(gram(a), NORMAL_PIVOT_RATIO)?;
+    // Pivots of a leading block are pivots of the whole, so a large ill-conditioned matrix
+    // is rejected without forming all of AᵀA.
+    if a.ncols() >= LARGE_COLUMNS {
+        let lead = a.columns(0, LARGE_COLUMNS / 2).into_owned();
+        checked_cholesky(gram_of(&lead), NORMAL_PIVOT_RATIO)?;
+    }
+    let chol = checked_cholesky(gram_of(a), NORMAL_PIVOT_RATIO)?;
     let g = a.tr_mul(b);
     let mut x = chol.solve(&g);
     // Refine with the residual of the original (unsquared) system, as the released fitter does.
@@ -384,6 +389,7 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
 
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
+use crate::constants::LARGE_COLUMNS;
 use crate::constants::{
     FAST_PATH_PIVOT_RATIO, JACOBI_MAX_SWEEPS, JACOBI_ORTHO_EPS, NORMAL_PIVOT_RATIO, RANK_RTOL,
     SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
@@ -431,5 +437,27 @@ mod tests {
             assert!((&step - want).norm() < 1e-12);
             assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn large_low_rank_projection_matches_the_svd() {
+        // 80 decaying exponentials: numerical rank near ten, far below the column count.
+        let a = DMatrix::from_fn(320, 80, |i, j| {
+            (-(i as f64 / 319.0) * (1.0 + j as f64 / 16.0)).exp()
+        });
+        let b = DVector::from_fn(320, |i, _| (i as f64 / 50.0).sin());
+        let (x, u) = blocked::low_rank_fit(&a, &b).unwrap();
+        let fac = factor(&a, &b, false).unwrap();
+        let mut want = DVector::zeros(80);
+        fac.solve_with_g(&mut want);
+        assert!(u.ncols() < 20);
+        assert!(((&a * &x - &b).norm() - (&a * &want - &b).norm()).abs() < 1e-9);
+        assert!(x.norm() < 2.0 * want.norm());
+    }
+
+    #[test]
+    fn full_rank_columns_are_not_compressed() {
+        let a = DMatrix::from_fn(320, 80, |i, j| if i % 80 == j { 1.0 } else { 0.0 });
+        assert!(blocked::compress(&a, 1e-12, 20).is_none());
     }
 }

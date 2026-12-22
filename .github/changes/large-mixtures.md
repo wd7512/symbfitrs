@@ -1,0 +1,1 @@
+Fits with 64 or more linear parameters solve faster: large products are cache-blocked, and a numerically low-rank basis (exponential mixtures) is cut to its rank before the SVD. Smaller fits are unchanged.

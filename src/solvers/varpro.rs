@@ -8,6 +8,8 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::Lsq;
+use crate::blocked;
+use crate::constants::LARGE_COLUMNS;
 use crate::linalg::{projected_fit, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Tracker};
@@ -53,11 +55,7 @@ impl<'a> VarPro<'a> {
     pub(crate) fn zero_rank(&self) -> bool {
         self.current
             .as_ref()
-            .is_some_and(|p| match &p.projection {
-                Projection::Svd(_, keep) => keep.is_empty(),
-                Projection::Blocked(qr) => qr.rank() == 0,
-                Projection::Normal(_) => false,
-            })
+            .is_some_and(|p| matches!(&p.projection, Projection::Svd(_, keep) if keep.is_empty()))
     }
 
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
@@ -130,9 +128,18 @@ impl Lsq for VarPro<'_> {
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
-            Projection::Blocked(qr) => qr.project_out(&self.dnl, j),
+            Projection::LowRank(u) => {
+                let utd = blocked::tr_mul(u, &self.dnl);
+                j.copy_from(&self.dnl);
+                j.gemm(-1.0, u, &utd, 1.0);
+            }
             Projection::Normal(chol) => {
-                let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
+                let xtd = if self.phi.ncols() >= LARGE_COLUMNS {
+                    blocked::tr_mul(&self.phi, &self.dnl)
+                } else {
+                    self.phi.tr_mul(&self.dnl)
+                };
+                let xtd = chol.solve(&xtd);
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &self.phi, &xtd, 1.0);
             }
