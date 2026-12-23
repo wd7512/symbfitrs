@@ -223,7 +223,9 @@ impl Graph {
                     da
                 } else {
                     let g = self.un_deriv(op, a, id);
-                    self.bin(Bin::Mul, g, da)
+                    // The slope of sqrt is infinite at 0: where the inside doesn't move, it adds 0.
+                    let zero_wins = op == Un::Sqrt && self.konst(da).is_none();
+                    self.bin(if zero_wins { Bin::MulZ } else { Bin::Mul }, da, g)
                 }
             }
             Node::Select(c, a, b) => {

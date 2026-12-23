@@ -297,4 +297,31 @@ mod tests {
         let want = (20.0 - sum * sum / ss) / 20.0;
         assert!((tr.best_loss - want).abs() < 1e-12);
     }
+
+    #[test]
+    fn a_square_root_of_zero_does_not_end_the_fit() {
+        let x: Vec<f64> = (0..50).map(|i| f64::from(i) * 0.2).collect();
+        let y = |truth: fn(f64) -> f64| x.iter().map(|&x| truth(x)).collect::<Vec<_>>();
+        for (expr, y, p0) in [
+            (
+                "a*sqrt(b*x) + c",
+                y(|x| 2.0 * (1.5 * x).sqrt() + 0.7),
+                [1.0; 3],
+            ),
+            (
+                "a*sqrt(max(x - c, 0)) + b",
+                y(|x| 2.0 * (x - 3.05).max(0.0).sqrt() + 0.1),
+                [1.5, 2.9, 0.0],
+            ),
+            (
+                "a*sqrt(b*x*x + c*x)",
+                y(|x| 2.0 * (0.5 * x * x + 1.5 * x).sqrt()),
+                [1.0; 3],
+            ),
+        ] {
+            let (_, tr, status) = run(expr, x.clone(), y, &p0);
+            assert_eq!(status, Status::Converged, "{expr}");
+            assert!(tr.best_loss < 1e-20, "{expr}: {}", tr.best_loss);
+        }
+    }
 }
