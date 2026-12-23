@@ -5,8 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from bench.gate import panel, worker
-from bench.gate.workload import COMPACT_V5_SHA256, NOISE_SHA256, build_compact_v6_workload
+from bench.gate import bugs, panel, worker
+from bench.gate.workload import (
+    COMPACT_V5_SHA256,
+    NOISE_SHA256,
+    build_compact_v6_workload,
+    canonical,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTERNAL = ROOT / "data" / "external"
@@ -172,7 +177,7 @@ def test_edited_panel_file_is_rejected(tmp_path):
 @requires_data
 def test_panel_resolves_to_its_pinned_cases():
     workload = build_compact_v6_workload()
-    for stage, sizes in (("stc", (122, 24)), ("ltc", (1064, 239))):
+    for stage, sizes in (("stc", (122, 31)), ("ltc", (1064, 246))):
         cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])
@@ -180,8 +185,13 @@ def test_panel_resolves_to_its_pinned_cases():
 
 def test_stc_signature_uses_pinned_subset():
     spec = panel.load()
-    assert panel.stc_ids() == set(spec["stc"] + spec["frontier_stc"])
-    assert panel.stc_ids() <= set(spec["panel"] + spec["frontier"])
+    ids = panel.stc_ids() - {c["id"] for c in bugs.cases()}
+    assert ids == set(spec["stc"] + spec["frontier_stc"])
+    assert ids <= set(spec["panel"] + spec["frontier"])
+
+
+def test_adding_bug_cases_leaves_the_ledger_key_alone():
+    assert panel.PANEL_SHA256 == canonical([panel.PANEL_V5_SHA256, NOISE_SHA256])
 
 
 def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):

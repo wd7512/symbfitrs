@@ -186,3 +186,12 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
 2. Every change that does not claim a speed-up needs pooled M >= 0.998. The accuracy
    allowance (δ_acc) is gone. Speed mode's gain test now pools 4 runners.
 3. A PR that changes nothing in the build skips the speed test.
+
+### 6.10 A case for every solver bug
+
+**Date:** 2026-12-23, owner: each bug's equation goes into the suites, failing first. Waits for
+the owner: merging it is the approval.
+
+Seven noise-free cases for issues 327 to 330 (`bench/gate/bugs.py`), judged on quality only.
+They are outside `PANEL_SHA256`, so no failed build is reopened. Crashes and status labels
+are covered by ordinary tests.
