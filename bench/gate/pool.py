@@ -68,15 +68,19 @@ def combine(summaries: list[dict]) -> dict:
     first = (checks or summaries)[0]
     out = {key: first.get(key) for key in KEYS}
     out["runner"] = {"model": "pooled", "features": []}
+    if timed and timed[0].get("base_sha") != first.get("base_sha"):
+        out["timed_base"] = timed[0].get("base_sha")  # the speed record, not dev
     failures = list(dict.fromkeys(f for s in summaries for f in s.get("failures", [])))
     results = {s.get("result") for s in timed}
-    builds = {(s["quality"]["runtime_base"], s["quality"]["runtime_cand"]) for s in summaries}
+    # The bases may differ: behind the speed record, runners time it and quality judges dev.
+    bases = {s["quality"]["runtime_base"] for s in timed}
+    candidates = {s["quality"]["runtime_cand"] for s in summaries}
     if len(checks) != 1:
         failures.append(f"{len(checks)} quality summaries, expected 1")
     elif len(timed) not in (k, 2 * k):
         failures.append(f"{len(timed)} runner summaries, expected {k} or {2 * k}")
-    elif len(builds) != 1:
-        failures.append("the runners did not all build the same two builds")
+    elif len(bases) != 1 or len(candidates) != 1:
+        failures.append("the runners did not all build the same builds")
     elif not failures and results == {"pass"}:  # identical builds: nothing was timed
         return out | {"timing": timed[0].get("timing"), "failures": [], "result": "pass"}
     elif not failures and results != {"timed"}:

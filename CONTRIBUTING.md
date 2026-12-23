@@ -84,6 +84,8 @@ What a fit's `status` and `success` promise, and what counts as solved: [`docs/d
   does not claim a speed-up needs the same pooled M, accuracy changes included: run extra work
   only on the fits that need it. A short stage on a panel subset runs first; the full panel
   decides. A PR that changes nothing in the build skips the speed test.
+- **Ratchet:** dev may not be slower than its fastest version so far (`bench/gate/record.py`).
+  While it is, a PR is timed against that version and has to win the speed back.
 - **The judge comes from the base branch:** gate code, panel and policy are taken from the
   PR's base commit, and only the two solver builds come from your branch. Changing the panel:
   [`docs/how-to/how-to-change-the-panel.md`](docs/how-to/how-to-change-the-panel.md).

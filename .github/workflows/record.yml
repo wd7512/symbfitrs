@@ -1,0 +1,82 @@
+# The speed ratchet (bench/gate/record.py): after each merge into dev that changes the build,
+# time dev against the fastest build so far. A red run means dev is behind it, and from then on
+# pull requests are timed against the record. `reset` makes dev the record (the owner's call).
+name: Speed record
+
+on:
+  push:
+    branches: [dev]
+    paths: ["src/**", "python/**", "Cargo.toml", "Cargo.lock", "pyproject.toml", "build.rs", "rust-toolchain.toml", ".cargo/**", ".github/workflows/record.yml"]
+  workflow_dispatch:
+    inputs:
+      reset:
+        description: Make dev the record without timing it
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speed-record
+  cancel-in-progress: false
+
+jobs:
+  state:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    outputs:
+      record: ${{ steps.record.outputs.record }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - id: record
+        env:
+          RESET: ${{ inputs.reset }}
+        run: |
+          bash .github/gate-ledger.sh checkout "$RUNNER_TEMP/gate-ledger"
+          if [[ "$RESET" != true ]]; then
+            echo "record=$(python3 -m bench.gate.record show --ledger "$RUNNER_TEMP/gate-ledger/ledger.jsonl")" >> "$GITHUB_OUTPUT"
+          fi
+
+  time:
+    needs: state
+    if: needs.state.outputs.record != '' && needs.state.outputs.record != github.sha
+    uses: ./.github/workflows/gate-v2.yml
+    permissions:
+      actions: read
+      contents: write
+    with:
+      stage: ltc
+      base: ${{ needs.state.outputs.record }}
+      candidate: ${{ github.sha }}
+
+  append:
+    needs: [state, time]
+    if: >-
+      !cancelled() && needs.state.result == 'success'
+      && needs.state.outputs.record != github.sha
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Record the comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECORD: ${{ needs.state.outputs.record }}
+        run: |
+          summary=()
+          if [[ -n "$RECORD" ]]; then
+            gh run download "$GITHUB_RUN_ID" --name gate-v2-ltc-pooled --dir pooled ||
+              gh run download "$GITHUB_RUN_ID" --name gate-v2-ltc-first --dir pooled
+            summary=(pooled/summary.json)
+          fi
+          bash .github/gate-ledger.sh record "$RUNNER_TEMP/gate-ledger" "$GITHUB_SHA" "${summary[@]}"
+          behind=$(python3 -m bench.gate.record behind --ledger "$RUNNER_TEMP/gate-ledger/ledger.jsonl")
+          if [[ -n "$behind" ]]; then
+            echo "::error::dev is behind the record $behind (slower, or a case lost): until then PRs are timed against it. Reset if the trade is wanted."
+            exit 1
+          fi

@@ -36,6 +36,11 @@ passes = 30
 [timing.ltc]
 passes = 10
 
+# The speed ratchet (record.py): dev is behind when a pooled comparison with the record fails
+# pass_m; the record moves to dev only on a pooled M of at least move_m.
+[ratchet]
+move_m = 1.003
+
 [prerelease]
 # Full-workload sign test (owner, 2026-12-09: DECISIONS_0_3_0.md §5.3): one-sided, overall
 # test blocks, per-stratum tests are reported only.

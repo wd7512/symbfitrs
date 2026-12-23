@@ -34,6 +34,14 @@ def test_speed_test_is_skipped_only_when_nothing_reaches_the_build(files, skip):
     assert pr.cannot_affect_speed(files) is skip
 
 
+def test_build_key_ignores_what_cannot_reach_the_build():
+    def tree(docs, src):
+        return f"040000 tree {docs}\tdocs\n040000 tree {src}\tsrc\n100644 blob c\tREADME.md\n"
+
+    assert pr.build_key(tree("a", "s")) == pr.build_key(tree("b", "s"))
+    assert pr.build_key(tree("a", "s")) != pr.build_key(tree("a", "t"))
+
+
 def _file(name, status="modified", previous=None):
     entry = {"filename": name, "status": status}
     if previous:
@@ -224,3 +232,9 @@ def test_prerelease_reuses_native_workload_and_isolates_quality(monkeypatch):
     calls["stage_cases"].assert_called_once_with("ltc", native)
     for name in ("timing_run", "batch", "full_workload"):
         assert calls[name].call_args.args[2] is native
+
+
+def test_behind_the_record_runners_report_the_base_they_time():
+    gate = Path(".github/workflows/gate-v2.yml").read_text()
+    timed = "matrix.run != 'quality' && needs.plan.outputs.record || needs.plan.outputs.base"
+    assert gate.count("BASE_SHA: ${{ " + timed + " }}") == 2  # the install and the run

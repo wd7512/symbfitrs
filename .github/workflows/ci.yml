@@ -89,8 +89,6 @@ jobs:
       runs: ${{ inputs.gate_v2_runs }}
       experiment: ${{ inputs.gate_v2_experiment }}
 
-  # Gate v2 on pull requests (PLAN_0_3_0.md §6.7-6.8): STC on every push, LTC once STC passes,
-  # then auto-merge (or a label for the owner). Skipped until the timing policy is calibrated.
   # What goes into the build. Gate runs of the same build take turns, so each one sees the
   # decision the one before it recorded.
   build-key:
@@ -103,16 +101,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
       - id: key
-        run: |
-          tree=$(git ls-tree HEAD src python Cargo.toml Cargo.lock pyproject.toml build.rs rust-toolchain.toml .cargo)
-          echo "key=$(sha256sum <<< "$tree" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(python3 -m bench.gate.pr key)" >> "$GITHUB_OUTPUT"
 
+  # Gate v2 on pull requests (PLAN_0_3_0.md §6.7-6.8): STC on every push, LTC once STC passes,
+  # then auto-merge (or a label for the owner). Skipped until the timing policy is calibrated.
   gate-v2-stc:
     needs: build-key
     if: github.event_name == 'pull_request' && github.base_ref != 'main'
     concurrency:
       group: gate-stc-${{ needs.build-key.outputs.key }}
       cancel-in-progress: false
+      queue: max  # without it a third waiting run would cancel the second
     uses: ./.github/workflows/gate-v2.yml
     permissions:
       actions: read
@@ -126,6 +125,7 @@ jobs:
     concurrency:
       group: gate-ltc-${{ needs.build-key.outputs.key }}
       cancel-in-progress: false
+      queue: max  # without it a third waiting run would cancel the second
     uses: ./.github/workflows/gate-v2.yml
     permissions:
       actions: read

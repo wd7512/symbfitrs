@@ -176,9 +176,8 @@ checks the same setup at the pass limit.
 
 ### Sensitivity
 
-Replay the stored records with `uv run --no-sync python -m docs.calibration.replay_panel_v4`.
-The script adds log(1 + shift) to each observed log speed ratio before
-replaying the policy. These are simulations on measured data. No cases
+The replay script went with the sequential test it replayed (git history has it). It
+added log(1 + shift) to each observed log speed ratio before replaying the policy. These are simulations on measured data. No cases
 were lost and each version had a single quality signature across stages.
 
 | A/A source | Stage | Within-job pooled SD | Identical accepted | −1% detected |
