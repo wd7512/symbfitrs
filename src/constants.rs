@@ -13,6 +13,8 @@ pub const GTOL: f64 = 1e-15;
 pub const TAU: f64 = 1e-3;
 /// Loss at or below which a fit stops as an exact solution (`loss_floor`).
 pub const LOSS_FLOOR: f64 = 1e-32;
+/// Relative distance to restart from when a fit ends at a square root of 0.
+pub const NUDGE: f64 = 0.01;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
 

@@ -11,15 +11,17 @@
 //! * `profile` fixes parameters before classification;
 //! * `diagnose` reuses the selected route's factorisation instead of adding a route.
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::DVector;
+use std::sync::Arc;
 
-use crate::linalg::linear_fit;
+use crate::constants::NUDGE;
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::full::{solve_maybe, z_space, FullLsq};
-use crate::solvers::varpro::VarPro;
+use crate::solvers::varpro::{solve_linear, solve_separable};
 use crate::solvers::Status;
-use crate::tracker::{Stop, Tracker};
+use crate::tape::{Bound, Op, Program, Un};
+use crate::tracker::Tracker;
 
 /// The algorithm a problem needs, decided once before any solver runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,10 +46,67 @@ fn route(prob: &Problem, linear_constrained: bool) -> Route {
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    fit_with(prob, theta0, tr, &Opts::default())
+    fit_checked(prob, theta0, tr, &Opts::default())
 }
 
-/// `fit` with solver options. A bound on a linear parameter turns variable projection off;
+/// `fit_with`, then once more from close by if the fit ended at a square root of 0. The slope
+/// there is infinite or has a kink, so the solver can stop short of a minimum.
+pub(crate) fn fit_checked(
+    prob: &mut Problem,
+    theta0: &[f64],
+    tr: &mut Tracker,
+    opts: &Opts,
+) -> Status {
+    let status = fit_with(prob, theta0, tr, opts);
+    let has_root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
+    if status != Status::Converged || !prob.f.0.ops.iter().any(has_root) {
+        return status;
+    }
+    leave_root(prob, tr, opts).unwrap_or(status)
+}
+
+/// The restart, if the best answer so far is at a root and the restart beats it.
+#[cold]
+fn leave_root(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> Option<Status> {
+    let mut start = tr.best_theta.clone().filter(|best| at_root(prob, best))?;
+    let (reason, before) = (tr.reason, tr.best_loss);
+    for (i, v) in start.iter_mut().enumerate() {
+        *v += (v.abs() + 0.1) * if i % 2 == 0 { NUDGE } else { -NUDGE };
+    }
+    clamp_start(&mut start, &Some(opts.clone()));
+    let again = fit_with(prob, &start, tr, opts);
+    if tr.best_loss < before {
+        return Some(again);
+    }
+    tr.reason = reason;
+    None
+}
+
+/// Whether a square root with a parameter inside is 0 at some data point.
+fn at_root(prob: &Problem, theta: &[f64]) -> bool {
+    let ops = &prob.f.0.ops;
+    let (mut moves, mut outputs) = (Vec::with_capacity(ops.len()), Vec::new());
+    for (i, op) in ops.iter().enumerate() {
+        let mut varies = matches!(op, Op::Param(_));
+        op.visit_args(|r| varies |= moves[r as usize]);
+        moves.push(varies);
+        if varies && matches!(op, Op::Un(Un::Sqrt, _)) {
+            outputs.push(vec![i as u32]);
+        }
+    }
+    let ops = ops.clone();
+    let roots = Bound::new(Arc::new(Program { ops, outputs }), &prob.x, prob.m, prob.p);
+    let mut value = vec![0.0; prob.m];
+    roots.is_ok_and(|mut roots| {
+        roots.eval(theta);
+        (0..roots.n_outputs()).any(|k| {
+            roots.output_into(k, &mut value);
+            value.contains(&0.0)
+        })
+    })
+}
+
+/// One solve with options. A bound on a linear parameter turns variable projection off;
 /// otherwise the nonlinear parameters' bounds pass through to the projected problem.
 /// Transforms are mapped once here (start and bounds into optimised space); a transform on
 /// a linear parameter also turns projection off, since θ(z) is then nonlinear. A step
@@ -95,67 +154,6 @@ pub(crate) fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
             *v = v.clamp(lo, o.upper.as_ref().map_or(f64::INFINITY, |b| b[i]));
         }
     }
-}
-
-/// One projected solve with α = Φ⁺(y − c); the left basis is not needed.
-fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
-    if tr.max_nfev.is_some_and(|m| tr.nfev >= m) {
-        return Status::Limit("max_nfev");
-    }
-    let solved = tr.timed(|| {
-        let (m, k) = (prob.m, prob.lin.len());
-        let theta0 = vec![0.0; prob.p];
-        let mut target = DVector::zeros(m);
-        let mut phi = DMatrix::zeros(m, k);
-        prob.separable_target(&theta0, target.as_mut_slice(), &mut phi);
-        let mut residual = DVector::zeros(m);
-        let alpha = linear_fit(&phi, &target, &mut residual)?;
-        let mut theta = theta0;
-        for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
-            theta[i] = a;
-        }
-        Some((theta, residual.norm_squared()))
-    });
-    match solved {
-        Ok(Some((theta, sse))) => {
-            tr.record(&theta, sse);
-            if sse.is_finite() {
-                tr.converged("linear")
-            } else {
-                Status::Failure("non-finite linear solve".into())
-            }
-        }
-        Ok(None) => {
-            tr.n_nonfinite += 1;
-            Status::Failure("non-finite linear solve".into())
-        }
-        Err(Stop::Deadline) => Status::Deadline,
-    }
-}
-
-/// VarPro on the nonlinear block, handing rank-deficient cases to full LM.
-fn solve_separable(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker, opts: &Opts) -> Status {
-    fn pick<T: Copy>(values: &Option<Vec<T>>, indices: &[usize]) -> Option<Vec<T>> {
-        values
-            .as_ref()
-            .map(|v| indices.iter().map(|&i| v[i]).collect())
-    }
-    let mut vp_opts = opts.clone();
-    vp_opts.lower = pick(&opts.lower, &prob.nonlin);
-    vp_opts.upper = pick(&opts.upper, &prob.nonlin);
-    vp_opts.transforms = pick(&opts.transforms, &prob.nonlin);
-    let mut vp = VarPro::new(prob, tr);
-    let beta0 = vp.beta_of(theta0);
-    let status = solve_maybe(&mut vp, &beta0, &vp_opts);
-    if !matches!(status, Status::Converged | Status::Stalled) || !vp.zero_rank() {
-        return status;
-    }
-    let (prob, tr) = (vp.prob, vp.tr);
-    solve_maybe(
-        &mut FullLsq { prob, tr },
-        &DVector::from_column_slice(theta0),
-        opts,
-    )
 }
 
 #[cfg(test)]
@@ -322,6 +320,32 @@ mod tests {
             let (_, tr, status) = run(expr, x.clone(), y, &p0);
             assert_eq!(status, Status::Converged, "{expr}");
             assert!(tr.best_loss < 1e-20, "{expr}: {}", tr.best_loss);
+        }
+    }
+
+    #[test]
+    fn a_fit_stuck_at_a_square_root_of_zero_starts_again_nearby() {
+        let x: Vec<f64> = (0..=50).map(|i| f64::from(i) * 0.1).collect();
+        let y = |truth: fn(f64) -> f64| x.iter().map(|&x| truth(x)).collect::<Vec<_>>();
+        let line = |x: f64| 3.0 * x.sqrt() + 0.7;
+        let curve = |x: f64| x * (2.25 + 0.16 * x * x).sqrt() + 0.2;
+        for (expr, y, p0, solved) in [
+            // Zero is a kink, not a minimum.
+            ("a*sqrt(b*b*x) + c", y(line), [1.0, 0.0, 0.0], true),
+            ("sqrt((a*x)^2 + (b*x*x)^2) + c", y(curve), [0.0; 3], true),
+            // Right at the first solve: stays converged.
+            ("a*sqrt(b*x) + c", y(line), [1.0; 3], true),
+            // A real minimum short of the best answer: also stays converged.
+            (
+                "a*sqrt(max(x - c, 0)) + b",
+                y(line),
+                [1.0, 4.95, 0.0],
+                false,
+            ),
+        ] {
+            let (_, tr, status) = run(expr, x.clone(), y, &p0);
+            assert_eq!(status, Status::Converged, "{expr}");
+            assert_eq!(tr.best_loss < 1e-20, solved, "{expr}: {}", tr.best_loss);
         }
     }
 }

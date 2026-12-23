@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
-use crate::fit::{clamp_start, fit, fit_with};
+use crate::fit::{clamp_start, fit, fit_checked};
 use crate::problem::{Problem, Transform};
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
@@ -271,7 +271,7 @@ impl StartCtx<'_> {
         }
         let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
         let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
-            Some(opts) => fit_with(prob, &theta0, &mut tr, opts),
+            Some(opts) => fit_checked(prob, &theta0, &mut tr, opts),
             None => fit(prob, &theta0, &mut tr),
         }))
         .unwrap_or_else(|e| {

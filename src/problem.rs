@@ -22,7 +22,7 @@ fn weighted_difference(a: f64, b: f64, w: f64) -> f64 {
     }
 }
 
-pub struct Tape(Arc<Program>, Option<Bound>);
+pub struct Tape(pub(crate) Arc<Program>, Option<Bound>);
 
 impl Tape {
     // Lazy binding cannot return a layout error to the caller. Bind eagerly only
@@ -128,8 +128,8 @@ pub struct Problem {
     pub inv_scale: f64, // 1 / (m · denom)
     pub lin: Vec<usize>,
     pub nonlin: Vec<usize>,
-    x: Vec<Vec<f64>>,
-    f: Tape,
+    pub(crate) x: Vec<Vec<f64>>,
+    pub(crate) f: Tape,
     fj: Tape,
     fj_nonlin: Option<Tape>,
     pub sep: Option<Tape>,
