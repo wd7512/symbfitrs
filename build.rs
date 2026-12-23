@@ -1,5 +1,6 @@
-//! Keeps each fitting function at a chosen place in its 64-byte block of memory. Without this,
-//! any code change moves them, which alone made fits up to 1% slower. Linux on x86-64 only.
+//! Keeps each fitting function at a chosen place in its 64-byte block of memory, and the sections
+//! they use at chosen places in the library. Without this, any code change moves them, which
+//! alone made some fits up to 4% slower. Linux on x86-64 only.
 
 /// Where in its block each function starts, and its name in the compiled library. A name that
 /// matches nothing leaves that function unpinned, which `tests/unit/test_rust_gate.py` rejects.
@@ -58,6 +59,9 @@ const FIT: [(u32, &str); 52] = [
     (0, "7Instant7elapsed"),
 ];
 
+/// Where in its 64 KiB each section starts: the fitting code, and what follows the other code.
+const HOLD: [(&str, u32); 2] = [(".text.fit", 0xb980), (".plt", 0x94f0)];
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let var = |name| std::env::var(name).unwrap_or_default();
@@ -70,8 +74,11 @@ fn main() {
     }
     let place = |(offset, name)| format!(". = ALIGN(64) + {offset}; *(.text.*{name}*)\n");
     let functions: String = FIT.map(place).concat();
-    let script =
-        format!("SECTIONS {{ .text.fit : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;");
+    let [fit, plt] = HOLD.map(|(name, at)| format!("{name} . + (({at} - .) & 0xffff)"));
+    let script = format!(
+        "SECTIONS {{ {fit} : {{ {functions} }} }} INSERT BEFORE .text;
+        SECTIONS {{ {plt} : {{ *(.plt) }} }} INSERT AFTER .text;"
+    );
     let path = var("OUT_DIR") + "/fit.ld";
     std::fs::write(&path, script).expect("write the linker script");
     println!("cargo:rustc-link-arg-cdylib=-T{path}");

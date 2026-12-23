@@ -88,9 +88,11 @@ def test_fitting_functions_are_pinned():
     """The release library before its names are stripped has every build.rs entry in its place."""
     args = ("--lib", "--crate-type", "cdylib", "--no-default-features", "--features", "python")
     run("cargo", "rustc", "--release", "--locked", "--target-dir", "target", *args)
-    names = subprocess.check_output(["nm", "target/release/libsymbfitrs.so"], cwd=ROOT, text=True)
+    library = "target/release/libsymbfitrs.so"
+    names = subprocess.check_output(["nm", library], cwd=ROOT, text=True)
     functions = re.findall(r"^(\w+) [tT] (.+)$", names, re.MULTILINE)
-    pins = re.findall(r'\((\d+), "(.+)"\)', (ROOT / "build.rs").read_text())
+    build = (ROOT / "build.rs").read_text()
+    pins = re.findall(r'\((\d+), "(.+)"\)', build)
     assert pins
     wrong = []
     for want, name in pins:
@@ -98,6 +100,12 @@ def test_fitting_functions_are_pinned():
         if found != [int(want)]:
             wrong.append(f"{name}: expected one function at {want}, found {found}")
     assert not wrong, "Update FIT in build.rs:\n" + "\n".join(wrong)
+    sections = subprocess.check_output(["readelf", "-SW", library], cwd=ROOT, text=True)
+    holds = re.findall(r'\("([.\w]+)", (0x\w+)\)', build)
+    assert holds
+    for name, want in holds:
+        at = re.search(rf" {re.escape(name)} +PROGBITS +(\w+)", sections)[1]
+        assert int(at, 16) % 0x10000 == int(want, 0), f"{name} moved: build.rs did not hold it"
 
 
 def install_wheel(wheel_dir: Path, venv: Path):
