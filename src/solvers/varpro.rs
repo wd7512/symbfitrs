@@ -14,6 +14,27 @@ use crate::linalg::{linear_fit, projected_fit, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Stop, Tracker};
 
+/// The algorithm a problem needs, decided once before any solver runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Every parameter is jointly linear: one exact solve, no LM iterations.
+    Linear,
+    /// Linear and nonlinear parameters: VarPro eliminates the linear block.
+    Separable,
+    /// No projection: no linear parameters, or an option disables projection.
+    Full,
+}
+
+pub(crate) fn route(prob: &Problem, linear_constrained: bool) -> Route {
+    if prob.lin.is_empty() || prob.sep.is_none() || linear_constrained {
+        Route::Full
+    } else if prob.nonlin.is_empty() {
+        Route::Linear
+    } else {
+        Route::Separable
+    }
+}
+
 struct Proj {
     alpha: DVector<f64>,
     projection: Projection,

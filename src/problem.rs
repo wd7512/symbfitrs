@@ -22,7 +22,7 @@ fn weighted_difference(a: f64, b: f64, w: f64) -> f64 {
     }
 }
 
-pub struct Tape(pub(crate) Arc<Program>, Option<Bound>);
+pub struct Tape(pub(crate) Arc<Program>, pub(crate) Option<Bound>);
 
 impl Tape {
     // Lazy binding cannot return a layout error to the caller. Bind eagerly only
@@ -36,7 +36,7 @@ impl Tape {
         Ok(Self(prog.clone(), bound))
     }
 
-    fn get(&mut self, x: &[Vec<f64>], m: usize, p: usize) -> &mut Bound {
+    pub(crate) fn get(&mut self, x: &[Vec<f64>], m: usize, p: usize) -> &mut Bound {
         self.1.get_or_insert_with(|| {
             Bound::new(self.0.clone(), x, m, p).expect("validated compiled model")
         })
@@ -175,10 +175,10 @@ impl Problem {
             inv_scale: 1.0 / m as f64,
             nonlin: (0..p).filter(|i| !lin.contains(i)).collect(),
             lin,
-            f: tape(&c.f)?,
+            f: tape(&c.roots.0)?,
             fj: tape(&c.fj)?,
             fj_nonlin: c.fj_nonlin.as_ref().map(tape).transpose()?,
-            sep: c.sep.as_ref().map(tape).transpose()?,
+            sep: c.roots.1.as_ref().map(tape).transpose()?,
             x,
         })
     }

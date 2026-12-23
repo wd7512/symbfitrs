@@ -798,6 +798,8 @@ pub struct Compiled {
     pub(crate) spectral: Option<crate::spectral::Detected>,
     /// Recognised single-variable shape for structural starts; None otherwise.
     pub(crate) shape: Option<crate::shape_start::Shape>,
+    /// `f` and `sep`, with their square roots that have a parameter inside as further outputs.
+    pub(crate) roots: (Arc<Program>, Option<Arc<Program>>),
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -837,18 +839,18 @@ pub fn compile(
         .collect();
 
     let linear = g.linear_params(f, &grads);
-    let sep = separable_program(&mut g, f, &grads, &linear, n);
-    let mut fj_out = vec![f];
-    fj_out.extend(&grads);
+    let sep = separable_program(&mut g, f, &grads, &linear, n).map(Arc::new);
+    let fj_out = [&[f], &grads[..]].concat();
     let model = Arc::new(g.program(&[f]));
     let spectral = crate::spectral::detect(&model, n);
     let shape = crate::shape_start::detect(&model, variables.len(), n);
     Ok(Compiled {
+        roots: (with_roots(&model), sep.as_ref().map(with_roots)),
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),
         fj_nonlin: g.nonlinear_derivatives(&grads, &linear),
-        sep: sep.map(Arc::new),
+        sep,
         spectral,
         params,
         variables: variables.to_vec(),
@@ -858,7 +860,7 @@ pub fn compile(
 
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
-use crate::constants::POWI_MAX;
+use crate::{constants::POWI_MAX, fit::with_roots};
 
 #[cfg(test)]
 mod tests {

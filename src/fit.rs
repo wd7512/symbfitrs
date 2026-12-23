@@ -18,31 +18,10 @@ use crate::constants::{NUDGE, REAL_GAIN};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::full::{solve_maybe, z_space, FullLsq};
-use crate::solvers::varpro::{solve_linear, solve_separable};
+use crate::solvers::varpro::{route, solve_linear, solve_separable, Route};
 use crate::solvers::Status;
-use crate::tape::{Bound, Op, Program, Un};
+use crate::tape::{Op, Program, Un};
 use crate::tracker::Tracker;
-
-/// The algorithm a problem needs, decided once before any solver runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Route {
-    /// Every parameter is jointly linear: one exact solve, no LM iterations.
-    Linear,
-    /// Linear and nonlinear parameters: VarPro eliminates the linear block.
-    Separable,
-    /// No projection: no linear parameters, or an option disables projection.
-    Full,
-}
-
-fn route(prob: &Problem, linear_constrained: bool) -> Route {
-    if prob.lin.is_empty() || prob.sep.is_none() || linear_constrained {
-        Route::Full
-    } else if prob.nonlin.is_empty() {
-        Route::Linear
-    } else {
-        Route::Separable
-    }
-}
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
@@ -51,6 +30,7 @@ pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
 
 /// `fit_with`, then once more from close by if the fit ended at a square root of 0. The slope
 /// there is infinite or has a kink, so the solver can stop short of a minimum.
+#[inline(never)]
 pub(crate) fn fit_checked(
     prob: &mut Problem,
     theta0: &[f64],
@@ -58,8 +38,7 @@ pub(crate) fn fit_checked(
     opts: &Opts,
 ) -> Status {
     let status = fit_with(prob, theta0, tr, opts);
-    let has_root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
-    if status != Status::Converged || tr.reason == "exact" || !prob.f.0.ops.iter().any(has_root) {
+    if prob.f.0.outputs.len() == 1 || status != Status::Converged || tr.reason == "exact" {
         return status;
     }
     leave_root(prob, tr, opts).unwrap_or(status)
@@ -85,27 +64,38 @@ fn leave_root(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> Option<Statu
 }
 
 /// Whether a square root with a parameter inside is 0 at some data point.
-fn at_root(prob: &Problem, theta: &[f64]) -> bool {
-    let ops = &prob.f.0.ops;
-    let (mut moves, mut outputs) = (Vec::with_capacity(ops.len()), Vec::new());
-    for (i, op) in ops.iter().enumerate() {
-        let mut varies = matches!(op, Op::Param(_));
-        op.visit_args(|r| varies |= moves[r as usize]);
-        moves.push(varies);
-        if varies && matches!(op, Op::Un(Un::Sqrt, _)) {
+fn at_root(prob: &mut Problem, theta: &[f64]) -> bool {
+    // The tape this fit already used, and where its square roots start.
+    let (tape, first) = match &mut prob.sep {
+        Some(sep) if prob.f.1.is_none() => (sep, 1 + prob.lin.len()),
+        _ => (&mut prob.f, 1),
+    };
+    let tape = tape.get(&prob.x, prob.m, prob.p);
+    tape.eval(theta);
+    let mut value = vec![0.0; prob.m];
+    (first..tape.n_outputs()).any(|root| {
+        tape.output_into(root, &mut value);
+        value.contains(&0.0)
+    })
+}
+
+/// `model` with its square roots that have a parameter inside as further outputs.
+pub(crate) fn with_roots(model: &Arc<Program>) -> Arc<Program> {
+    let mut varies = Vec::with_capacity(model.ops.len());
+    let mut outputs = model.outputs.clone();
+    for (i, op) in model.ops.iter().enumerate() {
+        let mut moves = matches!(op, Op::Param(_));
+        op.visit_args(|r| moves |= varies[r as usize]);
+        varies.push(moves);
+        if moves && matches!(op, Op::Un(Un::Sqrt, _)) {
             outputs.push(vec![i as u32]);
         }
     }
-    let ops = ops.clone();
-    let roots = Bound::new(Arc::new(Program { ops, outputs }), &prob.x, prob.m, prob.p);
-    let mut value = vec![0.0; prob.m];
-    roots.is_ok_and(|mut roots| {
-        roots.eval(theta);
-        (0..roots.n_outputs()).any(|k| {
-            roots.output_into(k, &mut value);
-            value.contains(&0.0)
-        })
-    })
+    if outputs.len() == model.outputs.len() {
+        return model.clone();
+    }
+    let ops = model.ops.clone();
+    Arc::new(Program { ops, outputs })
 }
 
 /// One solve with options. A bound on a linear parameter turns variable projection off;
