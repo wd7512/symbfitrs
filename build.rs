@@ -2,7 +2,7 @@
 //! any code change moves them, which alone made fits up to 1% slower. Linux on x86-64 only.
 
 /// Where in its block each function starts, and its name in the compiled library. A name that
-/// matches nothing is ignored: the linker places that function, as before.
+/// matches nothing leaves that function unpinned, which `tests/unit/test_rust_gate.py` rejects.
 const FIT: [(u32, &str); 52] = [
     (48, "7problem*7Problem3new"),
     (32, "26extract_arguments_fastcall*9NoVarargs*Cs*_9symbfitrs"),
