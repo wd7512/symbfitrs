@@ -1,9 +1,12 @@
 """Exercise the Rust checks and both packages from clean consumers."""
 
 import os
+import platform
+import re
 import subprocess
 import sys
 import tarfile
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -76,6 +79,25 @@ def run(*command: str, cwd: Path = ROOT, env=None):
 )
 def test_rust_checks(args):
     run("cargo", *args, env=CARGO_ENV)
+
+
+@pytest.mark.skipif(
+    (sys.platform, platform.machine()) != ("linux", "x86_64"), reason="build.rs acts on this only"
+)
+def test_fitting_functions_are_pinned():
+    """The release library before its names are stripped has every build.rs entry in its place."""
+    args = ("--lib", "--crate-type", "cdylib", "--no-default-features", "--features", "python")
+    run("cargo", "rustc", "--release", "--locked", "--target-dir", "target", *args)
+    names = subprocess.check_output(["nm", "target/release/libsymbfitrs.so"], cwd=ROOT, text=True)
+    functions = re.findall(r"^(\w+) [tT] (.+)$", names, re.MULTILINE)
+    pins = re.findall(r'\((\d+), "(.+)"\)', (ROOT / "build.rs").read_text())
+    assert pins
+    wrong = []
+    for want, name in pins:
+        found = [int(at, 16) % 64 for at, symbol in functions if fnmatchcase(symbol, f"*{name}*")]
+        if found != [int(want)]:
+            wrong.append(f"{name}: expected one function at {want}, found {found}")
+    assert not wrong, "Update FIT in build.rs:\n" + "\n".join(wrong)
 
 
 def install_wheel(wheel_dir: Path, venv: Path):
