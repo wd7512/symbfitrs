@@ -49,6 +49,11 @@ note.
    from the base commit, so this PR is measured on the old panel. The new panel takes effect
    for PRs opened or updated after the merge.
 
+## Area cases
+
+`bench/gate/areas.py` generates them, so there is no evidence file: edit `CASES`, check that
+each case solves, and re-pin `SHA256` to `workload.canonical` of the built rows.
+
 ## What changes when the panel does
 
 - **M and S aren't comparable across versions.** Each ledger entry records the panel's

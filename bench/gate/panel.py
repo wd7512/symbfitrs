@@ -49,6 +49,7 @@ import math
 from copy import deepcopy
 from pathlib import Path
 
+from . import areas
 from .quality import FINISHED, solved
 from .workload import (
     NOISE_SHA256,
@@ -102,7 +103,7 @@ FRONTIER_SHA256 = "594cae5c7557b88ad58192f592d59f184f8307198716ee3a7821904767023
 PANEL_V5_FILE_SHA256 = "7514d81ee18ae54d497160a696137135d7c7822fc228f9217062b036295b5dda"
 PANEL_V4_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa"
 PANEL_FILE_SHA256 = "df5896daac5c5ab5180636f4fa9d0798df2cbdc9750e5b5ff50e8f0b564dbb7e"
-PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256])
+PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256, areas.SHA256])
 
 
 def stratum(case_id: str) -> str:
@@ -249,7 +250,7 @@ def resolve(ids: list[str], workload: list[dict] | None = None) -> list[dict]:
 def stc_ids() -> set[str]:
     """IDs used for the quality signature, already resolved and checked in LTC."""
     spec = load()
-    return set(spec["stc"]) | set(spec["frontier_stc"])
+    return set(spec["stc"]) | set(spec["frontier_stc"]) | areas.stc_ids()
 
 
 def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
@@ -272,7 +273,7 @@ def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
     frontier = resolve(spec["frontier_stc"], workload) if stage == "stc" else resolved["frontier"]
     repeats = spec["repeats"]
     return {
-        "timed": [case | {"repeats": repeats[case["id"]]} for case in timed],
+        "timed": [case | {"repeats": repeats[case["id"]]} for case in timed] + areas.cases(stage),
         "frontier": frontier,
     }
 

@@ -186,3 +186,15 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
 2. Every change that does not claim a speed-up needs pooled M >= 0.998. The accuracy
    allowance (δ_acc) is gone. Speed mode's gain test now pools 4 runners.
 3. A PR that changes nothing in the build skips the speed test.
+
+### 6.8 Cases and a line for each area of the competitive map
+
+**Date:** 2026-12-22. Waits for the owner: merging it is the approval.
+
+1. 18 cases of the gate's own (`bench/gate/areas.py`) time what the panel lacked: large
+   dense, sparse, separable and structured models up to 504 parameters, and up to 200,000
+   observations. The larger sizes are timed in LTC only. Nothing above 1,000 parameters is
+   timed: one such fit takes several seconds.
+2. In LTC each area also needs pooled M >= 0.99.
+3. A speed-up may show in one area instead of overall (M >= 1.01, level 0.05 / areas), if
+   overall M still passes 0.998. Without this, a faster large model cannot pass as a speed-up.
