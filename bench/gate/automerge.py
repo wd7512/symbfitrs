@@ -2,7 +2,9 @@
 
 A PR that passed LTC merges automatically only if its gate mode is in ``MODES`` (a mode in
 which the gate proved a gain), every changed path is in ``ALLOWED``, no
-existing test is edited or removed, and every other check on the head commit passed. The
+existing test is edited or removed (the solver's own ``mod tests`` in src/ included), fewer
+than ``MAX_FAILED_BUILDS`` of its builds failed the gate, and every other check on the head
+commit passed. The
 owner's Q5 decision allows edits and routes only deleted or loosened assertions; a loosened
 assertion can't be told apart from a tightened one by path alone, so any change to an
 existing test routes to the owner.
@@ -36,6 +38,7 @@ from pathlib import Path
 MODES = ("speed", "accuracy", "simplify")
 ALLOWED = ("src/", "tests/", ".github/changes/")
 ALLOWED_FILES = ("CHANGELOG.md",)
+MAX_FAILED_BUILDS = 3
 
 
 def mode_reasons(mode: str) -> list[str]:
@@ -56,6 +59,55 @@ def path_reasons(files: list[dict]) -> list[str]:
         elif name.startswith("tests/") and status != "added":
             reasons.append(f"{name}: changes an existing test ({status})")
     return reasons
+
+
+def history_reasons(entries: list[dict], number: str) -> list[str]:
+    """A PR that has tried many builds may have got through on luck (ledger entries)."""
+    builds = {e["runtime"] for e in entries if str(e.get("pr")) == number and e["result"] == "fail"}
+    if len(builds) < MAX_FAILED_BUILDS:
+        return []
+    return [f"{len(builds)} builds of this PR failed the gate"]
+
+
+def inline_test_reasons(files: list[dict], read) -> list[str]:
+    """Changes inside a src/ file's ``mod tests``; ``read`` gives the base commit's text."""
+    reasons = []
+    for entry in files:
+        name = entry.get("previous_filename") or entry["filename"]
+        if not name.startswith("src/") or entry["status"] == "added":
+            continue
+        head, marker, _ = read(name).partition("\n#[cfg(test)]\nmod ")
+        if not marker:
+            continue
+        patch = entry.get("patch")
+        # A conditional attribute added anywhere above can switch the tests off.
+        if _touches(patch, head.count("\n") + 2) or any(map(GATED.search, _added(entry))):
+            reasons.append(f"{name}: changes the solver's own tests")
+    return reasons
+
+
+def _touches(patch: str | None, first: int) -> bool:
+    """Whether a patch changes anything at or after line ``first`` of the old file."""
+    if patch is None:
+        return True
+    line = 0
+    for text in patch.splitlines():
+        if hunk := HUNK.match(text):
+            line = int(hunk.group(1))
+        elif text.startswith("-"):
+            if line >= first:
+                return True
+            line += 1
+        elif text.startswith("+"):
+            if line > first:
+                return True
+        elif not text.startswith("\\"):
+            line += 1
+    return False
+
+
+HUNK = re.compile(r"@@ -(\d+)")
+GATED = re.compile(r"#!?\[\s*(?:cfg|cfg_attr|ignore)\b")
 
 
 def check_reasons(check_runs: list[dict], own_names: tuple[str, ...]) -> list[str]:

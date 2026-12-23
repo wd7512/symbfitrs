@@ -146,6 +146,27 @@ def test_content_scan_needs_the_patch():
     assert automerge.content_reasons([{"filename": "src/big.rs", "status": "modified"}])
 
 
+def test_changes_to_the_solvers_own_tests_go_to_the_owner():
+    base = "fn a() {}\n\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n"
+
+    def reasons(patch):
+        entry = {"filename": "src/a.rs", "status": "modified", "patch": patch}
+        return automerge.inline_test_reasons([entry], lambda name: base)
+
+    assert not reasons("@@ -1,2 +1,2 @@\n-fn a() {}\n+fn a() { b() }\n ")
+    assert reasons("@@ -4,3 +4,3 @@\n mod tests {\n-    fn t() {}\n+    fn t() { return; }\n }")
+    assert reasons("@@ -5,2 +5,3 @@\n     fn t() {}\n+    fn u() {}\n }")
+    assert reasons(None)
+    assert reasons("@@ -1,2 +1,3 @@\n+#[cfg(any())]\n fn a() {}\n ")
+
+
+def test_three_failed_builds_go_to_the_owner():
+    fails = [{"pr": 7, "runtime": str(i), "result": "fail"} for i in range(3)]
+    assert automerge.history_reasons(fails, "7")
+    assert not automerge.history_reasons(fails[:2] * 2, "7")
+    assert not automerge.history_reasons(fails, "8")
+
+
 def test_auto_merge_waits_for_every_other_check():
     runs = [
         {"name": "static", "status": "completed", "conclusion": "success"},

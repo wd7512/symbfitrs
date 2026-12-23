@@ -53,8 +53,7 @@ note.
 
 - **M and S aren't comparable across versions.** Each ledger entry records the panel's
   digest (`panel`), so compare entries only within one version.
-- **Failed builds may be tried again.** The ledger rejects a build only for a failure on the
-  same panel. A new panel is a new test.
+- **Failed builds stay failed.** A new panel is no second try (DECISIONS §6.9).
 - **The pre-release check uses the new panel for both sides.** It runs base and candidate
   on the current panel, so a release made right after a panel change still compares like
   with like.
