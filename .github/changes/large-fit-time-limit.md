@@ -1,1 +1,1 @@
-A large, ill-conditioned fit (thousands of exponential terms) now returns its best point within `budget_ms`, with status `deadline`, instead of starting a linear algebra step that cannot be interrupted or finished in time.
+A large, ill-conditioned fit (thousands of exponential terms) no longer starts a linear algebra step that it expects cannot finish within `budget_ms`; it returns its best point with status `deadline`. A step can still overrun the budget when it runs slower than expected.
