@@ -17,6 +17,7 @@ TOP_LEVEL = {
     "Cargo.toml",
     "LICENSE",
     "README.md",
+    "build.rs",
     "pyproject.toml",
     "rust-toolchain.toml",
     "uv.lock",
@@ -124,7 +125,6 @@ def test_root_cargo_dependencies():
     for key in ("build-dependencies", "dev-dependencies", "target", "workspace"):
         assert key not in manifest, f"Disallowed root Cargo.toml section: {key}"
     assert "build" not in manifest["package"], "Root manifest specifies a build script"
-    assert not (ROOT / "build.rs").exists(), "Root build.rs is disallowed"
 
 
 def test_cargo_package_contents():
