@@ -15,6 +15,8 @@ pub const TAU: f64 = 1e-3;
 pub const LOSS_FLOOR: f64 = 1e-32;
 /// Relative distance to restart from when a fit ends at a square root of 0.
 pub const NUDGE: f64 = 0.01;
+/// Share of the loss a restart must remove before its status replaces the first one.
+pub const REAL_GAIN: f64 = 1e-6;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
 

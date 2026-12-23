@@ -14,7 +14,7 @@
 use nalgebra::DVector;
 use std::sync::Arc;
 
-use crate::constants::NUDGE;
+use crate::constants::{NUDGE, REAL_GAIN};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::full::{solve_maybe, z_space, FullLsq};
@@ -59,7 +59,7 @@ pub(crate) fn fit_checked(
 ) -> Status {
     let status = fit_with(prob, theta0, tr, opts);
     let has_root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
-    if status != Status::Converged || !prob.f.0.ops.iter().any(has_root) {
+    if status != Status::Converged || tr.reason == "exact" || !prob.f.0.ops.iter().any(has_root) {
         return status;
     }
     leave_root(prob, tr, opts).unwrap_or(status)
@@ -75,7 +75,9 @@ fn leave_root(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> Option<Statu
     }
     clamp_start(&mut start, &Some(opts.clone()));
     let again = fit_with(prob, &start, tr, opts);
-    if tr.best_loss < before {
+    // A gain this small, or within rounding of the data, doesn't change the status.
+    let size = prob.y_eff.iter().map(|y| y * y).sum::<f64>() * prob.inv_scale;
+    if before - tr.best_loss > REAL_GAIN * before + f64::EPSILON * size {
         return Some(again);
     }
     tr.reason = reason;
@@ -346,6 +348,16 @@ mod tests {
             let (_, tr, status) = run(expr, x.clone(), y, &p0);
             assert_eq!(status, Status::Converged, "{expr}");
             assert_eq!(tr.best_loss < 1e-20, solved, "{expr}: {}", tr.best_loss);
+        }
+        // Running out of evaluations in the restart doesn't undo a right answer.
+        for limit in 1..40 {
+            let end = |solve: fn(&mut Problem, &[f64], &mut Tracker, &Opts) -> Status| {
+                let mut prob = problem("a*sqrt(b*x) + c", x.clone(), y(line));
+                let mut tr = Tracker::new(1000.0, prob.inv_scale);
+                tr.max_nfev = Some(limit);
+                solve(&mut prob, &[1.0; 3], &mut tr, &Opts::default())
+            };
+            assert_eq!(end(fit_checked), end(fit_with), "{limit}");
         }
     }
 }
