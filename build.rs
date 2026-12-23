@@ -61,7 +61,11 @@ const FIT: [(u32, &str); 52] = [
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let var = |name| std::env::var(name).unwrap_or_default();
-    if var("CARGO_CFG_TARGET_ARCH") != "x86_64" || var("CARGO_CFG_TARGET_OS") != "linux" {
+    let target = var("CARGO_CFG_TARGET_ARCH") + "-" + &var("CARGO_CFG_TARGET_OS");
+    // Only the Python library is laid out, and the gold and mold linkers cannot read the script.
+    let linker = var("CARGO_ENCODED_RUSTFLAGS") + &var("RUSTC_LINKER");
+    let unreadable = linker.contains("gold") || linker.contains("mold");
+    if target != "x86_64-linux" || var("CARGO_FEATURE_PYTHON").is_empty() || unreadable {
         return;
     }
     let place = |(offset, name)| format!(". = ALIGN(64) + {offset}; *(.text.*{name}*)\n");
@@ -70,5 +74,5 @@ fn main() {
         format!("SECTIONS {{ .text.fit : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;");
     let path = var("OUT_DIR") + "/fit.ld";
     std::fs::write(&path, script).expect("write the linker script");
-    println!("cargo:rustc-link-arg-cdylib=-Wl,-T,{path}");
+    println!("cargo:rustc-link-arg-cdylib=-T{path}");
 }
