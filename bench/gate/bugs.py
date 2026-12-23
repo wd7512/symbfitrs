@@ -1,0 +1,89 @@
+"""One gate case per solver bug whose symptom is a wrong or unfinished fit (issues 327-330).
+
+Each starts unsolved and counts towards S once its bug is fixed, so bringing a bug back
+lowers S. They are judged on quality only, never timed, and stay outside ``PANEL_SHA256``:
+adding one must not reopen a build the ledger has failed. Each has known parameters, so a
+wrong answer cannot pass whatever loss or status the build reports.
+
+Crashes (332) would end the whole gate run and a wrong status label (331) changes no solved
+count, so those bugs belong in ordinary tests.
+"""
+
+from dataclasses import asdict
+
+import numpy as np
+
+from .workload import Case, canonical
+
+SHA256 = "7954a89da954ad9a299feaabfb382bc2117f0c0a71f806966650fb567104324c"
+BUDGET_MS = 25.0
+
+
+def _case(name, expr, x, y, p0, truth, target=1e-12):
+    return asdict(
+        Case(f"bug/{name}", expr, x.tolist(), y.tolist(), p0, target, BUDGET_MS, truth=truth)
+    )
+
+
+def cases() -> list[dict]:
+    """The bug cases, noise-free, checked against ``SHA256``."""
+    t = np.linspace(0.0, 10.0, 50)
+    seconds = 1.7e9 + 60.0 * np.arange(100)
+    angle = np.linspace(-4.0, 4.0, 81)
+    rows = [
+        _case(
+            "327-timestamps",
+            "a*x + b",
+            seconds,
+            0.002 * seconds - 3.4e6,
+            [1.0, 1.0],
+            [0.002, -3.4e6],
+        ),
+        _case(
+            "328-sqrt-threshold",
+            "a*sqrt(max(x - c, 0)) + b",
+            t,
+            2.0 * np.sqrt(np.maximum(t - 3.05, 0.0)) + 0.1,
+            [1.0, 1.0, 1.0],
+            [2.0, 3.05, 0.1],
+        ),
+        _case(
+            "328-sqrt-at-zero", "sqrt(b*x) + c", t, np.sqrt(1.5 * t) + 0.7, [1.0, 1.0], [1.5, 0.7]
+        ),
+        _case(
+            "329-tiny-y",
+            "a*exp(-b*x) + c",
+            t,
+            2e-15 * np.exp(-0.7 * t) + 3e-16,
+            [1e-15, 0.3, 0.0],
+            [2e-15, 0.7, 3e-16],
+            target=1e-40,
+        ),
+        _case(
+            "330-step",
+            "a*step(x - c) + b",
+            t,
+            2.0 * (t > 4.05) + 1.0,
+            [1.0, 4.05, 0.0],
+            [2.0, 4.05, 1.0],
+        ),
+        _case(
+            "330-sign",
+            "a*sign(x - c) + b",
+            t,
+            2.0 * np.sign(t - 4.05) + 1.0,
+            [1.0, 4.05, 0.0],
+            [2.0, 4.05, 1.0],
+        ),
+        _case(
+            "330-wrap",
+            "wrap(c*x)",
+            angle,
+            (2.3 * angle + np.pi) % (2 * np.pi) - np.pi,
+            [2.25],
+            [2.3],
+        ),
+    ]
+    if canonical(rows) != SHA256:
+        raise ValueError("the bug cases changed: re-pin SHA256")
+    return rows
