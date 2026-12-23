@@ -191,7 +191,7 @@ def test_stc_signature_uses_pinned_subset():
 
 
 def test_adding_bug_cases_leaves_the_ledger_key_alone():
-    assert panel.PANEL_SHA256 == canonical([panel.PANEL_V5_SHA256, NOISE_SHA256])
+    assert canonical([panel.PANEL_V5_SHA256, NOISE_SHA256]) == panel.PANEL_SHA256
 
 
 def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):
