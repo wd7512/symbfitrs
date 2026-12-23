@@ -27,3 +27,6 @@ pub mod tape;
 pub mod tracker;
 
 pub use driver::{compile, fit_many, CompiledModel as Model, Data, FitJob, FitOptions, FitResult};
+
+// 32 bytes of padding, experiment only
+std::arch::global_asm!(".section .text.aaa_pad,\"axR\",@progbits\n.p2align 4\nsymbfitrs_pad:\n.zero 32, 0x90\n.text");
