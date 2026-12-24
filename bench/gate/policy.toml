@@ -39,7 +39,7 @@ passes = 10
 # `Gate: fix` (allowance.py): until dev is at `until`, a bug fix needs only pooled M >= pass_m
 # against `anchor`. 1% in all, however many fixes use it (owner: see DECISIONS §6.11).
 [allowance]
-anchor = "v0.4.1"
+anchor = "6d42b23256b8bb4d13393c557e5e456daf793532"  # v0.4.1; a tag could move
 pass_m = 0.99
 until = "0.5.0"
 

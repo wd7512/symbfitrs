@@ -36,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import allowance, fingerprint, ledger
+from . import allowance, bugs, fingerprint, ledger
 from .panel import PANEL_SHA256, stage_cases, stc_ids
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature, unconverged
@@ -212,7 +212,11 @@ def quality_failures(mode, q, delta_loc):
     failures = [f"panel case lost: {case}" for case in q["lost"]]
     if q["s_cand"] < q["s_base"]:
         failures.append(f"solved count S fell: {q['s_base']} -> {q['s_cand']}")
-    if mode == "accuracy" and q["s_cand"] <= q["s_base"]:
+    # A "stuck" case can be met by the word "stalled" alone, so it is no accuracy gain: only
+    # fix mode, which also guards "converged", may count it.
+    stuck = {c["id"] for c in bugs.cases() if c.get("stuck")}
+    rise = q["s_cand"] - q["s_base"] - len(stuck & set(q.get("gained", ())))
+    if mode == "accuracy" and rise <= 0:
         failures.append(f"accuracy mode needs S to rise ({q['s_base']} -> {q['s_cand']})")
     if mode == "speed" and q["runtime_base"] == q["runtime_cand"]:
         failures.append("speed mode needs a code change; the build is byte-identical")

@@ -74,7 +74,7 @@ def combine(summaries: list[dict]) -> dict:
     failures = list(dict.fromkeys(f for s in summaries for f in s.get("failures", [])))
     results = {s.get("result") for s in timed}
     # The bases may differ: under `Gate: fix` runners time the anchor and quality judges dev.
-    bases = {s["quality"]["runtime_base"] for s in timed}
+    bases = {s["quality"]["runtime_base"] for s in (timed if first["mode"] == "fix" else summaries)}
     candidates = {s["quality"]["runtime_cand"] for s in summaries}
     if len(checks) != 1:
         failures.append(f"{len(checks)} quality summaries, expected 1")

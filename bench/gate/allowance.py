@@ -32,7 +32,7 @@ def failures(q: dict) -> list[str]:
     until = POLICY["allowance"]["until"]
     if _parts(dev_version()) >= _parts(until):
         return [f"the {MODE} allowance ended with {until}: use another gate mode"]
-    out = [f"bug case lost: {c}" for c in q.get("lost_frontier", ()) if c.startswith("bug/")]
+    out = [f"case lost: {c}" for c in q.get("lost_frontier", ())]
     # Calling right answers "stalled" must not pass as a fix for wrong "converged" labels.
     out += [f"right answer no longer converged: {c}" for c in q.get("unconverged", ())]
     if not any(c.startswith("bug/") for c in q.get("gained", ())):
