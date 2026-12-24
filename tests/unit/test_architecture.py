@@ -54,8 +54,9 @@ BUDGETS = {
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
     # +4 (#349): the start's loss when even the first step can't finish in time.
     "src/driver.rs": 404,
+    # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
     # +20 (#349): no matrix work that can't finish in time.
-    "src/linalg.rs": 340,
+    "src/linalg.rs": 342,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
