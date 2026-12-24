@@ -1,0 +1,1 @@
+Fits now search for the place of a `step` or `sign`, such as `c` in `a*step(x - c) + b` (#351). A start on the wrong side of a data point used to end `converged` at a wrong answer. Only these fits take longer.

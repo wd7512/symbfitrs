@@ -650,7 +650,7 @@ pub(crate) fn staged_start(
     // candidate: only then is the actual-model pair (clamped candidate, clamped
     // start) evaluated, so an unbounded fit pays no extra residual pass.
     let mut clamped = cand.clone();
-    crate::fit::clamp_start(&mut clamped, opts);
+    crate::fit::clamp_start(&mut clamped, opts.as_ref());
     if clamped != cand {
         cand = clamped;
         let mut buf = vec![0.0; prob.m];

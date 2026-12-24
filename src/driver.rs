@@ -202,7 +202,7 @@ fn try_tanh_start(
     let Some(mut cand) = crate::tanh_init::start(prob, y, w.as_deref(), *sign, dl) else {
         return;
     };
-    clamp_start(&mut cand, opts);
+    clamp_start(&mut cand, opts.as_ref());
     let mut buf = vec![0.0; prob.m];
     let sc = prob.residual(&cand, &mut buf);
     let s0 = prob.residual(theta0, &mut buf);
@@ -343,7 +343,7 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
         if xf.is_some_and(|spec| !valid_trial(spec, s)) {
             return Err("start outside a transformed parameter's domain".into());
         }
-        clamp_start(s, &opts);
+        clamp_start(s, opts.as_ref());
     }
     // Work-limited fits count every evaluation, so the uncounted estimator
     // starts below must not run for them: their spectral/tanh gates stay off
