@@ -46,6 +46,10 @@ pub const NORMAL_PIVOT_RATIO: f64 = 1e-5;
 
 // Expressions and special functions (`expr`, `special`).
 
+/// Expressions up to this many bytes can't nest too deep for any thread's stack.
+pub const SHORT_EXPR: usize = 1024;
+/// Stack to compile a longer one with, per byte. A level of nesting takes less.
+pub const STACK_PER_BYTE: usize = 4096;
 /// Constant integer exponents up to this magnitude become repeated multiplication (powi).
 pub const POWI_MAX: f64 = 64.0;
 /// erfcx(x) switches from exp(x²)·erfc(x) to the continued fraction at this x.

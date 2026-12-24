@@ -599,3 +599,13 @@ def test_quotient_by_an_infinite_power_has_a_finite_derivative():
     assert r.status == "converged" and r.loss < 1e-20
     # a/(u**-p + 1) = a - a/(u**p + 1), so (-a, c, -p, a + b) fits as well: compare the curve
     np.testing.assert_allclose(m.predict(x, r.params), y, atol=1e-12)
+
+
+def test_deeply_nested_formulas_fit_alone_and_in_a_pool():
+    n = 30_000
+    m = sf.compile("(" * n + "a*x" + "+1)" * n, variables=["x"], params=["a"])
+    x = np.linspace(0, 1, 20)
+    y = 2 * x + n
+    np.testing.assert_allclose(m.fit(x, y).params, [2], rtol=1e-6)
+    expr = "sin(" * n + "a*x" + ")" * n
+    assert sf.Pool().fit_many([(expr, x, x)], progress=False)[0].status != "error"

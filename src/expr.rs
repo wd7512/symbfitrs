@@ -382,7 +382,7 @@ impl Graph {
     }
 
     /// Rebuild `id` with parameters in `zero` replaced by 0.
-    fn zeroed(&mut self, id: Id, zero: &[bool], memo: &mut HashMap<Id, Id>) -> Id {
+    fn zeroed(&mut self, id: Id, zero: &[usize], memo: &mut HashMap<Id, Id>) -> Id {
         if let Some(&r) = memo.get(&id) {
             return r;
         }
@@ -392,7 +392,7 @@ impl Graph {
                 let b = self.zeroed(b, zero, memo);
                 self.select(c, a, b)
             }
-            Node::Param(k) if zero[k as usize] => self.c(0.0),
+            Node::Param(k) if zero.contains(&(k as usize)) => self.c(0.0),
             Node::Const(_) | Node::Var(_) | Node::Param(_) => id,
             Node::Un(op, a) => {
                 let a = self.zeroed(a, zero, memo);
@@ -416,12 +416,8 @@ impl Graph {
         if linear.len() < 4 || linear.len() == grads.len() {
             return None;
         }
-        let outputs: Vec<_> = grads
-            .iter()
-            .copied()
-            .enumerate()
-            .filter_map(|(j, derivative)| (!linear.contains(&j)).then_some(derivative))
-            .collect();
+        let nonlinear = (0..grads.len()).filter(|j| !linear.contains(j));
+        let outputs: Vec<_> = nonlinear.map(|j| grads[j]).collect();
         Some(Arc::new(self.program(&outputs)))
     }
 
@@ -760,21 +756,11 @@ impl Parser<'_> {
 }
 
 /// The separable tape `[c, Φ_0, …]` for `f`, or `None` without linear parameters.
-fn separable_program(
-    g: &mut Graph,
-    f: Id,
-    grads: &[Id],
-    linear: &[usize],
-    n: usize,
-) -> Option<Program> {
+fn separable_program(g: &mut Graph, f: Id, grads: &[Id], linear: &[usize]) -> Option<Program> {
     if linear.is_empty() {
         return None;
     }
-    let mut zero = vec![false; n];
-    for &k in linear {
-        zero[k] = true;
-    }
-    let c = g.zeroed(f, &zero, &mut HashMap::new());
+    let c = g.zeroed(f, linear, &mut HashMap::new());
     let mut outs = vec![c];
     outs.extend(linear.iter().map(|&k| grads[k]));
     Some(g.program(&outs))
@@ -807,12 +793,27 @@ pub fn compile(
     variables: &[String],
     params: Option<&[String]>,
 ) -> Result<Compiled, String> {
+    let compile = || compile_here(expr, variables, params);
+    if expr.len() <= SHORT_EXPR {
+        return compile();
+    }
+    // Nesting recurses, so a long expression gets a thread with stack to match.
+    let thread = std::thread::Builder::new().stack_size(expr.len().saturating_mul(STACK_PER_BYTE));
+    std::thread::scope(|s| match thread.spawn_scoped(s, compile) {
+        Ok(thread) => thread.join().expect("compiling does not panic"),
+        Err(e) => Err(format!("the expression is too long: {e}")),
+    })
+}
+
+fn compile_here(
+    expr: &str,
+    variables: &[String],
+    params: Option<&[String]>,
+) -> Result<Compiled, String> {
     let mut g = Graph::default();
     let toks = lex(expr)?;
-    if let Some(p) = params {
-        if let Some(v) = p.iter().find(|p| variables.contains(p)) {
-            return Err(format!("{v:?} is both a variable and a parameter"));
-        }
+    if let Some(v) = params.and_then(|p| p.iter().find(|p| variables.contains(p))) {
+        return Err(format!("{v:?} is both a variable and a parameter"));
     }
     let mut ps = Parser {
         toks,
@@ -837,9 +838,8 @@ pub fn compile(
         .collect();
 
     let linear = g.linear_params(f, &grads);
-    let sep = separable_program(&mut g, f, &grads, &linear, n);
-    let mut fj_out = vec![f];
-    fj_out.extend(&grads);
+    let sep = separable_program(&mut g, f, &grads, &linear);
+    let fj_out = [&[f], &grads[..]].concat();
     let model = Arc::new(g.program(&[f]));
     let spectral = crate::spectral::detect(&model, n);
     let shape = crate::shape_start::detect(&model, variables.len(), n);
@@ -858,7 +858,7 @@ pub fn compile(
 
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
-use crate::constants::POWI_MAX;
+use crate::constants::{POWI_MAX, SHORT_EXPR, STACK_PER_BYTE};
 
 #[cfg(test)]
 mod tests {
@@ -975,5 +975,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn deep_nesting_and_long_chains_compile() {
+        for (open, close) in [
+            ("(", "+1)"),
+            ("sin(", ")"),
+            ("-", ""),
+            ("x^", ""),
+            ("b+x*(", ")"),
+            ("max(x,b+x/(", "))"),
+            ("where(x>0,", ",1)"),
+        ] {
+            // The shorter one nests as deep as the caller's stack ever has to hold.
+            for depth in [SHORT_EXPR / (open.len() + close.len()), 30_000] {
+                let nested = format!("{}a{}", open.repeat(depth), close.repeat(depth));
+                assert!(compile(&nested, &vars(), None).is_ok(), "{open}");
+            }
+        }
+        let chain = "a".to_string() + &"*(b + x)".repeat(50_000);
+        assert!(compile(&chain, &vars(), None).is_ok());
+        assert!(compile(&"(".repeat(100_000), &vars(), None).is_err());
     }
 }
