@@ -665,6 +665,25 @@ pub(crate) fn staged_start(
     *theta0 = cand;
 }
 
+/// For a `model` with a square root that has a parameter inside: whether anything in the model
+/// can bend, as `max(x - c, 0)` does. `None` for other models.
+pub(crate) fn root(model: &Program) -> Option<bool> {
+    let mut varies = Vec::with_capacity(model.ops.len());
+    let root = model.ops.iter().any(|op| {
+        let mut moves = matches!(op, Op::Param(_));
+        op.visit_args(|r| moves |= varies[r as usize]);
+        varies.push(moves);
+        moves && matches!(op, Op::Un(Un::Sqrt, _))
+    });
+    let bend = |op: &Op| {
+        matches!(
+            op,
+            Op::Bin(Bin::Max | Bin::Min, ..) | Op::Un(Un::Abs, _) | Op::Select(..)
+        )
+    };
+    root.then(|| model.ops.iter().any(bend))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

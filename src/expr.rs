@@ -798,6 +798,8 @@ pub struct Compiled {
     pub(crate) spectral: Option<crate::spectral::Detected>,
     /// Recognised single-variable shape for structural starts; None otherwise.
     pub(crate) shape: Option<crate::shape_start::Shape>,
+    /// `Some` when a square root has a parameter inside: whether the model can also bend.
+    pub(crate) root: Option<bool>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -838,12 +840,12 @@ pub fn compile(
 
     let linear = g.linear_params(f, &grads);
     let sep = separable_program(&mut g, f, &grads, &linear, n);
-    let mut fj_out = vec![f];
-    fj_out.extend(&grads);
+    let fj_out = [&[f], &grads[..]].concat();
     let model = Arc::new(g.program(&[f]));
     let spectral = crate::spectral::detect(&model, n);
     let shape = crate::shape_start::detect(&model, variables.len(), n);
     Ok(Compiled {
+        root: crate::shape_start::root(&model),
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),

@@ -13,7 +13,7 @@
 
 use nalgebra::DVector;
 
-use crate::constants::SMALL_Y;
+use crate::constants::{NUDGE, REAL_GAIN, SMALL_Y};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::full::{solve_maybe, z_space, FullLsq};
@@ -21,24 +21,65 @@ use crate::solvers::varpro::{route, solve_linear, solve_separable, Route};
 use crate::solvers::Status;
 use crate::tracker::Tracker;
 
-/// Fit `prob` from `theta0` under `tr`'s deadline.
+/// Fit `prob` from `theta0` under `tr`'s deadline, without looking for a stuck square root.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    fit_checked(prob, theta0, tr, &Opts::default())
+    fit_checked(prob, theta0, tr, &Opts::default(), None)
 }
 
-/// `fit_with`, then on with small data that stopped too soon.
+/// `fit_with`, then on with a fit that stopped too soon: stuck at a square root of 0, where the
+/// slope is infinite or has a kink, or small data.
 #[inline(never)]
 pub(crate) fn fit_checked(
     prob: &mut Problem,
     theta0: &[f64],
     tr: &mut Tracker,
     opts: &Opts,
+    root: Option<bool>,
 ) -> Status {
     let mut status = fit_with(prob, theta0, tr, opts);
     if status == Status::Converged && prob.y_eff.iter().all(|y| y.abs() < SMALL_Y) {
         status = finish_small(prob, tr, opts);
     }
+    if let Some(bends) = root.filter(|_| status == Status::Converged && tr.reason != "exact") {
+        status = leave_root(prob, tr, opts, bends).unwrap_or(status);
+    }
     status
+}
+
+/// At a minimum no small step lowers the loss. If one does, carry on from there. Most fits are
+/// stuck where a parameter is 0, so those step on their own. Without one only a model that
+/// `bends` can be stuck. Linear parameters are solved for, so they never step.
+#[cold]
+fn leave_root(prob: &mut Problem, tr: &mut Tracker, opts: &Opts, bends: bool) -> Option<Status> {
+    let best = tr.best_theta.clone()?;
+    let (reason, before, limit) = (tr.reason, tr.best_loss, tr.max_nfev);
+    let zero = |i: &usize| best[*i].abs() < NUDGE * NUDGE;
+    let mut moved = prob.nonlin.clone();
+    if moved.iter().any(zero) {
+        moved.retain(zero);
+    } else if !bends {
+        return None;
+    }
+    let size = prob.y_eff.iter().map(|y| y * y).sum::<f64>() * prob.inv_scale;
+    for step in [NUDGE, -NUDGE] {
+        let mut start = best.clone();
+        let mut push = |i: usize| start[i] += (best[i].abs() + 0.1) * [step, -step][i % 2];
+        moved.iter().for_each(|&i| push(i));
+        clamp_start(&mut start, &Some(opts.clone()));
+        // One evaluation, then the whole fit if it helps.
+        tr.max_nfev = Some(limit.map_or(tr.nfev + 1, |l| l.min(tr.nfev + 1)));
+        fit_with(prob, &start, tr, opts);
+        tr.max_nfev = limit;
+        if tr.best_loss < before {
+            let again = fit_with(prob, &tr.best_theta.clone()?, tr, opts);
+            // A gain this small, or within rounding of the data, doesn't change the status.
+            if before - tr.best_loss > REAL_GAIN * before + f64::EPSILON * size {
+                return Some(again);
+            }
+        }
+    }
+    tr.reason = reason;
+    None
 }
 
 /// Carry on from tiny data's answer: the solver's limits and its scale for a flat column are partly
@@ -316,6 +357,74 @@ mod tests {
     }
 
     #[test]
+    fn a_fit_stuck_at_a_square_root_of_zero_starts_again_nearby() {
+        let x: Vec<f64> = (0..=50).map(|i| f64::from(i) * 0.1).collect();
+        let y = |truth: fn(f64) -> f64| x.iter().map(|&x| truth(x)).collect::<Vec<_>>();
+        let line = |x: f64| 3.0 * x.sqrt() + 0.7;
+        let late = |x: f64| 3.0 * (x - 2.05).max(0.0).sqrt() + 0.7;
+        let tent = |x: f64| 3.0 * (x - 2.05).abs().sqrt() + 0.7;
+        let curve = |x: f64| x * (2.25 + 0.16 * x * x).sqrt() + 0.2;
+        for (expr, y, p0, solved) in [
+            // Zero is a kink, not a minimum.
+            ("a*sqrt(b*b*x) + c", y(line), [1.0, 0.0, 0.0], true),
+            ("sqrt((a*x)^2 + (b*x*x)^2) + c", y(curve), [0.0; 3], true),
+            // Stuck at a bend, with no parameter at 0.
+            ("a*sqrt(max(x - c, 0)) + b", y(late), [3.0, 1.2, 0.0], true),
+            ("a*sqrt(abs(x - c)) + b", y(tent), [3.0, 1.2, 0.0], true),
+            // The step helps, and nothing after it does.
+            ("a*sqrt(abs(x - c)) + b", y(tent), [0.0; 3], false),
+            // Right at the first solve: stays converged.
+            ("a*sqrt(b*x) + c", y(line), [1.0; 3], true),
+            // A real minimum short of the best answer: also stays converged.
+            (
+                "a*sqrt(max(x - c, 0)) + b",
+                y(line),
+                [1.0, 4.95, 0.0],
+                false,
+            ),
+        ] {
+            let root = compile(expr, &["x".into()], None).unwrap().root;
+            let mut prob = problem(expr, x.clone(), y);
+            let mut tr = Tracker::new(1000.0, prob.inv_scale);
+            tr.trace = Some(vec![]);
+            let status = fit_checked(&mut prob, &p0, &mut tr, &Opts::default(), root);
+            assert_eq!(status, Status::Converged, "{expr}");
+            assert_eq!(tr.trace.unwrap().last(), tr.best_theta.as_ref(), "{expr}");
+            assert_eq!(tr.best_loss < 1e-20, solved, "{expr}: {}", tr.best_loss);
+        }
+        // Running out of evaluations in the restart doesn't undo a right answer.
+        for limit in 1..40 {
+            let end = |solve: fn(&mut Problem, &[f64], &mut Tracker, &Opts) -> Status| {
+                let mut prob = problem("a*sqrt(b*x) + c", x.clone(), y(line));
+                let mut tr = Tracker::new(1000.0, prob.inv_scale);
+                tr.max_nfev = Some(limit);
+                solve(&mut prob, &[1.0; 3], &mut tr, &Opts::default())
+            };
+            assert_eq!(
+                end(|p, t, tr, o| fit_checked(p, t, tr, o, Some(true))),
+                end(fit_with)
+            );
+        }
+    }
+
+    #[test]
+    fn tiny_parameters_are_not_stuck_at_a_square_root_of_zero() {
+        let x: Vec<f64> = (0..40).map(|i| f64::from(i) * 5.0 / 39.0).collect();
+        let y = |x: &f64| 1e-20 * (3.0 * (x - 2.05).max(0.0).sqrt() + 0.7);
+        let y = x.iter().map(y).collect();
+        let mut prob = problem("a*sqrt(max(x - c, 0)) + b", x, y);
+        let mut tr = Tracker::new(1000.0, prob.inv_scale);
+        let (lower, upper) = (Some(vec![0.0; 3]), Some(vec![50.0; 3]));
+        let opts = Opts {
+            lower,
+            upper,
+            ..Opts::default()
+        };
+        fit_checked(&mut prob, &[3.0, 1.2, 0.0], &mut tr, &opts, Some(true));
+        assert!((tr.best_theta.unwrap()[1] - 2.05).abs() < 0.01);
+    }
+
+    #[test]
     fn small_valued_data_is_fitted_to_the_same_relative_accuracy() {
         let x: Vec<f64> = (0..50).map(|i| f64::from(i) * 0.1).collect();
         for scale in [1e-150, 1e-28, 1e-17, 1.0, 1e17, 1e150] {
@@ -339,7 +448,7 @@ mod tests {
                     upper,
                     ..Opts::default()
                 };
-                let status = fit_checked(&mut prob, &p0, &mut tr, &opts);
+                let status = fit_checked(&mut prob, &p0, &mut tr, &opts, None);
                 assert_eq!(status, Status::Converged, "{scale} {p0:?}");
                 let loss = tr.best_loss / (scale * scale);
                 assert!(loss < 1e-16, "{scale} {p0:?}: {loss}");
