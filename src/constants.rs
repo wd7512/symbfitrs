@@ -25,8 +25,6 @@ pub const GOOD_FIT: f64 = 0.1;
 pub const Y_ROUNDING: f64 = 1e-14;
 /// Relative distance at which to look for a lower loss beside a converged square root fit.
 pub const NUDGE: f64 = 0.01;
-/// Most bend positions such a fit is tried at, so the cost stays small.
-pub const MAX_BENDS: usize = 2;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
 

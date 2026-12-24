@@ -799,7 +799,7 @@ pub struct Compiled {
     /// Recognised single-variable shape for structural starts; None otherwise.
     pub(crate) shape: Option<crate::shape_start::Shape>,
     /// A linear parameter is inside a jump, so fits check their answer against the real model.
-    pub(crate) checks: (bool, Vec<(usize, bool)>),
+    pub(crate) checks: (bool, Option<bool>),
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default

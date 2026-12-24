@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use crate::constants::{GOOD_FIT, MAX_BENDS, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
+use crate::constants::{GOOD_FIT, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
 use crate::fit::{clamp_start, fit_with};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
@@ -23,41 +23,18 @@ fn has_jump(model: &Program, linear: &[usize]) -> bool {
     })
 }
 
-/// The parameters inside a square root, each with whether it moves a bend over the data there,
-/// as `c` does in `sqrt(max(x - c, 0))`. Trying every bend of a large model would cost too much,
-/// so past `MAX_BENDS` none is marked.
-fn roots(model: &Program) -> Vec<(usize, bool)> {
-    let mut data = Vec::with_capacity(model.ops.len());
-    for op in &model.ops {
-        let mut on = matches!(op, Op::Var(_));
-        op.visit_args(|r| on |= data[r as usize]);
-        data.push(on);
-    }
-    // Back from the output: whether each operation is under a root, and under a bend.
-    let mut under = vec![(false, false); model.ops.len()];
-    let mut found = Vec::new();
-    for (i, op) in model.ops.iter().enumerate().rev() {
-        let (mut root, mut bend) = under[i];
-        root |= matches!(op, Op::Un(Un::Sqrt, _));
+/// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
+/// and, if there is a square root, whether anything can bend, as `max` does.
+pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, Option<bool>) {
+    let root = model.ops.iter().any(|op| matches!(op, Op::Un(Un::Sqrt, _)));
+    let bend = |op: &Op| {
         let turns = matches!(op, Op::Bin(Bin::Max | Bin::Min, ..) | Op::Un(Un::Abs, _));
-        bend |= data[i] && (turns || matches!(op, Op::Select(..)));
-        op.visit_args(|r| {
-            under[r as usize].0 |= root;
-            under[r as usize].1 |= bend;
-        });
-        if let (Op::Param(j), true) = (op, root) {
-            found.push((*j as usize, bend));
-        }
-    }
-    if found.iter().filter(|f| f.1).count() > MAX_BENDS {
-        found.iter_mut().for_each(|f| f.1 = false);
-    }
-    found
-}
-
-/// What `fit_checked` must know about `model`, besides the fit itself.
-pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, Vec<(usize, bool)>) {
-    (has_jump(model, linear), roots(model))
+        turns || matches!(op, Op::Select(..))
+    };
+    (
+        has_jump(model, linear),
+        root.then(|| model.ops.iter().any(bend)),
+    )
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -85,11 +62,13 @@ pub(crate) fn fit_checked(
     if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
     }
-    if !prob.checks.1.is_empty() {
+    if let Some(bends) = prob.checks.1 {
+        // A bend can hold a fit anywhere, so a small model that has one is tried everywhere.
+        let all = bends && prob.nonlin.len() <= 2;
         // Carry on from a lower loss beside the answer, a few times at most.
         for round in 0..4 {
             let stuck = status == Status::Converged && tr.reason != "exact";
-            if !(stuck && beside(prob, tr, &opts)) {
+            if !(stuck && beside(prob, tr, &opts, all)) {
                 break;
             }
             status = match tr.best_theta.clone().filter(|_| round < 3) {
@@ -105,10 +84,10 @@ pub(crate) fn fit_checked(
 }
 
 /// Whether the loss is lower right beside a converged answer, as it can be where a square root
-/// is 0 and the slope is infinite or has a kink. Only a parameter at 0, or one that moves a
-/// bend, is tried. A move counts as a step, so a trace keeps one row per step.
+/// is 0 and the slope is infinite or has a kink. A parameter at 0 is tried, or `all` of them. A move counts
+/// as a step, so a trace keeps one row per step.
 #[cold]
-fn beside(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> bool {
+fn beside(prob: &mut Problem, tr: &mut Tracker, opts: &Opts, all: bool) -> bool {
     let Some(best) = tr.best_theta.clone() else {
         return false;
     };
@@ -117,8 +96,8 @@ fn beside(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> bool {
         return false;
     }
     let trace = tr.trace.take();
-    for (i, bends) in prob.checks.1.clone() {
-        if !bends && best[i].abs() >= NUDGE * NUDGE {
+    for i in prob.nonlin.clone() {
+        if !all && best[i].abs() >= NUDGE * NUDGE {
             continue;
         }
         for step in [NUDGE, -NUDGE] {

@@ -133,7 +133,7 @@ pub struct Problem {
     fj: Tape,
     fj_nonlin: Option<Tape>,
     pub sep: Option<Tape>,
-    pub(crate) checks: (bool, Vec<(usize, bool)>),
+    pub(crate) checks: (bool, Option<bool>),
 }
 
 impl Problem {
@@ -180,7 +180,7 @@ impl Problem {
             fj_nonlin: c.fj_nonlin.as_ref().map(tape).transpose()?,
             sep: c.sep.as_ref().map(tape).transpose()?,
             x,
-            checks: c.checks.clone(),
+            checks: c.checks,
         })
     }
 
