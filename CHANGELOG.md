@@ -34,7 +34,9 @@ Least-squares solves are also slightly faster, with fewer allocations (#302).
 Known problems, also in 0.4.0:
 
 - A fit that gets stuck can still say `converged` (#331), most often from a poor start or with a
-  square root. Compare `loss` with your own tolerance, and try other starts.
+  square root. Some square root fits that 0.4.0 ended as `failure` or `stalled` now say
+  `converged` on the same wrong answer. Compare `loss` with your own tolerance, and try other
+  starts.
 - Formulas nested thousands of levels deep crash Python (#332), soonest in a `Pool`.
 
 ## 0.4.0 (2026-12-17)
