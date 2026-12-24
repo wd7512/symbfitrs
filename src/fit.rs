@@ -244,6 +244,55 @@ mod tests {
     }
 
     #[test]
+    fn a_lower_loss_beside_a_square_root_answer_is_not_converged() {
+        let x: Vec<f64> = (0..=50).map(|i| f64::from(i) * 0.1).collect();
+        let y = |truth: fn(f64) -> f64| x.iter().map(|&x| truth(x)).collect::<Vec<_>>();
+        let line = |x: f64| 3.0 * x.sqrt() + 0.7;
+        let late = |x: f64| 3.0 * (x - 2.05).max(0.0).sqrt() + 0.7;
+        let noisy = |x: f64| 3.0 * (x - 2.05).max(0.0).sqrt() + 0.7 + 0.02 * (37.0 * x).sin();
+        let flat = |x: f64| 3.0 * (x * x).sqrt() + 0.7;
+        for (expr, y, p0, want) in [
+            // Zero is a kink, not a minimum: carries on to the answer.
+            (
+                "a*sqrt(b*b*x) + c",
+                y(line),
+                [1.0, 0.0, 0.0],
+                Status::Converged,
+            ),
+            // Stuck at a bend, with no parameter at 0: carries on.
+            (
+                "a*sqrt(max(x - c, 0)) + b",
+                y(late),
+                [3.0, 1.2, 0.0],
+                Status::Converged,
+            ),
+            // Right answers stay converged: exact, noisy, and with a parameter that is truly 0.
+            ("a*sqrt(b*x) + c", y(line), [1.0; 3], Status::Converged),
+            (
+                "a*sqrt(max(x - c, 0)) + b",
+                y(noisy),
+                [3.0, 1.83, 0.7],
+                Status::Converged,
+            ),
+            (
+                "a*sqrt(x*x + c*c) + b",
+                y(flat),
+                [1.0, 1.0, 0.0],
+                Status::Converged,
+            ),
+        ] {
+            let (_, tr, status) = run(expr, x.clone(), y, &p0);
+            assert_eq!(status, want, "{expr} {p0:?}");
+            assert!(tr.best_loss < 1e-3, "{expr}: {}", tr.best_loss);
+        }
+        // Still beside a lower loss after carrying on: an honest "stalled".
+        let two = |x: f64| (2.0 * x).sqrt() + 1.5 * (x - 3.0).max(0.0).sqrt();
+        let model = "a*sqrt(b*x) + c*sqrt(max(x - d, 0))";
+        let p0 = [1.0, 2.6, 1.4, 2.3];
+        assert_eq!(run(model, x.clone(), y(two), &p0).2, Status::Stalled);
+    }
+
+    #[test]
     fn small_linear_terms_are_kept_and_dependent_ones_are_not() {
         let fit = |expr: &str, x: &[f64], y: &dyn Fn(f64) -> f64| {
             let y = x.iter().map(|&x| y(x)).collect();

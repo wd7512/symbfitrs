@@ -4,23 +4,40 @@
 
 use std::borrow::Cow;
 
-use crate::constants::{GOOD_FIT, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
-use crate::fit::fit_with;
+use crate::constants::{GOOD_FIT, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
+use crate::fit::{clamp_start, fit_with};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tape::{Op, Program, Un};
+use crate::tape::{Bin, Op, Program, Un};
 use crate::tracker::Tracker;
+
+/// Whether a parameter picked by `param` is inside an operation picked by `inside`.
+fn has_inside(model: &Program, param: impl Fn(u32) -> bool, inside: impl Fn(&Op) -> bool) -> bool {
+    let mut depends = Vec::with_capacity(model.ops.len());
+    model.ops.iter().any(|op| {
+        let mut on = matches!(*op, Op::Param(j) if param(j));
+        op.visit_args(|r| on |= depends[r as usize]);
+        depends.push(on);
+        on && inside(op)
+    })
+}
 
 /// Whether `model` has a `linear` parameter inside a jump.
 pub(crate) fn has_jump(model: &Program, linear: &[usize]) -> bool {
-    let mut depends = Vec::with_capacity(model.ops.len());
-    model.ops.iter().any(|op| {
-        let mut on = matches!(*op, Op::Param(j) if linear.contains(&(j as usize)));
-        op.visit_args(|r| on |= depends[r as usize]);
-        depends.push(on);
-        on && matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _))
-    })
+    let jump = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
+    has_inside(model, |j| linear.contains(&(j as usize)), jump)
+}
+
+/// For a `model` with a parameter inside a square root: whether anything in it can bend, as
+/// `max(x - c, 0)` does. `None` for other models.
+pub(crate) fn root(model: &Program) -> Option<bool> {
+    let bend = |op: &Op| {
+        let turns = matches!(op, Op::Bin(Bin::Max | Bin::Min, ..) | Op::Un(Un::Abs, _));
+        turns || matches!(op, Op::Select(..))
+    };
+    has_inside(model, |_| true, |op| matches!(op, Op::Un(Un::Sqrt, _)))
+        .then(|| model.ops.iter().any(bend))
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -48,7 +65,49 @@ pub(crate) fn fit_checked(
     if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
     }
+    if let Some(bends) = prob.root {
+        // Carry on from a lower loss beside the answer, a few times at most.
+        for round in 0..4 {
+            let stuck = status == Status::Converged && tr.reason != "exact";
+            if !(stuck && beside(prob, tr, &opts, bends)) {
+                break;
+            }
+            status = match tr.best_theta.clone().filter(|_| round < 3) {
+                Some(from) => fit_with(prob, &from, tr, &opts),
+                None => Status::Stalled,
+            };
+            if matches!(status, Status::Failure(_)) {
+                status = Status::Stalled;
+            }
+        }
+    }
     status
+}
+
+/// Whether the loss is lower right beside a converged answer, as it can be where a square root
+/// is 0 and the slope is infinite or has a kink. Most such answers have a parameter at 0; without
+/// one, only a model that `bends` can have them.
+#[cold]
+fn beside(prob: &mut Problem, tr: &mut Tracker, opts: &Opts, bends: bool) -> bool {
+    let Some(best) = tr.best_theta.clone() else {
+        return false;
+    };
+    if !bends && !prob.nonlin.iter().any(|&i| best[i].abs() < NUDGE * NUDGE) {
+        return false;
+    }
+    let (reason, before, limit) = (tr.reason, tr.best_loss, tr.max_nfev);
+    for i in prob.nonlin.clone() {
+        for step in [NUDGE, -NUDGE] {
+            let mut near = best.clone();
+            near[i] += (best[i].abs() + 0.1) * step;
+            clamp_start(&mut near, &Some(opts.clone()));
+            // One evaluation, within the caller's limit.
+            tr.max_nfev = Some(limit.map_or(tr.nfev + 1, |l| l.min(tr.nfev + 1)));
+            fit_with(prob, &near, tr, opts);
+        }
+    }
+    tr.max_nfev = limit;
+    better(prob, tr, before, reason)
 }
 
 /// Carry on from tiny data's answer: the solver's limits and its scale for a flat column are partly

@@ -134,6 +134,7 @@ pub struct Problem {
     fj_nonlin: Option<Tape>,
     pub sep: Option<Tape>,
     pub(crate) jumps: bool,
+    pub(crate) root: Option<bool>,
 }
 
 impl Problem {
@@ -181,6 +182,7 @@ impl Problem {
             sep: c.sep.as_ref().map(tape).transpose()?,
             x,
             jumps: c.jumps,
+            root: c.root,
         })
     }
 
