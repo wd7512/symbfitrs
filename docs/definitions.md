@@ -32,8 +32,8 @@ Derived flags:
   tolerance. A `stalled` fit is not a success, but its parameters may still be usable.
 - A **finite `loss`** always identifies usable best-so-far parameters, whatever the status.
 
-In a model with a square root, a parameter that changes no prediction when moved 1% either way
-(of its size plus 0.1) turns `converged` into `stalled`: the fit can't tell that it is at a
+In a model with a square root, a parameter that leaves the loss unchanged when moved 1% either
+way (of its size plus 0.1) turns `converged` into `stalled`: the fit can't tell that it is at a
 minimum. This happens **even when the curve fits the data well**, for example `c` in
 `a*sqrt(min(x, c)) + b` when `c` is past all the data. Exact answers keep `converged`, and so do
 parameters fixed by their bounds. A parameter inside `step`, `sign` or a condition is not asked,
