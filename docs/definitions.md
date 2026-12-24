@@ -25,6 +25,14 @@ Every fit that runs ends with exactly one `status`:
 malformed expression or `p0`). It has no parameters, its loss is NaN and `message` says why.
 Rust returns `Err` instead.
 
+Derived flags:
+
+- **`converged`** is true only for status `converged`.
+- **`success`** is true when the status is `converged` or `stalled` **and** the loss is
+  finite. It means *the fit stopped on its own and handed back a usable answer*. It does
+  **not** mean the answer is good: compare `loss` with your own tolerance.
+- A **finite `loss`** always identifies usable best-so-far parameters, whatever the status.
+
 ### Stopping tests
 
 `reason` names the test that a `converged` fit met.
@@ -35,37 +43,27 @@ Rust returns `Err` instead.
 | `ftol` | An accepted step's actual and predicted reductions in the sum of squares are both at most `ftol` (1e-12) of it. | MINPACK `info = 1` [1], which also limits their ratio; we do not. |
 | `xtol` | The next step is at most `xtol * (xtol + size of the parameters)` (1e-12), both measured in the solver's scaling. | Eq. 3.15b of [2] and Ceres's `parameter_tolerance` [3], both unscaled. |
 | `exact` | The loss is practically zero: at most 1e-32, less for very small `y`. | Our own. |
-| `linear` | Solved in one linear step: the model is linear in its parameters, or has them inside `step`, `sign` or `wrap` and that answer passed a check. | Linear least squares [4]. |
+| `linear` | Solved in one linear step: the model is linear in its parameters, or has them inside `step`, `sign` or `wrap` and nothing better was found. | Linear least squares [4]. |
 
-**`converged` does not mean best.** `exact` cannot be beaten, and neither can `linear` for a
-truly linear model. The other tests look only near the current point. A zero gradient is
-necessary for a minimum but not enough for one, and a local minimum need not be the global one
-[2, §1]. `ftol` and `xtol` only say that progress became tiny; `xtol` can also be met after
-many rejected steps have shrunk the step. When the model is flat in some parameter, a test can
-be met where the fit is simply stuck ([#331](https://github.com/wd7512/symbfitrs/issues/331),
-open). Try other starts if the loss is worse than you expect.
+**`converged` does not mean best.** Only `exact`, and `linear` on a truly linear model,
+guarantee it. The other tests look near the current point, so they can be met at a local
+minimum [2, §1], or where the fit is stuck because the model is flat
+([#331](https://github.com/wd7512/symbfitrs/issues/331), open). Try other starts if the loss is
+worse than you expect.
 
 ### Compared with other fitters
 
 | Ours | MINPACK [1] | SciPy `least_squares` [5] | Ceres [3] |
 |---|---|---|---|
 | `converged` | `info` 1 to 4 | `status` 1 to 4 | `CONVERGENCE` |
-| `stalled` | close to `info` 6 to 8 (no further progress possible) | none | none |
+| `stalled` | close to `info` 6 to 8 (no further progress possible) | none | `CONVERGENCE`, when the trust region reaches its minimum size [8] |
 | `deadline`, `max_iterations` | none | none | `NO_CONVERGENCE` |
 | `max_nfev` | `info = 5` | `status = 0` | none |
 | `failure` | none | none | `FAILURE` |
 
 The names match only roughly: tolerances, defaults and scaling differ between libraries.
-**`success` differs most.** SciPy's is true only when a convergence test was met [5]; ours is
-also true for `stalled`.
-
-Derived flags:
-
-- **`converged`** is true only for status `converged`.
-- **`success`** is true when the status is `converged` or `stalled` **and** the loss is
-  finite. It means *the fit stopped on its own and handed back a usable answer*. It does
-  **not** mean the answer is good: compare `loss` with your own tolerance.
-- A **finite `loss`** always identifies usable best-so-far parameters, whatever the status.
+SciPy's `success` is true only when a convergence test was met [5]; ours is also true for
+`stalled`.
 
 ### Multi-start
 
@@ -118,3 +116,4 @@ solver to match those to at least 4 or 5 digits [7].
 5. SciPy, [`least_squares`](https://github.com/scipy/scipy/blob/main/scipy/optimize/_lsq/least_squares.py): `status` and `success`.
 6. V. Beiranvand, W. Hare, Y. Lucet, [*Best practices for comparing optimization algorithms*](https://arxiv.org/abs/1709.08242), 2017.
 7. NIST StRD, [nonlinear regression background](https://www.itl.nist.gov/div898/strd/nls/nls_info.shtml).
+8. Ceres Solver, [`MinTrustRegionRadiusReached`](https://github.com/ceres-solver/ceres-solver/blob/master/internal/ceres/trust_region_minimizer.cc).
