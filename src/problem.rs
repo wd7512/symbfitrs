@@ -133,6 +133,7 @@ pub struct Problem {
     fj: Tape,
     fj_nonlin: Option<Tape>,
     pub sep: Option<Tape>,
+    pub(crate) jumps: bool,
 }
 
 impl Problem {
@@ -164,7 +165,6 @@ impl Problem {
             Some(w) => (y.iter().zip(w).map(|(a, b)| a * b).collect(), Some(y)),
             None => (y, None),
         };
-        let lin = c.linear.clone();
         let tape = |prog| Tape::new(prog, &x, m, p);
         Ok(Problem {
             p,
@@ -173,13 +173,14 @@ impl Problem {
             raw_y,
             w,
             inv_scale: 1.0 / m as f64,
-            nonlin: (0..p).filter(|i| !lin.contains(i)).collect(),
-            lin,
+            nonlin: (0..p).filter(|i| !c.linear.contains(i)).collect(),
+            lin: c.linear.clone(),
             f: tape(&c.f)?,
             fj: tape(&c.fj)?,
             fj_nonlin: c.fj_nonlin.as_ref().map(tape).transpose()?,
             sep: c.sep.as_ref().map(tape).transpose()?,
             x,
+            jumps: c.jumps,
         })
     }
 

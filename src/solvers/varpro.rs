@@ -7,10 +7,33 @@
 
 use nalgebra::{DMatrix, DVector};
 
-use super::Lsq;
-use crate::linalg::{projected_fit, Projection};
+use super::core::Opts;
+use super::full::{solve_maybe, FullLsq};
+use super::{Lsq, Status};
+use crate::linalg::{linear_fit, projected_fit, Projection};
 use crate::problem::Problem;
-use crate::tracker::{Res, Tracker};
+use crate::tracker::{Res, Stop, Tracker};
+
+/// The algorithm a problem needs, decided once before any solver runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Every parameter is jointly linear: one exact solve, no LM iterations.
+    Linear,
+    /// Linear and nonlinear parameters: VarPro eliminates the linear block.
+    Separable,
+    /// No projection: no linear parameters, or an option disables projection.
+    Full,
+}
+
+pub(crate) fn route(prob: &Problem, linear_constrained: bool) -> Route {
+    if prob.lin.is_empty() || prob.sep.is_none() || linear_constrained {
+        Route::Full
+    } else if prob.nonlin.is_empty() {
+        Route::Linear
+    } else {
+        Route::Separable
+    }
+}
 
 struct Proj {
     alpha: DVector<f64>,
@@ -80,6 +103,72 @@ impl<'a> VarPro<'a> {
         self.trial = Some(Proj { alpha, projection });
         r.norm_squared()
     }
+}
+
+/// One projected solve with α = Φ⁺(y − c); the left basis is not needed.
+pub(crate) fn solve_linear(prob: &mut Problem, tr: &mut Tracker) -> Status {
+    if tr.max_nfev.is_some_and(|m| tr.nfev >= m) {
+        return Status::Limit("max_nfev");
+    }
+    let solved = tr.timed(|| {
+        let (m, k) = (prob.m, prob.lin.len());
+        let theta0 = vec![0.0; prob.p];
+        let mut target = DVector::zeros(m);
+        let mut phi = DMatrix::zeros(m, k);
+        prob.separable_target(&theta0, target.as_mut_slice(), &mut phi);
+        let mut residual = DVector::zeros(m);
+        let alpha = linear_fit(&phi, &target, &mut residual)?;
+        let mut theta = theta0;
+        for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
+            theta[i] = a;
+        }
+        Some((theta, residual.norm_squared()))
+    });
+    match solved {
+        Ok(Some((theta, sse))) => {
+            tr.record(&theta, sse);
+            if sse.is_finite() {
+                tr.converged("linear")
+            } else {
+                Status::Failure("non-finite linear solve".into())
+            }
+        }
+        Ok(None) => {
+            tr.n_nonfinite += 1;
+            Status::Failure("non-finite linear solve".into())
+        }
+        Err(Stop::Deadline) => Status::Deadline,
+    }
+}
+
+/// VarPro on the nonlinear block, handing rank-deficient cases to full LM.
+pub(crate) fn solve_separable(
+    prob: &mut Problem,
+    theta0: &[f64],
+    tr: &mut Tracker,
+    opts: &Opts,
+) -> Status {
+    fn pick<T: Copy>(values: &Option<Vec<T>>, indices: &[usize]) -> Option<Vec<T>> {
+        values
+            .as_ref()
+            .map(|v| indices.iter().map(|&i| v[i]).collect())
+    }
+    let mut vp_opts = opts.clone();
+    vp_opts.lower = pick(&opts.lower, &prob.nonlin);
+    vp_opts.upper = pick(&opts.upper, &prob.nonlin);
+    vp_opts.transforms = pick(&opts.transforms, &prob.nonlin);
+    let mut vp = VarPro::new(prob, tr);
+    let beta0 = vp.beta_of(theta0);
+    let status = solve_maybe(&mut vp, &beta0, &vp_opts);
+    if !matches!(status, Status::Converged | Status::Stalled) || !vp.zero_rank() {
+        return status;
+    }
+    let (prob, tr) = (vp.prob, vp.tr);
+    solve_maybe(
+        &mut FullLsq { prob, tr },
+        &DVector::from_column_slice(theta0),
+        opts,
+    )
 }
 
 impl Lsq for VarPro<'_> {

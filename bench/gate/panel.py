@@ -49,6 +49,7 @@ import math
 from copy import deepcopy
 from pathlib import Path
 
+from . import bugs
 from .quality import FINISHED, solved
 from .workload import (
     NOISE_SHA256,
@@ -249,7 +250,7 @@ def resolve(ids: list[str], workload: list[dict] | None = None) -> list[dict]:
 def stc_ids() -> set[str]:
     """IDs used for the quality signature, already resolved and checked in LTC."""
     spec = load()
-    return set(spec["stc"]) | set(spec["frontier_stc"])
+    return set(spec["stc"]) | set(spec["frontier_stc"]) | {c["id"] for c in bugs.cases()}
 
 
 def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
@@ -273,7 +274,7 @@ def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:
     repeats = spec["repeats"]
     return {
         "timed": [case | {"repeats": repeats[case["id"]]} for case in timed],
-        "frontier": frontier,
+        "frontier": frontier + bugs.cases(),  # own pin, so not part of PANEL_SHA256
     }
 
 

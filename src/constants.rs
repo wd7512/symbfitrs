@@ -13,6 +13,16 @@ pub const GTOL: f64 = 1e-15;
 pub const TAU: f64 = 1e-3;
 /// Loss at or below which a fit stops as an exact solution (`loss_floor`).
 pub const LOSS_FLOOR: f64 = 1e-32;
+/// When every y is below this, the `exact` and `xtol` limits scale with the largest.
+pub const SMALL_Y: f64 = 1e-8;
+/// Share of the loss a restart must remove before its status replaces the first one.
+pub const REAL_GAIN: f64 = 1e-6;
+/// Two losses this close, as a difference in RMS residual over the spread of y, are the same.
+pub const SAME_FIT: f64 = 1e-10;
+/// Share of the variance of y a model with jumps may leave unexplained before more starts are tried.
+pub const GOOD_FIT: f64 = 0.1;
+/// Residuals this small, over the RMS of y, are rounding.
+pub const Y_ROUNDING: f64 = 1e-14;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
 
@@ -20,6 +30,13 @@ pub const LAMBDA_CEIL: f64 = 1e32;
 
 /// Singular values below this × σ_max × max(m, n) count as zero (rank cut-off).
 pub const RANK_RTOL: f64 = f64::EPSILON;
+/// A rank-deficient linear fit is solved again on scaled columns if one is shorter than this
+/// share of the largest singular value.
+pub const SCALE_GAP: f64 = 1e-3;
+/// That answer must cut the residual to this fraction, or its huge parameters buy nothing.
+pub const SCALE_GAIN: f64 = 0.99;
+/// It must also be ahead by this share of the data's size, so that rounding can't decide.
+pub const SCALE_NOISE: f64 = 1e-15;
 /// Convergence tolerance passed to nalgebra's SVD.
 pub const SVD_EPS: f64 = f64::EPSILON;
 /// Iteration cap passed to nalgebra's SVD.

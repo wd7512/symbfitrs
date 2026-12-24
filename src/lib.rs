@@ -14,6 +14,7 @@ mod blocked;
 pub mod constants;
 pub mod driver;
 pub mod expr;
+mod finish;
 pub mod fit;
 pub mod linalg;
 pub mod problem;
