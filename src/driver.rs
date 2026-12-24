@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use crate::expr::{compile, Compiled as CompiledModel};
-use crate::fit::{clamp_start, fit, fit_checked};
 use crate::problem::{Problem, Transform};
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
 use crate::tracker::{valid_trial, Tracker};
+use crate::{finish::fit_checked, fit::clamp_start, fit::fit};
 
 /// Data for one fit: one column per variable, targets, optional weights and start.
 #[derive(Clone, Debug, Default)]

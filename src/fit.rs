@@ -13,7 +13,6 @@
 
 use nalgebra::DVector;
 
-use crate::constants::SMALL_Y;
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::full::{solve_maybe, z_space, FullLsq};
@@ -23,56 +22,10 @@ use crate::tracker::Tracker;
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    fit_checked(prob, theta0, tr, &Opts::default())
+    crate::finish::fit_checked(prob, theta0, tr, &Opts::default())
 }
 
-/// `fit_with`, then on with small data that stopped too soon.
-#[inline(never)]
-pub(crate) fn fit_checked(
-    prob: &mut Problem,
-    theta0: &[f64],
-    tr: &mut Tracker,
-    opts: &Opts,
-) -> Status {
-    let mut status = fit_with(prob, theta0, tr, opts);
-    if status == Status::Converged && prob.y_eff.iter().all(|y| y.abs() < SMALL_Y) {
-        status = finish_small(prob, tr, opts);
-    }
-    status
-}
-
-/// Carry on from tiny data's answer: the solver's limits and its scale for a flat column are partly
-/// fixed, so it can stop too soon. The limits become what they would be if the largest value
-/// were 1. Each fit measures the columns again, so repeat while that helps.
-#[cold]
-fn finish_small(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> Status {
-    let mut status = Status::Converged;
-    let size = prob.y_eff.iter().fold(0.0, |big: f64, y| big.max(y.abs()));
-    let exact = (SMALL_Y * size).powi(2);
-    if size * size == 0.0 || tr.reason == "exact" && tr.best_loss <= exact {
-        return status;
-    }
-    let mut opts = opts.clone();
-    opts.loss_floor *= size * size;
-    opts.xtol *= size.sqrt();
-    while let Some(start) = tr.best_theta.clone() {
-        let before = tr.best_loss;
-        let again = fit_with(prob, &start, tr, &opts);
-        let better = tr.best_loss < 0.5 * before;
-        if tr.best_loss <= exact {
-            // Right, whatever stopped the last fit.
-            status = Status::Converged;
-        } else if better || matches!(again, Status::Failure(_)) {
-            status = again;
-        }
-        if !better {
-            break;
-        }
-    }
-    status
-}
-
-/// `fit` with solver options. A bound on a linear parameter turns variable projection off;
+/// One solve with options. A bound on a linear parameter turns variable projection off;
 /// otherwise the nonlinear parameters' bounds pass through to the projected problem.
 /// Transforms are mapped once here (start and bounds into optimised space); a transform on
 /// a linear parameter also turns projection off, since θ(z) is then nonlinear. A step
@@ -126,6 +79,7 @@ pub(crate) fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
 mod tests {
     use super::*;
     use crate::expr::compile;
+    use crate::finish::fit_checked;
 
     fn problem(expr: &str, x: Vec<f64>, y: Vec<f64>) -> Problem {
         let c = compile(expr, &["x".into()], None).unwrap();
@@ -355,5 +309,74 @@ mod tests {
         // All zeros has no size to scale by, so it stops where other data would.
         let (_, tr, _) = run("exp(-b*x)", x.clone(), vec![0.0; 50], &[1.0]);
         assert!(tr.nfev < 200, "{}", tr.nfev);
+    }
+
+    #[test]
+    fn jumps_keep_the_linear_answer_when_it_is_right_and_the_start_when_it_is_not() {
+        let x: Vec<f64> = (0..81).map(|i| f64::from(i) * 0.1 - 4.0).collect();
+        for (expr, truth, p0) in [
+            // No data point crosses a jump, or the position is 0: the linear reading solves these.
+            ("wrap(c*x)", vec![0.5], vec![1.0]),
+            ("wrap(c*x + d)", vec![0.4, 0.6], vec![1.0, 1.0]),
+            ("a*sign(x - c) + b", vec![1.5, 0.0, 0.2], vec![1.0; 3]),
+            ("a*step(x - c) + b", vec![2.0, 0.0, 1.0], vec![1.0; 3]),
+            ("a*step(c) + b*x", vec![2.0, 0.5, 0.5], vec![1.0, -2.0, 1.0]),
+            (
+                "a*exp(-k*x) + wrap(c*x)",
+                vec![0.1, 0.3, 0.5],
+                vec![1.0, 0.2, 1.0],
+            ),
+            // The data cross the jumps: only the real model solves these.
+            ("wrap(c*x)", vec![2.3], vec![2.3]),
+            // Small data, whose fit carries on after the jumps are checked.
+            ("wrap(c*x)*1e-14", vec![2.3], vec![2.25]),
+            (
+                "a*step(x - c) + b",
+                vec![2.0, 0.7, 1.0],
+                vec![1.0, 0.7, 1.0],
+            ),
+            ("a*sign(c*x) + b*x", vec![-2.0, 2.0, 1.0], vec![1.0; 3]),
+        ] {
+            let mut y = vec![0.0; 81];
+            let y2 = problem(expr, x.clone(), y.clone()).residual(&truth, &mut y) / 81.0;
+            let (mut prob, tr, status) = run(expr, x.clone(), y, &p0);
+            assert_eq!(status, Status::Converged, "{expr}");
+            let sse = prob.residual(&tr.best_theta.unwrap(), &mut [0.0; 81]);
+            assert!(prob.loss(sse) < 1e-20 * y2, "{expr}: {}", prob.loss(sse));
+            assert!((prob.loss(sse) - tr.best_loss).abs() < 1e-20 * y2, "{expr}");
+        }
+    }
+
+    #[test]
+    fn tiny_data_is_finished_before_its_jumps_are_checked() {
+        let x: Vec<f64> = (0..51).map(|i| f64::from(i) * 0.1).collect();
+        let y = |x: &f64| 1e-20 * (2.0 * (x - 2.05).abs().sqrt() + (x - 3.05).signum());
+        let y = x.iter().map(y).collect();
+        let model = "a*sqrt(abs(x - c)) + b*sign(x - d)";
+        let (_, tr, _) = run(model, x, y, &[2.2, 0.5, 2.1, 0.3]);
+        assert!(tr.best_loss < 0.6e-40, "{}", tr.best_loss);
+    }
+
+    #[test]
+    fn a_large_baseline_does_not_hide_a_wrong_jump_and_a_limit_keeps_a_right_answer() {
+        let x: Vec<f64> = (0..81).map(|i| f64::from(i) * 0.1 - 4.0).collect();
+        for baseline in [0.0, 10.0, 1e6] {
+            let y: Vec<f64> = x
+                .iter()
+                .map(|x| crate::special::wrap(2.3 * x) + baseline)
+                .collect();
+            let (_, tr, _) = run("wrap(c*x) + b", x.clone(), y, &[2.2, 1.0]);
+            assert!((tr.best_theta.unwrap()[0] - 2.3).abs() < 1e-9, "{baseline}");
+        }
+        // The first answer is as good as any here, so a limit reached later is not its status.
+        let x: Vec<f64> = x.iter().map(|x| x + 0.05).collect();
+        let y: Vec<f64> = (0..81).map(|i| f64::from(i * 37 % 17)).collect();
+        for max_nfev in [2, 5, 1000] {
+            let mut prob = problem("a*step(x - c) + b", x.clone(), y.clone());
+            let mut tr = Tracker::new(1000.0, prob.inv_scale);
+            tr.max_nfev = Some(max_nfev);
+            let status = fit(&mut prob, &[1.0, 0.0, 1.0], &mut tr);
+            assert_eq!(status, Status::Converged, "{max_nfev}");
+        }
     }
 }

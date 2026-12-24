@@ -15,6 +15,14 @@ pub const TAU: f64 = 1e-3;
 pub const LOSS_FLOOR: f64 = 1e-32;
 /// When every y is below this, the `exact` and `xtol` limits scale with the largest.
 pub const SMALL_Y: f64 = 1e-8;
+/// Share of the loss a restart must remove before its status replaces the first one.
+pub const REAL_GAIN: f64 = 1e-6;
+/// Two losses this close, as a difference in RMS residual over the spread of y, are the same.
+pub const SAME_FIT: f64 = 1e-10;
+/// Share of the variance of y a model with jumps may leave unexplained before more starts are tried.
+pub const GOOD_FIT: f64 = 0.1;
+/// Residuals this small, over the RMS of y, are rounding.
+pub const Y_ROUNDING: f64 = 1e-14;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
 
