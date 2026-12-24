@@ -81,8 +81,8 @@ BUDGETS = {
     # step_limit docstring clarification (+2) that the cap limits LM steps only.
     # +3 (owner-approved, #275): mod(x, period) in the compile docstring.
     # +51 (owner-approved, #183): multi-start p0, the trace/start accessors and their docs.
-    # +18 (#332): deep formulas compile on a thread with enough stack.
-    "python/symbfitrs/__init__.py": 412,
+    # +22 (#332): deep formulas compile on a thread with enough stack.
+    "python/symbfitrs/__init__.py": 416,
     "python/symbfitrs/diagnose.py": 155,
     "python/symbfitrs/profile.py": 60,
 }

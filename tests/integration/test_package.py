@@ -1,6 +1,8 @@
 """The installed package: compile, fit and Pool.fit_many."""
 
 import math
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -608,3 +610,11 @@ def test_deeply_nested_formulas_fit_alone_and_in_a_pool():
     np.testing.assert_allclose(m.fit(x, 2 * x + n).params, [2], rtol=1e-6)
     jobs = [("sin(" * n + "a*x" + ")" * n, x, x), ("(" * n, x, x)]
     assert [r.status == "error" for r in sf.Pool().fit_many(jobs, progress=False)] == [False, True]
+
+
+def test_threads_compiling_deep_formulas_leave_the_stack_size_alone():
+    before = threading.stack_size()
+    formulas = ["(" * n + "a*x" + "+1)" * n for n in (30_000, 1_100, 1_100, 1_100)] * 3
+    with ThreadPoolExecutor(4) as threads:
+        assert all(m.params == ["a"] for m in threads.map(sf.compile, formulas))
+    assert threading.stack_size() == before

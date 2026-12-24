@@ -23,6 +23,7 @@ from .profile import ProfileResult, profile
 
 __all__ = ["BoundsReport", "Diagnostics", "FitResult", "Model", "Pool", "ProfileResult", "compile"]
 __version__ = version("symbfitrs")
+_STACK_SIZE = threading.Lock()  # one setting for the whole process
 
 
 @dataclass(frozen=True)
@@ -388,14 +389,17 @@ def compile(  # noqa: A001 (the natural name for the API)
     # Each level of nesting is a call, so give it a thread with 4 KiB of stack per character.
     from concurrent.futures import ThreadPoolExecutor
 
-    before = threading.stack_size(4096 * len(expr))
     try:
         with ThreadPoolExecutor(1) as thread:
-            return Model(thread.submit(_core.compile, *args).result(), expr)
+            with _STACK_SIZE:
+                before = threading.stack_size(4096 * len(expr))
+                try:
+                    core = thread.submit(_core.compile, *args)
+                finally:
+                    threading.stack_size(before)
+            return Model(core.result(), expr)
     except RuntimeError as e:
         raise ValueError(f"the expression is too long: {e}") from e
-    finally:
-        threading.stack_size(before)
 
 
 class Pool:
