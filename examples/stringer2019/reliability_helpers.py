@@ -8,8 +8,8 @@ Sections:
     2. equations       the ten candidate tuning-curve equations and a starting guess for each
     3. fitting         run many fits in parallel, with an on-disk cache
     4. scoring         held-out error, split-half consistency, multi-start checks, exponents
-    5. early stopping  Adam with validation-based early stopping, as in the original analysis
-    6. plots           every figure in the notebook
+    5. plots           every figure in the notebook
+    6. reliability     split-half reliability of each parameter, and bootstrap intervals
 """
 
 from __future__ import annotations
@@ -132,16 +132,6 @@ MODELS = {
     eq: sf.compile(src, variables=["theta"], params=names) for eq, (names, src) in EQUATIONS.items()
 }
 
-# The paper model with widths and exponents on a log scale (w = exp(l), p = exp(lp)): every
-# value is positive, and a Gaussian population prior on the log scale makes sense. Used for the
-# empirical-Bayes comparison only.
-PAPER_LOG = sf.compile(
-    "b + a1*exp(-0.5*(abs(wrap(theta-m))/exp(l1l + (l1r-l1l)*step(wrap(theta-m))))^exp(lp1))"
-    " + a2*exp(-0.5*(abs(wrap(theta-m-pi-dlt))/exp(l2l + (l2r-l2l)*step(wrap(theta-m-pi-dlt))))^exp(lp2))",
-    variables=["theta"],
-    params=["b", "a1", "a2", "m", "l1l", "l1r", "l2l", "l2r", "lp1", "lp2", "dlt"],
-)
-
 # Bounds on the paper model, as in the original analysis's clips
 P_LO, P_HI, W_LO, W_HI = 0.1, 4.0, 0.1, 2 * np.pi
 SHAPE_BOUNDS = {"p1": (P_LO, P_HI), "p2": (P_LO, P_HI),
@@ -187,17 +177,8 @@ def start(eq, theta, y, p_start=2.0):
 
 @dataclass
 class Settings:
-    lm_budget_ms: float = 300  # per fit; LM normally converges well inside this
-    adam_lr: float = 1e-2  # symbfitrs' default 1e-3 barely moves in a few thousand steps here
-    adam_steps: int = 3000
-    adam_budget_ms: float = 4000
+    budget_ms: float = 300  # per fit; most fits converge well inside this
     threads: int | None = None  # None = every core
-
-
-def solver_options(method: str, S: Settings) -> dict:
-    if method == "lm":
-        return dict(budget_ms=S.lm_budget_ms)
-    return dict(method="adam", lr=S.adam_lr, max_steps=S.adam_steps, budget_ms=S.adam_budget_ms)
 
 
 def cached(path: Path, compute):
@@ -217,7 +198,7 @@ def cached(path: Path, compute):
     return out
 
 
-def fit_split_halves(D: Data, S: Settings, method: str, eqs=None, bounds=None, p_start=2.0):
+def fit_split_halves(D: Data, S: Settings, eqs=None, bounds=None, p_start=2.0):
     """Fit every equation in `eqs` to both halves of every cell. Returns {(cell, half, eq): FitResult}."""
     eqs = list(eqs or MODELS)
     jobs, keys = [], []
@@ -227,14 +208,12 @@ def fit_split_halves(D: Data, S: Settings, method: str, eqs=None, bounds=None, p
                 p0 = start(eq, D.theta[idx], D.Y[k, idx], p_start)
                 jobs.append((MODELS[eq], D.theta[idx], D.Y[k, idx], p0))
                 keys.append((k, h, eq))
-    res = sf.Pool(S.threads).fit_many(
-        jobs, bounds=bounds, progress=False, **solver_options(method, S)
-    )
+    res = sf.Pool(S.threads).fit_many(jobs, bounds=bounds, budget_ms=S.budget_ms, progress=False)
     return dict(zip(keys, res, strict=True))
 
 
 def fit_multistart(D: Data, S: Settings, cells, n_starts: int, seed: int, spread=0.3):
-    """LM fits of every equation to all trials of each cell in `cells`, from the guess plus
+    """Fits of every equation to all trials of each cell in `cells`, from the guess plus
     `n_starts - 1` random perturbations of it (each parameter moved by `spread` × its scale)."""
     rng = np.random.default_rng(seed)
     jobs, keys = [], []
@@ -248,32 +227,8 @@ def fit_multistart(D: Data, S: Settings, cells, n_starts: int, seed: int, spread
             )
             jobs.append((m, D.theta, D.Y[k], P0))
             keys.append((k, eq))
-    res = sf.Pool(S.threads).fit_many(jobs, budget_ms=S.lm_budget_ms * n_starts, progress=False)
+    res = sf.Pool(S.threads).fit_many(jobs, budget_ms=S.budget_ms * n_starts, progress=False)
     return dict(zip(keys, res, strict=True))
-
-
-def fit_paper_eb(D: Data, S: Settings, p_start=2.0):
-    """The paper model with an empirical-Bayes population prior, fitted separately to all
-    A halves and all B halves. Each cell is rotated so its guessed preferred angle is 0 (one
-    starting point serves every cell). Returns {(cell, half): (params in `paper` order, shift)}."""
-    out = {}
-    for h in (0, 1):
-        curves, shifts = [], []
-        for k in range(len(D.cells)):
-            idx = D.halves[k][h]
-            m0 = guess(D.theta[idx], D.Y[k, idx])[3]
-            curves.append((np.mod(D.theta[idx] - m0, 2 * np.pi), D.Y[k, idx]))
-            shifts.append(m0)
-        g = np.median([guess(x, y)[:3] for x, y in curves], axis=0)
-        p0 = [g[0], g[1], g[2], 0.0, *[np.log(0.5)] * 4, np.log(p_start), np.log(p_start), 0.0]
-        eb = sf.empirical_bayes(PAPER_LOG, curves, variables=["theta"], p0=p0,
-                                budget_ms=S.lm_budget_ms, threads=S.threads)  # fmt: skip
-        for k, (P, m0) in enumerate(zip(eb.params, shifts, strict=True)):
-            b, a1, a2, m, l1l, l1r, l2l, l2r, lp1, lp2, dlt = P
-            out[(k, h)] = np.array(
-                [b, a1, a2, m + m0, *np.exp([l1l, l1r, l2l, l2r, lp1, lp2]), dlt]
-            )
-    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -316,7 +271,7 @@ def split_half_scores(D: Data, model, pa, pb, k):
                 pref_shift=circ_deg(GRID[np.argmax(ca)], GRID[np.argmax(cb)]))  # fmt: skip
 
 
-def score_split_halves(D: Data, fits: dict, method: str) -> pd.DataFrame:
+def score_split_halves(D: Data, fits: dict) -> pd.DataFrame:
     """One row per (cell, equation): training error, held-out error ÷ histogram's, curve
     disagreement and preferred-direction shift between halves, and how each fit ended."""
     rows = []
@@ -324,7 +279,7 @@ def score_split_halves(D: Data, fits: dict, method: str) -> pd.DataFrame:
         if h:
             continue
         fb = fits[(k, 1, eq)]
-        rows.append(dict(cell=k, eq=eq, method=method, n_params=len(MODELS[eq].params),
+        rows.append(dict(cell=k, eq=eq, n_params=len(MODELS[eq].params),
                          train=(fa.loss + fb.loss) / 2, status_a=fa.status, status_b=fb.status,
                          **split_half_scores(D, MODELS[eq], fa.params, fb.params, k)))  # fmt: skip
     df = pd.DataFrame(rows)
@@ -429,60 +384,13 @@ def paper_table(pdf: pd.DataFrame) -> pd.DataFrame:
         "p on a bound (%)": ("p_on_bound", lambda s: 100 * s.mean()),
         "negative amplitude (% cells)": ("neg_amp", lambda s: 100 * s.mean()),
         "p reproducible (% cells)": ("p_reproducible", lambda s: 100 * s.mean()),
-    })  # fmt: skip
+    }).assign(**{"median min(p), reproducible cells":
+                 pdf[pdf.p_reproducible].groupby("variant").min_p.median()})  # fmt: skip
 
 
 # ---------------------------------------------------------------------------------------------
-# 5. early stopping
+# 5. plots
 # ---------------------------------------------------------------------------------------------
-
-PATIENCE = np.arange(0, 501, 50)  # extra steps that validation set 2 may add
-
-
-def _early_stop_one(theta, y, p0, bounds, S: Settings, seed):
-    """Adam with validation-based early stopping, following the original analysis:
-    hold out 20% of the trials as validation set 1 and 20% as validation set 2, run Adam on the
-    other 60% and record every step; pick the step with the lowest validation-1 error, let
-    validation 2 add 0-500 extra steps, then refit on all the trials for that many steps."""
-    rng = np.random.default_rng(seed)
-    idx = rng.permutation(theta.size)
-    n = theta.size // 5
-    v2, v1, tr = idx[:n], idx[n : 2 * n], idx[2 * n :]
-    r = PAPER.fit(theta[tr], y[tr], p0=p0, bounds=bounds, trace=True, method="adam", lr=S.adam_lr,
-                  max_steps=S.adam_steps, budget_ms=10 * S.adam_budget_ms)  # fmt: skip
-    T = r.trace
-    l1 = np.array([np.mean((PAPER.predict(theta[v1], p) - y[v1]) ** 2) for p in T])
-    best = int(np.argmin(l1))
-    cand = np.minimum(best + PATIENCE, len(T) - 1)
-    l2 = [np.mean((PAPER.predict(theta[v2], T[c]) - y[v2]) ** 2) for c in cand]
-    steps = int(cand[int(np.argmin(l2))])
-    if steps == 0:
-        return np.asarray(p0, float), 0
-    f = PAPER.fit(theta, y, p0=p0, bounds=bounds, method="adam", lr=S.adam_lr, max_steps=steps,
-                  budget_ms=10 * S.adam_budget_ms)  # fmt: skip
-    return f.params, steps
-
-
-def fit_paper_early_stopping(D: Data, S: Settings, p_start=2.0, bounds=SHAPE_BOUNDS):
-    """Early-stopped Adam fits of the paper model to both halves of every cell, in parallel
-    (one process per core). Returns {(cell, half): (params, steps)}."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    jobs = {}
-    for k in range(len(D.cells)):
-        for h, idx in enumerate(D.halves[k]):
-            th, y = D.theta[idx], D.Y[k, idx]
-            jobs[(k, h)] = (th, y, start("paper", th, y, p_start), bounds, S, 1000 * k + h)
-    with ThreadPoolExecutor(S.threads) as ex:  # symbfitrs releases the GIL while fitting
-        futs = {key: ex.submit(_early_stop_one, *args) for key, args in jobs.items()}
-        return {key: f.result() for key, f in futs.items()}
-
-
-# ---------------------------------------------------------------------------------------------
-# 6. plots
-# ---------------------------------------------------------------------------------------------
-
-SOLVER_COLOURS = {"lm": "#1f77b4", "adam": "#ff7f0e"}
 
 
 def _binned(theta, y, bins=32):
@@ -601,21 +509,6 @@ def plot_multistart(table: pd.DataFrame):
     plt.show()
 
 
-def plot_solver_gap(df: pd.DataFrame):
-    """Histogram of Adam's training error ÷ LM's, from the same start on the same data."""
-    piv = df.pivot_table(index=["cell", "eq"], columns="method", values="train")
-    r = np.log10(piv.adam / piv.lm)
-    fig, ax = plt.subplots(figsize=(8, 3.8))
-    ax.hist(np.clip(r, -0.03, 0.03), bins=np.linspace(-0.03, 0.03, 61), color="0.5")
-    ax.axvline(0, color="k")
-    ax.set_xlabel(
-        "log₁₀(Adam's training error ÷ LM's)   ← Adam better | LM better →  (clipped at ±0.03 ≈ ±7%)"
-    )
-    ax.set_ylabel("cell × equation fits")
-    plt.tight_layout()
-    plt.show()
-
-
 def plot_paper_variants(pdf: pd.DataFrame, colours: dict):
     """Exponent agreement between halves, and min(p₁, p₂) of the reproducible cells, per variant."""
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.2))
@@ -649,13 +542,12 @@ def plot_paper_variants(pdf: pd.DataFrame, colours: dict):
     plt.show()
 
 
-def plot_start_sensitivity(sens: pd.DataFrame, colours: dict):
-    """Median fitted min(p₁, p₂) against the starting exponent, one line per method."""
+def plot_start_sensitivity(sens: pd.DataFrame):
+    """Median fitted min(p₁, p₂) against the starting exponent."""
     fig, ax = plt.subplots(figsize=(7, 4.5))
-    for v, c in colours.items():
-        s = sens[sens.variant == v].groupby("p_start").min_p.median()
-        ax.plot(s.index, s.values, "o-", color=c, lw=2, label=v)
-    lim = [1.3, 3.2]
+    s = sens.groupby("p_start").min_p.median()
+    ax.plot(s.index, s.values, "o-", color="tab:blue", lw=2, label="symbfitrs")
+    lim = [1.0, 3.2]
     ax.plot(lim, lim, "k:", lw=1, label="fit = start (data ignored)")
     ax.set_xlabel("starting exponent p₀")
     ax.set_ylabel("median fitted min(p₁, p₂) over cells")
@@ -665,7 +557,7 @@ def plot_start_sensitivity(sens: pd.DataFrame, colours: dict):
 
 
 # ---------------------------------------------------------------------------------------------
-# 7. parameter reliability and confidence intervals
+# 6. parameter reliability and confidence intervals
 # ---------------------------------------------------------------------------------------------
 
 
@@ -725,7 +617,7 @@ def bootstrap_paper(D: Data, S: Settings, n_boot: int, seed: int, p_starts=(1.5,
             jobs.append((PAPER, th, y, np.vstack([start("paper", th, y, p) for p in p_starts])))
             keys.append(k)
     res = sf.Pool(S.threads).fit_many(
-        jobs, bounds=SHAPE_BOUNDS, budget_ms=3 * S.lm_budget_ms, progress=False
+        jobs, bounds=SHAPE_BOUNDS, budget_ms=3 * S.budget_ms, progress=False
     )
     out = {k: [] for k in range(len(D.cells))}
     for k, r in zip(keys, res, strict=True):
@@ -733,69 +625,37 @@ def bootstrap_paper(D: Data, S: Settings, n_boot: int, seed: int, p_starts=(1.5,
     return {k: np.array(v) for k, v in out.items()}
 
 
-def paper_eb_all(D: Data, S: Settings):
-    """The paper model with a population prior, fitted to all trials of every cell (log widths
-    and exponents; cells rotated to their guessed preferred angle). Returns the EmpiricalBayesResult."""
-    curves = []
-    for k in range(len(D.cells)):
-        m0 = guess(D.theta, D.Y[k])[3]
-        curves.append((np.mod(D.theta - m0, 2 * np.pi), D.Y[k]))
-    g = np.median([guess(x, y)[:3] for x, y in curves], axis=0)
-    p0 = [g[0], g[1], g[2], 0.0, *[np.log(0.5)] * 4, np.log(2.0), np.log(2.0), 0.0]
-    return sf.empirical_bayes(
-        PAPER_LOG, curves, variables=["theta"], p0=p0, budget_ms=S.lm_budget_ms, threads=S.threads
-    )
-
-
-def exponent_intervals(boot: dict, eb) -> pd.DataFrame:
-    """Per cell: 95% interval for the stronger peak's exponent from the bootstrap, and from the
-    population-prior posterior (lp ± 1.96 sd, exponentiated); whether the peak is clearly double."""
-    names = list(PAPER_LOG.params)
+def exponent_intervals(boot: dict) -> pd.DataFrame:
+    """Per cell: the bootstrap's 95% interval for the stronger peak's exponent."""
     rows = []
     for k, Pb in boot.items():
         q = pd.DataFrame([paper_quantities(P) for P in Pb])
-        e = eb.params[k]
-        strong = 0 if e[1] >= e[2] else 1
-        j = names.index("lp1" if strong == 0 else "lp2")
-        sd = np.sqrt(eb.posterior_cov[k][j, j])
-        rows.append(dict(cell=k,
-                         boot_lo=q["strong-peak exponent"].quantile(0.025), boot_hi=q["strong-peak exponent"].quantile(0.975),
-                         boot_on_bound=np.mean(np.isclose(q["strong-peak exponent"], P_LO) | np.isclose(q["strong-peak exponent"], P_HI)),
-                         eb_p=np.exp(e[j]), eb_lo=np.exp(e[j] - 1.96 * sd), eb_hi=np.exp(e[j] + 1.96 * sd),
-                         double=q["peak ratio (weak ÷ strong)"].median() >= MIN_AMP_RATIO))  # fmt: skip
+        p = q["strong-peak exponent"]
+        rows.append(dict(cell=k, lo=p.quantile(0.025), hi=p.quantile(0.975),
+                         on_bound=np.mean(np.isclose(p, P_LO) | np.isclose(p, P_HI))))  # fmt: skip
     return pd.DataFrame(rows)
 
 
-def interval_table(iv: pd.DataFrame) -> pd.DataFrame:
-    """How many cells each method can make a confident claim about."""
-    out = {}
-    for name, lo, hi in [
-        ("bootstrap (LM, 3 starts)", "boot_lo", "boot_hi"),
-        ("population prior", "eb_lo", "eb_hi"),
-    ]:
-        w = iv[hi] - iv[lo]
-        out[name] = {"median 95% interval width": np.median(w),
-                     "cells with interval narrower than 0.5 (%)": 100 * np.mean(w < 0.5),
-                     "p confidently < 2 (%)": 100 * np.mean(iv[hi] < 2),
-                     "p confidently > 2 (%)": 100 * np.mean(iv[lo] > 2),
-                     "interval includes 2 (%)": 100 * np.mean((iv[lo] <= 2) & (iv[hi] >= 2))}  # fmt: skip
-    return pd.DataFrame(out).T
+def interval_table(iv: pd.DataFrame) -> pd.Series:
+    """How many cells the data can make a confident claim about."""
+    w = iv.hi - iv.lo
+    return pd.Series({"median 95% interval width": np.median(w),
+                      "cells with interval narrower than 0.5 (%)": 100 * np.mean(w < 0.5),
+                      "p confidently < 2 (%)": 100 * np.mean(iv.hi < 2),
+                      "p confidently > 2 (%)": 100 * np.mean(iv.lo > 2),
+                      "interval includes 2 (%)": 100 * np.mean((iv.lo <= 2) & (iv.hi >= 2))})  # fmt: skip
 
 
 def plot_intervals(iv: pd.DataFrame):
-    """Each cell's 95% interval for the stronger peak's exponent, bootstrap (left) and prior (right)."""
-    fig, axes = plt.subplots(1, 2, figsize=(14, 4.5), sharey=True)
-    for ax, (name, mid, lo, hi) in zip(axes, [("bootstrap (LM, 3 starts)", None, "boot_lo", "boot_hi"),
-                                              ("population prior", "eb_p", "eb_lo", "eb_hi")], strict=True):  # fmt: skip
-        o = iv.sort_values(hi).reset_index(drop=True)
-        c = np.where(o[hi] < 2, "tab:blue", np.where(o[lo] > 2, "tab:red", "0.6"))
-        ax.vlines(o.index, o[lo], o[hi], colors=c, lw=2)
-        if mid:
-            ax.scatter(o.index, o[mid], s=8, color="k", zorder=3)
-        ax.axhline(2, color="k", ls=":", lw=1)
-        ax.set_ylim(0, 4.2)
-        ax.set_xlabel("cells, sorted by upper end of interval")
-        ax.set_title(f"{name}: blue = confidently < 2, red = > 2, grey = includes 2", fontsize=10)
-    axes[0].set_ylabel("stronger peak's exponent p (95% interval)")
+    """Each cell's 95% interval for the stronger peak's exponent."""
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    o = iv.sort_values("hi").reset_index(drop=True)
+    c = np.where(o.hi < 2, "tab:blue", np.where(o.lo > 2, "tab:red", "0.6"))
+    ax.vlines(o.index, o.lo, o.hi, colors=c, lw=2)
+    ax.axhline(2, color="k", ls=":", lw=1)
+    ax.set_ylim(0, 4.2)
+    ax.set_xlabel("cells, sorted by upper end of interval")
+    ax.set_ylabel("stronger peak's exponent p (95% interval)")
+    ax.set_title("blue = confidently < 2, red = > 2, grey = includes 2", fontsize=10)
     plt.tight_layout()
     plt.show()
