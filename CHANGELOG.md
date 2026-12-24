@@ -3,6 +3,12 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## Unreleased
+
+- A fit of a model with a square root now says `stalled`, not `converged`, when a parameter has
+  no effect on the data, **even when the curve fits well** (#331). Such a fit can't tell that it is
+  at a minimum. Exact answers keep `converged`.
+
 ## 0.4.1 (2026-12-24)
 
 Bug fixes, and one breaking change. The Rust API is unchanged.

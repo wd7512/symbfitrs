@@ -29,7 +29,8 @@ class FitResult:
 
     `status` is "converged", "stalled" (no further progress), "deadline", "max_iterations" or
     "max_nfev" (that limit spent; `params` is the best so far), "failure" or "error" (see
-    `message`). When converged, `reason` names the stopping criterion ("ftol", "xtol", "gtol",
+    `message`). A square root model is also "stalled" when a parameter has no effect on the
+    data, even if the curve fits well, unless the answer is exact. When converged, `reason` names the stopping criterion ("ftol", "xtol", "gtol",
     "exact" or "linear"); empty otherwise. With `trace=True`, `trace` holds the winning start's
     initial point and every accepted iterate, one row per step in `names` order.
 

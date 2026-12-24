@@ -15,7 +15,7 @@ Every fit that runs ends with exactly one `status`:
 | `status` | When | The answer you get |
 |---|---|---|
 | `converged` | A [stopping test](#stopping-tests) was met: the solver saw nothing more to gain from where it was. | The best parameters found. They may be only a local minimum: check `loss`. |
-| `stalled` | The solver stopped on its own without meeting a test: no smaller step improved the fit, a step limit made the step tiny, or a later step produced non-finite numbers after the fit had already improved. | The best parameters found so far. Nothing is claimed about how good they are. |
+| `stalled` | The solver stopped on its own without meeting a test: no smaller step improved the fit, a step limit made the step tiny, or a later step produced non-finite numbers after the fit had already improved. Also a model with a square root where a parameter has no effect on the data (see below). | The best parameters found so far. Nothing is claimed about how good they are. |
 | `deadline` | The time budget ran out. | The best parameters found so far. |
 | `max_iterations` | The accepted-step limit (`max_iterations` or its alias `max_steps`) ran out. | The best parameters found so far. |
 | `max_nfev` | The evaluation limit (`max_nfev`) ran out. | The best parameters found so far. |
@@ -32,6 +32,12 @@ Derived flags:
   as in SciPy [5]. It does **not** mean the answer is good: compare `loss` with your own
   tolerance. A `stalled` fit is not a success, but its parameters may still be usable.
 - A **finite `loss`** always identifies usable best-so-far parameters, whatever the status.
+
+In a model with a square root, a parameter that changes no prediction when moved 1% either way
+(of its size plus 0.1) turns `converged` into `stalled`: the fit can't tell that it is at a
+minimum. This happens **even when the curve fits the data well**, for example `c` in
+`a*sqrt(min(x, c)) + b` when `c` is past all the data. Exact answers keep `converged`, and so do
+parameters fixed by their bounds.
 
 ### Stopping tests
 
