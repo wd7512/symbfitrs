@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use crate::constants::{GOOD_FIT, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
+use crate::constants::{GOOD_FIT, MAX_BENDS, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
 use crate::fit::{clamp_start, fit_with};
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
@@ -12,29 +12,52 @@ use crate::solvers::Status;
 use crate::tape::{Bin, Op, Program, Un};
 use crate::tracker::Tracker;
 
-/// Whether a parameter picked by `param` is inside an operation picked by `inside`.
-fn has_inside(model: &Program, param: impl Fn(u32) -> bool, inside: impl Fn(&Op) -> bool) -> bool {
+/// Whether `model` has a `linear` parameter inside a jump.
+fn has_jump(model: &Program, linear: &[usize]) -> bool {
     let mut depends = Vec::with_capacity(model.ops.len());
     model.ops.iter().any(|op| {
-        let mut on = matches!(*op, Op::Param(j) if param(j));
+        let mut on = matches!(*op, Op::Param(j) if linear.contains(&(j as usize)));
         op.visit_args(|r| on |= depends[r as usize]);
         depends.push(on);
-        on && inside(op)
+        on && matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _))
     })
 }
 
-/// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
-/// and, if a parameter is inside a square root, whether anything can bend, as `max` does.
-pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, Option<bool>) {
-    let jumps = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
-    let roots = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
-    let bends = |op: &Op| {
+/// The parameters inside a square root, each with whether it moves a bend over the data there,
+/// as `c` does in `sqrt(max(x - c, 0))`. Trying every bend of a large model would cost too much,
+/// so past `MAX_BENDS` none is marked.
+fn roots(model: &Program) -> Vec<(usize, bool)> {
+    let mut data = Vec::with_capacity(model.ops.len());
+    for op in &model.ops {
+        let mut on = matches!(op, Op::Var(_));
+        op.visit_args(|r| on |= data[r as usize]);
+        data.push(on);
+    }
+    // Back from the output: whether each operation is under a root, and under a bend.
+    let mut under = vec![(false, false); model.ops.len()];
+    let mut found = Vec::new();
+    for (i, op) in model.ops.iter().enumerate().rev() {
+        let (mut root, mut bend) = under[i];
+        root |= matches!(op, Op::Un(Un::Sqrt, _));
         let turns = matches!(op, Op::Bin(Bin::Max | Bin::Min, ..) | Op::Un(Un::Abs, _));
-        turns || matches!(op, Op::Select(..))
-    };
-    let jump = has_inside(model, |j| linear.contains(&(j as usize)), jumps);
-    let root = has_inside(model, |_| true, roots);
-    (jump, root.then(|| model.ops.iter().any(bends)))
+        bend |= data[i] && (turns || matches!(op, Op::Select(..)));
+        op.visit_args(|r| {
+            under[r as usize].0 |= root;
+            under[r as usize].1 |= bend;
+        });
+        if let (Op::Param(j), true) = (op, root) {
+            found.push((*j as usize, bend));
+        }
+    }
+    if found.iter().filter(|f| f.1).count() > MAX_BENDS {
+        found.iter_mut().for_each(|f| f.1 = false);
+    }
+    found
+}
+
+/// What `fit_checked` must know about `model`, besides the fit itself.
+pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, Vec<(usize, bool)>) {
+    (has_jump(model, linear), roots(model))
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -62,11 +85,11 @@ pub(crate) fn fit_checked(
     if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
     }
-    if let Some(bends) = prob.checks.1 {
+    if !prob.checks.1.is_empty() {
         // Carry on from a lower loss beside the answer, a few times at most.
         for round in 0..4 {
             let stuck = status == Status::Converged && tr.reason != "exact";
-            if !(stuck && beside(prob, tr, &opts, bends)) {
+            if !(stuck && beside(prob, tr, &opts)) {
                 break;
             }
             status = match tr.best_theta.clone().filter(|_| round < 3) {
@@ -82,18 +105,22 @@ pub(crate) fn fit_checked(
 }
 
 /// Whether the loss is lower right beside a converged answer, as it can be where a square root
-/// is 0 and the slope is infinite or has a kink. Most such answers have a parameter at 0; without
-/// one, only a model that `bends` can have them.
+/// is 0 and the slope is infinite or has a kink. Only a parameter at 0, or one that moves a
+/// bend, is tried. A move counts as a step, so a trace keeps one row per step.
 #[cold]
-fn beside(prob: &mut Problem, tr: &mut Tracker, opts: &Opts, bends: bool) -> bool {
+fn beside(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> bool {
     let Some(best) = tr.best_theta.clone() else {
         return false;
     };
-    if !bends && !prob.nonlin.iter().any(|&i| best[i].abs() < NUDGE * NUDGE) {
+    let (reason, before, limit) = (tr.reason, tr.best_loss, tr.max_nfev);
+    if tr.max_iterations.is_some_and(|m| tr.steps >= m) {
         return false;
     }
-    let (reason, before, limit) = (tr.reason, tr.best_loss, tr.max_nfev);
-    for i in prob.nonlin.clone() {
+    let trace = tr.trace.take();
+    for (i, bends) in prob.checks.1.clone() {
+        if !bends && best[i].abs() >= NUDGE * NUDGE {
+            continue;
+        }
         for step in [NUDGE, -NUDGE] {
             let mut near = best.clone();
             near[i] += (best[i].abs() + 0.1) * step;
@@ -103,7 +130,13 @@ fn beside(prob: &mut Problem, tr: &mut Tracker, opts: &Opts, bends: bool) -> boo
             fit_with(prob, &near, tr, opts);
         }
     }
-    tr.max_nfev = limit;
+    (tr.max_nfev, tr.trace) = (limit, trace);
+    if tr.best_loss < before {
+        tr.steps += 1;
+        if let (Some(rows), Some(moved)) = (tr.trace.as_mut(), &tr.best_theta) {
+            rows.push(moved.clone());
+        }
+    }
     better(prob, tr, before, reason)
 }
 
