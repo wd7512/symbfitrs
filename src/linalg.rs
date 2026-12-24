@@ -108,16 +108,18 @@ fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
     jacobi_svd(a)
 }
 
+/// One-sided Jacobi, slow but accurate. It runs on the rows above rounding of a pivoted QR's R:
+/// few when columns are nearly dependent, the case that brings a fit here.
 fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
-    let (m, n) = a.shape();
-    if m < n {
-        let (u, s, v) = jacobi_svd(&a.transpose())?;
-        return Some((v, s, u));
-    }
     let scale = a.amax().max(f64::MIN_POSITIVE);
-    let mut w = a / scale;
+    let qr = (a / scale).col_piv_qr();
+    let r = qr.r();
+    let size = a.nrows().max(a.ncols()) as f64;
+    let negligible = size * f64::EPSILON.powi(2);
+    let counts = |&i: &usize| r.row(i).norm() > size * f64::EPSILON;
+    let rows: Vec<_> = (0..r.nrows()).filter(counts).collect();
+    let (mut w, n) = (r.select_rows(&rows).transpose(), rows.len());
     let mut v = DMatrix::identity(n, n);
-    let negligible = m as f64 * f64::EPSILON.powi(2);
     for _ in 0..JACOBI_MAX_SWEEPS {
         let mut rotated = false;
         for p in 0..n {
@@ -144,7 +146,8 @@ fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
                     column.unscale_mut(value);
                 }
             }
-            return Some((w, s * scale, v));
+            qr.p().inv_permute_rows(&mut w);
+            return Some((qr.q().select_columns(&rows) * v, s * scale, w));
         }
     }
     None
@@ -324,18 +327,29 @@ pub(crate) fn linear_fit(
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
 ) -> Option<DVector<f64>> {
-    let x = match normal_fit(a, b) {
-        Some((x, _)) => x,
-        None => {
-            let fac = factor(a, b, false)?;
-            let mut x = DVector::zeros(a.ncols());
-            fac.solve_with_g(&mut x);
-            x
-        }
-    };
+    let x = normal_fit(a, b).map(|(x, _)| x).or_else(|| svd_fit(a, b))?;
     residual.copy_from(b);
     residual.gemv(-1.0, a, &x, 1.0);
     x.iter().all(|v| v.is_finite()).then_some(x)
+}
+
+/// Minimum-norm solution. A column much smaller than the others looks like rank deficiency and is
+/// dropped, so then solve again with every column scaled to length 1, and take that answer if it
+/// clearly fits better.
+fn svd_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<DVector<f64>> {
+    let (mut x, factor) = (DVector::zeros(a.ncols()), factor(a, b, false)?);
+    factor.solve_with_g(&mut x);
+    // A column of zeros can't help, so an infinite size makes its parameter 0.
+    let norm = |j| Some(a.column(j).norm()).filter(|s| *s > 0.0);
+    let size = DVector::from_fn(a.ncols(), |j, _| norm(j).unwrap_or(f64::INFINITY));
+    if size.min() < SCALE_GAP * factor.smax {
+        let unit = DMatrix::from_fn(a.nrows(), a.ncols(), |i, j| a[(i, j)] / size[j]);
+        let miss = |x: &DVector<f64>| (a * x - b).norm();
+        let enough = SCALE_GAIN * miss(&x) - SCALE_NOISE * b.norm();
+        let scaled = svd_fit(&unit, b).map(|y| y.component_div(&size));
+        return scaled.filter(|y| miss(y) < enough).or(Some(x));
+    }
+    Some(x)
 }
 
 /// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
@@ -392,7 +406,7 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
 use crate::constants::LARGE_COLUMNS;
 use crate::constants::{
     FAST_PATH_PIVOT_RATIO, JACOBI_MAX_SWEEPS, JACOBI_ORTHO_EPS, NORMAL_PIVOT_RATIO, RANK_RTOL,
-    SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
+    SCALE_GAIN, SCALE_GAP, SCALE_NOISE, SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
 };
 
 #[cfg(test)]
@@ -408,6 +422,22 @@ mod tests {
         let pred = f.step(0.0, &mut d);
         assert!((&d - &x_true).norm() < 1e-12);
         assert!((pred - r.norm_squared()).abs() < 1e-10);
+    }
+
+    #[test]
+    fn jacobi_works_on_the_rows_that_count_only() {
+        // cos(jx) on [0, 1]: nearly dependent columns, on which nalgebra's own SVD is wrong.
+        let a = DMatrix::from_fn(400, 99, |i, j| (j as f64 * i as f64 / 399.0).cos());
+        let (u, s, v) = jacobi_svd(&a).unwrap();
+        assert!(s.len() < 60, "{}", s.len());
+        assert!((&u * DMatrix::from_diagonal(&s) * v.transpose() - &a).amax() < 1e-13);
+        for basis in [&u, &v] {
+            let gram = basis.tr_mul(basis);
+            let count = (0..s.len()).filter(|&i| s[i] > 1e-12 * s.max());
+            assert!(count
+                .into_iter()
+                .all(|i| (gram[(i, i)] - 1.0).abs() < 1e-12));
+        }
     }
 
     #[test]

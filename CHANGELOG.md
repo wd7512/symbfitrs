@@ -3,6 +3,42 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.4.1 (2026-12-24)
+
+Bug fixes, and one breaking change. The Rust API is unchanged.
+
+**Breaking (Python): `success` is now true only for `converged` with a finite loss**, as in SciPy
+(#346). A `stalled` fit used to count. Its `params` are still the best found, so to accept both,
+check `status in ("converged", "stalled")`. This is rare with the default tolerances, but most
+fits with `ftol`, `xtol` and `gtol` all 0 end `stalled`.
+
+These fits returned a wrong answer, most of them as `converged`:
+
+- Linear models whose terms differ hugely in size (#327), such as `a*x + b` with Unix
+  timestamps, dropped the small term.
+- Square roots with a parameter inside (#328) could fail where the root is zero. They now fit
+  through it.
+- Very small y values (#329, #341), below 1e-8, stopped early, most of all with bounds.
+- Parameters inside `step`, `sign` and `wrap` (#330) were only solved as linear, which is wrong
+  once the data cross a jump, and the loss was wrong too. They are now fitted against the real
+  model. These fits take longer, most of all on noisy data: up to about 6 times for `step` and
+  `sign`, and 13 to 65 times for `wrap(c*x) + b`, up to about 5 ms at 10,000 points.
+
+Some fits that stopped too early are now continued, and report what stopped them last. So a few that
+said `converged` on a worse answer now say `stalled`: no smaller step helped, but no tolerance was
+met either. Others now say `max_nfev` or `max_iterations`, if they reach your limit. Some square
+root fits to y near 1e-20 now say `failure`, with the same parameters as before.
+
+Least-squares solves are also slightly faster, with fewer allocations (#302).
+
+Known problems, also in 0.4.0:
+
+- A fit that gets stuck can still say `converged` (#331), most often from a poor start or with a
+  square root. Some square root fits that 0.4.0 ended as `failure` or `stalled` now say
+  `converged` on the same wrong answer. Compare `loss` with your own tolerance, and try other
+  starts.
+- Formulas nested thousands of levels deep crash Python (#332), soonest in a `Pool`.
+
 ## 0.4.0 (2026-12-17)
 
 The Python API is compatible: every new option is opt-in and defaults behave as before. The

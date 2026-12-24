@@ -25,7 +25,7 @@ on:
       gate_v2_mode:
         description: Gate v2 mode
         type: choice
-        options: [feature, speed, accuracy, simplify]
+        options: [feature, speed, accuracy, simplify, fix]
         default: feature
       gate_v2_perf:
         description: Gate v2 times a same-hash change (Perf yes)

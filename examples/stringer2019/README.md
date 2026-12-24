@@ -12,51 +12,49 @@ This example uses symbfitrs to test how reliable published-style analyses of ori
 
 * **The model.** The winning equation is the sum of two asymmetric generalised-Gaussian peaks, b + Σᵢ Aᵢ exp(−½ (|θ − φᵢ| / σᵢ±)^pᵢ), with 11 parameters per cell. This notebook's "paper" model is the same equation, with the second peak's centre written as φ₁ + π + δ.
 * **The claim.** The exponent p sets the peak shape: p < 2 is "peaky". The preprint reports that fitted min(p₁, p₂) is "centered around 1" (its Fig. 3d). This is consistent with its other finding, that the population eigenspectrum follows a power law with exponent ≈ 4, since theory gives 2(p + 1).
-* **How it was fitted.** Adam, started from an AI-generated parameter estimator. For the scientific fits, the starting p is estimated from the half-height and quarter-height widths. Fitting stops when the validation error stops improving, then reruns for that many steps on training plus validation data. This is the procedure that section 8 tests.
+* **How it was fitted.** Adam, started from an AI-generated parameter estimator. For the scientific fits, the starting p is estimated from the half-height and quarter-height widths. Fitting stops when the validation error stops improving, then reruns for that many steps on training plus validation data.
 
 ## Why this example exists
 
 Speed is not the main point. **Research claims about fitted parameters need the fits to be checked**, and symbfitrs makes those checks possible:
 
-1. **Converged fits make the result a property of the data.** The default fitter, Levenberg–Marquardt, runs to an optimum. With early-stopped Adam, a cell's fitted exponent moves by a median of 0.57 when only its *starting* value changes from 1.5 to 3; run to its step limit, Adam moves by 0.002. So the start-dependence comes from the stopping rule (section 8).
-2. **Fast fits make the reliability checks affordable.** The notebook runs split halves, multi-start, start-sensitivity and bootstrap analyses, which together take over 20,000 fits. The default fitter matches Adam's result to within 1% in 86% of fits and takes about 17 times less time.
+1. **Fits can be checked against their starting point.** A cell's fitted exponent moves by a median of 0.32 when only its *starting* value changes from 1.5 to 3 (section 7).
+2. **Fast fits make the reliability checks affordable.** The notebook runs split halves, multi-start, start-sensitivity and bootstrap analyses, about 30,000 fits counting every start, in about 8 minutes on 4 cores.
 3. **The outcome is a claim with a stated reliability.** For each parameter the notebook reports how reproducible it is, and for the exponents it reports which cells can be called non-Gaussian and the population's typical value with an interval.
 
 ## Findings
 
 * **Equation.** The 5-parameter double Gaussian is the most reproducible. Its parameters keep their ranking across cells between data halves (Spearman 0.88–0.96). The richer equations predict held-out trials only about 1% better.
-* **The paper model needs bounds.** Unbounded, 29% of cells fit a negative amplitude. Bounded, it predicts best, but its parameters reproduce poorly (rank agreement 0.14–0.66).
+* **The paper model needs bounds.** Unbounded, 25% of cells fit a negative amplitude. With shape and sign bounds it predicts best, but its parameters reproduce poorly (with shape bounds, rank agreement is −0.07 to 0.68).
 * **Exponents.**
-  * The population-level claim holds: the typical cell's stronger peak has p ≈ **1.55** (95% interval 1.40–1.73), which is peakier than a Gaussian.
-  * Per-cell exponents are not measurable from this recording. The median bootstrap 95% interval is 2.5 wide, and 76% of cells are consistent with p = 2.
-  * Per-cell exponent histograms, such as the preprint's Fig. 3d, show the shape of the population, not measurements of individual cells. Early-stopped fits partly return their starting exponent.
+  * The population-level claim holds: the typical cell's stronger peak has p ≈ **1.57** (95% interval 1.44–1.80), which is peakier than a Gaussian.
+  * Per-cell exponents are not measurable from this recording. The median bootstrap 95% interval is 2.4 wide, and 74% of cells are consistent with p = 2.
+  * Per-cell exponent histograms, such as the preprint's Fig. 3d, show the shape of the population, not measurements of individual cells.
 
 Key figures are in `figures/`. Every number above comes from the executed notebook.
 
 ## Not a like-for-like reproduction
 
-* **Early stopping.** Section 8 follows the preprint's procedure: validation-based stopping, then a refit on training plus validation data. It differs in two ways:
-  * it uses learning rate 1e-2 and up to 3,000 steps, where EDGAR's code uses `optax.adam` at 3e-3 for up to 1,000;
-  * its starting exponents are fixed (1.5, 2 or 3). The preprint uses an exponent estimated from each tuning curve, so its early-stopped values are pulled toward that estimate rather than toward a fixed number.
+* **Fitter.** The preprint uses Adam with early stopping, from a starting exponent estimated from each tuning curve. This notebook runs symbfitrs' default fitter from fixed starting exponents (1.5, 2 or 3), so per-cell values are not comparable.
 * **Cells.** The preprint uses concentration ≥ 0.4 and activity ≥ 0.4. This notebook uses the stricter thresholds in EDGAR's code (concentration > 0.55, activity > 0.4) and samples 80 cells, using all of each cell's trials.
-* **The exponent's value.** The two estimates differ. The preprint's per-cell min(p) is centred around 1. Here, the start-independent fits put the population median of min(p) at about 1.45–1.65, and the stronger peak's typical exponent at 1.55 (1.40–1.73).
-  * Both estimates are below 2, so the qualitative claim agrees.
-  * The difference could come from the starting points, early stopping, cell selection, or the weaker peak's poorly determined exponent entering the minimum.
+* **The exponent's value.** The two estimates differ. The preprint's per-cell min(p) is centred around 1. Here, the population median of min(p) is 0.91 to 1.46 depending on the start, and the stronger peak's typical exponent is 1.57 (1.44–1.80).
+  * Both are below 2, so the qualitative claim agrees.
+  * The difference could come from the starting points, the fitting method, cell selection, or the weaker peak's poorly determined exponent entering the minimum.
   * This notebook does not resolve which. A preprint-style rerun would use its cell thresholds and its estimated starting exponents.
 * **The eigenspectrum is not repeated here.** The preprint's population evidence (eigenspectrum exponent ≈ 4) does not depend on single-cell fits, and this notebook does not re-examine it.
 * **Scope.** One recording, 80 strongly tuned cells, and one random split per cell.
 
 ## Running it
 
-This notebook reproduces a 0.1.x analysis that uses the built-in Adam solver and empirical Bayes. Use the published v0.1.3 package for these historical results.
+The saved outputs come from symbfitrs 0.4.0. Run it from a clone of this repository.
 
 ```bash
-pip install 'symbfitrs==0.1.3' numpy pandas matplotlib jupyter
+pip install 'symbfitrs==0.4.0' numpy pandas matplotlib jupyter
 ```
 
 ```bash
 jupyter notebook stringer_fit_reliability.ipynb
 ```
 
-* **Run time.** The first run downloads the data and does all the fits, which takes about 40 minutes on 4 cores. Results are cached in `data/external/stringer2019/`, so later runs take a few minutes.
+* **Run time.** The first run downloads the data and does all the fits, which takes about 8 minutes on 4 cores plus the download. Results are cached in `data/external/stringer2019/`, so later runs take under a minute.
 * **Code.** All the code is in `reliability_helpers.py`. The notebook is the narrative.
