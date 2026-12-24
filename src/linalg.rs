@@ -101,15 +101,18 @@ fn verified_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
     jacobi_svd(a)
 }
 
+/// One-sided Jacobi, slow but accurate. It runs on the rows above rounding of a pivoted QR's R:
+/// few when columns are nearly dependent, the case that brings a fit here.
 fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
-    let (m, n) = a.shape();
-    if m < n {
-        let (u, s, v) = jacobi_svd(&a.transpose())?;
-        return Some((v, s, u));
-    }
     let scale = a.amax().max(f64::MIN_POSITIVE);
-    let (mut w, mut v) = (a / scale, DMatrix::identity(n, n));
-    let negligible = m as f64 * f64::EPSILON.powi(2);
+    let qr = (a / scale).col_piv_qr();
+    let r = qr.r();
+    let size = a.nrows().max(a.ncols()) as f64;
+    let negligible = size * f64::EPSILON.powi(2);
+    let counts = |&i: &usize| r.row(i).norm() > size * f64::EPSILON;
+    let rows: Vec<_> = (0..r.nrows()).filter(counts).collect();
+    let (mut w, n) = (r.select_rows(&rows).transpose(), rows.len());
+    let mut v = DMatrix::identity(n, n);
     for _ in 0..JACOBI_MAX_SWEEPS {
         let mut rotated = false;
         for p in 0..n {
@@ -136,7 +139,8 @@ fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
                     column.unscale_mut(value);
                 }
             }
-            return Some((w, s * scale, v));
+            qr.p().inv_permute_rows(&mut w);
+            return Some((qr.q().select_columns(&rows) * v, s * scale, w));
         }
     }
     None
@@ -391,6 +395,22 @@ mod tests {
         let pred = f.step(0.0, &mut d);
         assert!((&d - &x_true).norm() < 1e-12);
         assert!((pred - r.norm_squared()).abs() < 1e-10);
+    }
+
+    #[test]
+    fn jacobi_works_on_the_rows_that_count_only() {
+        // cos(jx) on [0, 1]: nearly dependent columns, on which nalgebra's own SVD is wrong.
+        let a = DMatrix::from_fn(400, 99, |i, j| (j as f64 * i as f64 / 399.0).cos());
+        let (u, s, v) = jacobi_svd(&a).unwrap();
+        assert!(s.len() < 60, "{}", s.len());
+        assert!((&u * DMatrix::from_diagonal(&s) * v.transpose() - &a).amax() < 1e-13);
+        for basis in [&u, &v] {
+            let gram = basis.tr_mul(basis);
+            let count = (0..s.len()).filter(|&i| s[i] > 1e-12 * s.max());
+            assert!(count
+                .into_iter()
+                .all(|i| (gram[(i, i)] - 1.0).abs() < 1e-12));
+        }
     }
 
     #[test]
