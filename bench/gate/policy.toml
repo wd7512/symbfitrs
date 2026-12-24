@@ -36,6 +36,13 @@ passes = 30
 [timing.ltc]
 passes = 10
 
+# `Gate: fix` (allowance.py): until dev is at `until`, a bug fix needs only pooled M >= pass_m
+# against `anchor`. 1% in all, however many fixes use it (owner: see DECISIONS §6.11).
+[allowance]
+anchor = "v0.4.1"
+pass_m = 0.99
+until = "0.5.0"
+
 [prerelease]
 # Full-workload sign test (owner, 2026-12-09: DECISIONS_0_3_0.md §5.3): one-sided, overall
 # test blocks, per-stratum tests are reported only.

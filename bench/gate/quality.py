@@ -20,8 +20,16 @@ FINISHED = ("converged", "stalled")
 
 
 def solved(case: dict, record: dict) -> bool:
-    """The Tier 3 target rule, restricted to fits that finished on their own."""
+    """The Tier 3 target rule, restricted to fits that finished on their own.
+
+    Bug cases about the status (bugs.py) add to it: ``stuck`` also accepts an honest
+    "stalled" with a wrong answer, and ``converges`` requires "converged" for a right one.
+    """
     if record["status"] not in FINISHED or not record["finite_params"]:
+        return False
+    if case.get("stuck") and record["status"] == "stalled":
+        return True
+    if case.get("converges") and record["status"] != "converged":
         return False
     loss = record["loss"]
     if not reaches(loss, 0.0, case["target_loss"], 0.0):

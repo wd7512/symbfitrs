@@ -1,12 +1,12 @@
-"""One gate case per solver bug whose symptom is a wrong or unfinished fit (issues 327-330).
+"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330) or a wrong status
+(331, with its guard: a right answer must still say converged).
 
 Each starts unsolved and counts towards S once its bug is fixed, so bringing a bug back
 lowers S. They are judged on quality only, never timed, and stay outside ``PANEL_SHA256``:
 adding one must not reopen a build the ledger has failed. Each has known parameters, so a
 wrong answer cannot pass whatever loss or status the build reports.
 
-Crashes (332) would end the whole gate run and a wrong status label (331) changes no solved
-count, so those bugs belong in ordinary tests.
+Crashes (332) would end the whole gate run, so that bug belongs in ordinary tests.
 """
 
 from dataclasses import asdict
@@ -15,14 +15,13 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "7954a89da954ad9a299feaabfb382bc2117f0c0a71f806966650fb567104324c"
+SHA256 = "602215fd19216ecd0cf08ba65b0f85cc04c55c11900dfc063e8d8263ba63c63b"
 BUDGET_MS = 25.0
 
 
-def _case(name, expr, x, y, p0, truth, target=1e-12):
-    return asdict(
-        Case(f"bug/{name}", expr, x.tolist(), y.tolist(), p0, target, BUDGET_MS, truth=truth)
-    )
+def _case(name, expr, x, y, p0, truth, target=1e-12, **status):
+    case = Case(f"bug/{name}", expr, x.tolist(), y.tolist(), p0, target, BUDGET_MS, truth=truth)
+    return asdict(case) | status
 
 
 def cases() -> list[dict]:
@@ -30,6 +29,8 @@ def cases() -> list[dict]:
     t = np.linspace(0.0, 10.0, 50)
     seconds = 1.7e9 + 60.0 * np.arange(100)
     angle = np.linspace(-4.0, 4.0, 81)
+    kink = 1.0 + t
+    vee = np.abs(kink - 4.3) + 2.0
     rows = [
         _case(
             "327-timestamps",
@@ -82,6 +83,24 @@ def cases() -> list[dict]:
             (2.3 * angle + np.pi) % (2 * np.pi) - np.pi,
             [2.25],
             [2.3],
+        ),
+        _case(
+            "331-stuck",
+            "a*abs(x - b) + c",
+            kink,
+            vee,
+            [1.1, -1.5, 5.9],
+            [1.0, 4.3, 2.0],
+            stuck=True,
+        ),
+        _case(
+            "331-right",
+            "a*abs(x - b) + c",
+            kink,
+            vee,
+            [1.0, 4.3, 2.0],
+            [1.0, 4.3, 2.0],
+            converges=True,
         ),
     ]
     if canonical(rows) != SHA256:

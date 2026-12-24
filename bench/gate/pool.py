@@ -6,6 +6,7 @@ base and candidate on themselves, and this module combines their mean log-ratios
 
 * non-regression: pooled M >= ``early_pass_m`` passes and <= ``early_fail_m`` fails at once;
   in between the answer is ``more``, and with twice the runners M >= ``pass_m`` passes;
+* ``Gate: fix`` (allowance.py): the same test with its lower line;
 * gain (speed mode's LTC): pass when the pooled mean exceeds ``z(1 - alpha)`` standard errors,
   the larger of the model's and the one the runner means show.
 
@@ -49,12 +50,14 @@ def timing_test(mode: str, q: dict, stage: str) -> str:
     return "gainer"
 
 
-def decide(test: str, mean: float, se: float, runners: int) -> str:
+def decide(test: str, mean: float, se: float, runners: int, mode: str = "feature") -> str:
     timing = POLICY["timing"]
+    # Under the fix allowance all three limits drop by the same amount.
+    slack = timing["pass_m"] - POLICY["allowance"]["pass_m"] if mode == "fix" else 0.0
     if test == "gainer":
         passed = mean > statistics.NormalDist().inv_cdf(1 - timing["alpha"]) * se
     else:
-        m = math.exp(mean)
+        m = math.exp(mean) + slack
         if runners == timing["machines"] and timing["early_fail_m"] < m < timing["early_pass_m"]:
             return "more"
         passed = m >= timing["early_pass_m" if runners == timing["machines"] else "pass_m"]
@@ -70,13 +73,15 @@ def combine(summaries: list[dict]) -> dict:
     out["runner"] = {"model": "pooled", "features": []}
     failures = list(dict.fromkeys(f for s in summaries for f in s.get("failures", [])))
     results = {s.get("result") for s in timed}
-    builds = {(s["quality"]["runtime_base"], s["quality"]["runtime_cand"]) for s in summaries}
+    # The bases may differ: under `Gate: fix` runners time the anchor and quality judges dev.
+    bases = {s["quality"]["runtime_base"] for s in timed}
+    candidates = {s["quality"]["runtime_cand"] for s in summaries}
     if len(checks) != 1:
         failures.append(f"{len(checks)} quality summaries, expected 1")
     elif len(timed) not in (k, 2 * k):
         failures.append(f"{len(timed)} runner summaries, expected {k} or {2 * k}")
-    elif len(builds) != 1:
-        failures.append("the runners did not all build the same two builds")
+    elif len(bases) != 1 or len(candidates) != 1:
+        failures.append("the runners did not all build the same builds")
     elif not failures and results == {"pass"}:  # identical builds: nothing was timed
         return out | {"timing": timed[0].get("timing"), "failures": [], "result": "pass"}
     elif not failures and results != {"timed"}:
@@ -89,7 +94,7 @@ def combine(summaries: list[dict]) -> dict:
     model_var = sum(timing["sigma_runner"] ** 2 + r["sd"] ** 2 / r["passes"] for r in stats) / n**2
     se = math.sqrt(max(model_var, statistics.variance([r["mean_log"] for r in stats]) / n))
     test = timing_test(first["mode"], first["quality"], first["stage"])
-    result = decide(test, mean, se, n)
+    result = decide(test, mean, se, n, first["mode"])
     out["timing"] = {
         "test": test,
         "outcome": result,
