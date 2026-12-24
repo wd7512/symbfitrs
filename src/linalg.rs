@@ -33,7 +33,8 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
 
 fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, room: Room) -> Option<Factor> {
     let (m, n) = a.shape();
-    if n == 0 || late(a, room, svd_ns(a)) || !a.iter().chain(b.iter()).all(|v| v.is_finite()) {
+    let finite = |v: &[f64]| v.iter().all(|v| v.is_finite());
+    if n == 0 || late(a, room, svd_ns(a)) || !finite(a.as_slice()) || !finite(b.as_slice()) {
         return None;
     }
     let (s, v, g, basis) = if m > n {
