@@ -34,30 +34,42 @@ pub(crate) fn fit_checked(
     tr: &mut Tracker,
     opts: &Opts,
 ) -> Status {
-    let status = fit_with(prob, theta0, tr, opts);
+    let mut status = fit_with(prob, theta0, tr, opts);
     if status == Status::Converged && prob.y_eff.iter().all(|y| y.abs() < SMALL_Y) {
-        finish_small(prob, tr, opts);
+        status = finish_small(prob, tr, opts);
     }
     status
 }
 
-/// Carry on if small data met the fixed part of the `exact` or `xtol` limit too soon, with
-/// the limits it would have if its largest value were 1.
+/// Carry on from tiny data's answer: the solver's limits and its scale for a flat column are partly
+/// fixed, so it can stop too soon. The limits become what they would be if the largest value
+/// were 1. Each fit measures the columns again, so repeat while that helps.
 #[cold]
-fn finish_small(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) {
+fn finish_small(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> Status {
+    let mut status = Status::Converged;
     let size = prob.y_eff.iter().fold(0.0, |big: f64, y| big.max(y.abs()));
-    let short = match tr.reason {
-        _ if size * size == 0.0 => false,
-        "exact" => tr.best_loss > (SMALL_Y * size).powi(2),
-        "xtol" => opts.xtol > 0.01 * size,
-        _ => false,
-    };
-    if let Some(start) = tr.best_theta.clone().filter(|_| short) {
-        let mut opts = opts.clone();
-        opts.loss_floor *= size * size;
-        opts.xtol *= size.sqrt();
-        fit_with(prob, &start, tr, &opts);
+    let exact = (SMALL_Y * size).powi(2);
+    if size * size == 0.0 || tr.reason == "exact" && tr.best_loss <= exact {
+        return status;
     }
+    let mut opts = opts.clone();
+    opts.loss_floor *= size * size;
+    opts.xtol *= size.sqrt();
+    while let Some(start) = tr.best_theta.clone() {
+        let before = tr.best_loss;
+        let again = fit_with(prob, &start, tr, &opts);
+        let better = tr.best_loss < 0.5 * before;
+        if tr.best_loss <= exact {
+            // Right, whatever stopped the last fit.
+            status = Status::Converged;
+        } else if better || matches!(again, Status::Failure(_)) {
+            status = again;
+        }
+        if !better {
+            break;
+        }
+    }
+    status
 }
 
 /// `fit` with solver options. A bound on a linear parameter turns variable projection off;
@@ -314,6 +326,32 @@ mod tests {
             assert_eq!(status, Status::Converged, "{scale}");
             assert!((theta[1] - 0.7).abs() < 1e-9, "{scale}: {theta:?}");
         }
+        // From a bound where the model is flat, or from far larger parameters.
+        let model = "a/(1 + b*x) + c";
+        for scale in [1e-9, 1e-12, 1e-20] {
+            let y = x.iter().map(|t| scale * (3.0 / (1.0 + 2.0 * t) + 0.5));
+            for p0 in [[0.0, 1.0, 0.0], [0.0; 3], [2.0, 4.0, 3.0]] {
+                let mut prob = problem(model, x.clone(), y.clone().collect());
+                let mut tr = Tracker::new(1000.0, prob.inv_scale);
+                let (lower, upper) = (Some(vec![0.0; 3]), Some(vec![50.0; 3]));
+                let opts = Opts {
+                    lower,
+                    upper,
+                    ..Opts::default()
+                };
+                let status = fit_checked(&mut prob, &p0, &mut tr, &opts);
+                assert_eq!(status, Status::Converged, "{scale} {p0:?}");
+                let loss = tr.best_loss / (scale * scale);
+                assert!(loss < 1e-16, "{scale} {p0:?}: {loss}");
+            }
+        }
+        // The right answer, where the square root has no slope to carry on with.
+        let model = "a*sqrt(max(r*r - (x - c)^2, 0)) + b";
+        let y = |t: &f64| 1e-9 * (0.2 + (4.0 - (t - 0.5).powi(2)).max(0.0).sqrt());
+        let p0 = [1e-9, 1.9, 0.5, 0.0];
+        let (_, tr, status) = run(model, x.clone(), x.iter().map(y).collect(), &p0);
+        assert_eq!(status, Status::Converged);
+        assert!(tr.best_loss < 1e-40, "{}", tr.best_loss);
         // All zeros has no size to scale by, so it stops where other data would.
         let (_, tr, _) = run("exp(-b*x)", x.clone(), vec![0.0; 50], &[1.0]);
         assert!(tr.nfev < 200, "{}", tr.nfev);
