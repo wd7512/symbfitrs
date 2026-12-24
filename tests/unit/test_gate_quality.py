@@ -55,3 +55,20 @@ def test_signature_ignores_time_and_last_digits_only():
     assert quality.signature(records) == quality.signature(same)
     assert quality.signature(records) != quality.signature([_record(nfev=5)])
     assert quality.signature(records) != quality.signature([_record(loss=1.1e-12)])
+
+
+def test_status_bugs_are_judged_on_the_status():
+    stuck = _case() | {"stuck": True}
+    assert quality.solved(stuck, _record(status="stalled", loss=1.0))
+    assert not quality.solved(stuck, _record(status="converged", loss=1.0))
+    guard = _case() | {"converges": True}
+    assert quality.solved(guard, _record())
+    assert not quality.solved(guard, _record(status="stalled"))
+
+
+def test_unconverged_names_solved_fits_that_stop_saying_converged():
+    solved = {"right": True, "stuck": False, "same": True}
+    base = [{"id": i, "status": "converged"} for i in solved]
+    cand = [{"id": i, "status": "stalled"} for i in ("right", "stuck")]
+    cand.append({"id": "same", "status": "converged"})
+    assert quality.unconverged(solved, base, cand) == ["right"]

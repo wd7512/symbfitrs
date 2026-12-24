@@ -177,7 +177,7 @@ def test_edited_panel_file_is_rejected(tmp_path):
 @requires_data
 def test_panel_resolves_to_its_pinned_cases():
     workload = build_compact_v6_workload()
-    for stage, sizes in (("stc", (122, 31)), ("ltc", (1064, 246))):
+    for stage, sizes in (("stc", (122, 34)), ("ltc", (1064, 249))):
         cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])
