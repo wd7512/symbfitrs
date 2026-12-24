@@ -133,7 +133,7 @@ pub struct Problem {
     fj: Tape,
     fj_nonlin: Option<Tape>,
     pub sep: Option<Tape>,
-    pub(crate) checks: (bool, Option<bool>),
+    pub(crate) checks: (bool, bool),
 }
 
 impl Problem {

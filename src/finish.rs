@@ -4,12 +4,14 @@
 
 use std::borrow::Cow;
 
+use nalgebra::DMatrix;
+
 use crate::constants::{GOOD_FIT, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
-use crate::fit::{clamp_start, fit_with};
+use crate::fit::fit_with;
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tape::{Bin, Op, Program, Un};
+use crate::tape::{Op, Program, Un};
 use crate::tracker::Tracker;
 
 /// Whether `model` has a `linear` parameter inside a jump.
@@ -24,17 +26,10 @@ fn has_jump(model: &Program, linear: &[usize]) -> bool {
 }
 
 /// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
-/// and, if there is a square root, whether anything can bend, as `max` does.
-pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, Option<bool>) {
-    let root = model.ops.iter().any(|op| matches!(op, Op::Un(Un::Sqrt, _)));
-    let bend = |op: &Op| {
-        let turns = matches!(op, Op::Bin(Bin::Max | Bin::Min, ..) | Op::Un(Un::Abs, _));
-        turns || matches!(op, Op::Select(..))
-    };
-    (
-        has_jump(model, linear),
-        root.then(|| model.ops.iter().any(bend)),
-    )
+/// and whether there is a square root.
+pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, bool) {
+    let root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
+    (has_jump(model, linear), model.ops.iter().any(root))
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -62,61 +57,42 @@ pub(crate) fn fit_checked(
     if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
     }
-    if let Some(bends) = prob.checks.1 {
-        // A bend can hold a fit anywhere, so a small model that has one is tried everywhere.
-        let all = bends && prob.nonlin.len() <= 2;
-        // Carry on from a lower loss beside the answer, a few times at most.
-        for round in 0..4 {
-            let stuck = status == Status::Converged && tr.reason != "exact";
-            if !(stuck && beside(prob, tr, &opts, all)) {
-                break;
-            }
-            status = match tr.best_theta.clone().filter(|_| round < 3) {
-                Some(from) => fit_with(prob, &from, tr, &opts),
-                None => Status::Stalled,
-            };
-            if matches!(status, Status::Failure(_)) {
-                status = Status::Stalled;
-            }
-        }
+    let solved = matches!(tr.reason, "exact" | "linear");
+    if prob.checks.1 && status == Status::Converged && !solved && flat(prob, tr, &opts) {
+        status = Status::Stalled;
     }
     status
 }
 
-/// Whether the loss is lower right beside a converged answer, as it can be where a square root
-/// is 0 and the slope is infinite or has a kink. A parameter at 0 is tried, or `all` of them. A move counts
-/// as a step, so a trace keeps one row per step.
+/// Whether some parameter changes no prediction: 1% either way, the loss stays the same. Such a
+/// fit can't tell that it is at a minimum.
 #[cold]
-fn beside(prob: &mut Problem, tr: &mut Tracker, opts: &Opts, all: bool) -> bool {
-    let Some(best) = tr.best_theta.clone() else {
+fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
+    let Some(best) = &tr.best_theta else {
         return false;
     };
-    let (reason, before, limit) = (tr.reason, tr.best_loss, tr.max_nfev);
-    if tr.max_iterations.is_some_and(|m| tr.steps >= m) {
+    let mut buffer = vec![0.0; prob.m];
+    let sse = prob.residual(best, &mut buffer);
+    // An exact answer is right whatever its parts do.
+    if sse <= 1e-20 * prob.y_eff.iter().map(|y| y * y).sum::<f64>() {
         return false;
     }
-    let trace = tr.trace.take();
-    for i in prob.nonlin.clone() {
-        if !all && best[i].abs() >= NUDGE * NUDGE {
-            continue;
-        }
-        for step in [NUDGE, -NUDGE] {
-            let mut near = best.clone();
-            near[i] += (best[i].abs() + 0.1) * step;
-            clamp_start(&mut near, &Some(opts.clone()));
-            // One evaluation, within the caller's limit.
-            tr.max_nfev = Some(limit.map_or(tr.nfev + 1, |l| l.min(tr.nfev + 1)));
-            fit_with(prob, &near, tr, opts);
-        }
-    }
-    (tr.max_nfev, tr.trace) = (limit, trace);
-    if tr.best_loss < before {
-        tr.steps += 1;
-        if let (Some(rows), Some(moved)) = (tr.trace.as_mut(), &tr.best_theta) {
-            rows.push(moved.clone());
-        }
-    }
-    better(prob, tr, before, reason)
+    let fixed = |i: usize| {
+        (opts.lower.as_ref().zip(opts.upper.as_ref())).is_some_and(|(l, u)| l[i] == u[i])
+    };
+    // Only a parameter whose slope is next to nothing can be one.
+    let mut slopes = DMatrix::zeros(prob.m, prob.p);
+    prob.jacobian(best, &mut slopes);
+    let small = 1e-6 * (sse / prob.m as f64).sqrt();
+    (0..best.len()).any(|i| {
+        !fixed(i)
+            && slopes.column(i).amax() * (best[i].abs() + 0.1) * NUDGE <= small
+            && [NUDGE, -NUDGE].iter().all(|step| {
+                let mut near = best.clone();
+                near[i] += (best[i].abs() + 0.1) * step;
+                (prob.residual(&near, &mut buffer) - sse).abs() <= 1e-12 * sse
+            })
+    })
 }
 
 /// Carry on from tiny data's answer: the solver's limits and its scale for a flat column are partly

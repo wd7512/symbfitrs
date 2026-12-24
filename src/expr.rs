@@ -798,8 +798,8 @@ pub struct Compiled {
     pub(crate) spectral: Option<crate::spectral::Detected>,
     /// Recognised single-variable shape for structural starts; None otherwise.
     pub(crate) shape: Option<crate::shape_start::Shape>,
-    /// A linear parameter is inside a jump, so fits check their answer against the real model.
-    pub(crate) checks: (bool, Option<bool>),
+    /// Which checks fits of this model need after solving: see `finish::checks`.
+    pub(crate) checks: (bool, bool),
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default

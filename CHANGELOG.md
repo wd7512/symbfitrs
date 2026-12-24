@@ -3,11 +3,6 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## Unreleased
-
-- A fit of a square root model (#331) could stop beside a lower loss and report `converged`. It
-  now carries on from there, and reports `stalled` if it is still beside one.
-
 ## 0.4.1 (2026-12-24)
 
 Bug fixes, and one breaking change. The Rust API is unchanged.

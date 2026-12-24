@@ -23,7 +23,7 @@ pub const SAME_FIT: f64 = 1e-10;
 pub const GOOD_FIT: f64 = 0.1;
 /// Residuals this small, over the RMS of y, are rounding.
 pub const Y_ROUNDING: f64 = 1e-14;
-/// Relative distance at which to look for a lower loss beside a converged square root fit.
+/// Relative step for asking whether a parameter of a converged square root fit changes any prediction.
 pub const NUDGE: f64 = 0.01;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
