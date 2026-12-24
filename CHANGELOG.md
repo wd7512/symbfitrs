@@ -9,7 +9,8 @@ Bug fixes, and one breaking change. The Rust API is unchanged.
 
 **Breaking (Python): `success` is now true only for `converged` with a finite loss**, as in SciPy
 (#346). A `stalled` fit used to count. Its `params` are still the best found, so to accept both,
-check `status in ("converged", "stalled")`.
+check `status in ("converged", "stalled")`. This is rare with the default tolerances, but most
+fits with `ftol`, `xtol` and `gtol` all 0 end `stalled`.
 
 These fits returned a wrong answer, most of them as `converged`:
 
