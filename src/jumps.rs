@@ -97,6 +97,7 @@ fn best_place(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> Res<Option<Vec<f
         let (moving, still): (Vec<_>, Vec<_>) = (0..=linear.len()).partition(|&c| {
             c == linear.len() || rows.iter().any(|r| r.column(c) != rows[0].column(c))
         });
+        check()?;
         let still = basis(rows[0].select_columns(&still));
         let rows: Vec<_> = rows
             .iter()

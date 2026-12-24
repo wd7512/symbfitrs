@@ -39,7 +39,7 @@ BUDGETS = {
     # +2 (#351): then look for the place of a jump.
     "src/finish.rs": 110,
     # The search for the place of a jump (#351).
-    "src/jumps.rs": 215,
+    "src/jumps.rs": 216,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
     # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
     "src/tracker.rs": 162,
