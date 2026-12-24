@@ -110,7 +110,9 @@ impl Tracker {
         if a.len() <= 1 << 14 {
             return Ok(());
         }
-        let (ns, spent, budget) = (ns(a), self.elapsed_ns() as f64, self.deadline_ns as f64);
+        // Past about 16 MB the data no longer fit in the processor's cache.
+        let ns = ns(a) * if a.len() > 1 << 21 { 4.0 } else { 1.0 };
+        let (spent, budget) = (self.elapsed_ns() as f64, self.deadline_ns as f64);
         let first = self.best_theta.is_none() && ns <= spent.min(budget);
         (first || spent + ns < budget)
             .then_some(())

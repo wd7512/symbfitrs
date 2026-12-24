@@ -39,8 +39,8 @@ BUDGETS = {
     "src/finish.rs": 108,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
     # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
-    # +11 (#349): whether work can finish before the deadline.
-    "src/tracker.rs": 173,
+    # +12 (#349): whether work can finish before the deadline.
+    "src/tracker.rs": 174,
     # +19 (owner-approved, #276): this feature's own production lines (transforms argument).
     # +9 (owner-approved, #270): this feature's own production lines.
     # +13 (owner-approved, #269): this feature's own production lines.

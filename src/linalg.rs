@@ -193,7 +193,7 @@ impl Factor {
 
 /// A low guess at how long the products of `a`'s columns take.
 pub(crate) fn gram_ns(a: &DMatrix<f64>) -> f64 {
-    0.05 * a.len() as f64 * a.ncols() as f64
+    0.07 * a.len() as f64 * a.ncols() as f64
 }
 
 /// A low guess at how long the SVD of `a` takes, even when most columns are zero: a fit that could
