@@ -5,8 +5,13 @@ not listed here.
 
 ## 0.4.1 (2026-12-24)
 
-Bug fixes only. The Python and Rust APIs are unchanged. These fits returned a wrong answer, most
-of them as `converged`:
+Bug fixes, and one breaking change. The Rust API is unchanged.
+
+**Breaking (Python): `success` is now true only for `converged` with a finite loss**, as in SciPy
+(#346). A `stalled` fit used to count. Its `params` are still the best found, so to accept both,
+check `status in ("converged", "stalled")`.
+
+These fits returned a wrong answer, most of them as `converged`:
 
 - Linear models whose terms differ hugely in size (#327), such as `a*x + b` with Unix
   timestamps, dropped the small term.
@@ -18,11 +23,10 @@ of them as `converged`:
   model. These fits take longer, most of all on noisy data: up to about 6 times for `step` and
   `sign`, and 13 to 65 times for `wrap(c*x) + b`, up to about 5 ms at 10,000 points.
 
-Some fits that stopped too early are now continued, and report what stopped them last. So a few
-that said `converged` on a worse answer now say `stalled`: no smaller step helped, but no
-tolerance was met either. `stalled` still counts as a `success`, and the parameters are the best
-found. Others now say `max_nfev` or `max_iterations`, if they reach your limit. Some square root
-fits to y near 1e-20 now say `failure`, so `success` is false, with the same parameters as before.
+Some fits that stopped too early are now continued, and report what stopped them last. So a few that
+said `converged` on a worse answer now say `stalled`: no smaller step helped, but no tolerance was
+met either. Others now say `max_nfev` or `max_iterations`, if they reach your limit. Some square
+root fits to y near 1e-20 now say `failure`, with the same parameters as before.
 
 Least-squares solves are also slightly faster, with fewer allocations (#302).
 
