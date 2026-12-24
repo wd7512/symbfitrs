@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use nalgebra::DMatrix;
 
+use crate::bends::use_bends;
 use crate::constants::{GOOD_FIT, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
 use crate::fit::fit_with;
 use crate::jumps::search_jumps;
@@ -60,6 +61,7 @@ pub(crate) fn fit_checked(
     if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
     }
+    status = use_bends(prob, tr, &opts, status);
     let solved = matches!(tr.reason, "exact" | "linear");
     if prob.checks.1 && status == Status::Converged && !solved && flat(prob, tr, &opts) {
         status = Status::Stalled;
