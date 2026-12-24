@@ -356,7 +356,8 @@ fn svd_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<DVector<f64>> {
 fn gram(a: &DMatrix<f64>, room: Room) -> Option<DMatrix<f64>> {
     let mut g = DMatrix::zeros(a.ncols(), a.ncols());
     for i in 0..a.ncols() {
-        if late(a, room, 0.0) {
+        let left = (a.ncols() - i) as f64;
+        if late(a, room, 0.05 * a.nrows() as f64 * left * left) {
             return None;
         }
         for j in i..a.ncols() {

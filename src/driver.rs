@@ -284,7 +284,7 @@ impl StartCtx<'_> {
             Status::Failure(format!("panicked: {msg}"))
         });
         if status == Status::Deadline && tr.best_theta.is_none() && self.options.budget_ms > 0.0 {
-            // Even the first step couldn't finish in time: say how good the start is.
+            // Even the first step would take far too long: say how good the start is.
             tr.nfev = 1;
             tr.record(&theta0, prob.residual(&theta0, &mut vec![0.0; prob.m]));
         }

@@ -101,9 +101,13 @@ impl Tracker {
         }
     }
 
-    /// Whether work of about `ns` more can finish before the deadline.
+    /// Whether work of about `ns` more can finish before the deadline. The first step may also
+    /// take as long again as the fit has so far: without it there is no answer but the start.
     pub(crate) fn room(&self) -> impl Fn(f64) -> bool + '_ {
-        |ns| self.elapsed_ns() as f64 + ns < self.deadline_ns as f64
+        |ns| {
+            let spent = self.elapsed_ns() as f64;
+            spent + ns < self.deadline_ns as f64 || self.best_theta.is_none() && ns <= spent
+        }
     }
 
     /// Stop now rather than start work that can't finish in time.

@@ -39,8 +39,8 @@ BUDGETS = {
     "src/finish.rs": 108,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
     # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
-    # +5 (#349): whether work can finish before the deadline.
-    "src/tracker.rs": 167,
+    # +8 (#349): whether work can finish before the deadline.
+    "src/tracker.rs": 170,
     # +19 (owner-approved, #276): this feature's own production lines (transforms argument).
     # +9 (owner-approved, #270): this feature's own production lines.
     # +13 (owner-approved, #269): this feature's own production lines.
@@ -55,8 +55,8 @@ BUDGETS = {
     # +4 (#349): the start's loss when even the first step can't finish in time.
     "src/driver.rs": 404,
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
-    # +20 (#349): no matrix work that can't finish in time.
-    "src/linalg.rs": 342,
+    # +21 (#349): no matrix work that can't finish in time.
+    "src/linalg.rs": 343,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,

@@ -341,7 +341,7 @@ def test_trace_follows_names_order_on_the_fallback_and_linear_paths():
 
 
 def test_a_large_step_that_cannot_finish_in_time_is_not_started():
-    k = 100
+    k = 300
     x = np.linspace(0, 1, 8 * k)
     m = sf.compile("+".join(f"a{i}*exp(-b{i}*x)" for i in range(k)))
     truth = {f"a{i}": 1.0 for i in range(k)} | {f"b{i}": 0.5 * i for i in range(k)}
