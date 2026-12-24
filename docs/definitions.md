@@ -28,9 +28,9 @@ Rust returns `Err` instead.
 Derived flags:
 
 - **`converged`** is true only for status `converged`.
-- **`success`** is true when the status is `converged` or `stalled` **and** the loss is
-  finite. It means *the fit stopped on its own and handed back a usable answer*. It does
-  **not** mean the answer is good: compare `loss` with your own tolerance.
+- **`success`** (Python) is true when the status is `converged` **and** the loss is finite,
+  as in SciPy [5]. It does **not** mean the answer is good: compare `loss` with your own
+  tolerance. A `stalled` fit is not a success, but its parameters may still be usable.
 - A **finite `loss`** always identifies usable best-so-far parameters, whatever the status.
 
 ### Stopping tests
@@ -62,8 +62,7 @@ worse than you expect.
 | `failure` | none | none | `FAILURE` |
 
 The names match only roughly: tolerances, defaults and scaling differ between libraries.
-SciPy's `success` is true only when a convergence test was met [5]; ours is also true for
-`stalled`.
+`success` means the same as SciPy's: a convergence test was met [5].
 
 ### Multi-start
 
@@ -100,10 +99,7 @@ solver to match those to at least 4 or 5 digits [7].
 
 ## Open questions (owner)
 
-1. **Should `success` promise a good answer?** Today it promises a usable one (above). A
-   stronger promise would need a quality check on every `stalled` result, and would turn
-   some current successes into failures.
-2. **Should the gate judge the label or the answer?** Today rule 1 uses the label. Judging
+1. **Should the gate judge the label or the answer?** Today rule 1 uses the label. Judging
    the answer instead ("any fit that stopped before the deadline with a loss under target")
    would make label-only changes, such as #214, unable to move the score.
 
