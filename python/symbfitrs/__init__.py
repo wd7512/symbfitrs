@@ -7,7 +7,9 @@ results = symbfitrs.Pool(threads=8).fit_many([(expr, x, y), ...], budget_ms=5)""
 
 from __future__ import annotations
 
+import functools
 import os
+import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
@@ -355,6 +357,12 @@ class Model:
         return f"Model(params={self.params}, variables={self.variables}, linear={self.linear})"
 
 
+def _deep(expr: str | Model) -> bool:
+    """Whether compiling `expr`, which nests at most once per operator, could run out of stack."""
+    long = isinstance(expr, str) and len(expr) > 1024
+    return long and sum(map(expr.count, "+-*/^(,<>")) > 1024
+
+
 def compile(  # noqa: A001 (the natural name for the API)
     expr: str, variables: Sequence[str] = ("x",), params: Sequence[str] | None = None
 ) -> Model:
@@ -374,8 +382,20 @@ def compile(  # noqa: A001 (the natural name for the API)
     `a*exp(-0.5*(wrap(x-c)/where(wrap(x-c) >= 0, right, left))**2)` is a peak whose width is
     `right` where `wrap(x-c) >= 0`, i.e. within half a turn above `c`, and `left` below it.
     Raises ValueError on a malformed expression."""
-    core = _core.compile(expr, list(variables), None if params is None else list(params))
-    return Model(core, expr)
+    args = expr, list(variables), None if params is None else list(params)
+    if not _deep(expr):
+        return Model(_core.compile(*args), expr)
+    # Each level of nesting is a call, so give it a thread with 4 KiB of stack per character.
+    from concurrent.futures import ThreadPoolExecutor
+
+    before = threading.stack_size(4096 * len(expr))
+    try:
+        with ThreadPoolExecutor(1) as thread:
+            return Model(thread.submit(_core.compile, *args).result(), expr)
+    except RuntimeError as e:
+        raise ValueError(f"the expression is too long: {e}") from e
+    finally:
+        threading.stack_size(before)
 
 
 class Pool:
@@ -421,6 +441,7 @@ class Pool:
         bounds = dict(bounds or {})
         max_iterations = _max_steps(max_steps, max_iterations)
         seen, raw, errors, params_cache = set(), [], {}, {}
+        ready = functools.cache(lambda expr: compile(expr, variables) if _deep(expr) else expr)
         for i, job in enumerate(jobs):
             try:
                 expr, x, y, *rest = job
@@ -429,6 +450,7 @@ class Pool:
                 own = rest[2] if len(rest) > 2 else None
                 if len(rest) > 3:
                     raise ValueError(f"job has {len(rest) + 3} fields; expected at most 6")
+                expr = ready(expr)
                 if isinstance(expr, Model):
                     model, names, params = expr._core, expr.variables, expr.params
                     expr = ""
