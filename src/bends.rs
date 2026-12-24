@@ -21,78 +21,114 @@ pub(crate) fn use_bends(
     if status != Status::Converged || matches!(tr.reason, "exact" | "linear") {
         return status;
     }
-    let (Some(mut args), Some(theta)) = (arguments(prob), tr.best_theta.clone()) else {
+    let Some(theta) = tr.best_theta.clone() else {
         return status;
     };
+    let spent = |used: usize, most: Option<usize>| most.is_some_and(|most| used >= most);
     let mut values = vec![0.0; prob.m];
-    for k in 0..args.n_outputs() {
+    for (mut args, moves) in bends(prob) {
         args.eval(&theta);
-        args.output_into(k, &mut values);
+        args.output_into(0, &mut values);
         if mixed(&values) {
             continue;
         }
-        for j in prob.nonlin.clone() {
-            if tr.max_nfev.is_some_and(|most| tr.nfev >= most) {
+        for j in moves {
+            if tr.check().is_err()
+                || spent(tr.nfev, tr.max_nfev)
+                || spent(tr.steps, tr.max_iterations)
+            {
                 return status;
             }
-            let Some(mut start) = place(&mut args, k, &theta, j, &mut values) else {
+            let Some(mut start) = place(&mut args, &theta, j, &mut values) else {
                 continue;
             };
             clamp_start(&mut start, Some(opts));
             if !(opts.transforms.as_deref()).is_none_or(|t| valid_trial(t, &start)) {
                 continue;
             }
-            let (reason, before) = (tr.reason, tr.best_loss);
+            let (reason, before, steps) = (tr.reason, tr.best_loss, tr.steps);
+            let rows = tr.trace.as_ref().map_or(0, Vec::len);
             let again = fit_with(prob, &start, tr, opts);
+            // A trace keeps one row per step, so a fit from here that got lower counts as one.
+            let lower = tr.best_loss < before;
+            tr.steps = steps + usize::from(lower);
+            let moved = tr.best_theta.clone().filter(|_| lower);
+            if let Some(trace) = tr.trace.as_mut() {
+                trace.truncate(rows);
+                trace.extend(moved);
+            }
             if better(prob, tr, before, reason) {
                 status = match again {
                     Status::Failure(_) => Status::Stalled,
                     again => again,
                 };
             }
+            // A fit from here that gains little is the last, so a right answer pays for one.
+            if tr.best_loss > 0.99 * before {
+                return status;
+            }
         }
     }
     status
 }
 
-/// The model's tape, giving what changes sign at each bend instead of its value: the argument of
-/// an abs, and the difference of the two sides of a max, a min or a condition.
-fn arguments(prob: &Problem) -> Option<Bound> {
+/// For each bend, a tape of what changes sign there (the argument of an abs, the difference of
+/// the two sides of a max, a min or a condition) and the parameters that could move it. A bend
+/// without data or without parameters is left out.
+fn bends(prob: &Problem) -> Vec<(Bound, Vec<usize>)> {
     let mut ops = prob.f.0.ops.clone();
-    let mut outputs = Vec::new();
-    for i in 0..ops.len() {
-        let (a, b) = match ops[i] {
-            Op::Un(Un::Abs, a) => {
-                outputs.push(vec![a]);
-                continue;
+    let mut bends = Vec::new();
+    for i in 0..prob.f.0.ops.len() {
+        let end = match ops[i] {
+            Op::Un(Un::Abs, a) => a,
+            Op::Bin(Bin::Max | Bin::Min | Bin::Lt | Bin::Le, a, b) => {
+                ops.push(Op::Bin(Bin::Sub, a, b));
+                ops.len() as u32 - 1
             }
-            Op::Bin(Bin::Max | Bin::Min | Bin::Lt | Bin::Le, a, b) => (a, b),
             _ => continue,
         };
-        outputs.push(vec![ops.len() as u32]);
-        ops.push(Op::Bin(Bin::Sub, a, b));
+        let needed = only(&ops, end);
+        let by = |&j: &usize| needed.contains(&Op::Param(j as u32));
+        let params: Vec<_> = prob.nonlin.iter().copied().filter(by).collect();
+        let data = needed.iter().any(|op| matches!(op, Op::Var(_)));
+        if !data || params.is_empty() {
+            continue;
+        }
+        let program = Arc::new(Program {
+            ops: needed,
+            outputs: vec![vec![end]],
+        });
+        if let Ok(tape) = Bound::new(program, &prob.x, prob.m, prob.p) {
+            bends.push((tape, params));
+        }
     }
-    if outputs.is_empty() {
-        return None;
-    }
-    Bound::new(Arc::new(Program { ops, outputs }), &prob.x, prob.m, prob.p).ok()
+    bends
 }
 
-/// `theta` with parameter `j` moved so that bend `k` falls on the middle data point, if moving it
+/// `ops` up to `end`, with all that it doesn't need blanked, so that it costs nothing.
+fn only(ops: &[Op], end: u32) -> Vec<Op> {
+    let mut ops = ops[..=end as usize].to_vec();
+    let mut used = vec![false; ops.len()];
+    used[end as usize] = true;
+    for i in (0..ops.len()).rev() {
+        if used[i] {
+            ops[i].visit_args(|r| used[r as usize] = true);
+        } else {
+            ops[i] = Op::Const(0.0);
+        }
+    }
+    ops
+}
+
+/// `theta` with parameter `j` moved so that the bend falls on the middle data point, if moving it
 /// can put points on both sides.
-fn place(
-    args: &mut Bound,
-    k: usize,
-    theta: &[f64],
-    j: usize,
-    values: &mut [f64],
-) -> Option<Vec<f64>> {
+fn place(args: &mut Bound, theta: &[f64], j: usize, values: &mut [f64]) -> Option<Vec<f64>> {
     let mut middle = |theta: &[f64], values: &mut [f64]| {
         args.eval(theta);
-        args.output_into(k, values);
+        args.output_into(0, values);
         let mut sorted = values.to_vec();
-        sorted.sort_unstable_by(f64::total_cmp);
-        sorted[sorted.len() / 2]
+        let middle = sorted.len() / 2;
+        *sorted.select_nth_unstable_by(middle, f64::total_cmp).1
     };
     let mut start = theta.to_vec();
     let mut here = middle(&start, values);

@@ -1,1 +1,1 @@
-A fit that stops because an `abs`, `max`, `min` or `where` bend lies outside all the data is now tried again with the bend inside it, and the lower answer is kept (#331). Only such fits take longer.
+A fit that stops because an `abs`, `max`, `min` or `where` bend lies outside all the data is now tried again with the bend inside it, and the lower answer is kept (#331). A fit with an unused bend can take longer even when its answer was already right.
