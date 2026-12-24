@@ -4,6 +4,7 @@
 //! One factorisation serves every damping value λ of a Levenberg–Marquardt iteration
 //! (δ(λ) = −V diag(σ/(σ²+λ)) Uᵀb), so rejected steps never refactorise.
 
+use crate::tracker::{Res, Tracker};
 use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
 
@@ -191,16 +192,33 @@ impl Factor {
     }
 }
 
-/// A low guess at how long the products of `a`'s columns take.
-pub(crate) fn gram_ns(a: &DMatrix<f64>) -> f64 {
-    0.07 * a.len() as f64 * a.ncols() as f64
+/// Whether work on `a` can take long enough to look at the clock first, which `in_time` does.
+fn is_large(a: &DMatrix<f64>) -> bool {
+    a.len() > 1 << 14
 }
 
-/// A low guess at how long the SVD of `a` takes, even when most columns are zero: a fit that could
-/// finish must not be stopped.
-pub(crate) fn svd_ns(a: &DMatrix<f64>) -> f64 {
-    let short = a.nrows().min(a.ncols()) as f64;
-    0.25 * short * (a.len() as f64 + short * short)
+/// Solve an `a` that was left as too large, by its normal equations or else by its SVD, but stop
+/// before either if it can't finish in time. The guesses are low, even when most columns are
+/// zero: a fit that could finish must not be stopped.
+#[cold]
+pub(crate) fn in_time<T>(
+    a: &DMatrix<f64>,
+    tr: &Tracker,
+    normal: impl FnOnce() -> Option<T>,
+    svd: impl FnOnce() -> Option<T>,
+) -> Res<Option<T>> {
+    if !is_large(a) {
+        return Ok(None);
+    }
+    let (size, short) = (a.len() as f64, a.nrows().min(a.ncols()) as f64);
+    // Past about 16 MB the data no longer fit in the processor's cache.
+    let slow = if a.len() > 1 << 21 { 4.0 } else { 1.0 };
+    tr.check_room(slow * 0.07 * size * a.ncols() as f64)?;
+    if let Some(solved) = normal() {
+        return Ok(Some(solved));
+    }
+    tr.check_room(slow * 0.25 * short * (size + short * short))?;
+    Ok(svd())
 }
 
 pub(crate) enum LmFactor {
@@ -209,7 +227,8 @@ pub(crate) enum LmFactor {
 }
 
 impl LmFactor {
-    pub(crate) fn new(
+    #[inline(always)]
+    pub(crate) fn normal(
         a: &DMatrix<f64>,
         b: &DVector<f64>,
         grad: Option<&DVector<f64>>,
@@ -229,7 +248,18 @@ impl LmFactor {
         None
     }
 
-    /// For the systems that [`new`](Self::new) leaves.
+    pub(crate) fn new(
+        a: &DMatrix<f64>,
+        b: &DVector<f64>,
+        grad: Option<&DVector<f64>>,
+    ) -> Option<(f64, Self)> {
+        if is_large(a) {
+            return None;
+        }
+        Self::normal(a, b, grad).or_else(|| Self::svd(a, b))
+    }
+
+    #[inline(always)]
     pub(crate) fn svd(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(f64, Self)> {
         factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
     }
@@ -300,11 +330,19 @@ pub(crate) enum Projection {
 
 type ProjectedFit = (DVector<f64>, Projection);
 
-pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
+#[inline(always)]
+pub(crate) fn projected_normal(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
     normal_fit(a, b).map(|(x, chol)| (x, Projection::Normal(chol)))
 }
 
-/// For the systems that [`projected_fit`] leaves.
+pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
+    if is_large(a) {
+        return None;
+    }
+    projected_normal(a, b).or_else(|| projected_svd(a, b))
+}
+
+#[inline(always)]
 pub(crate) fn projected_svd(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
     let fac = factor_with(a, b, true, false)?;
     let mut x = DVector::zeros(a.ncols());

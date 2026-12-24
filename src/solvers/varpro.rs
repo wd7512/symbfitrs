@@ -10,7 +10,8 @@ use nalgebra::{DMatrix, DVector};
 use super::core::Opts;
 use super::full::{solve_maybe, FullLsq};
 use super::{Lsq, Status};
-use crate::linalg::{gram_ns, linear_fit, projected_fit, projected_svd, svd_ns, Projection};
+use crate::linalg::{in_time, linear_fit, projected_fit};
+use crate::linalg::{projected_normal, projected_svd, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Stop, Tracker};
 
@@ -89,12 +90,12 @@ impl<'a> VarPro<'a> {
             self.theta[i] = 0.0;
         }
         prob.separable_target(&self.theta, r.as_mut_slice(), &mut self.phi);
-        self.tr.check_room(&self.phi, gram_ns)?;
-        // No finiteness scan here: a non-finite Φ or c fails both fits below.
-        let mut fit = projected_fit(&self.phi, r);
+        // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
+        let phi = &self.phi;
+        let mut fit = projected_fit(phi, r);
         if fit.is_none() {
-            self.tr.check_room(&self.phi, svd_ns)?;
-            fit = projected_svd(&self.phi, r);
+            let (normal, svd) = (|| projected_normal(phi, r), || projected_svd(phi, r));
+            fit = in_time(phi, self.tr, normal, svd)?;
         }
         let Some((alpha, projection)) = fit else {
             self.trial = None;

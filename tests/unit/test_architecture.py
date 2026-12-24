@@ -55,8 +55,8 @@ BUDGETS = {
     # +4 (#349): the start's loss when even the first step can't finish in time.
     "src/driver.rs": 404,
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
-    # +10 (#349): how long matrix work takes, and the SVD apart from the fast path.
-    "src/linalg.rs": 332,
+    # +46 (#349): large matrix work checks the time first, on a path of its own.
+    "src/linalg.rs": 368,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,

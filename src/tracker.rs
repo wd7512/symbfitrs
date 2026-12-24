@@ -4,7 +4,6 @@
 //! optimised mapping for transformed parameters (starts and bounds) also lives here:
 //! it is per-fit setup shared by every solver entry point.
 
-use nalgebra::DMatrix;
 use std::time::Instant;
 
 use crate::problem::Transform;
@@ -102,16 +101,10 @@ impl Tracker {
         }
     }
 
-    /// Stop rather than start work on `a` that can't finish before the deadline, by a low guess at
-    /// its `ns`. The first step may take as long again as the fit has so far, or as the budget: it
-    /// gives the first real answer. Small matrices don't pay for a look at the clock.
-    #[inline]
-    pub(crate) fn check_room(&self, a: &DMatrix<f64>, ns: fn(&DMatrix<f64>) -> f64) -> Res<()> {
-        if a.len() <= 1 << 14 {
-            return Ok(());
-        }
-        // Past about 16 MB the data no longer fit in the processor's cache.
-        let ns = ns(a) * if a.len() > 1 << 21 { 4.0 } else { 1.0 };
+    /// Stop rather than start work of about `ns` that can't finish before the deadline. The first
+    /// step may take as long again as the fit has so far, or as the budget: it gives the first real
+    /// answer.
+    pub(crate) fn check_room(&self, ns: f64) -> Res<()> {
         let (spent, budget) = (self.elapsed_ns() as f64, self.deadline_ns as f64);
         let first = self.best_theta.is_none() && ns <= spent.min(budget);
         (first || spent + ns < budget)
