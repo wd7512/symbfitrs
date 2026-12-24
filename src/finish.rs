@@ -4,24 +4,34 @@
 
 use std::borrow::Cow;
 
-use crate::constants::{GOOD_FIT, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
+use nalgebra::DMatrix;
+
+use crate::constants::{GOOD_FIT, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
 use crate::fit::fit_with;
 use crate::jumps::search_jumps;
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tape::{Op, Program, Un};
+use crate::tape::{Bin, Op, Program, Un};
 use crate::tracker::Tracker;
 
-/// Whether `model` has a `linear` parameter inside a jump.
-pub(crate) fn has_jump(model: &Program, linear: &[usize]) -> bool {
+/// Whether any of `params` is inside an operation that `jump` picks out.
+fn inside(model: &Program, params: &[usize], jump: fn(&Op) -> bool) -> bool {
     let mut depends = Vec::with_capacity(model.ops.len());
     model.ops.iter().any(|op| {
-        let mut on = matches!(*op, Op::Param(j) if linear.contains(&(j as usize)));
+        let mut on = matches!(*op, Op::Param(j) if params.contains(&(j as usize)));
         op.visit_args(|r| on |= depends[r as usize]);
         depends.push(on);
-        on && matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _))
+        on && jump(op)
     })
+}
+
+/// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
+/// and whether there is a square root.
+pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, bool) {
+    let root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
+    let jump = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
+    (inside(model, linear, jump), model.ops.iter().any(root))
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -36,7 +46,7 @@ pub(crate) fn fit_checked(
     let mut status = fit_with(prob, theta0, tr, opts);
     let mut opts = Cow::Borrowed(opts);
     let tiny = prob.y_eff.iter().all(|y| y.abs() < SMALL_Y);
-    if prob.jumps {
+    if prob.checks.0 {
         // The solve below is poor at tiny data, so finish this one first.
         if tiny && status == Status::Converged {
             status = finish_small(prob, tr, &opts);
@@ -50,7 +60,48 @@ pub(crate) fn fit_checked(
     if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
     }
+    let solved = matches!(tr.reason, "exact" | "linear");
+    if prob.checks.1 && status == Status::Converged && !solved && flat(prob, tr, &opts) {
+        status = Status::Stalled;
+    }
     status
+}
+
+/// Whether some parameter changes no prediction: 1% either way, the loss stays the same. Such a
+/// fit can't tell that it is at a minimum.
+#[cold]
+fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
+    let Some(best) = &tr.best_theta else {
+        return false;
+    };
+    let mut buffer = vec![0.0; prob.m];
+    let sse = prob.residual(best, &mut buffer);
+    // An exact answer is right whatever its parts do.
+    if sse <= 1e-20 * prob.y_eff.iter().map(|y| y * y).sum::<f64>() {
+        return false;
+    }
+    let fixed = |i: usize| {
+        (opts.lower.as_ref().zip(opts.upper.as_ref())).is_some_and(|(l, u)| l[i] == u[i])
+    };
+    // Only a parameter whose slope is next to nothing can be one.
+    let mut slopes = DMatrix::zeros(prob.m, prob.p);
+    prob.jacobian(best, &mut slopes);
+    let small = 1e-6 * (sse / prob.m as f64).sqrt();
+    // A parameter inside a step or a condition need not change one: it can move between two points.
+    let step = |op: &Op| {
+        let compares = matches!(op, Op::Bin(Bin::Lt | Bin::Le, ..));
+        compares || matches!(op, Op::Un(Un::Step | Un::Sign, _))
+    };
+    (0..best.len()).any(|i| {
+        !fixed(i)
+            && slopes.column(i).amax() * (best[i].abs() + 0.1) * NUDGE <= small
+            && !inside(&prob.f.0, &[i], step)
+            && [NUDGE, -NUDGE].iter().all(|step| {
+                let mut near = best.clone();
+                near[i] += (best[i].abs() + 0.1) * step;
+                (prob.residual(&near, &mut buffer) - sse).abs() <= 1e-12 * sse
+            })
+    })
 }
 
 /// Carry on from tiny data's answer: the solver's limits and its scale for a flat column are partly
