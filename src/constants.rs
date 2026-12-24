@@ -13,6 +13,8 @@ pub const GTOL: f64 = 1e-15;
 pub const TAU: f64 = 1e-3;
 /// Loss at or below which a fit stops as an exact solution (`loss_floor`).
 pub const LOSS_FLOOR: f64 = 1e-32;
+/// When every y is below this, the `exact` and `xtol` limits scale with the largest.
+pub const SMALL_Y: f64 = 1e-8;
 /// Damping above this multiple of the largest squared singular value means no step helps.
 pub const LAMBDA_CEIL: f64 = 1e32;
 
