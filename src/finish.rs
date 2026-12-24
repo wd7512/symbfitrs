@@ -26,24 +26,11 @@ fn inside(model: &Program, params: &[usize], jump: fn(&Op) -> bool) -> bool {
 }
 
 /// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
-/// and, if there is a square root, which parameters must change a prediction. One inside a step
-/// or a condition need not: it can move between two data points.
-pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, Vec<usize>) {
+/// and whether there is a square root.
+pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, bool) {
     let root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
-    let step = |op: &Op| {
-        let compares = matches!(op, Op::Bin(Bin::Lt | Bin::Le, ..));
-        compares || matches!(op, Op::Un(Un::Step | Un::Sign, _))
-    };
     let jump = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
-    let params = model.ops.iter().filter_map(|op| match *op {
-        Op::Param(j) => Some(j as usize),
-        _ => None,
-    });
-    let root = model.ops.iter().any(root);
-    let asked = params
-        .filter(|&j| root && !inside(model, &[j], step))
-        .collect();
-    (inside(model, linear, jump), asked)
+    (inside(model, linear, jump), model.ops.iter().any(root))
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -72,8 +59,7 @@ pub(crate) fn fit_checked(
         status = finish_small(prob, tr, &opts);
     }
     let solved = matches!(tr.reason, "exact" | "linear");
-    if !prob.checks.1.is_empty() && status == Status::Converged && !solved && flat(prob, tr, &opts)
-    {
+    if prob.checks.1 && status == Status::Converged && !solved && flat(prob, tr, &opts) {
         status = Status::Stalled;
     }
     status
@@ -99,9 +85,15 @@ fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
     let mut slopes = DMatrix::zeros(prob.m, prob.p);
     prob.jacobian(best, &mut slopes);
     let small = 1e-6 * (sse / prob.m as f64).sqrt();
-    prob.checks.1.clone().iter().any(|&i| {
+    // A parameter inside a step or a condition need not change one: it can move between two points.
+    let step = |op: &Op| {
+        let compares = matches!(op, Op::Bin(Bin::Lt | Bin::Le, ..));
+        compares || matches!(op, Op::Un(Un::Step | Un::Sign, _))
+    };
+    (0..best.len()).any(|i| {
         !fixed(i)
             && slopes.column(i).amax() * (best[i].abs() + 0.1) * NUDGE <= small
+            && !inside(&prob.f.0, &[i], step)
             && [NUDGE, -NUDGE].iter().all(|step| {
                 let mut near = best.clone();
                 near[i] += (best[i].abs() + 0.1) * step;
