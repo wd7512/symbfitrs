@@ -798,6 +798,8 @@ pub struct Compiled {
     pub(crate) spectral: Option<crate::spectral::Detected>,
     /// Recognised single-variable shape for structural starts; None otherwise.
     pub(crate) shape: Option<crate::shape_start::Shape>,
+    /// A linear parameter is inside a jump, so fits check their answer against the real model.
+    pub(crate) jumps: bool,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -838,12 +840,12 @@ pub fn compile(
 
     let linear = g.linear_params(f, &grads);
     let sep = separable_program(&mut g, f, &grads, &linear, n);
-    let mut fj_out = vec![f];
-    fj_out.extend(&grads);
+    let fj_out = [&[f], &grads[..]].concat();
     let model = Arc::new(g.program(&[f]));
     let spectral = crate::spectral::detect(&model, n);
     let shape = crate::shape_start::detect(&model, variables.len(), n);
     Ok(Compiled {
+        jumps: crate::finish::has_jump(&model, &linear),
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),

@@ -33,9 +33,10 @@ BUDGETS = {
     "src/constants.rs": 30,
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
-    # +8 (owner-approved, #276): transformed starts and bounds in the fit entry point.
-    # +1 (owner-approved, #271): passes the step limit into the solver options.
-    "src/fit.rs": 121,
+    # -74 (#330): the checks after a fit moved to finish.rs.
+    "src/fit.rs": 47,
+    # +30 with fit.rs (owner-approved, #330): what is checked after a fit, jumps included.
+    "src/finish.rs": 104,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
     # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
     "src/tracker.rs": 162,

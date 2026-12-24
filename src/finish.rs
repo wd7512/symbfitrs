@@ -1,0 +1,128 @@
+//! What happens after a fit: the solver's answer is checked for the few ways it can stop short,
+//! and the fit carries on when it did. The solver itself does not know about any of this, so
+//! ordinary fits pay next to nothing for it.
+
+use std::borrow::Cow;
+
+use crate::constants::{GOOD_FIT, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
+use crate::fit::fit_with;
+use crate::problem::Problem;
+use crate::solvers::core::Opts;
+use crate::solvers::Status;
+use crate::tape::{Op, Program, Un};
+use crate::tracker::Tracker;
+
+/// Whether `model` has a `linear` parameter inside a jump.
+pub(crate) fn has_jump(model: &Program, linear: &[usize]) -> bool {
+    let mut depends = Vec::with_capacity(model.ops.len());
+    model.ops.iter().any(|op| {
+        let mut on = matches!(*op, Op::Param(j) if linear.contains(&(j as usize)));
+        op.visit_args(|r| on |= depends[r as usize]);
+        depends.push(on);
+        on && matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _))
+    })
+}
+
+/// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
+/// small data.
+#[inline(never)]
+pub(crate) fn fit_checked(
+    prob: &mut Problem,
+    theta0: &[f64],
+    tr: &mut Tracker,
+    opts: &Opts,
+) -> Status {
+    let mut status = fit_with(prob, theta0, tr, opts);
+    let mut opts = Cow::Borrowed(opts);
+    if prob.jumps {
+        // From here on every parameter is fitted by the model's own derivatives, which is what
+        // any step limit does.
+        opts.to_mut().step_limit.get_or_insert(f64::INFINITY);
+        status = check_jumps(prob, theta0, tr, &opts).unwrap_or(status);
+    }
+    if status == Status::Converged && prob.y_eff.iter().all(|y| y.abs() < SMALL_Y) {
+        status = finish_small(prob, tr, &opts);
+    }
+    status
+}
+
+/// Carry on from tiny data's answer: the solver's limits and its scale for a flat column are partly
+/// fixed, so it can stop too soon. The limits become what they would be if the largest value
+/// were 1. Each fit measures the columns again, so repeat while that helps.
+#[cold]
+fn finish_small(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> Status {
+    let mut status = Status::Converged;
+    let size = prob.y_eff.iter().fold(0.0, |big: f64, y| big.max(y.abs()));
+    let exact = (SMALL_Y * size).powi(2);
+    if size * size == 0.0 || tr.reason == "exact" && tr.best_loss <= exact {
+        return status;
+    }
+    let mut opts = opts.clone();
+    opts.loss_floor *= size * size;
+    opts.xtol *= size.sqrt();
+    while let Some(start) = tr.best_theta.clone() {
+        let before = tr.best_loss;
+        let again = fit_with(prob, &start, tr, &opts);
+        let better = tr.best_loss < 0.5 * before;
+        if tr.best_loss <= exact {
+            // Right, whatever stopped the last fit.
+            status = Status::Converged;
+        } else if better || matches!(again, Status::Failure(_)) {
+            status = again;
+        }
+        if !better {
+            break;
+        }
+    }
+    status
+}
+
+/// Whether the answer beats the one before by more than rounding. If not, that one's reason stays.
+fn better(prob: &Problem, tr: &mut Tracker, before: f64, reason: &'static str) -> bool {
+    let size = prob.y_eff.iter().map(|y| y * y).sum::<f64>() * prob.inv_scale;
+    let better = before - tr.best_loss > REAL_GAIN * before + f64::EPSILON * size;
+    if !better {
+        tr.reason = reason;
+    }
+    better
+}
+
+/// A parameter inside step, sign or wrap is solved as linear: fast and exact when the data
+/// cross no jump, but with the wrong loss when they do. Unless that answer is right and good,
+/// it and `theta0` both start a fit of the real model.
+fn check_jumps(
+    prob: &mut Problem,
+    theta0: &[f64],
+    tr: &mut Tracker,
+    opts: &Opts,
+) -> Option<Status> {
+    let guess = tr.best_theta.clone().unwrap_or_else(|| theta0.to_vec());
+    let mut buffer = vec![0.0; prob.m];
+    let sse = prob.residual(&guess, &mut buffer);
+    let y = &prob.y_eff;
+    let mean = y.iter().sum::<f64>() / y.len() as f64;
+    let size = |about: f64| y.iter().map(|y| (y - about).powi(2)).sum::<f64>() * prob.inv_scale;
+    let (spread, rounding) = (size(mean), Y_ROUNDING * size(0.0).sqrt());
+    let loss = sse * prob.inv_scale;
+    let off = (loss.sqrt() - tr.best_loss.sqrt()).abs();
+    let right = off <= SAME_FIT * spread.sqrt() + rounding;
+    let good = loss <= GOOD_FIT * spread + rounding * rounding;
+    if right && good && prob.residual(theta0, &mut buffer) >= sse {
+        return None;
+    }
+    if !right {
+        tr.best_theta = None;
+        tr.best_loss = f64::INFINITY;
+        tr.hist_t_ms.clear();
+        tr.hist_loss.clear();
+        tr.trace.iter_mut().for_each(Vec::clear);
+        tr.record(&guess, sse);
+    }
+    let (reason, before) = (tr.reason, tr.best_loss);
+    let mut again = fit_with(prob, theta0, tr, opts);
+    // A right answer is already the best around it, so only a wrong one is worth starting from.
+    if !right && tr.best_theta.as_ref() == Some(&guess) {
+        again = fit_with(prob, &guess, tr, opts);
+    }
+    (better(prob, tr, before, reason) || !right).then_some(again)
+}
