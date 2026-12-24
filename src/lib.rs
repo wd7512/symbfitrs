@@ -16,6 +16,7 @@ pub mod driver;
 pub mod expr;
 mod finish;
 pub mod fit;
+mod jumps;
 pub mod linalg;
 pub mod problem;
 #[cfg(feature = "python")]

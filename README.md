@@ -42,8 +42,14 @@ let data = Data {
 let result = model.fit(data, &FitOptions::default())?;
 ```
 
-`status` describes how the fit ended. `converged` is true when the status is
-`converged`. A finite `loss` identifies usable best-so-far `params`, including
+`status` says how the fit ended: `converged` (a stopping test was met, possibly
+at a local minimum), `stalled` (it stopped on its own without meeting one),
+`deadline`, `max_iterations` or `max_nfev` (that budget ran out) or `failure`.
+In Python, `success` means `converged` with a finite loss, as in SciPy, and
+`Pool.fit_many` reports a job that could not run as `error`. The
+[definitions](docs/definitions.md) give the details.
+
+A finite `loss` identifies usable best-so-far `params`, including
 when the fit reaches its deadline. A NaN loss means the solver found no finite
 solution. In that case the returned parameters may be the starting values.
 

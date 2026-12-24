@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use crate::constants::{GOOD_FIT, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
 use crate::fit::fit_with;
+use crate::jumps::search_jumps;
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
@@ -44,6 +45,7 @@ pub(crate) fn fit_checked(
         // any step limit does.
         opts.to_mut().step_limit.get_or_insert(f64::INFINITY);
         status = check_jumps(prob, theta0, tr, &opts).unwrap_or(status);
+        status = search_jumps(prob, tr, &opts, status);
     }
     if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
@@ -83,7 +85,7 @@ fn finish_small(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> Status {
 }
 
 /// Whether the answer beats the one before by more than rounding. If not, that one's reason stays.
-fn better(prob: &Problem, tr: &mut Tracker, before: f64, reason: &'static str) -> bool {
+pub(crate) fn better(prob: &Problem, tr: &mut Tracker, before: f64, reason: &'static str) -> bool {
     let size = prob.y_eff.iter().map(|y| y * y).sum::<f64>() * prob.inv_scale;
     let better = before - tr.best_loss > REAL_GAIN * before + f64::EPSILON * size;
     if !better {
