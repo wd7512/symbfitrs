@@ -1,10 +1,10 @@
 """Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330) or a wrong status
 (331, with its guard: a right answer must still say converged).
 
-Each starts unsolved and counts towards S once its bug is fixed, so bringing a bug back
+All but the guard start unsolved and count towards S once fixed, so bringing a bug back
 lowers S. They are judged on quality only, never timed, and stay outside ``PANEL_SHA256``:
-adding one must not reopen a build the ledger has failed. Each has known parameters, so a
-wrong answer cannot pass whatever loss or status the build reports.
+adding one must not reopen a build the ledger has failed. They have known parameters where
+these are unique, so a wrong answer cannot pass whatever loss or status the build reports.
 
 Crashes (332) would end the whole gate run, so that bug belongs in ordinary tests.
 """
@@ -15,7 +15,7 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "602215fd19216ecd0cf08ba65b0f85cc04c55c11900dfc063e8d8263ba63c63b"
+SHA256 = "d73509510d7796e5a242c1a6adb4f1238862b3ffd4616fcb62ac10213da9243f"
 BUDGET_MS = 25.0
 
 
@@ -30,6 +30,7 @@ def cases() -> list[dict]:
     seconds = 1.7e9 + 60.0 * np.arange(100)
     angle = np.linspace(-4.0, 4.0, 81)
     kink = 1.0 + t
+    roots = np.linspace(0.0, 5.0, 51)
     vee = np.abs(kink - 4.3) + 2.0
     rows = [
         _case(
@@ -83,6 +84,15 @@ def cases() -> list[dict]:
             (2.3 * angle + np.pi) % (2 * np.pi) - np.pi,
             [2.25],
             [2.3],
+        ),
+        # Any a and b with a*|b| = 3 fit exactly, so there are no parameters to compare.
+        _case(
+            "331-sqrt",
+            "a*sqrt(b*b*x) + c",
+            roots,
+            3.0 * np.sqrt(roots) + 0.7,
+            [1.0, 0.0, 0.0],
+            None,
         ),
         _case(
             "331-stuck",
