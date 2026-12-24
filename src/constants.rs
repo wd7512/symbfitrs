@@ -22,6 +22,13 @@ pub const LAMBDA_CEIL: f64 = 1e32;
 
 /// Singular values below this × σ_max × max(m, n) count as zero (rank cut-off).
 pub const RANK_RTOL: f64 = f64::EPSILON;
+/// A rank-deficient linear fit is solved again on scaled columns if one is shorter than this
+/// share of the largest singular value.
+pub const SCALE_GAP: f64 = 1e-3;
+/// That answer must cut the residual to this fraction, or its huge parameters buy nothing.
+pub const SCALE_GAIN: f64 = 0.99;
+/// It must also be ahead by this share of the data's size, so that rounding can't decide.
+pub const SCALE_NOISE: f64 = 1e-15;
 /// Convergence tolerance passed to nalgebra's SVD.
 pub const SVD_EPS: f64 = f64::EPSILON;
 /// Iteration cap passed to nalgebra's SVD.
