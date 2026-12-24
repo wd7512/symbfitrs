@@ -3,6 +3,24 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.4.1 (2026-12-24)
+
+Bug fixes only. The Python and Rust APIs are unchanged. These fits returned a wrong answer, most
+of them as `converged`:
+
+- Linear models whose terms differ hugely in size (#327), such as `a*x + b` with Unix
+  timestamps, dropped the small term.
+- Square roots with a parameter inside (#328) could fail where the root is zero. They now fit
+  through it.
+- Very small y values (#329, #341), below 1e-8, stopped early, most of all with bounds.
+
+A fit that carries on reports what stopped it last. So a few that said `converged` on a worse
+answer now say `stalled`: no smaller step helped, but no tolerance was met either. `stalled` still
+counts as a `success`, and the parameters are the best found. Others now say `max_nfev` or
+`max_iterations`, if they reach your limit while carrying on.
+
+Least-squares solves are also faster, with fewer allocations (#302).
+
 ## 0.4.0 (2026-12-17)
 
 The Python API is compatible: every new option is opt-in and defaults behave as before. The
