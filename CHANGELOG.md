@@ -15,15 +15,16 @@ of them as `converged`:
 - Very small y values (#329, #341), below 1e-8, stopped early, most of all with bounds.
 - Parameters inside `step`, `sign` and `wrap` (#330) were only solved as linear, which is wrong
   once the data cross a jump, and the loss was wrong too. They are now fitted against the real
-  model. Noisy data takes longer: about 3 times for `step` and `sign`, and 12 to 65 times for
-  `wrap(c*x) + b`, up to about 5 ms at 10,000 points.
+  model. These fits take longer, most of all on noisy data: up to about 6 times for `step` and
+  `sign`, and 13 to 65 times for `wrap(c*x) + b`, up to about 5 ms at 10,000 points.
 
-A fit that carries on reports what stopped it last. So a few that said `converged` on a worse
-answer now say `stalled`: no smaller step helped, but no tolerance was met either. `stalled` still
-counts as a `success`, and the parameters are the best found. Others now say `max_nfev` or
-`max_iterations`, if they reach your limit while carrying on.
+Some fits that stopped too early are now continued, and report what stopped them last. So a few
+that said `converged` on a worse answer now say `stalled`: no smaller step helped, but no
+tolerance was met either. `stalled` still counts as a `success`, and the parameters are the best
+found. Others now say `max_nfev` or `max_iterations`, if they reach your limit. Some square root
+fits to y near 1e-20 now say `failure`, so `success` is false, with the same parameters as before.
 
-Least-squares solves are also faster, with fewer allocations (#302).
+Least-squares solves are also slightly faster, with fewer allocations (#302).
 
 ## 0.4.0 (2026-12-17)
 
