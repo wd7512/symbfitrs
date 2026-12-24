@@ -16,10 +16,13 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "0fd4f811bc7ef86a6d59d98ee09bde3a2eb455f831d9c59a216b173e4293a301"
+SHA256 = "0c2c387b3e2938f83a6c50649d650df05cf0194fa8f38ebdd6f881883430e276"
 BUDGET_MS = 25.0
-# The position may be anywhere between the two points around 2.5 (within 0.021 of it).
-STEP_TOL = 0.021
+# The jump sits midway between two points, not at the median of x as in issue 351, where a
+# restart from the median would solve it. The loss pins the gap; this relative tolerance on
+# the position (+/- 0.055) covers it.
+JUMP = 1.37755
+STEP_TOL = 0.04
 
 
 def _case(name, expr, x, y, p0, truth, target=1e-12, **extra):
@@ -36,8 +39,8 @@ def cases() -> list[dict]:
     roots = np.linspace(0.0, 5.0, 51)
     vee = np.abs(kink - 4.3) + 2.0
     positions = np.linspace(0.0, 5.0, 50)
-    step = 2.0 * (positions > 2.5) + 1.0
-    sign = 2.0 * np.sign(positions - 2.5) + 1.0
+    step = 2.0 * (positions > JUMP) + 1.0
+    sign = 2.0 * np.sign(positions - JUMP) + 1.0
     # A right fit that is not exact: the loss is the least-squares minimum over a*|b| and c.
     ripple = 3.0 * np.sqrt(roots) + 0.7 + 0.05 * np.sin(7.0 * roots)
     best = 0.0012104  # that minimum is 0.00121038
@@ -141,6 +144,17 @@ def cases() -> list[dict]:
             target=best,
             converges=True,
         ),
+        # A right, inexact fit whose b is exactly 0: that alone does not make it stuck.
+        _case(
+            "331-zero",
+            "a*sqrt(x*x + b*b) + c",
+            roots,
+            3.0 * roots + 0.7 + 0.05 * np.sin(7.0 * roots),
+            [1.0, 0.0, 0.0],
+            None,
+            target=0.0012129,  # the minimum is 0.0012128
+            converges=True,
+        ),
         # The issue's start a=1, b=0, c=1, in order of appearance (a, c, b).
         _case(
             "351-step",
@@ -148,7 +162,7 @@ def cases() -> list[dict]:
             positions,
             step,
             [1.0, 1.0, 0.0],
-            [2.0, 2.5, 1.0],
+            [2.0, JUMP, 1.0],
             param_tol=STEP_TOL,
         ),
         _case(
@@ -157,7 +171,7 @@ def cases() -> list[dict]:
             positions,
             sign,
             [1.0, 1.0, 0.0],
-            [2.0, 2.5, 1.0],
+            [2.0, JUMP, 1.0],
             param_tol=STEP_TOL,
         ),
         _case(
@@ -165,8 +179,8 @@ def cases() -> list[dict]:
             "a*step(x - c) + b",
             positions,
             step,
-            [1.0, 2.5, 0.0],
-            [2.0, 2.5, 1.0],
+            [1.0, JUMP, 0.0],
+            [2.0, JUMP, 1.0],
             param_tol=STEP_TOL,
         ),
     ]
