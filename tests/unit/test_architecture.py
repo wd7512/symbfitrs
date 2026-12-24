@@ -39,8 +39,8 @@ BUDGETS = {
     "src/finish.rs": 108,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
     # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
-    # +8 (#349): whether work can finish before the deadline.
-    "src/tracker.rs": 170,
+    # +11 (#349): whether work can finish before the deadline.
+    "src/tracker.rs": 173,
     # +19 (owner-approved, #276): this feature's own production lines (transforms argument).
     # +9 (owner-approved, #270): this feature's own production lines.
     # +13 (owner-approved, #269): this feature's own production lines.
@@ -55,8 +55,8 @@ BUDGETS = {
     # +4 (#349): the start's loss when even the first step can't finish in time.
     "src/driver.rs": 404,
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
-    # +21 (#349): no matrix work that can't finish in time.
-    "src/linalg.rs": 343,
+    # +10 (#349): how long matrix work takes, and the SVD apart from the fast path.
+    "src/linalg.rs": 332,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
@@ -65,8 +65,8 @@ BUDGETS = {
     # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
     # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
     # gate failed every version that added a capped loop copy or runtime checks to it).
-    # +2 (#349): stop when a step can't finish in time.
-    "src/solvers/core.rs": 250,
+    # +6 (#349): stop when a step can't finish in time.
+    "src/solvers/core.rs": 254,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,

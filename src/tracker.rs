@@ -4,6 +4,7 @@
 //! optimised mapping for transformed parameters (starts and bounds) also lives here:
 //! it is per-fit setup shared by every solver entry point.
 
+use nalgebra::DMatrix;
 use std::time::Instant;
 
 use crate::problem::Transform;
@@ -101,18 +102,19 @@ impl Tracker {
         }
     }
 
-    /// Whether work of about `ns` more can finish before the deadline. The first step may also
-    /// take as long again as the fit has so far, or as the budget: it gives the first real answer.
-    pub(crate) fn room(&self) -> impl Fn(f64) -> bool + '_ {
-        |ns| {
-            let (spent, budget) = (self.elapsed_ns() as f64, self.deadline_ns as f64);
-            spent + ns < budget || self.best_theta.is_none() && ns <= spent.min(budget)
+    /// Stop rather than start work on `a` that can't finish before the deadline, by a low guess at
+    /// its `ns`. The first step may take as long again as the fit has so far, or as the budget: it
+    /// gives the first real answer. Small matrices don't pay for a look at the clock.
+    #[inline]
+    pub(crate) fn check_room(&self, a: &DMatrix<f64>, ns: fn(&DMatrix<f64>) -> f64) -> Res<()> {
+        if a.len() <= 1 << 14 {
+            return Ok(());
         }
-    }
-
-    /// Stop now rather than start work that can't finish in time.
-    pub(crate) fn check_room(&self, ns: f64) -> Res<()> {
-        self.room()(ns).then_some(()).ok_or(Stop::Deadline)
+        let (ns, spent, budget) = (ns(a), self.elapsed_ns() as f64, self.deadline_ns as f64);
+        let first = self.best_theta.is_none() && ns <= spent.min(budget);
+        (first || spent + ns < budget)
+            .then_some(())
+            .ok_or(Stop::Deadline)
     }
 
     /// Cooperative deadline check, done before starting any evaluation. The clock is

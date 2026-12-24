@@ -10,7 +10,7 @@ use nalgebra::{DMatrix, DVector};
 use super::core::Opts;
 use super::full::{solve_maybe, FullLsq};
 use super::{Lsq, Status};
-use crate::linalg::{linear_fit, projected_fit, svd_ns, Projection};
+use crate::linalg::{gram_ns, linear_fit, projected_fit, projected_svd, svd_ns, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Stop, Tracker};
 
@@ -80,7 +80,7 @@ impl<'a> VarPro<'a> {
     }
 
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
-    fn project(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> f64 {
+    fn project(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
         let prob = &mut *self.prob;
         for (&i, &b) in prob.nonlin.iter().zip(beta.iter()) {
             self.theta[i] = b;
@@ -89,11 +89,17 @@ impl<'a> VarPro<'a> {
             self.theta[i] = 0.0;
         }
         prob.separable_target(&self.theta, r.as_mut_slice(), &mut self.phi);
-        // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
-        let Some((alpha, projection)) = projected_fit(&self.phi, r, Some(&self.tr.room())) else {
+        self.tr.check_room(&self.phi, gram_ns)?;
+        // No finiteness scan here: a non-finite Φ or c fails both fits below.
+        let mut fit = projected_fit(&self.phi, r);
+        if fit.is_none() {
+            self.tr.check_room(&self.phi, svd_ns)?;
+            fit = projected_svd(&self.phi, r);
+        }
+        let Some((alpha, projection)) = fit else {
             self.trial = None;
             r.fill(f64::INFINITY);
-            return f64::INFINITY;
+            return Ok(f64::INFINITY);
         };
         // r = Φ α − target, in place
         r.gemv(1.0, &self.phi, &alpha, -1.0);
@@ -101,7 +107,7 @@ impl<'a> VarPro<'a> {
             self.theta[i] = a;
         }
         self.trial = Some(Proj { alpha, projection });
-        r.norm_squared()
+        Ok(r.norm_squared())
     }
 }
 
@@ -180,10 +186,7 @@ impl Lsq for VarPro<'_> {
     }
     fn residual(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
         self.tr.sampled_check()?;
-        let sse = self.project(beta, r);
-        if self.trial.is_none() {
-            self.tr.check_room(svd_ns(&self.phi))?;
-        }
+        let sse = self.project(beta, r)?;
         self.tr.nfev += 1;
         if self.trial.is_some() {
             let theta = std::mem::take(&mut self.theta);

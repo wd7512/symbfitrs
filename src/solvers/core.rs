@@ -7,7 +7,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::{Bounds, Lsq, Status};
-use crate::linalg::{svd_ns, LmFactor};
+use crate::linalg::{gram_ns, svd_ns, LmFactor};
 use crate::problem::Transform;
 use crate::tracker::Stop;
 
@@ -127,9 +127,13 @@ fn run<F: Lsq, const BOUNDED: bool>(
             None
         };
         let jsr = selected.as_ref().unwrap_or(&js);
-        let grad = selected.is_none().then_some(&grad);
-        let Some((scale, fac)) = LmFactor::new(jsr, &r, grad, Some(&f.tracker().room())) else {
-            f.tracker().check_room(svd_ns(jsr))?;
+        f.tracker().check_room(jsr, gram_ns)?;
+        let mut factor = LmFactor::new(jsr, &r, selected.is_none().then_some(&grad));
+        if factor.is_none() {
+            f.tracker().check_room(jsr, svd_ns)?;
+            factor = LmFactor::svd(jsr, &r);
+        }
+        let Some((scale, fac)) = factor else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
