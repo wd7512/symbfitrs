@@ -30,7 +30,7 @@ Known problems, also in 0.4.0:
 
 - A fit that gets stuck can still say `converged` (#331), most often from a poor start or with a
   square root. Compare `loss` with your own tolerance, and try other starts.
-- Extremely nested formulas crash Python (#332), from about 2,800 levels in a `Pool`.
+- Formulas nested thousands of levels deep crash Python (#332), soonest in a `Pool`.
 
 ## 0.4.0 (2026-12-17)
 
