@@ -78,62 +78,18 @@ fn best_place(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> Res<Option<Vec<f
         let (low, high) = bounds(k, opts);
         crossings[k].is_empty() && low < high
     });
-    for (j, crossings) in crossings.iter().enumerate() {
-        let (low, high) = bounds(j, opts);
-        if crossings.is_empty() {
-            continue;
-        }
+    let jumps = crossings.iter().enumerate().filter(|(_, c)| !c.is_empty());
+    for (j, crossings) in jumps {
         // Between its crossings a data point's row stays the same, so each is worked out once.
         let rows = (0..=crossings.len())
-            .map(|s| {
-                check()?;
-                Ok(prob.rows(&theta, j, between(crossings, s, theta[j], m), &linear))
-            })
+            .map(|s| check().map(|()| between(crossings, s, theta[j], m)))
+            .map(|at| at.map(|at| prob.rows(&theta, j, at, &linear)))
             .collect::<Res<Option<Vec<_>>>>()?;
         let Some(rows) = rows else {
             return Ok(None);
         };
-        // Columns that no crossing changes are projected out here, not again at every place.
-        let (moving, still): (Vec<_>, Vec<_>) = (0..=linear.len()).partition(|&c| {
-            c == linear.len() || rows.iter().any(|r| r.column(c) != rows[0].column(c))
-        });
-        check()?;
-        let still = basis(rows[0].select_columns(&still));
-        let rows: Vec<_> = rows
-            .iter()
-            .map(|r| r.select_columns(&moving).transpose())
-            .collect();
-        let mut events: Vec<_> = (crossings.iter().enumerate())
-            .flat_map(|(s, t)| t.iter().enumerate().map(move |(i, &t)| (t, s, i)))
-            .filter(|event| event.0.is_finite())
-            .collect();
-        events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let mut gram = &rows[0] * rows[0].transpose();
-        let mut cross = &still * rows[0].transpose();
-        let mut work = gram.clone();
-        for (k, &(t, s, i)) in events.iter().enumerate() {
-            if k % 256 == 0 {
-                check()?;
-            }
-            let (old, new) = (rows[s].column(i), rows[s + 1].column(i));
-            for a in 0..moving.len() {
-                for b in 0..=a {
-                    gram[(a, b)] += new[a] * new[b] - old[a] * old[b];
-                }
-                cross
-                    .column_mut(a)
-                    .axpy(new[a] - old[a], &still.column(i), 1.0);
-            }
-            let Some(next) = events.get(k + 1).filter(|next| next.0 > t) else {
-                continue;
-            };
-            let place = 0.5 * (t + next.0);
-            if low <= place && place <= high {
-                let sse = least_squares(&gram, &cross, &mut work);
-                if sse < best.0 {
-                    best = (sse, Some((j, place)));
-                }
-            }
+        if let Some((sse, place)) = scan(&rows, crossings, bounds(j, opts), best.0, &check)? {
+            best = (sse, Some((j, place)));
         }
     }
     let Some((j, place)) = best.1 else {
@@ -150,6 +106,57 @@ fn best_place(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> Res<Option<Vec<f
     clamp_start(&mut theta, Some(opts));
     let valid = (opts.transforms.as_deref()).is_none_or(|t| valid_trial(t, &theta));
     Ok(valid.then_some(theta))
+}
+
+/// The least sum of squares below `least` and the place that gives it. `rows[s]` holds every data
+/// point's row after its first `s` crossings, the target last.
+fn scan(
+    rows: &[DMatrix<f64>],
+    crossings: &[Vec<f64>],
+    (low, high): (f64, f64),
+    mut least: f64,
+    check: &impl Fn() -> Res<()>,
+) -> Res<Option<(f64, f64)>> {
+    // Columns that no crossing changes are projected out here, not again at every place.
+    let last = rows[0].ncols() - 1;
+    let (moving, still): (Vec<_>, Vec<_>) = (0..=last)
+        .partition(|&c| c == last || rows.iter().any(|r| r.column(c) != rows[0].column(c)));
+    check()?;
+    let still = basis(rows[0].select_columns(&still));
+    let rows = rows.iter().map(|r| r.select_columns(&moving).transpose());
+    let rows: Vec<_> = rows.collect();
+    let mut events: Vec<_> = (crossings.iter().enumerate())
+        .flat_map(|(s, t)| t.iter().enumerate().map(move |(i, &t)| (t, s, i)))
+        .filter(|event| event.0.is_finite())
+        .collect();
+    events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut gram = &rows[0] * rows[0].transpose();
+    let mut cross = &still * rows[0].transpose();
+    let (mut work, mut best) = (gram.clone(), None);
+    for (k, &(t, s, i)) in events.iter().enumerate() {
+        if k % 256 == 0 {
+            check()?;
+        }
+        let (old, new) = (rows[s].column(i), rows[s + 1].column(i));
+        for a in 0..moving.len() {
+            for b in 0..=a {
+                gram[(a, b)] += new[a] * new[b] - old[a] * old[b];
+            }
+            let mut cross = cross.column_mut(a);
+            cross.axpy(new[a] - old[a], &still.column(i), 1.0);
+        }
+        let Some(next) = events.get(k + 1).filter(|next| next.0 > t) else {
+            continue;
+        };
+        let place = 0.5 * (t + next.0);
+        if low <= place && place <= high {
+            let sse = least_squares(&gram, &cross, &mut work);
+            if sse < least {
+                (least, best) = (sse, Some((sse, place)));
+            }
+        }
+    }
+    Ok(best)
 }
 
 /// A value of the moving parameter for every data point after its first `s` crossings.
@@ -173,12 +180,8 @@ fn crossings(args: &mut Bound, here: &[Vec<f64>], theta: &[f64], j: usize) -> Ve
     let mut at = values(args, &moved, here[0].len());
     for (at, here) in at.iter_mut().zip(here) {
         for (at, here) in at.iter_mut().zip(here) {
-            let place = theta[j] - here / (*at - here);
-            *at = if place.is_finite() {
-                place
-            } else {
-                f64::INFINITY
-            };
+            let place = Some(theta[j] - here / (*at - here));
+            *at = place.filter(|t| t.is_finite()).unwrap_or(f64::INFINITY);
         }
     }
     for s in 1..at.len() {
