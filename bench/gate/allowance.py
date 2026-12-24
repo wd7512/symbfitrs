@@ -1,6 +1,7 @@
 """``Gate: fix``: a correctness fix may be slower, within a fixed budget (DECISIONS §6.11).
 
-It must make a bug case (``bugs.py``, on dev before the PR) count as solved and lose none.
+It must make a bug case (``bugs.py``, on dev before the PR) count as solved, lose none, and
+keep "converged" on every fit dev solves with it.
 It is timed against ``anchor``, not dev, so fixes cannot add up beyond the budget. It ends
 by itself once dev's version reaches ``until``.
 
@@ -32,6 +33,8 @@ def failures(q: dict) -> list[str]:
     if _parts(dev_version()) >= _parts(until):
         return [f"the {MODE} allowance ended with {until}: use another gate mode"]
     out = [f"bug case lost: {c}" for c in q.get("lost_frontier", ()) if c.startswith("bug/")]
+    # Calling right answers "stalled" must not pass as a fix for wrong "converged" labels.
+    out += [f"right answer no longer converged: {c}" for c in q.get("unconverged", ())]
     if not any(c.startswith("bug/") for c in q.get("gained", ())):
         out.append(f"{MODE} mode needs a bug case that dev leaves unsolved to pass")
     return out

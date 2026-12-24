@@ -64,3 +64,11 @@ def test_status_bugs_are_judged_on_the_status():
     guard = _case() | {"converges": True}
     assert quality.solved(guard, _record())
     assert not quality.solved(guard, _record(status="stalled"))
+
+
+def test_unconverged_names_solved_fits_that_stop_saying_converged():
+    solved = {"right": True, "stuck": False, "same": True}
+    base = [{"id": i, "status": "converged"} for i in solved]
+    cand = [{"id": i, "status": "stalled"} for i in ("right", "stuck")]
+    cand.append({"id": "same", "status": "converged"})
+    assert quality.unconverged(solved, base, cand) == ["right"]

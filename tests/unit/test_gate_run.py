@@ -233,6 +233,7 @@ def test_fix_mode_needs_a_bug_case_and_expires(monkeypatch):
     assert not allowance.failures(q)
     assert allowance.failures(q | {"gained": ["mgh/x"]})
     assert allowance.failures(q | {"lost_frontier": ["bug/2"]})
+    assert allowance.failures(q | {"unconverged": ["right"]})
     monkeypatch.setattr(allowance, "dev_version", lambda: "0.5.0")
     assert "ended" in allowance.failures(q)[0]
 

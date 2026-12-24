@@ -39,7 +39,7 @@ from pathlib import Path
 from . import allowance, fingerprint, ledger
 from .panel import PANEL_SHA256, stage_cases, stc_ids
 from .policy import POLICY
-from .quality import DEADLINE_MULT, compare, outcomes, signature
+from .quality import DEADLINE_MULT, compare, outcomes, signature, unconverged
 from .timing import ORDERS, one_pass, summarise
 from .workers import ask, worker, write_cases
 
@@ -161,6 +161,9 @@ def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
         sides["cand"]["solved"],
     )
     result |= {
+        "unconverged": unconverged(
+            sides["base"]["solved"], sides["base"]["records"], sides["cand"]["records"]
+        ),
         "bench_base": sides["base"]["bench"],
         "bench_cand": sides["cand"]["bench"],
         "runtime_base": sides["base"]["runtime_sha256"],

@@ -204,7 +204,7 @@ improvements". The terms below are proposed; merging them is the approval.
 1. The PR must make a `bug/` case count as solved that dev leaves unsolved, and lose none. So
    the case is merged first, by itself (`bench/gate/bugs.py`).
 2. A bug about the status has a `stuck` case (an honest "stalled" counts) and a `converges`
-   guard (a right answer must still say "converged").
+   guard. Any fit dev solves and calls "converged" must still say so.
 3. The line is pooled M >= 0.99 against v0.4.1, not against dev, so fixes cannot add up past
    1%. Every other mode stays at 0.998 against dev.
 4. It ends when dev's version reaches 0.5.0.

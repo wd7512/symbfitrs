@@ -68,6 +68,15 @@ def compare(panel: list[str], frontier: list[str], base: dict, cand: dict) -> di
     }
 
 
+def unconverged(solved: dict, base: list[dict], cand: list[dict]) -> list[str]:
+    """Fits dev solves and calls "converged" that the candidate no longer does."""
+    return [
+        b["id"]
+        for b, c in zip(base, cand, strict=True)
+        if solved[b["id"]] and b["status"] == "converged" != c["status"]
+    ]
+
+
 def _round(value, digits=10):
     return None if value is None else float(f"{value:.{digits - 1}e}")
 
