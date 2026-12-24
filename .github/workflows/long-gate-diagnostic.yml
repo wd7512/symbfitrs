@@ -1,0 +1,59 @@
+# Temporary, never merged: dev against its own copy and against PR 354, on the same machines.
+name: Long gate diagnostic
+on:
+  push:
+    branches: [claude/long-gate-diagnostic]
+permissions:
+  contents: read
+jobs:
+  time:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    env:
+      DEV: 579faa23f0387795f5ebd1721a87779125659984
+      CHANGE: e3c068b6d69b55c0946b431d9ba587165c862819
+    steps:
+      - id: cpu
+        run: |
+          grep -m1 "model name" /proc/cpuinfo
+          if grep -qE "Xeon\(R\) 697[35]P" /proc/cpuinfo; then echo "go=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.cpu.outputs.go
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          ref: 579faa23f0387795f5ebd1721a87779125659984
+          persist-credentials: false
+      - if: steps.cpu.outputs.go
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - if: steps.cpu.outputs.go
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - if: steps.cpu.outputs.go
+        run: |
+          export BENCH_ROOT="$RUNNER_TEMP/symbfitrs-paired" CARGO_TARGET_DIR="$RUNNER_TEMP/symbfitrs-cargo"
+          uv sync --locked --no-install-project
+          git cat-file -e "$CHANGE^{commit}" 2>/dev/null || git fetch --no-tags origin "$CHANGE"
+          uv run --offline --no-sync -m bench.prepare
+          uv run --no-sync python -m bench.fetch_pstr
+          arms=(copy change)
+          if (( ${{ matrix.run }} % 2 == 0 )); then arms=(change copy); fi
+          mkdir gate
+          for arm in "${arms[@]}"; do
+            cand=$DEV; if [[ $arm == change ]]; then cand=$CHANGE; fi
+            rm -rf "$BENCH_ROOT"; git worktree prune
+            bash .github/paired-builds.sh "$DEV" "$cand" "$BENCH_ROOT"
+            (cd "$BENCH_ROOT" && sha256sum *-env/lib/python3*/site-packages/symbfitrs/*.{so,py}) > "gate/$arm.sha256"
+            uv run --no-sync python -m bench.gate run --stage ltc --mode feature --part timing \
+              --passes 20 --base-sha "$DEV" --cand-sha "$cand" \
+              --base-python "$BENCH_ROOT/base-env/bin/python" \
+              --cand-python "$BENCH_ROOT/candidate-env/bin/python" \
+              --summary-json "gate/$arm.json" --summary-md "gate/$arm.md"
+          done
+      - if: always() && steps.cpu.outputs.go
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diagnostic-${{ matrix.run }}
+          path: gate/
