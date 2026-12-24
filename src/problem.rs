@@ -10,7 +10,7 @@ use nalgebra::DMatrix;
 
 use crate::driver::Data;
 use crate::expr::{bin_f, un_f, Compiled};
-use crate::tape::{Bound, Op, Program};
+use crate::tape::{Bound, Op, Program, Un};
 
 #[inline]
 fn weighted_difference(a: f64, b: f64, w: f64) -> f64 {
@@ -207,6 +207,48 @@ impl Problem {
             }
         }
         sse
+    }
+
+    /// The model's tape, giving the arguments of its steps and signs instead of its value.
+    pub(crate) fn step_args(&self) -> Option<Bound> {
+        let ops = self.f.0.ops.clone();
+        let outputs = (ops.iter())
+            .filter_map(|op| match *op {
+                Op::Un(Un::Step | Un::Sign, arg) => Some(vec![arg]),
+                _ => None,
+            })
+            .collect();
+        Bound::new(Arc::new(Program { ops, outputs }), &self.x, self.m, self.p).ok()
+    }
+
+    /// The Jacobian's `columns` and then the residual, m rows, with parameter `j` set to its own
+    /// value `at` each data point.
+    pub(crate) fn rows(
+        &self,
+        theta: &[f64],
+        j: usize,
+        at: Vec<f64>,
+        columns: &[usize],
+    ) -> Option<DMatrix<f64>> {
+        let mut x = self.x.clone();
+        x.push(at);
+        let mut program = (*self.fj.0).clone();
+        for op in &mut program.ops {
+            if *op == Op::Param(j as u32) {
+                *op = Op::Var(self.x.len() as u32);
+            }
+        }
+        let mut fj = Bound::new(Arc::new(program), &x, self.m, self.p).ok()?;
+        fj.eval(theta);
+        let mut rows = DMatrix::zeros(self.m, columns.len() + 1);
+        let (jac, residual) = rows.as_mut_slice().split_at_mut(self.m * columns.len());
+        for (column, &k) in jac.chunks_exact_mut(self.m).zip(columns) {
+            fj.output_into(1 + k, column);
+        }
+        self.weight_columns(jac);
+        fj.output_into(0, residual);
+        self.weighted_sse(residual);
+        Some(rows)
     }
 
     /// Loss if the expression ran in float32 on this data; see [`eval_f32`].

@@ -36,7 +36,10 @@ BUDGETS = {
     # -74 (#330): the checks after a fit moved to finish.rs.
     "src/fit.rs": 47,
     # +34 with fit.rs (owner-approved, #330): what is checked after a fit, jumps included.
-    "src/finish.rs": 108,
+    # +2 (#351): then look for the place of a jump.
+    "src/finish.rs": 110,
+    # The search for the place of a jump (#351).
+    "src/jumps.rs": 215,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
     # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
     "src/tracker.rs": 162,
@@ -47,7 +50,8 @@ BUDGETS = {
     # +33 (owner-approved, #183): multi-start RawData/RawOptions and the trace binding.
     "src/python.rs": 298,
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
-    "src/problem.rs": 299,
+    # +37 (#351): the arguments of steps, and rows with one parameter set per data point.
+    "src/problem.rs": 336,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.

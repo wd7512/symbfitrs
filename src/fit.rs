@@ -66,7 +66,7 @@ pub(crate) fn fit_with(
 
 /// A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
 /// returns it. Unbounded fits skip the pass.
-pub(crate) fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
+pub(crate) fn clamp_start(theta0: &mut [f64], opts: Option<&Opts>) {
     if let Some(o) = opts {
         for (i, v) in theta0.iter_mut().enumerate() {
             let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
