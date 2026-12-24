@@ -70,6 +70,7 @@ jobs:
       all: ${{ steps.inputs.outputs.all }}
       pooled: ${{ steps.inputs.outputs.pooled }}
       result: ${{ steps.inputs.outputs.result }}
+      anchor: ${{ steps.inputs.outputs.anchor }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -93,6 +94,10 @@ jobs:
             printf 'base=%s\ncandidate=%s\nmode=%s\nperf=%s\nnumber=\n' \
               "$BASE" "$CANDIDATE" "$MODE" "$PERF" >> "$GITHUB_OUTPUT"
             mode=$MODE
+          fi
+          # `Gate: fix` times against a fixed release (bench/gate/allowance.py).
+          if [[ -f bench/gate/allowance.py ]]; then
+            echo "anchor=$(python3 -m bench.gate.allowance anchor "$mode")" >> "$GITHUB_OUTPUT"
           fi
           # A decision (no fixed passes) pools several machines: `runs` first, `extra` if close.
           k=$(python3 -c 'import tomllib; print(tomllib.load(open("bench/gate/policy.toml", "rb"))["timing"].get("machines", ""))')
@@ -148,7 +153,7 @@ jobs:
       - run: uv sync --locked --no-install-project
       - name: Install paired builds
         env:
-          BASE_SHA: ${{ needs.plan.outputs.base }}
+          BASE_SHA: ${{ matrix.run != 'quality' && needs.plan.outputs.anchor || needs.plan.outputs.base }}
           CAND_SHA: ${{ needs.plan.outputs.candidate }}
         run: |
           # The workspace is the base commit; make sure the PR's commit is present too.
@@ -171,7 +176,7 @@ jobs:
           PERF: ${{ needs.plan.outputs.perf }}
           PASSES: ${{ inputs.passes }}
           EXPERIMENT: ${{ inputs.experiment }}
-          BASE_SHA: ${{ needs.plan.outputs.base }}
+          BASE_SHA: ${{ matrix.run != 'quality' && needs.plan.outputs.anchor || needs.plan.outputs.base }}
           CAND_SHA: ${{ needs.plan.outputs.candidate }}
           RUN: ${{ matrix.run }}
           POOLED: ${{ needs.plan.outputs.pooled }}

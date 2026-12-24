@@ -17,6 +17,7 @@ solve), **speed**, then **code quality**.
    | `Gate: speed` | you made fitting faster | no panel case lost, S not lower, at least 1% faster across three runners |
    | `Gate: accuracy` | more problems solve | no panel case lost, S rises, no slower |
    | `Gate: simplify` | you removed code | no panel case lost, not slower, fewer production lines |
+   | `Gate: fix` | until 0.5.0: a bug fix that costs speed | no case lost, a `bug/` case now solved, at most 1% slower than 0.4.1 |
 
    Timing is skipped when the compiled build is byte-identical to the base. Add `Perf: yes`
    to time it anyway. A speed-up under 1% can still merge as `Gate: feature`. A `Gate:` line
