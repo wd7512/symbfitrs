@@ -348,6 +348,16 @@ mod tests {
     }
 
     #[test]
+    fn tiny_data_is_finished_before_its_jumps_are_checked() {
+        let x: Vec<f64> = (0..51).map(|i| f64::from(i) * 0.1).collect();
+        let y = |x: &f64| 1e-20 * (2.0 * (x - 2.05).abs().sqrt() + (x - 3.05).signum());
+        let y = x.iter().map(y).collect();
+        let model = "a*sqrt(abs(x - c)) + b*sign(x - d)";
+        let (_, tr, _) = run(model, x, y, &[2.2, 0.5, 2.1, 0.3]);
+        assert!(tr.best_loss < 0.6e-40, "{}", tr.best_loss);
+    }
+
+    #[test]
     fn a_large_baseline_does_not_hide_a_wrong_jump_and_a_limit_keeps_a_right_answer() {
         let x: Vec<f64> = (0..81).map(|i| f64::from(i) * 0.1 - 4.0).collect();
         for baseline in [0.0, 10.0, 1e6] {
