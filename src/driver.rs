@@ -29,7 +29,7 @@ pub struct Data {
 #[derive(Clone, Debug)]
 pub struct FitOptions {
     /// Wall-clock budget in ms; infinite means no deadline, so the work limits bound the fit.
-    /// A model with only linear parameters always finishes its one solve.
+    /// A linear model without bounds always finishes its one solve.
     pub budget_ms: f64,
     /// Caps on accepted LM steps and residual evaluations (`None` = uncapped); see `Tracker`.
     pub max_iterations: Option<usize>,

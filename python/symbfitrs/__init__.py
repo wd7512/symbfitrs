@@ -233,9 +233,9 @@ class Model:
         """Minimise Σ (w (f(x; θ) − y))² from `p0` (default: all ones) within `budget_ms`, or with
         no deadline when `budget_ms=None` (which then requires `max_iterations`, `max_nfev` or
         `max_steps`). `nfev` counts the initial evaluation and every rejected or non-finite trial;
-        `steps` counts only accepted updates (a linear model has none: its one solve always
-        finishes). `bounds={name: (lo, hi)}` keeps params in their box (None is free, lo==hi fixes).
-        `ftol`/`xtol`/`gtol` override the stopping tolerances (finite, ≥ 0; see `FitResult.reason`).
+        `steps` counts only accepted updates (none in a linear model, which always finishes its one
+        solve unless it has bounds). `bounds={name: (lo, hi)}` keeps params in their box (None is
+        free, lo==hi fixes). `ftol`/`xtol`/`gtol` override the tolerances (see `FitResult.reason`).
         `transforms={name: "log"}` optimises z = log θ (so θ > 0) and `("logit", lo, hi)` optimises
         z = logit θ on (lo, hi): starts and results stay in physical units, a start outside the
         domain is a ValueError, bounds are mapped into the optimised space (a log bound at or

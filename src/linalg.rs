@@ -197,10 +197,11 @@ fn late(a: &DMatrix<f64>, room: Room, ns: f64) -> bool {
     a.len() > 1 << 14 && room.is_some_and(|room| !room(ns))
 }
 
-/// A low guess at how long the SVD of `a` takes: a fit that could finish must not be stopped.
+/// A low guess at how long the SVD of `a` takes, even when most columns are zero: a fit that could
+/// finish must not be stopped.
 pub(crate) fn svd_ns(a: &DMatrix<f64>) -> f64 {
     let short = a.nrows().min(a.ncols()) as f64;
-    short * (0.3 * a.len() as f64 + 1.5 * short * short)
+    0.25 * short * (a.len() as f64 + short * short)
 }
 
 pub(crate) enum LmFactor {
