@@ -34,13 +34,18 @@ pub(crate) fn fit_checked(
 ) -> Status {
     let mut status = fit_with(prob, theta0, tr, opts);
     let mut opts = Cow::Borrowed(opts);
+    let tiny = prob.y_eff.iter().all(|y| y.abs() < SMALL_Y);
     if prob.jumps {
+        // The solve below is poor at tiny data, so finish this one first.
+        if tiny && status == Status::Converged {
+            status = finish_small(prob, tr, &opts);
+        }
         // From here on every parameter is fitted by the model's own derivatives, which is what
         // any step limit does.
         opts.to_mut().step_limit.get_or_insert(f64::INFINITY);
         status = check_jumps(prob, theta0, tr, &opts).unwrap_or(status);
     }
-    if status == Status::Converged && prob.y_eff.iter().all(|y| y.abs() < SMALL_Y) {
+    if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
     }
     status

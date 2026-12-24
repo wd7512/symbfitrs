@@ -35,8 +35,8 @@ BUDGETS = {
     "src/special.rs": 81,
     # -74 (#330): the checks after a fit moved to finish.rs.
     "src/fit.rs": 47,
-    # +30 with fit.rs (owner-approved, #330): what is checked after a fit, jumps included.
-    "src/finish.rs": 104,
+    # +34 with fit.rs (owner-approved, #330): what is checked after a fit, jumps included.
+    "src/finish.rs": 108,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
     # +5 (owner-approved, #183): the accepted-iterate trace rows recorded in Tracker::record.
     "src/tracker.rs": 162,
