@@ -11,25 +11,39 @@ use crate::fit::fit_with;
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tape::{Op, Program, Un};
+use crate::tape::{Bin, Op, Program, Un};
 use crate::tracker::Tracker;
 
-/// Whether `model` has a `linear` parameter inside a jump.
-fn has_jump(model: &Program, linear: &[usize]) -> bool {
+/// Whether any of `params` is inside an operation that `jump` picks out.
+fn inside(model: &Program, params: &[usize], jump: fn(&Op) -> bool) -> bool {
     let mut depends = Vec::with_capacity(model.ops.len());
     model.ops.iter().any(|op| {
-        let mut on = matches!(*op, Op::Param(j) if linear.contains(&(j as usize)));
+        let mut on = matches!(*op, Op::Param(j) if params.contains(&(j as usize)));
         op.visit_args(|r| on |= depends[r as usize]);
         depends.push(on);
-        on && matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _))
+        on && jump(op)
     })
 }
 
 /// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
-/// and whether there is a square root.
-pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, bool) {
+/// and, if there is a square root, which parameters must change a prediction. One inside a step
+/// or a condition need not: it can move between two data points.
+pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, Vec<usize>) {
     let root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
-    (has_jump(model, linear), model.ops.iter().any(root))
+    let step = |op: &Op| {
+        let compares = matches!(op, Op::Bin(Bin::Lt | Bin::Le, ..));
+        compares || matches!(op, Op::Un(Un::Step | Un::Sign, _))
+    };
+    let jump = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
+    let params = model.ops.iter().filter_map(|op| match *op {
+        Op::Param(j) => Some(j as usize),
+        _ => None,
+    });
+    let root = model.ops.iter().any(root);
+    let asked = params
+        .filter(|&j| root && !inside(model, &[j], step))
+        .collect();
+    (inside(model, linear, jump), asked)
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -58,7 +72,8 @@ pub(crate) fn fit_checked(
         status = finish_small(prob, tr, &opts);
     }
     let solved = matches!(tr.reason, "exact" | "linear");
-    if prob.checks.1 && status == Status::Converged && !solved && flat(prob, tr, &opts) {
+    if !prob.checks.1.is_empty() && status == Status::Converged && !solved && flat(prob, tr, &opts)
+    {
         status = Status::Stalled;
     }
     status
@@ -84,7 +99,7 @@ fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
     let mut slopes = DMatrix::zeros(prob.m, prob.p);
     prob.jacobian(best, &mut slopes);
     let small = 1e-6 * (sse / prob.m as f64).sqrt();
-    (0..best.len()).any(|i| {
+    prob.checks.1.clone().iter().any(|&i| {
         !fixed(i)
             && slopes.column(i).amax() * (best[i].abs() + 0.1) * NUDGE <= small
             && [NUDGE, -NUDGE].iter().all(|step| {

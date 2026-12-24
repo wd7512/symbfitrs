@@ -7,7 +7,8 @@ not listed here.
 
 - A fit of a model with a square root now says `stalled`, not `converged`, when a parameter has
   no effect on the data, **even when the curve fits well** (#331). Such a fit can't tell that it is
-  at a minimum. Exact answers keep `converged`.
+  at a minimum. Exact answers keep `converged`, and a parameter inside `step`, `sign` or a condition
+  is not asked: it can move between two data points.
 
 ## 0.4.1 (2026-12-24)
 

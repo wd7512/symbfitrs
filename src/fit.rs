@@ -403,4 +403,22 @@ mod tests {
         let status = run_checked("a*sqrt(min(x, c)) + b", x, y, &[1.0, 20.0, 0.0]);
         assert_eq!(status, Status::Converged);
     }
+
+    #[test]
+    fn a_step_position_between_two_points_stays_converged() {
+        let x: Vec<f64> = (0..21).map(|i| i as f64 / 2.0).collect();
+        // Moving c by 1% crosses no point, as it can't in a right fit of a step.
+        let y: Vec<f64> = (x.iter().enumerate())
+            .map(|(i, x)| {
+                2.0 * x.sqrt() + if *x > 4.23 { 3.0 } else { 0.0 } + 0.05 * (i as f64).sin()
+            })
+            .collect();
+        let status = run_checked(
+            "a*sqrt(x) + b*step(x - c) + d",
+            x,
+            y,
+            &[2.0, 3.0, 4.23, 0.0],
+        );
+        assert_eq!(status, Status::Converged);
+    }
 }
