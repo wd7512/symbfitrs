@@ -799,8 +799,7 @@ pub struct Compiled {
     /// Recognised single-variable shape for structural starts; None otherwise.
     pub(crate) shape: Option<crate::shape_start::Shape>,
     /// A linear parameter is inside a jump, so fits check their answer against the real model.
-    pub(crate) jumps: bool,
-    pub(crate) root: Option<bool>,
+    pub(crate) checks: (bool, Option<bool>),
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -846,8 +845,7 @@ pub fn compile(
     let spectral = crate::spectral::detect(&model, n);
     let shape = crate::shape_start::detect(&model, variables.len(), n);
     Ok(Compiled {
-        jumps: crate::finish::has_jump(&model, &linear),
-        root: crate::finish::root(&model),
+        checks: crate::finish::checks(&model, &linear),
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),

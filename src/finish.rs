@@ -23,21 +23,18 @@ fn has_inside(model: &Program, param: impl Fn(u32) -> bool, inside: impl Fn(&Op)
     })
 }
 
-/// Whether `model` has a `linear` parameter inside a jump.
-pub(crate) fn has_jump(model: &Program, linear: &[usize]) -> bool {
-    let jump = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
-    has_inside(model, |j| linear.contains(&(j as usize)), jump)
-}
-
-/// For a `model` with a parameter inside a square root: whether anything in it can bend, as
-/// `max(x - c, 0)` does. `None` for other models.
-pub(crate) fn root(model: &Program) -> Option<bool> {
-    let bend = |op: &Op| {
+/// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
+/// and, if a parameter is inside a square root, whether anything can bend, as `max` does.
+pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, Option<bool>) {
+    let jumps = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
+    let roots = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
+    let bends = |op: &Op| {
         let turns = matches!(op, Op::Bin(Bin::Max | Bin::Min, ..) | Op::Un(Un::Abs, _));
         turns || matches!(op, Op::Select(..))
     };
-    has_inside(model, |_| true, |op| matches!(op, Op::Un(Un::Sqrt, _)))
-        .then(|| model.ops.iter().any(bend))
+    let jump = has_inside(model, |j| linear.contains(&(j as usize)), jumps);
+    let root = has_inside(model, |_| true, roots);
+    (jump, root.then(|| model.ops.iter().any(bends)))
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -52,7 +49,7 @@ pub(crate) fn fit_checked(
     let mut status = fit_with(prob, theta0, tr, opts);
     let mut opts = Cow::Borrowed(opts);
     let tiny = prob.y_eff.iter().all(|y| y.abs() < SMALL_Y);
-    if prob.jumps {
+    if prob.checks.0 {
         // The solve below is poor at tiny data, so finish this one first.
         if tiny && status == Status::Converged {
             status = finish_small(prob, tr, &opts);
@@ -65,7 +62,7 @@ pub(crate) fn fit_checked(
     if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
     }
-    if let Some(bends) = prob.root {
+    if let Some(bends) = prob.checks.1 {
         // Carry on from a lower loss beside the answer, a few times at most.
         for round in 0..4 {
             let stuck = status == Status::Converged && tr.reason != "exact";
