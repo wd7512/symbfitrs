@@ -108,8 +108,7 @@ fn jacobi_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
         return Some((v, s, u));
     }
     let scale = a.amax().max(f64::MIN_POSITIVE);
-    let mut w = a / scale;
-    let mut v = DMatrix::identity(n, n);
+    let (mut w, mut v) = (a / scale, DMatrix::identity(n, n));
     let negligible = m as f64 * f64::EPSILON.powi(2);
     for _ in 0..JACOBI_MAX_SWEEPS {
         let mut rotated = false;
@@ -298,18 +297,29 @@ pub(crate) fn linear_fit(
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
 ) -> Option<DVector<f64>> {
-    let x = match normal_fit(a, b) {
-        Some((x, _)) => x,
-        None => {
-            let fac = factor(a, b, false)?;
-            let mut x = DVector::zeros(a.ncols());
-            fac.solve_with_g(&mut x);
-            x
-        }
-    };
+    let x = normal_fit(a, b).map(|(x, _)| x).or_else(|| svd_fit(a, b))?;
     residual.copy_from(b);
     residual.gemv(-1.0, a, &x, 1.0);
     x.iter().all(|v| v.is_finite()).then_some(x)
+}
+
+/// Minimum-norm solution. A column much smaller than the others looks like rank deficiency and is
+/// dropped, so then solve again with every column scaled to length 1, and take that answer if it
+/// clearly fits better.
+fn svd_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<DVector<f64>> {
+    let (mut x, factor) = (DVector::zeros(a.ncols()), factor(a, b, false)?);
+    factor.solve_with_g(&mut x);
+    // A column of zeros can't help, so an infinite size makes its parameter 0.
+    let norm = |j| Some(a.column(j).norm()).filter(|s| *s > 0.0);
+    let size = DVector::from_fn(a.ncols(), |j, _| norm(j).unwrap_or(f64::INFINITY));
+    if size.min() < SCALE_GAP * factor.smax {
+        let unit = DMatrix::from_fn(a.nrows(), a.ncols(), |i, j| a[(i, j)] / size[j]);
+        let miss = |x: &DVector<f64>| (a * x - b).norm();
+        let enough = SCALE_GAIN * miss(&x) - SCALE_NOISE * b.norm();
+        let scaled = svd_fit(&unit, b).map(|y| y.component_div(&size));
+        return scaled.filter(|y| miss(y) < enough).or(Some(x));
+    }
+    Some(x)
 }
 
 /// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
@@ -365,7 +375,7 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
 // panic locations, and so the build hash, stay unchanged.
 use crate::constants::{
     FAST_PATH_PIVOT_RATIO, JACOBI_MAX_SWEEPS, JACOBI_ORTHO_EPS, NORMAL_PIVOT_RATIO, RANK_RTOL,
-    SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
+    SCALE_GAIN, SCALE_GAP, SCALE_NOISE, SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
 };
 
 #[cfg(test)]

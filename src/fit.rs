@@ -278,6 +278,32 @@ mod tests {
     }
 
     #[test]
+    fn small_linear_terms_are_kept_and_dependent_ones_are_not() {
+        let fit = |expr: &str, x: &[f64], y: &dyn Fn(f64) -> f64| {
+            let y = x.iter().map(|&x| y(x)).collect();
+            let (_, tr, status) = run(expr, x.to_vec(), y, &[1.0; 2]);
+            assert_eq!(status, Status::Converged, "{expr}");
+            tr.best_theta.unwrap()
+        };
+        // Unix timestamps: the intercept is 1e9 times smaller than the slope's term.
+        let seconds: Vec<f64> = (0..100).map(|i| 1.7e9 + 60.0 * f64::from(i)).collect();
+        let theta = fit("a*x + b", &seconds, &|x| 0.002 * x - 3.4e6);
+        assert!((theta[0] / 0.002 - 1.0).abs() < 1e-6, "{theta:?}");
+        assert!((theta[1] / -3.4e6 - 1.0).abs() < 1e-6, "{theta:?}");
+        // Zero everywhere on the data: nothing to scale.
+        let far: Vec<f64> = (0..5).map(|i| 100.0 + 25.0 * f64::from(i)).collect();
+        let theta = fit("a*exp(-(x - 40)^2) + b", &far, &|_| 1.0);
+        assert_eq!(theta[0], 0.0);
+        // Dependent at any scale and already exact: keep the smallest parameters.
+        let x: Vec<f64> = (0..50).map(f64::from).collect();
+        let theta = fit("a*x + b*(1e5*x)", &x, &|x| 5e5 * x);
+        assert!(
+            (theta[1] - 5.0).abs() < 1e-6 && theta[0].abs() < 1e-3,
+            "{theta:?}"
+        );
+    }
+
+    #[test]
     fn small_valued_data_is_fitted_to_the_same_relative_accuracy() {
         let x: Vec<f64> = (0..50).map(|i| f64::from(i) * 0.1).collect();
         for scale in [1e-150, 1e-28, 1e-17, 1.0, 1e17, 1e150] {
