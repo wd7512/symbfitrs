@@ -28,12 +28,12 @@ pub struct Factor {
 }
 
 pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor> {
-    factor_with(a, b, want_u, true)
+    factor_with(a, b, want_u, None)
 }
 
-fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -> Option<Factor> {
+fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, room: Room) -> Option<Factor> {
     let (m, n) = a.shape();
-    if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
+    if n == 0 || late(a, room, svd_ns(a)) || !a.iter().chain(b.iter()).all(|v| v.is_finite()) {
         return None;
     }
     let (s, v, g, basis) = if m > n {
@@ -41,7 +41,7 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
         let r = qr.r();
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
-        let (ur, s, v) = if verify {
+        let (ur, s, v) = if room.is_none() {
             verified_svd(&r)?
         } else {
             plain_svd(&r)?
@@ -50,7 +50,7 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
         let basis = want_u.then_some(Basis::Tall(qr, ur));
         (s, v, g, basis)
     } else {
-        let (u, s, v) = if verify {
+        let (u, s, v) = if room.is_none() {
             verified_svd(a)?
         } else {
             plain_svd(a)?
@@ -187,6 +187,21 @@ impl Factor {
     }
 }
 
+/// Whether work of about this many ns can finish before the fit's deadline. `None` for a linear
+/// model: its one solve is all the answer there is, so it is checked and always finished.
+pub(crate) type Room<'a> = Option<&'a dyn Fn(f64) -> bool>;
+
+/// Whether work on `a` won't finish in time. Small matrices don't pay for a look at the clock.
+fn late(a: &DMatrix<f64>, room: Room, ns: f64) -> bool {
+    a.len() > 1 << 14 && room.is_some_and(|room| !room(ns))
+}
+
+/// A low guess at how long the SVD of `a` takes: a fit that could finish must not be stopped.
+pub(crate) fn svd_ns(a: &DMatrix<f64>) -> f64 {
+    let short = a.nrows().min(a.ncols()) as f64;
+    short * (0.3 * a.len() as f64 + 1.5 * short * short)
+}
+
 pub(crate) enum LmFactor {
     Normal { ata: DMatrix<f64>, g: DVector<f64> },
     Svd(Factor),
@@ -197,11 +212,12 @@ impl LmFactor {
         a: &DMatrix<f64>,
         b: &DVector<f64>,
         grad: Option<&DVector<f64>>,
+        room: Room,
     ) -> Option<(f64, Self)> {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
-            let ata = gram(a);
+            let ata = gram(a, room)?;
             if checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some() {
                 let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
                 let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
@@ -210,7 +226,7 @@ impl LmFactor {
                 return Some((smax2.sqrt(), Self::Normal { ata, g }));
             }
         }
-        factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
+        factor_with(a, b, false, room).map(|f| (f.smax, Self::Svd(f)))
     }
 
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
@@ -277,13 +293,18 @@ pub(crate) enum Projection {
     Svd(Factor, Vec<usize>),
 }
 
+type NormalFit = (DVector<f64>, Cholesky<f64, Dyn>);
 type ProjectedFit = (DVector<f64>, Projection);
 
-pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
-    if let Some((x, chol)) = normal_fit(a, b) {
+pub(crate) fn projected_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    room: Room,
+) -> Option<ProjectedFit> {
+    if let Some((x, chol)) = normal_fit(a, b, room) {
         return Some((x, Projection::Normal(chol)));
     }
-    let fac = factor_with(a, b, true, false)?;
+    let fac = factor_with(a, b, true, room)?;
     let mut x = DVector::zeros(a.ncols());
     fac.solve_with_g(&mut x);
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
@@ -297,7 +318,9 @@ pub(crate) fn linear_fit(
     b: &DVector<f64>,
     residual: &mut DVector<f64>,
 ) -> Option<DVector<f64>> {
-    let x = normal_fit(a, b).map(|(x, _)| x).or_else(|| svd_fit(a, b))?;
+    let x = normal_fit(a, b, None)
+        .map(|(x, _)| x)
+        .or_else(|| svd_fit(a, b))?;
     residual.copy_from(b);
     residual.gemv(-1.0, a, &x, 1.0);
     x.iter().all(|v| v.is_finite()).then_some(x)
@@ -324,15 +347,18 @@ fn svd_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<DVector<f64>> {
 
 /// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
 /// released fitter instead of computing the full matrix product.
-fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
+fn gram(a: &DMatrix<f64>, room: Room) -> Option<DMatrix<f64>> {
     let mut g = DMatrix::zeros(a.ncols(), a.ncols());
     for i in 0..a.ncols() {
+        if late(a, room, 0.0) {
+            return None;
+        }
         for j in i..a.ncols() {
             g[(i, j)] = a.column(i).dot(&a.column(j));
             g[(j, i)] = g[(i, j)];
         }
     }
-    g
+    Some(g)
 }
 
 // Scan the Cholesky diagonal in place instead of allocating a pivot vector per fit step.
@@ -351,11 +377,11 @@ fn checked_cholesky(gram: DMatrix<f64>, ratio: f64) -> Option<Cholesky<f64, Dyn>
     (lo > ratio * hi).then_some(chol)
 }
 
-fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Cholesky<f64, Dyn>)> {
+fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>, room: Room) -> Option<NormalFit> {
     if a.ncols() == 0 || a.nrows() <= a.ncols() {
         return None;
     }
-    let chol = checked_cholesky(gram(a), NORMAL_PIVOT_RATIO)?;
+    let chol = checked_cholesky(gram(a, room)?, NORMAL_PIVOT_RATIO)?;
     let g = a.tr_mul(b);
     let mut x = chol.solve(&g);
     // Refine with the residual of the original (unsquared) system, as the released fitter does.
@@ -409,7 +435,7 @@ mod tests {
     fn damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
         let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
-        let (_, factor) = LmFactor::new(&a, &b, None).unwrap();
+        let (_, factor) = LmFactor::new(&a, &b, None, None).unwrap();
         assert!(matches!(factor, LmFactor::Normal { .. }));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {

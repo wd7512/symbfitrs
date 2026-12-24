@@ -10,7 +10,7 @@ use nalgebra::{DMatrix, DVector};
 use super::core::Opts;
 use super::full::{solve_maybe, FullLsq};
 use super::{Lsq, Status};
-use crate::linalg::{linear_fit, projected_fit, Projection};
+use crate::linalg::{linear_fit, projected_fit, svd_ns, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Stop, Tracker};
 
@@ -90,7 +90,7 @@ impl<'a> VarPro<'a> {
         }
         prob.separable_target(&self.theta, r.as_mut_slice(), &mut self.phi);
         // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
-        let Some((alpha, projection)) = projected_fit(&self.phi, r) else {
+        let Some((alpha, projection)) = projected_fit(&self.phi, r, Some(&self.tr.room())) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
@@ -181,6 +181,9 @@ impl Lsq for VarPro<'_> {
     fn residual(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> Res<f64> {
         self.tr.sampled_check()?;
         let sse = self.project(beta, r);
+        if self.trial.is_none() {
+            self.tr.check_room(svd_ns(&self.phi))?;
+        }
         self.tr.nfev += 1;
         if self.trial.is_some() {
             let theta = std::mem::take(&mut self.theta);

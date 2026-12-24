@@ -29,6 +29,7 @@ pub struct Data {
 #[derive(Clone, Debug)]
 pub struct FitOptions {
     /// Wall-clock budget in ms; infinite means no deadline, so the work limits bound the fit.
+    /// A model with only linear parameters always finishes its one solve.
     pub budget_ms: f64,
     /// Caps on accepted LM steps and residual evaluations (`None` = uncapped); see `Tracker`.
     pub max_iterations: Option<usize>,
@@ -282,6 +283,11 @@ impl StartCtx<'_> {
                 .unwrap_or_default();
             Status::Failure(format!("panicked: {msg}"))
         });
+        if status == Status::Deadline && tr.best_theta.is_none() && self.options.budget_ms > 0.0 {
+            // Even the first step couldn't finish in time: say how good the start is.
+            tr.nfev = 1;
+            tr.record(&theta0, prob.residual(&theta0, &mut vec![0.0; prob.m]));
+        }
         let (message, reason) = match &status {
             Status::Failure(m) => (m.clone(), ""),
             Status::Converged => (String::new(), tr.reason),

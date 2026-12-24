@@ -101,6 +101,16 @@ impl Tracker {
         }
     }
 
+    /// Whether work of about `ns` more can finish before the deadline.
+    pub(crate) fn room(&self) -> impl Fn(f64) -> bool + '_ {
+        |ns| self.elapsed_ns() as f64 + ns < self.deadline_ns as f64
+    }
+
+    /// Stop now rather than start work that can't finish in time.
+    pub(crate) fn check_room(&self, ns: f64) -> Res<()> {
+        self.room()(ns).then_some(()).ok_or(Stop::Deadline)
+    }
+
     /// Cooperative deadline check, done before starting any evaluation. The clock is
     /// sampled only every `check_every`-th call (sized by `check_every_for`); skipped
     /// calls repeat the last sampled verdict, and a sampled deadline repeats on every
