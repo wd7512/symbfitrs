@@ -4,21 +4,60 @@ What symbfitrs promises when it reports a result, and what the benchmark gate co
 solved. Code, docs and PRs follow this file; a PR that changes either meaning changes this
 file too and needs the owner.
 
-**Status: draft.** The wording below describes what 0.3.x does today. The owner has not yet
-confirmed it as the intended meaning; the open questions are listed at the end.
+**Status: draft.** The wording below describes what the code does today. The owner has not
+yet confirmed it as the intended meaning; the open questions are listed at the end. Numbers
+in brackets point to the [references](#references).
 
 ## 1. What a fit result promises
 
-Every fit ends with exactly one `status`:
+Every fit that runs ends with exactly one `status`:
 
 | `status` | When | The answer you get |
 |---|---|---|
-| `converged` | A stopping tolerance (`ftol`, `xtol` or `gtol`) was met. | The best parameters found; the solver judged them to be at a minimum. |
-| `stalled` | The solver stopped on its own without meeting a tolerance: no smaller step improved the fit, or a later step produced non-finite numbers after the fit had already improved. | The best parameters found so far. Nothing is claimed about how good they are. |
+| `converged` | A [stopping test](#stopping-tests) was met: the solver saw nothing more to gain from where it was. | The best parameters found. They may be only a local minimum: check `loss`. |
+| `stalled` | The solver stopped on its own without meeting a test: no smaller step improved the fit, a step limit made the step tiny, or a later step produced non-finite numbers after the fit had already improved. | The best parameters found so far. Nothing is claimed about how good they are. |
 | `deadline` | The time budget ran out. | The best parameters found so far. |
 | `max_iterations` | The accepted-step limit (`max_iterations` or its alias `max_steps`) ran out. | The best parameters found so far. |
 | `max_nfev` | The evaluation limit (`max_nfev`) ran out. | The best parameters found so far. |
 | `failure` | The fit could not continue before making any progress, or hit an error: non-finite numbers at the start, a failed factorisation, a non-finite linear solve. | Possibly just the starting values; the loss may be NaN. |
+
+`Pool.fit_many` in Python adds `error`: the job could not run or was not run (for example a
+malformed expression or `p0`). It has no parameters, its loss is NaN and `message` says why.
+Rust returns `Err` instead.
+
+### Stopping tests
+
+`reason` names the test that a `converged` fit met.
+
+| `reason` | Test (default tolerance) | Same idea elsewhere |
+|---|---|---|
+| `gtol` | The largest cosine between the residuals and a column of the Jacobian is at most `gtol` (1e-15). Parameters held at a bound are left out. | MINPACK `info = 4` [1]. |
+| `ftol` | An accepted step's actual and predicted reductions in the sum of squares are both at most `ftol` (1e-12) of it. | MINPACK `info = 1` [1], which also limits their ratio; we do not. |
+| `xtol` | The next step is at most `xtol * (xtol + size of the parameters)` (1e-12), both measured in the solver's scaling. | Eq. 3.15b of [2] and Ceres's `parameter_tolerance` [3], both unscaled. |
+| `exact` | The loss is practically zero: at most 1e-32, less for very small `y`. | Our own. |
+| `linear` | Solved in one linear step: the model is linear in its parameters, or has them inside `step`, `sign` or `wrap` and that answer passed a check. | Linear least squares [4]. |
+
+**`converged` does not mean best.** `exact` cannot be beaten, and neither can `linear` for a
+truly linear model. The other tests look only near the current point. A zero gradient is
+necessary for a minimum but not enough for one, and a local minimum need not be the global one
+[2, §1]. `ftol` and `xtol` only say that progress became tiny; `xtol` can also be met after
+many rejected steps have shrunk the step. When the model is flat in some parameter, a test can
+be met where the fit is simply stuck ([#331](https://github.com/wd7512/symbfitrs/issues/331),
+open). Try other starts if the loss is worse than you expect.
+
+### Compared with other fitters
+
+| Ours | MINPACK [1] | SciPy `least_squares` [5] | Ceres [3] |
+|---|---|---|---|
+| `converged` | `info` 1 to 4 | `status` 1 to 4 | `CONVERGENCE` |
+| `stalled` | close to `info` 6 to 8 (no further progress possible) | none | none |
+| `deadline`, `max_iterations` | none | none | `NO_CONVERGENCE` |
+| `max_nfev` | `info = 5` | `status = 0` | none |
+| `failure` | none | none | `FAILURE` |
+
+The names match only roughly: tolerances, defaults and scaling differ between libraries.
+**`success` differs most.** SciPy's is true only when a convergence test was met [5]; ours is
+also true for `stalled`.
 
 Derived flags:
 
@@ -56,6 +95,11 @@ A benchmark case counts as solved when all of these hold:
 The label matters only through rule 1: a `failure` with a loss under the target is not
 solved.
 
+Rule 2 is the fixed-target method of comparing solvers [6]: success is judged by the accuracy
+reached, not by the solver's own claim. Rule 1 also asks that the fit stopped by itself. For
+NIST problems the target is the loss at the certified coefficients; NIST itself expects a good
+solver to match those to at least 4 or 5 digits [7].
+
 ## Open questions (owner)
 
 1. **Should `success` promise a good answer?** Today it promises a usable one (above). A
@@ -64,3 +108,13 @@ solved.
 2. **Should the gate judge the label or the answer?** Today rule 1 uses the label. Judging
    the answer instead ("any fit that stopped before the deadline with a loss under target")
    would make label-only changes, such as #214, unable to move the score.
+
+## References
+
+1. MINPACK, `lmder`: [source and `info` codes](https://www.netlib.org/minpack/lmder.f).
+2. K. Madsen, H. B. Nielsen, O. Tingleff, [*Methods for Non-Linear Least Squares Problems*](https://www2.imm.dtu.dk/pubdb/edoc/imm3215.pdf), 2nd ed., DTU, 2004.
+3. Ceres Solver: [`TerminationType`](https://github.com/ceres-solver/ceres-solver/blob/master/include/ceres/types.h) and [tolerances](https://github.com/ceres-solver/ceres-solver/blob/master/include/ceres/solver.h).
+4. LAPACK, [`dgelsd`](https://www.netlib.org/lapack/double/dgelsd.f): linear least squares, including rank-deficient problems.
+5. SciPy, [`least_squares`](https://github.com/scipy/scipy/blob/main/scipy/optimize/_lsq/least_squares.py): `status` and `success`.
+6. V. Beiranvand, W. Hare, Y. Lucet, [*Best practices for comparing optimization algorithms*](https://arxiv.org/abs/1709.08242), 2017.
+7. NIST StRD, [nonlinear regression background](https://www.itl.nist.gov/div898/strd/nls/nls_info.shtml).
