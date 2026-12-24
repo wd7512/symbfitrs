@@ -195,3 +195,20 @@ the owner: merging it is the approval.
 Seven noise-free cases for issues 327 to 330 (`bench/gate/bugs.py`), judged on quality only.
 They are outside `PANEL_SHA256`, so no failed build is reopened. Crashes and status labels
 are covered by ordinary tests.
+
+### 6.11 `Gate: fix`: a correctness fix may cost up to 1% until 0.5.0
+
+**Date:** 2026-12-24, owner: "0.5.0 can accept slowdowns, then 0.5.XXX will be lots of speed
+improvements". The terms below are proposed; merging them is the approval.
+
+1. The PR must make a `bug/` case count as solved that dev leaves unsolved, and lose no solved
+   case of any kind. So the case is merged first, by itself (`bench/gate/bugs.py`).
+2. A bug about the status has a `stuck` case (an honest "stalled" counts) and a `converges`
+   guard. Any fit dev solves and calls "converged" must still say so. Outside `fix` mode a
+   `stuck` gain does not count for `Gate: accuracy`.
+3. The line is pooled M >= 0.99 against v0.4.1, not against dev, so fixes cannot add up past
+   1%. Every other mode stays at 0.998 against dev.
+4. It ends when dev's version reaches 0.5.0.
+5. A build that already failed in any mode cannot use it.
+
+Not caught: an unrelated slowdown inside the same 1%. Review has to.

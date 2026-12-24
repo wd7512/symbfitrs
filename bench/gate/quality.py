@@ -20,8 +20,16 @@ FINISHED = ("converged", "stalled")
 
 
 def solved(case: dict, record: dict) -> bool:
-    """The Tier 3 target rule, restricted to fits that finished on their own."""
+    """The Tier 3 target rule, restricted to fits that finished on their own.
+
+    Bug cases about the status (bugs.py) add to it: ``stuck`` also accepts an honest
+    "stalled" with a wrong answer, and ``converges`` requires "converged" for a right one.
+    """
     if record["status"] not in FINISHED or not record["finite_params"]:
+        return False
+    if case.get("stuck") and record["status"] == "stalled":
+        return True
+    if case.get("converges") and record["status"] != "converged":
         return False
     loss = record["loss"]
     if not reaches(loss, 0.0, case["target_loss"], 0.0):
@@ -58,6 +66,15 @@ def compare(panel: list[str], frontier: list[str], base: dict, cand: dict) -> di
         "panel_size": len(panel),
         "frontier_size": len(frontier),
     }
+
+
+def unconverged(solved: dict, base: list[dict], cand: list[dict]) -> list[str]:
+    """Fits dev solves and calls "converged" that the candidate no longer does."""
+    return [
+        b["id"]
+        for b, c in zip(base, cand, strict=True)
+        if solved[b["id"]] and b["status"] == "converged" != c["status"]
+    ]
 
 
 def _round(value, digits=10):

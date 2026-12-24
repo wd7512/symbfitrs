@@ -36,14 +36,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import fingerprint, ledger
+from . import allowance, bugs, fingerprint, ledger
 from .panel import PANEL_SHA256, stage_cases, stc_ids
 from .policy import POLICY
-from .quality import DEADLINE_MULT, compare, outcomes, signature
+from .quality import DEADLINE_MULT, compare, outcomes, signature, unconverged
 from .timing import ORDERS, one_pass, summarise
 from .workers import ask, worker, write_cases
 
-MODES = ("speed", "accuracy", "feature", "simplify")
+MODES = ("speed", "accuracy", "feature", "simplify", allowance.MODE)
 
 
 @dataclass(frozen=True)
@@ -161,6 +161,9 @@ def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
         sides["cand"]["solved"],
     )
     result |= {
+        "unconverged": unconverged(
+            sides["base"]["solved"], sides["base"]["records"], sides["cand"]["records"]
+        ),
         "bench_base": sides["base"]["bench"],
         "bench_cand": sides["cand"]["bench"],
         "runtime_base": sides["base"]["runtime_sha256"],
@@ -209,12 +212,18 @@ def quality_failures(mode, q, delta_loc):
     failures = [f"panel case lost: {case}" for case in q["lost"]]
     if q["s_cand"] < q["s_base"]:
         failures.append(f"solved count S fell: {q['s_base']} -> {q['s_cand']}")
-    if mode == "accuracy" and q["s_cand"] <= q["s_base"]:
+    # A "stuck" case can be met by the word "stalled" alone, so it is no accuracy gain: only
+    # fix mode, which also guards "converged", may count it.
+    stuck = {c["id"] for c in bugs.cases() if c.get("stuck")}
+    rise = q["s_cand"] - q["s_base"] - len(stuck & set(q.get("gained", ())))
+    if mode == "accuracy" and rise <= 0:
         failures.append(f"accuracy mode needs S to rise ({q['s_base']} -> {q['s_cand']})")
     if mode == "speed" and q["runtime_base"] == q["runtime_cand"]:
         failures.append("speed mode needs a code change; the build is byte-identical")
     if mode == "simplify" and (delta_loc is None or delta_loc >= 0):
         failures.append(f"simplify mode needs production lines to fall (change {delta_loc})")
+    if mode == allowance.MODE:
+        failures += allowance.failures(q)
     return failures
 
 
@@ -266,9 +275,13 @@ def decide(args, log=print) -> dict:
     if part:
         summary["part"] = part
     if getattr(args, "ledger", None):
-        earlier = ledger.failed(
-            ledger.read(args.ledger), q["runtime_cand"], args.mode, args.stage, PANEL_SHA256
+        # The allowance is no second try: a build that failed in any mode cannot claim it.
+        entries = ledger.read(args.ledger)
+        modes = MODES if args.mode == allowance.MODE else (args.mode,)
+        found = (
+            ledger.failed(entries, q["runtime_cand"], m, args.stage, PANEL_SHA256) for m in modes
         )
+        earlier = next(filter(None, found), None)
         if earlier:
             failures.append(
                 f"build {q['runtime_cand'][:12]} already failed {args.mode} {args.stage} "
