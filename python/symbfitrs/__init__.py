@@ -27,11 +27,11 @@ __version__ = version("symbfitrs")
 class FitResult:
     """Best parameters found and how the fit ended.
 
-    `status` is "converged", "stalled" (no further progress), "deadline", "max_iterations" or
-    "max_nfev" (that limit spent; `params` is the best so far), "failure" or "error" (see
-    `message`). When converged, `reason` names the stopping criterion ("ftol", "xtol", "gtol",
-    "exact" or "linear"); empty otherwise. With `trace=True`, `trace` holds the winning start's
-    initial point and every accepted iterate, one row per step in `names` order.
+    `status` is "converged" (a test was met, maybe at a local minimum), "stalled" (stopped without
+    meeting one), "deadline", "max_iterations", "max_nfev", "failure" or "error" (see `message`).
+    A failure may return just the start; "error" returns no `params`. When converged, `reason` is
+    "ftol", "xtol", "gtol", "exact" or "linear"; empty otherwise. With `trace=True`, `trace` holds
+    the winning start's initial point and every accepted iterate, one row per step in `names` order.
 
     With a 2-D `p0`, `nfev`, `n_nonfinite` and `time_ms` cover every start, while `steps`,
     `status`, `message`, `reason`, `history_*` and `trace` describe the start that won (its

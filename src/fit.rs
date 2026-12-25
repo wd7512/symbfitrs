@@ -66,7 +66,7 @@ pub(crate) fn fit_with(
 
 /// A bounded fit starts inside the box: the solvers begin here and an unrecorded fit
 /// returns it. Unbounded fits skip the pass.
-pub(crate) fn clamp_start(theta0: &mut [f64], opts: &Option<Opts>) {
+pub(crate) fn clamp_start(theta0: &mut [f64], opts: Option<&Opts>) {
     if let Some(o) = opts {
         for (i, v) in theta0.iter_mut().enumerate() {
             let lo = o.lower.as_ref().map_or(f64::NEG_INFINITY, |b| b[i]);
@@ -378,5 +378,47 @@ mod tests {
             let status = fit(&mut prob, &[1.0, 0.0, 1.0], &mut tr);
             assert_eq!(status, Status::Converged, "{max_nfev}");
         }
+    }
+
+    fn run_checked(expr: &str, x: Vec<f64>, y: Vec<f64>, p0: &[f64]) -> Status {
+        let mut prob = problem(expr, x, y);
+        let mut tr = Tracker::new(1000.0, prob.inv_scale);
+        fit_checked(&mut prob, p0, &mut tr, &Opts::default())
+    }
+
+    #[test]
+    fn a_parameter_that_changes_nothing_beside_a_square_root_is_not_converged() {
+        let x: Vec<f64> = (0..51).map(|i| i as f64 / 10.0).collect();
+        let y: Vec<f64> = x.iter().map(|x| 3.0 * x.sqrt() + 0.7).collect();
+        // At b = 0 neither a nor a small move of b changes a prediction.
+        let status = run_checked("a*sqrt(b*b*x) + c", x, y, &[1.0, 0.0, 0.0]);
+        assert_eq!(status, Status::Stalled);
+    }
+
+    #[test]
+    fn an_exact_answer_with_an_unused_part_stays_converged() {
+        let x: Vec<f64> = (0..60).map(|i| i as f64 / 7.375).collect();
+        // c is past the data, so it changes no prediction, but the answer is right.
+        let y: Vec<f64> = x.iter().map(|x| 2.0 * x.sqrt() + 1.0).collect();
+        let status = run_checked("a*sqrt(min(x, c)) + b", x, y, &[1.0, 20.0, 0.0]);
+        assert_eq!(status, Status::Converged);
+    }
+
+    #[test]
+    fn a_step_position_between_two_points_stays_converged() {
+        let x: Vec<f64> = (0..21).map(|i| i as f64 / 2.0).collect();
+        // Moving c by 1% crosses no point, as it can't in a right fit of a step.
+        let y: Vec<f64> = (x.iter().enumerate())
+            .map(|(i, x)| {
+                2.0 * x.sqrt() + if *x > 4.23 { 3.0 } else { 0.0 } + 0.05 * (i as f64).sin()
+            })
+            .collect();
+        let status = run_checked(
+            "a*sqrt(x) + b*step(x - c) + d",
+            x,
+            y,
+            &[2.0, 3.0, 4.23, 0.0],
+        );
+        assert_eq!(status, Status::Converged);
     }
 }
