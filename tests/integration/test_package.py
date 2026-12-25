@@ -599,3 +599,13 @@ def test_quotient_by_an_infinite_power_has_a_finite_derivative():
     assert r.status == "converged" and r.loss < 1e-20
     # a/(u**-p + 1) = a - a/(u**p + 1), so (-a, c, -p, a + b) fits as well: compare the curve
     np.testing.assert_allclose(m.predict(x, r.params), y, atol=1e-12)
+
+
+def test_history_ends_at_the_returned_loss_when_a_new_bend_start_is_dropped():
+    m = sf.compile("a*abs(x-b)+abs(u)*x", variables=["x"], params=["a", "b", "u"])
+    x = np.linspace(0, 5, 40)
+    g = np.random.default_rng(476)
+    y = m.predict(x, g.uniform(-3, 6, 3)) + g.choice([0, 0.02, 0.3]) * g.standard_normal(40)
+    p0 = g.uniform(-8, 8, 3)
+    r = m.fit_with_history(x, y, p0=p0, max_iterations=int(g.integers(3, 30)), budget_ms=1000)
+    assert r.history_loss[-1] == r.loss

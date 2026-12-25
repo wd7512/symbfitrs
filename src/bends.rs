@@ -25,10 +25,19 @@ pub(crate) fn use_bends(
         return status;
     };
     let spent = |used: usize, most: Option<usize>| most.is_some_and(|most| used >= most);
-    let mut values = vec![0.0; prob.m];
+    let (mut values, mut residual) = (vec![0.0; prob.m], vec![0.0; prob.m]);
     // A fit from here gets as many evaluations as the fit it follows had, or 10, to get lower.
-    let (limit, work) = (tr.max_nfev, tr.nfev.max(10));
-    'bends: for (mut args, moves) in bends(prob) {
+    let work = tr.nfev.max(10);
+    let found = bends(prob);
+    if found.is_empty() {
+        return status;
+    }
+    // Residuals that are only scatter leave a new start nothing to explain.
+    prob.residual(&theta, &mut residual);
+    if scatter(&prob.x, &residual) {
+        return status;
+    }
+    'bends: for (mut args, moves) in found {
         args.eval(&theta);
         args.output_into(0, &mut values);
         if mixed(&values) {
@@ -48,32 +57,8 @@ pub(crate) fn use_bends(
             if !(opts.transforms.as_deref()).is_none_or(|t| valid_trial(t, &start)) {
                 continue;
             }
-            let (reason, before, steps) = (tr.reason, tr.best_loss, tr.steps);
-            let rows = tr.trace.as_ref().map_or(0, Vec::len);
-            let cap = tr.nfev + work;
-            tr.max_nfev = Some(limit.map_or(cap, |limit| limit.min(cap)));
-            let mut again = fit_with(prob, &start, tr, opts);
-            tr.max_nfev = limit;
-            // Cut off but lower: it goes on under the caller's limits, to be labelled as usual.
-            if matches!(again, Status::Limit("max_nfev")) && better(prob, tr, before, reason) {
-                if let Some(from) = tr.best_theta.clone() {
-                    again = fit_with(prob, &from, tr, opts);
-                }
-            }
-            // A trace keeps one row per step, so a fit from here that got lower counts as one.
-            let lower = tr.best_loss < before;
-            tr.steps = steps + usize::from(lower);
-            let moved = tr.best_theta.clone().filter(|_| lower);
-            if let Some(trace) = tr.trace.as_mut() {
-                trace.truncate(rows);
-                trace.extend(moved);
-            }
-            if better(prob, tr, before, reason) {
-                status = match again {
-                    Status::Failure(_) => Status::Stalled,
-                    again => again,
-                };
-            }
+            let before = tr.best_loss;
+            status = refit(prob, tr, opts, &start, work).unwrap_or(status);
             // A fit from here that gains little is the last, so a right answer pays for one.
             if tr.best_loss > 0.99 * before {
                 break 'bends;
@@ -81,6 +66,49 @@ pub(crate) fn use_bends(
         }
     }
     status
+}
+
+/// Fit from `start`, for at most `work` evaluations unless it gets lower, and keep it if it is
+/// better. Returns the label of the answer it brought.
+fn refit(
+    prob: &mut Problem,
+    tr: &mut Tracker,
+    opts: &Opts,
+    start: &[f64],
+    work: usize,
+) -> Option<Status> {
+    let (limit, reason, before, steps) = (tr.max_nfev, tr.reason, tr.best_loss, tr.steps);
+    let rows = tr.trace.as_ref().map_or(0, Vec::len);
+    let (held, history) = (tr.best_theta.clone(), tr.hist_loss.len());
+    let cap = tr.nfev + work;
+    tr.max_nfev = Some(limit.map_or(cap, |limit| limit.min(cap)));
+    let mut again = fit_with(prob, start, tr, opts);
+    tr.max_nfev = limit;
+    // Cut off but lower: it goes on under the caller's limits, to be labelled as usual.
+    if matches!(again, Status::Limit("max_nfev")) && better(prob, tr, before, reason) {
+        if let Some(from) = tr.best_theta.clone() {
+            again = fit_with(prob, &from, tr, opts);
+        }
+    }
+    // Cut off or stuck with next to nothing gained: the fit's own answer and label stay.
+    if again != Status::Converged && tr.best_loss > 0.99 * before {
+        (tr.best_theta, tr.best_loss, tr.reason) = (held, before, reason);
+        tr.hist_t_ms.truncate(history);
+        tr.hist_loss.truncate(history);
+    }
+    // A trace keeps one row per step, so a fit from here that got lower counts as one.
+    let lower = tr.best_loss < before;
+    tr.steps = steps + usize::from(lower);
+    let moved = tr.best_theta.clone().filter(|_| lower);
+    if let Some(trace) = tr.trace.as_mut() {
+        trace.truncate(rows);
+        trace.extend(moved);
+    }
+    let status = match again {
+        Status::Failure(_) => Status::Stalled,
+        again => again,
+    };
+    better(prob, tr, before, reason).then_some(status)
 }
 
 /// For each bend, a tape of what changes sign there (the argument of an abs, the difference of
@@ -160,6 +188,29 @@ fn place(args: &mut Bound, theta: &[f64], j: usize, values: &mut [f64]) -> Optio
     mixed(values).then_some(start)
 }
 
+/// Whether the residuals show nothing along any variable: averaged over eight stretches of it,
+/// they are no further from 0 than scatter alone would put them. Then no new start is tried.
+fn scatter(variables: &[Vec<f64>], residual: &[f64]) -> bool {
+    const STRETCHES: usize = 8;
+    let total: f64 = residual.iter().map(|r| r * r).sum();
+    variables.iter().all(|along| {
+        let least = |a: f64, &b: &f64| a.min(b);
+        let low = along.iter().fold(f64::INFINITY, least);
+        let width = along.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b)) - low;
+        let mut bins = [(0.0, 0.0); STRETCHES];
+        for (&a, &r) in along.iter().zip(residual) {
+            let bin = ((a - low) / width * STRETCHES as f64) as usize;
+            let bin = &mut bins[bin.min(STRETCHES - 1)];
+            *bin = (bin.0 + r, bin.1 + 1.0);
+        }
+        let filled = bins.iter().filter(|bin| bin.1 > 0.0);
+        let used = filled.clone().count() as f64;
+        let between: f64 = filled.map(|bin| bin.0 * bin.0 / bin.1).sum();
+        let spare = along.len() as f64 - used;
+        spare >= 3.0 * used && between * spare < 2.0 * used * (total - between)
+    })
+}
+
 fn mixed(values: &[f64]) -> bool {
     values.iter().any(|&v| v > 0.0) && values.iter().any(|&v| v < 0.0)
 }
@@ -167,6 +218,22 @@ fn mixed(values: &[f64]) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::driver::{compile, Data, FitOptions};
+
+    #[test]
+    fn a_right_answer_with_an_unused_bend_is_not_fitted_again() {
+        let x: Vec<f64> = (0..200).map(|i| f64::from(i) / 40.0).collect();
+        let noisy = |(i, x): (usize, &f64)| 2.0 * x + 1.0 + [0.05, -0.02, -0.04, 0.01][i % 4];
+        let data = Data {
+            y: x.iter().enumerate().map(noisy).collect(),
+            x: vec![x],
+            w: None,
+            starts: Vec::new(),
+            p0: Some(vec![2.1, 8.4, 1.1]),
+        };
+        let model = compile("a*min(x, c) + b", &["x".into()], None).unwrap();
+        let fit = model.fit(data, &FitOptions::default()).unwrap();
+        assert!(fit.converged() && fit.nfev <= 3, "{fit:?}");
+    }
 
     #[test]
     fn a_bend_left_outside_the_data_is_brought_back() {
