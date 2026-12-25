@@ -1,0 +1,1 @@
+Release 0.5.0: version and changelog. Square root fits with a parameter of no effect say `stalled` and unused bends are tried again (#331), fits search for the place of a `step` or `sign` (#351), and linear fits with nearly equal terms are faster (#350).
