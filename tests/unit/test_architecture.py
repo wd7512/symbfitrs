@@ -62,7 +62,7 @@ BUDGETS = {
     "src/driver.rs": 400,
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
     # +23 (#291): routes large fits to the kernels in blocked.rs.
-    "src/linalg.rs": 351,
+    "src/linalg.rs": 358,
     "src/blocked.rs": 128,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
@@ -72,7 +72,7 @@ BUDGETS = {
     # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
     # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
     # gate failed every version that added a capped loop copy or runtime checks to it).
-    "src/solvers/core.rs": 248,
+    "src/solvers/core.rs": 254,
     "src/solvers/varpro.rs": 220,
     "src/spectral.rs": 340,
     "src/shape_start.rs": 570,

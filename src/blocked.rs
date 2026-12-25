@@ -94,9 +94,9 @@ pub(crate) enum Large {
     LowRank(DMatrix<f64>),
 }
 
-/// Whether the LM step on an ill-conditioned m × q Jacobian cannot finish before the deadline:
-/// its SVD cannot be interrupted. An ill-conditioned Φ gives such a J.
-pub(crate) fn step_overruns(m: usize, q: usize, tr: &Tracker) -> bool {
+/// Whether the SVD of an m × q Jacobian, which cannot be interrupted, would not finish before
+/// the deadline.
+pub(crate) fn svd_overruns(m: usize, q: usize, tr: &Tracker) -> bool {
     let needed = (m * q) as f64 * q as f64 / SVD_RATE;
     // Size first, so that small fits never read the clock.
     needed > 1.0 && needed > tr.remaining_s()

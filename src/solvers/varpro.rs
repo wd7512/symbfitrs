@@ -10,7 +10,6 @@ use nalgebra::{DMatrix, DVector};
 use super::core::Opts;
 use super::full::{solve_maybe, FullLsq};
 use super::{Lsq, Status};
-use crate::blocked::{step_overruns, Large};
 use crate::linalg::{linear_fit, projected_fit, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Stop, Tracker};
@@ -215,14 +214,6 @@ impl Lsq for VarPro<'_> {
             theta[i] = a;
         }
         prob.jacobian_nonlinear(theta, &mut self.dnl);
-        let ill = matches!(
-            cur.projection,
-            Projection::Svd(..) | Projection::Large(Large::LowRank(_))
-        );
-        let (m, q) = self.dnl.shape();
-        if ill && step_overruns(m, q, self.tr) {
-            return Err(Stop::Deadline);
-        }
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
             Projection::Large(large) => large.project(&self.phi, &self.dnl, j),

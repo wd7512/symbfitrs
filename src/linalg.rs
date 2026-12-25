@@ -216,20 +216,29 @@ impl LmFactor {
         a: &DMatrix<f64>,
         b: &DVector<f64>,
         grad: Option<&DVector<f64>>,
+        rushed: bool,
     ) -> Option<(f64, Self)> {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
-            let ata = if a.ncols() >= LARGE_COLUMNS {
+            let mut ata = if a.ncols() >= LARGE_COLUMNS {
                 blocked::gram(a)
             } else {
                 gram(a)
             };
-            if checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some() {
+            if rushed || checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some() {
                 let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
                 let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
                     m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
                 });
+                if rushed {
+                    // The SVD could not finish in time. The normal equations cost a small part
+                    // of it, and a ridge at their rounding level keeps them positive definite.
+                    let ridge = smax2 * ata.ncols() as f64 * f64::EPSILON;
+                    for i in 0..ata.ncols() {
+                        ata[(i, i)] += ridge;
+                    }
+                }
                 return Some((smax2.sqrt(), Self::Normal { ata, g }));
             }
         }
@@ -466,7 +475,7 @@ mod tests {
     fn damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
         let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
-        let (_, factor) = LmFactor::new(&a, &b, None).unwrap();
+        let (_, factor) = LmFactor::new(&a, &b, None, false).unwrap();
         assert!(matches!(factor, LmFactor::Normal { .. }));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {
@@ -477,6 +486,16 @@ mod tests {
             assert!((&step - want).norm() < 1e-12);
             assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn a_rushed_step_on_equal_columns_needs_no_svd() {
+        let a = DMatrix::from_fn(40, 3, |i, j| ((j / 2) * i) as f64 + 1.0);
+        let b = DVector::from_element(40, 1.0);
+        let (_, factor) = LmFactor::new(&a, &b, None, true).unwrap();
+        assert!(matches!(factor, LmFactor::Normal { .. }));
+        let mut step = DVector::zeros(3);
+        assert!(factor.step(&a, 0.0, &mut step) > 0.0 && step.iter().all(|v| v.is_finite()));
     }
 
     #[test]
@@ -526,11 +545,11 @@ mod tests {
     }
 
     #[test]
-    fn an_svd_that_cannot_finish_in_time_is_not_started() {
+    fn an_svd_that_cannot_finish_in_time_is_recognised() {
         let minute = crate::tracker::Tracker::new(60_000.0, 1.0);
         let instant = crate::tracker::Tracker::new(5.0, 1.0);
-        assert!(blocked::step_overruns(20_800, 2_600, &minute));
-        assert!(!blocked::step_overruns(8_000, 1_000, &minute));
-        assert!(!blocked::step_overruns(400, 100, &instant));
+        assert!(blocked::svd_overruns(20_800, 2_600, &minute));
+        assert!(!blocked::svd_overruns(8_000, 1_000, &minute));
+        assert!(!blocked::svd_overruns(400, 100, &instant));
     }
 }
