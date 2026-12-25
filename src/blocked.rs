@@ -10,7 +10,7 @@ use crate::tracker::Tracker;
 const PROBE: usize = 8;
 
 /// A low estimate of the m n² per second that an SVD of an m × n matrix gets through.
-const SVD_RATE: f64 = 1e9;
+const SVD_RATE: f64 = 2e8;
 
 /// Aᵀ B. `gemm` is cache-blocked, unlike nalgebra's `tr_mul`, but needs Aᵀ copied out, which
 /// only pays with many columns in B.
