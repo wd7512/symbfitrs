@@ -6,8 +6,9 @@ not listed here.
 ## Unreleased
 
 - A fit could end `converged` at a wrong answer with the bend of an `abs`, `max`, `min` or `where`
-  outside all the data. Such a fit is now tried again with the bend inside, and the lower answer is
-  kept (#331). A fit with an unused bend can take longer even when its answer was already right.
+  outside all the data. Such a fit is now tried again with the bend inside, unless what the fit
+  misses looks like noise, and the lower answer is kept (#331). A fit with an unused bend can take
+  somewhat longer even when its answer was already right.
 - A fit of a model with a square root now says `stalled`, not `converged`, when a parameter has
   no effect on the data, **even when the curve fits well** (#331). Such a fit can't tell that it is
   at a minimum. Exact answers keep `converged`, and a parameter inside `step`, `sign` or a condition
