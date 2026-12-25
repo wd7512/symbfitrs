@@ -233,7 +233,10 @@ impl LmFactor {
                 return Some((smax2.sqrt(), Self::Normal { ata, g }));
             }
         }
-        factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
+        // nalgebra's SVD can give up on repeated columns; the verified one does not.
+        factor_with(a, b, false, false)
+            .or_else(|| factor_with(a, b, false, true))
+            .map(|f| (f.smax, Self::Svd(f)))
     }
 
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {

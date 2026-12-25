@@ -61,8 +61,8 @@ BUDGETS = {
     "src/driver.rs": 400,
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
     # +23 (#291): routes large fits to the kernels in blocked.rs.
-    "src/linalg.rs": 349,
-    "src/blocked.rs": 119,
+    "src/linalg.rs": 351,
+    "src/blocked.rs": 122,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,

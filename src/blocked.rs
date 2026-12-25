@@ -66,6 +66,10 @@ pub(crate) fn compress(
         // Mostly cancelled: what remains of this column is rounding, and normalising it
         // would give a vector that is not orthogonal to Q.
         if left < 0.5 {
+            // This early it means repeated columns: the rank stays too low to be used.
+            if rank < PROBE {
+                return None;
+            }
             rest.column_mut(pivot).fill(0.0);
             continue;
         }
