@@ -304,13 +304,20 @@ pub(crate) enum Projection {
 
 type ProjectedFit = (DVector<f64>, Projection);
 
-pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
-    if a.ncols() >= LARGE_COLUMNS {
+pub(crate) fn projected_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    nonlinear: usize,
+) -> Option<ProjectedFit> {
+    // With few nonlinear parameters there is little to project, so the kernels only pay from
+    // twice as many columns.
+    let n = a.ncols();
+    if n >= 2 * LARGE_COLUMNS || n.min(nonlinear) >= LARGE_COLUMNS {
         if let Some((x, large)) = blocked::fit(a, b) {
             return Some((x, Projection::Large(large)));
         }
-    }
-    if let Some((x, chol)) = normal_fit(a, b) {
+        // Large and ill-conditioned: `normal_fit` would form AᵀA again only to reject it.
+    } else if let Some((x, chol)) = normal_fit(a, b) {
         return Some((x, Projection::Normal(chol)));
     }
     let fac = factor_with(a, b, true, false)?;
@@ -467,6 +474,13 @@ mod tests {
             assert!((&step - want).norm() < 1e-12);
             assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn repeated_columns_go_to_the_svd() {
+        let a = DMatrix::from_fn(200, 80, |i, j| ((i * (j % 3 + 1)) as f64 / 200.0).sin());
+        let (_, projection) = projected_fit(&a, &DVector::from_element(200, 1.0), 80).unwrap();
+        assert!(matches!(projection, Projection::Svd(..)));
     }
 
     #[test]
