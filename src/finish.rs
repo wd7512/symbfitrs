@@ -13,7 +13,8 @@ use crate::jumps::search_jumps;
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
-use crate::tape::{Bin, Op, Program, Un};
+use crate::tape::Bin::{self, Le, Lt, Max, Min};
+use crate::tape::{Op, Program, Un};
 use crate::tracker::Tracker;
 
 /// Whether any of `params` is inside an operation that `jump` picks out.
@@ -28,11 +29,13 @@ fn inside(model: &Program, params: &[usize], jump: fn(&Op) -> bool) -> bool {
 }
 
 /// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
-/// and whether there is a square root.
-pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, bool) {
+/// whether there is a square root, and whether there is a bend.
+pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, bool, bool) {
     let root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
     let jump = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
-    (inside(model, linear, jump), model.ops.iter().any(root))
+    let bend = |op: &Op| matches!(op, Op::Un(Un::Abs, _) | Op::Bin(Max | Min | Lt | Le, ..));
+    let any = |is: fn(&Op) -> bool| model.ops.iter().any(is);
+    (inside(model, linear, jump), any(root), any(bend))
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -61,7 +64,9 @@ pub(crate) fn fit_checked(
     if tiny && status == Status::Converged {
         status = finish_small(prob, tr, &opts);
     }
-    status = use_bends(prob, tr, &opts, status);
+    if prob.checks.2 {
+        status = use_bends(prob, tr, &opts, status);
+    }
     let solved = matches!(tr.reason, "exact" | "linear");
     if prob.checks.1 && status == Status::Converged && !solved && flat(prob, tr, &opts) {
         status = Status::Stalled;

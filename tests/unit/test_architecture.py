@@ -38,7 +38,8 @@ BUDGETS = {
     # +34 with fit.rs (owner-approved, #330): what is checked after a fit, jumps included.
     # +2 (owner-approved, #351): then look for the place of a jump.
     # +41 (owner-approved, #331): a parameter that changes no prediction.
-    "src/finish.rs": 153,
+    # +5 (coordinator-approved, #331): fits without a bend skip the bend retry.
+    "src/finish.rs": 158,
     # Moving an unused abs, max, min or where back into the data (#331).
     "src/bends.rs": 187,
     # The search for the place of a jump (owner-approved, #351).
