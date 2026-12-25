@@ -1,6 +1,6 @@
 //! Kernels for large variable-projection fits (64 linear terms or more).
 
-use nalgebra::{DMatrix, DVector};
+use nalgebra::{Cholesky, DMatrix, DVector, Dyn};
 
 use crate::constants::{COMPRESS_RTOL, LARGE_COLUMNS, NORMAL_PIVOT_RATIO, RANK_RTOL};
 use crate::linalg::{checked_cholesky, factor_with};
@@ -8,6 +8,12 @@ use crate::tracker::Tracker;
 
 /// Pivots after which `compress` expects the remainder to have shrunk.
 const PROBE: usize = 8;
+
+/// Columns from which the blocked Cholesky pays, the diagonal blocks it leaves to nalgebra,
+/// and the width of the strips it updates.
+pub(crate) const CHOLESKY_COLUMNS: usize = 192;
+const BLOCK: usize = 32;
+const STRIP: usize = 128;
 
 /// A low estimate of the m n² per second that an SVD of an m × n matrix gets through.
 const SVD_RATE: f64 = 1e9;
@@ -29,6 +35,37 @@ fn tr_mul(a: &DMatrix<f64>, b: &DMatrix<f64>) -> DMatrix<f64> {
 #[inline(never)]
 pub(crate) fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     tr_mul(a, a)
+}
+
+/// Cholesky by blocks: nalgebra's works a column at a time, so only the small diagonal blocks
+/// are left to it and the remainder is updated with `gemm`.
+#[cold]
+#[inline(never)]
+pub(crate) fn cholesky(mut a: DMatrix<f64>) -> Option<Cholesky<f64, Dyn>> {
+    let n = a.nrows();
+    for j in (0..n).step_by(BLOCK) {
+        let w = BLOCK.min(n - j);
+        let diagonal = a.view((j, j), (w, w)).into_owned().cholesky()?.unpack();
+        a.view_mut((j, j), (w, w)).copy_from(&diagonal);
+        let below = n - j - w;
+        if below == 0 {
+            break;
+        }
+        let mut t = a.view((j + w, j), (below, w)).transpose();
+        diagonal.solve_lower_triangular_mut(&mut t);
+        let panel = t.transpose();
+        a.view_mut((j + w, j), (below, w)).copy_from(&panel);
+        for k in (0..below).step_by(STRIP) {
+            let s = STRIP.min(below - k);
+            a.view_mut((j + w + k, j + w + k), (below - k, s)).gemm(
+                -1.0,
+                &panel.rows(k, below - k),
+                &t.columns(k, s),
+                1.0,
+            );
+        }
+    }
+    Some(Cholesky::pack_dirty(a))
 }
 
 /// Column-pivoted Gram–Schmidt up to the numerical rank: A ≈ Q B, with Q orthonormal and
@@ -170,4 +207,20 @@ fn low_rank_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Lar
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
     let u = q * fac.wide_basis()?.select_columns(&keep);
     Some((p * z, Large::LowRank(u)))
+}
+
+#[cfg(test)]
+mod cholesky_tests {
+    use super::*;
+
+    #[test]
+    fn matches_nalgebra_and_rejects_an_indefinite_matrix() {
+        let n = CHOLESKY_COLUMNS + 5;
+        let a = DMatrix::from_fn(2 * n, n, |i, j| ((i * 31 + j * 17 + i * j) as f64).sin());
+        let mut g = a.tr_mul(&a);
+        let (got, want) = (cholesky(g.clone()).unwrap(), g.clone().cholesky().unwrap());
+        assert!((got.l() - want.l()).norm() <= 1e-9 * want.l().norm());
+        g[(n - 1, n - 1)] = -1.0;
+        assert!(cholesky(g).is_none());
+    }
 }
