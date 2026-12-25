@@ -46,6 +46,11 @@ pub(crate) fn factor_with(
     let (s, v, g, basis) = if m > n {
         let qr = a.clone().qr();
         let r = qr.r();
+        // Values too large to square overflow the QR, and an SVD of what is left never
+        // converges. Small fits lose no time there, so only large ones look.
+        if n >= LARGE_COLUMNS && !r.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
         let (ur, s, v) = if verify {
@@ -503,6 +508,14 @@ mod tests {
         assert!(matches!(factor, LmFactor::Normal { cheap: true, .. }));
         let mut step = DVector::zeros(3);
         assert!(factor.step(&a, 0.0, &mut step) > 0.0 && step.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn a_large_basis_is_given_up_only_when_the_qr_overflows() {
+        let a = DMatrix::from_fn(200, 80, |i, j| ((i * j) as f64 / 97.0).sin());
+        let b = DVector::from_element(200, 1.0);
+        assert!(factor(&(&a * 1e100), &b, false).is_some());
+        assert!(factor(&(&a * 1e290), &b, false).is_none());
     }
 
     #[test]
