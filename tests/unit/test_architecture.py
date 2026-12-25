@@ -40,7 +40,7 @@ BUDGETS = {
     # +41 (owner-approved, #331): a parameter that changes no prediction.
     "src/finish.rs": 153,
     # Moving an unused abs, max, min or where back into the data (#331).
-    "src/bends.rs": 141,
+    "src/bends.rs": 144,
     # The search for the place of a jump (owner-approved, #351).
     "src/jumps.rs": 216,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.

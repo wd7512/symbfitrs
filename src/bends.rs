@@ -26,9 +26,8 @@ pub(crate) fn use_bends(
     };
     let spent = |used: usize, most: Option<usize>| most.is_some_and(|most| used >= most);
     let mut values = vec![0.0; prob.m];
-    // All fits from here together take no more evaluations than the fit they follow, or 10.
-    let (limit, work) = (tr.max_nfev, tr.nfev + tr.nfev.max(10));
-    tr.max_nfev = Some(limit.map_or(work, |limit| limit.min(work)));
+    // A fit from here gets as many evaluations as the fit it follows had, or 10, to get lower.
+    let (limit, work) = (tr.max_nfev, tr.nfev.max(10));
     'bends: for (mut args, moves) in bends(prob) {
         args.eval(&theta);
         args.output_into(0, &mut values);
@@ -51,7 +50,16 @@ pub(crate) fn use_bends(
             }
             let (reason, before, steps) = (tr.reason, tr.best_loss, tr.steps);
             let rows = tr.trace.as_ref().map_or(0, Vec::len);
-            let again = fit_with(prob, &start, tr, opts);
+            let cap = tr.nfev + work;
+            tr.max_nfev = Some(limit.map_or(cap, |limit| limit.min(cap)));
+            let mut again = fit_with(prob, &start, tr, opts);
+            tr.max_nfev = limit;
+            // Cut off but lower: it goes on under the caller's limits, to be labelled as usual.
+            if matches!(again, Status::Limit("max_nfev")) && better(prob, tr, before, reason) {
+                if let Some(from) = tr.best_theta.clone() {
+                    again = fit_with(prob, &from, tr, opts);
+                }
+            }
             // A trace keeps one row per step, so a fit from here that got lower counts as one.
             let lower = tr.best_loss < before;
             tr.steps = steps + usize::from(lower);
@@ -63,10 +71,6 @@ pub(crate) fn use_bends(
             if better(prob, tr, before, reason) {
                 status = match again {
                     Status::Failure(_) => Status::Stalled,
-                    // Cut off by the cap above, not by the caller's limit.
-                    Status::Limit("max_nfev") if limit.is_none_or(|limit| tr.nfev < limit) => {
-                        Status::Stalled
-                    }
                     again => again,
                 };
             }
@@ -76,7 +80,6 @@ pub(crate) fn use_bends(
             }
         }
     }
-    tr.max_nfev = limit;
     status
 }
 
