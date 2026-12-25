@@ -1,0 +1,1 @@
+The new try for an unused `abs`, `max`, `min` or `where` bend is skipped when what the fit misses looks like noise, so right answers no longer take several times as long (#331). A new try that gains next to nothing and is cut off keeps the fit's own answer and label.
