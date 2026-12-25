@@ -27,11 +27,11 @@ __version__ = version("symbfitrs")
 class FitResult:
     """Best parameters found and how the fit ended.
 
-    `status` is "converged" (a test was met, maybe at a local minimum), "stalled" (stopped without
-    meeting one), "deadline", "max_iterations", "max_nfev", "failure" or "error" (see `message`).
-    A failure may return just the start; "error" returns no `params`. When converged, `reason` is
-    "ftol", "xtol", "gtol", "exact" or "linear"; empty otherwise. With `trace=True`, `trace` holds
-    the winning start's initial point and every accepted iterate, one row per step in `names` order.
+    `status` is "converged" (a test was met, maybe at a local minimum), "stalled" (no test met, or
+    in a square root model a parameter has no effect), "deadline", "max_iterations", "max_nfev",
+    "failure" or "error" (see `message`). A failure may return just the start; "error" returns no
+    `params`. When converged, `reason` is "ftol", "xtol", "gtol", "exact" or "linear", else empty.
+    With `trace=True`, `trace` holds the winning start's initial point and iterates, in `names` order.
 
     With a 2-D `p0`, `nfev`, `n_nonfinite` and `time_ms` cover every start, while `steps`,
     `status`, `message`, `reason`, `history_*` and `trace` describe the start that won (its
@@ -84,7 +84,7 @@ class FitResult:
 
     @property
     def success(self) -> bool:
-        """True when a stopping test was met and the loss is finite, as in SciPy.
+        """True when `status` is "converged" and the loss is finite, as in SciPy.
 
         It does not promise the best answer: compare ``loss`` with your application’s
         tolerance. A ``stalled`` fit is not a success, but ``params`` still holds the
