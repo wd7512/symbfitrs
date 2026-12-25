@@ -31,10 +31,11 @@ What gets slower:
   and up to about 9 times. From 32 points they usually take little longer if only noise is left. If
   the misfit has a pattern they typically take 1.5 to 7 times as long, and up to about 10 times.
 - Good square root fits take about 8 to 17% longer.
-- Other fits are about 1% slower.
 
 With 10,000 points, the first two can take 5 ms or more, so at the default budget they may now say
 `deadline`.
+
+Across the whole benchmark, fits take as long as in 0.4.1, to within 0.3%.
 
 Known problems, also in 0.4.1:
 
