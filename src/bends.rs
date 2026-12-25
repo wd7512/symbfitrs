@@ -26,7 +26,10 @@ pub(crate) fn use_bends(
     };
     let spent = |used: usize, most: Option<usize>| most.is_some_and(|most| used >= most);
     let mut values = vec![0.0; prob.m];
-    for (mut args, moves) in bends(prob) {
+    // All fits from here together take no more evaluations than the fit they follow, or 10.
+    let (limit, work) = (tr.max_nfev, tr.nfev + tr.nfev.max(10));
+    tr.max_nfev = Some(limit.map_or(work, |limit| limit.min(work)));
+    'bends: for (mut args, moves) in bends(prob) {
         args.eval(&theta);
         args.output_into(0, &mut values);
         if mixed(&values) {
@@ -37,7 +40,7 @@ pub(crate) fn use_bends(
                 || spent(tr.nfev, tr.max_nfev)
                 || spent(tr.steps, tr.max_iterations)
             {
-                return status;
+                break 'bends;
             }
             let Some(mut start) = place(&mut args, &theta, j, &mut values) else {
                 continue;
@@ -60,15 +63,20 @@ pub(crate) fn use_bends(
             if better(prob, tr, before, reason) {
                 status = match again {
                     Status::Failure(_) => Status::Stalled,
+                    // Cut off by the cap above, not by the caller's limit.
+                    Status::Limit("max_nfev") if limit.is_none_or(|limit| tr.nfev < limit) => {
+                        Status::Stalled
+                    }
                     again => again,
                 };
             }
             // A fit from here that gains little is the last, so a right answer pays for one.
             if tr.best_loss > 0.99 * before {
-                return status;
+                break 'bends;
             }
         }
     }
+    tr.max_nfev = limit;
     status
 }
 
