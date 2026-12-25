@@ -609,3 +609,15 @@ def test_history_ends_at_the_returned_loss_when_a_new_bend_start_is_dropped():
     p0 = g.uniform(-8, 8, 3)
     r = m.fit_with_history(x, y, p0=p0, max_iterations=int(g.integers(3, 30)), budget_ms=1000)
     assert r.history_loss[-1] == r.loss
+
+
+def test_one_column_input_forms_fit_alike():
+    """A float64 column takes a shorter path through `_args`; every form must match a list."""
+    model = sf.compile("a*exp(-b*x) + c")
+    x = np.linspace(0, 2, 30)
+    y = 2 * np.exp(-x) + 0.3
+    want = model.fit(list(x), list(y), budget_ms=None, max_iterations=50).params
+    for form in (x, x[None, :], np.repeat(x, 2)[::2], x.astype(">f8")):
+        assert np.array_equal(model.fit(form, y, budget_ms=None, max_iterations=50).params, want)
+    with pytest.raises(ValueError, match=r"x\['x'\] must be 1-D with 30 values"):
+        model.fit(x[:-1], y)
