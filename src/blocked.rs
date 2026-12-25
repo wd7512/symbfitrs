@@ -4,6 +4,7 @@ use nalgebra::{DMatrix, DVector};
 
 use crate::constants::{COMPRESS_RTOL, LARGE_COLUMNS, NORMAL_PIVOT_RATIO, RANK_RTOL};
 use crate::linalg::{checked_cholesky, factor_with};
+use crate::tracker::Tracker;
 
 /// Pivots after which `compress` expects the remainder to have shrunk.
 const PROBE: usize = 8;
@@ -69,6 +70,10 @@ pub(crate) fn compress(
         // Mostly cancelled: what remains of this column is rounding, and normalising it
         // would give a vector that is not orthogonal to Q.
         if left < 0.5 {
+            // This early it means repeated columns: the rank stays too low to be used.
+            if rank < PROBE {
+                return None;
+            }
             rest.column_mut(pivot).fill(0.0);
             continue;
         }
@@ -89,14 +94,15 @@ pub(crate) enum Large {
     LowRank(DMatrix<f64>),
 }
 
-impl Large {
-    /// Whether the LM step on this m × q Jacobian cannot finish in `seconds`. An
-    /// ill-conditioned Φ gives an ill-conditioned J, whose SVD cannot be interrupted.
-    pub(crate) fn step_overruns(&self, m: usize, q: usize, seconds: f64) -> bool {
-        let needed = (m * q) as f64 * q as f64 / SVD_RATE;
-        matches!(self, Large::LowRank(_)) && needed > 1.0 && needed > seconds
-    }
+/// Whether the LM step on an ill-conditioned m × q Jacobian cannot finish before the deadline:
+/// its SVD cannot be interrupted. An ill-conditioned Φ gives such a J.
+pub(crate) fn step_overruns(m: usize, q: usize, tr: &Tracker) -> bool {
+    let needed = (m * q) as f64 * q as f64 / SVD_RATE;
+    // Size first, so that small fits never read the clock.
+    needed > 1.0 && needed > tr.remaining_s()
+}
 
+impl Large {
     /// J = D − P D, with P the projector onto range(Φ).
     #[cold]
     #[inline(never)]

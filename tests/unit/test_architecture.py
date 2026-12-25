@@ -62,7 +62,7 @@ BUDGETS = {
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
     # +23 (#291): routes large fits to the kernels in blocked.rs.
     "src/linalg.rs": 349,
-    "src/blocked.rs": 124,
+    "src/blocked.rs": 128,
     "src/tape.rs": 380,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
