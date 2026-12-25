@@ -799,7 +799,7 @@ pub struct Compiled {
     /// Recognised single-variable shape for structural starts; None otherwise.
     pub(crate) shape: Option<crate::shape_start::Shape>,
     /// Which checks fits of this model need after solving: see `finish::checks`.
-    pub(crate) checks: (bool, bool),
+    pub(crate) checks: (bool, bool, bool),
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
