@@ -11,9 +11,14 @@ const PROBE: usize = 8;
 /// A low estimate of the m n² per second that an SVD of an m × n matrix gets through.
 const SVD_RATE: f64 = 1e9;
 
-/// Aᵀ B through `gemm`, which is cache-blocked, unlike nalgebra's `tr_mul`.
+/// Aᵀ B. `gemm` is cache-blocked, unlike nalgebra's `tr_mul`, but needs Aᵀ copied out, which
+/// only pays with many columns in B.
 fn tr_mul(a: &DMatrix<f64>, b: &DMatrix<f64>) -> DMatrix<f64> {
-    a.transpose() * b
+    if b.ncols() < PROBE {
+        a.tr_mul(b)
+    } else {
+        a.transpose() * b
+    }
 }
 
 /// AᵀA, kept out of line so that small fits keep their code.
@@ -144,7 +149,9 @@ fn low_rank_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Lar
     let largest = a.column_iter().map(|c| c.norm()).fold(0.0, f64::max);
     let cut = largest * COMPRESS_RTOL;
     let (q, small) = compress(a, cut, n / 4)?;
-    if q.ncols() == 0 {
+    // Ranks this low come from repeated columns, as in a mixture started with every term equal.
+    // There the SVD's rounding is what tells the terms apart, so leave those to it.
+    if q.ncols() < PROBE {
         return None;
     }
     // LQ of the wide factor, so that the SVD is only r × r.

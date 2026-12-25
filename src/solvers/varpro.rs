@@ -90,7 +90,7 @@ impl<'a> VarPro<'a> {
         }
         prob.separable_target(&self.theta, r.as_mut_slice(), &mut self.phi);
         // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
-        let Some((alpha, projection)) = projected_fit(&self.phi, r) else {
+        let Some((alpha, projection)) = projected_fit(&self.phi, r, self.dnl.ncols()) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
