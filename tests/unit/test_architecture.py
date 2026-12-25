@@ -37,7 +37,8 @@ BUDGETS = {
     "src/fit.rs": 47,
     # +34 with fit.rs (owner-approved, #330): what is checked after a fit, jumps included.
     # +2 (owner-approved, #351): then look for the place of a jump.
-    "src/finish.rs": 110,
+    # +41 (owner-approved, #331): a parameter that changes no prediction.
+    "src/finish.rs": 151,
     # The search for the place of a jump (owner-approved, #351).
     "src/jumps.rs": 216,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.

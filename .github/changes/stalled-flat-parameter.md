@@ -1,0 +1,1 @@
+A fit of a model with a square root now says `stalled`, not `converged`, when a parameter has no effect on the data, even when the curve fits well (#331). Exact answers keep `converged`, and a parameter inside `step`, `sign` or a condition is not asked. So `success` is false for more fits.
