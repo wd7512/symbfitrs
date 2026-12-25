@@ -58,9 +58,7 @@ pub(crate) fn use_bends(
                 continue;
             }
             let before = tr.best_loss;
-            if let Some(again) = refit(prob, tr, opts, &start, work) {
-                status = again;
-            }
+            status = refit(prob, tr, opts, &start, work).unwrap_or(status);
             // A fit from here that gains little is the last, so a right answer pays for one.
             if tr.best_loss > 0.99 * before {
                 break 'bends;
@@ -81,7 +79,7 @@ fn refit(
 ) -> Option<Status> {
     let (limit, reason, before, steps) = (tr.max_nfev, tr.reason, tr.best_loss, tr.steps);
     let rows = tr.trace.as_ref().map_or(0, Vec::len);
-    let held = tr.best_theta.clone();
+    let (held, history) = (tr.best_theta.clone(), tr.hist_loss.len());
     let cap = tr.nfev + work;
     tr.max_nfev = Some(limit.map_or(cap, |limit| limit.min(cap)));
     let mut again = fit_with(prob, start, tr, opts);
@@ -95,6 +93,8 @@ fn refit(
     // Cut off or stuck with next to nothing gained: the fit's own answer and label stay.
     if again != Status::Converged && tr.best_loss > 0.99 * before {
         (tr.best_theta, tr.best_loss, tr.reason) = (held, before, reason);
+        tr.hist_t_ms.truncate(history);
+        tr.hist_loss.truncate(history);
     }
     // A trace keeps one row per step, so a fit from here that got lower counts as one.
     let lower = tr.best_loss < before;
