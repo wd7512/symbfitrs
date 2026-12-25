@@ -616,3 +616,13 @@ def test_large_exponential_mixture_with_offset_fits_to_rounding():
     model = sf.compile(terms[0] + "+d", variables=["x"], params=params)
     result = model.fit(x, np.exp(-np.outer(x, b)) @ a + 0.7, p0=start, budget_ms=None, max_nfev=200)
     assert result.loss < 1e-20
+
+
+def test_history_ends_at_the_returned_loss_when_a_new_bend_start_is_dropped():
+    m = sf.compile("a*abs(x-b)+abs(u)*x", variables=["x"], params=["a", "b", "u"])
+    x = np.linspace(0, 5, 40)
+    g = np.random.default_rng(476)
+    y = m.predict(x, g.uniform(-3, 6, 3)) + g.choice([0, 0.02, 0.3]) * g.standard_normal(40)
+    p0 = g.uniform(-8, 8, 3)
+    r = m.fit_with_history(x, y, p0=p0, max_iterations=int(g.integers(3, 30)), budget_ms=1000)
+    assert r.history_loss[-1] == r.loss
