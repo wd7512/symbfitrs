@@ -43,7 +43,8 @@ let result = model.fit(data, &FitOptions::default())?;
 ```
 
 `status` says how the fit ended: `converged` (a stopping test was met, possibly
-at a local minimum), `stalled` (it stopped on its own without meeting one),
+at a local minimum), `stalled` (it stopped on its own without meeting one, or a
+model with a square root has a parameter with no effect on the data),
 `deadline`, `max_iterations` or `max_nfev` (that budget ran out) or `failure`.
 In Python, `success` means `converged` with a finite loss, as in SciPy, and
 `Pool.fit_many` reports a job that could not run as `error`. The

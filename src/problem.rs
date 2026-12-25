@@ -128,7 +128,7 @@ pub struct Problem {
     pub inv_scale: f64, // 1 / (m · denom)
     pub lin: Vec<usize>,
     pub nonlin: Vec<usize>,
-    x: Vec<Vec<f64>>,
+    pub(crate) x: Vec<Vec<f64>>,
     pub(crate) f: Tape,
     fj: Tape,
     fj_nonlin: Option<Tape>,

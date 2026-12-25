@@ -4,9 +4,8 @@ What symbfitrs promises when it reports a result, and what the benchmark gate co
 solved. Code, docs and PRs follow this file; a PR that changes either meaning changes this
 file too and needs the owner.
 
-**Status: draft.** The wording below describes what the code does today. The owner has not
-yet confirmed it as the intended meaning; the open questions are listed at the end. Numbers
-in brackets point to the [references](#references).
+The wording below describes what the code does today. Open questions are listed at the end.
+Numbers in brackets point to the [references](#references).
 
 ## 1. What a fit result promises
 
@@ -15,7 +14,7 @@ Every fit that runs ends with exactly one `status`:
 | `status` | When | The answer you get |
 |---|---|---|
 | `converged` | A [stopping test](#stopping-tests) was met: the solver saw nothing more to gain from where it was. | The best parameters found. They may be only a local minimum: check `loss`. |
-| `stalled` | The solver stopped on its own without meeting a test: no smaller step improved the fit, a step limit made the step tiny, or a later step produced non-finite numbers after the fit had already improved. Also a model with a square root where a parameter has no effect on the data (see below). | The best parameters found so far. Nothing is claimed about how good they are. |
+| `stalled` | The solver stopped on its own without meeting a test (no smaller step improved the fit, a step limit made the step tiny, or a later step produced non-finite numbers after the fit had already improved), or a model with a square root has a parameter with no effect on the data (see below). | The best parameters found so far. Nothing is claimed about how good they are. |
 | `deadline` | The time budget ran out. | The best parameters found so far. |
 | `max_iterations` | The accepted-step limit (`max_iterations` or its alias `max_steps`) ran out. | The best parameters found so far. |
 | `max_nfev` | The evaluation limit (`max_nfev`) ran out. | The best parameters found so far. |
@@ -33,8 +32,8 @@ Derived flags:
   tolerance. A `stalled` fit is not a success, but its parameters may still be usable.
 - A **finite `loss`** always identifies usable best-so-far parameters, whatever the status.
 
-In a model with a square root, a parameter that changes no prediction when moved 1% either way
-(of its size plus 0.1) turns `converged` into `stalled`: the fit can't tell that it is at a
+In a model with a square root, a parameter that leaves the loss unchanged when moved 1% either
+way (of its size plus 0.1) turns `converged` into `stalled`: the fit can't tell that it is at a
 minimum. This happens **even when the curve fits the data well**, for example `c` in
 `a*sqrt(min(x, c)) + b` when `c` is past all the data. Exact answers keep `converged`, and so do
 parameters fixed by their bounds. A parameter inside `step`, `sign` or a condition is not asked,
@@ -54,9 +53,8 @@ since a right one can move between two data points without changing a prediction
 
 **`converged` does not mean best.** Only `exact`, and `linear` on a truly linear model,
 guarantee it. The other tests look near the current point, so they can be met at a local
-minimum [2, §1], or where the fit is stuck because the model is flat
-([#331](https://github.com/wd7512/symbfitrs/issues/331), open). Try other starts if the loss is
-worse than you expect.
+minimum [2, §1], or where the fit is stuck because the model is flat. Only models with a square
+root are checked for that (above). Try other starts if the loss is worse than you expect.
 
 ### Compared with other fitters
 
@@ -69,7 +67,8 @@ worse than you expect.
 | `failure` | none | none | `FAILURE` |
 
 The names match only roughly: tolerances, defaults and scaling differ between libraries.
-`success` means the same as SciPy's: a convergence test was met [5].
+`success` follows SciPy's, true when a convergence test was met [5], except that a square root
+fit with a parameter of no effect is `stalled`.
 
 ### Multi-start
 
