@@ -3,17 +3,46 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## Unreleased
+## 0.5.0 (2026-12-25)
 
-- A fit could end `converged` at a wrong answer with the bend of an `abs`, `max`, `min` or `where`
-  outside all the data. Such a fit is now tried again with the bend inside, unless what the fit
-  misses looks like noise, and the lower answer is kept (#331). A fit with an unused bend can take
-  somewhat longer even when its answer was already right; under 32 points it is always tried again,
-  which can take up to about 3 times as long.
-- A fit of a model with a square root now says `stalled`, not `converged`, when a parameter has
-  no effect on the data, **even when the curve fits well** (#331). Such a fit can't tell that it is
-  at a minimum. Exact answers keep `converged`, and a parameter inside `step`, `sign` or a condition
-  is not asked: it can move between two data points.
+Fewer wrong answers and wrong labels. Some fits are slower for it. No function signature changes.
+
+**Changed: some square root fits now say `stalled` instead of `converged`** (#331), so `success`
+is false for them. If a parameter has no effect on the data, the fit can't tell that it is at a
+minimum. This only changes the label, not the answer. It finds fits that got stuck, but also some
+good fits with an unused parameter, so compare `loss` with your own tolerance. See
+`docs/definitions.md`.
+
+These fits used to end `converged` at a wrong answer:
+
+- A start on the wrong side of a data point for a `step` or `sign`, such as `c` in
+  `a*step(x - c) + b` (#351). Fits now search for the place of the jump.
+- An `abs`, `max`, `min` or `where` whose bend ended up outside all the data (#331). Such a fit is
+  tried again with the bend inside, unless only noise seems to be left, and the lower answer is
+  kept.
+
+Linear fits with hundreds of nearly equal terms are about 8 times faster (#350): 1.6 s down to 0.2 s
+with 300 terms. The Python help and README now describe every `status`.
+
+What gets slower:
+
+- Fits with a `step` or `sign` take about 1.4 to 5.5 times as long.
+- Good fits whose bend really is outside the data: about 1.5 to 3.5 times as long under 32 points,
+  and up to about 9 times. From 32 points they usually take little longer if only noise is left. If
+  the misfit has a pattern they typically take 1.5 to 7 times as long, and up to about 10 times.
+- Good square root fits take about 8 to 17% longer.
+- Other fits are about 1% slower.
+
+With 10,000 points, the first two can take 5 ms or more, so at the default budget they may now say
+`deadline`.
+
+Known problems, also in 0.4.1:
+
+- A fit that gets stuck can still say `converged` (#331), though less often. Try other starts.
+- Large fits can run far past `budget_ms` (#349), from about 100 parameters. One with 5,200
+  parameters and a budget of 20 s ran for over 270 s.
+- Formulas nested thousands of levels deep crash the whole process (#332), in Python and in Rust,
+  soonest in a `Pool`.
 
 ## 0.4.1 (2026-12-24)
 
