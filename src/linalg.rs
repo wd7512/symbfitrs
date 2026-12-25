@@ -207,7 +207,12 @@ impl Factor {
 }
 
 pub(crate) enum LmFactor {
-    Normal { ata: DMatrix<f64>, g: DVector<f64> },
+    /// `cheap`: ill-conditioned, so the SVD was due, but it could not have finished in time.
+    Normal {
+        ata: DMatrix<f64>,
+        g: DVector<f64>,
+        cheap: bool,
+    },
     Svd(Factor),
 }
 
@@ -226,20 +231,22 @@ impl LmFactor {
             } else {
                 gram(a)
             };
-            if rushed || checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some() {
+            let conditioned = checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some();
+            if conditioned || rushed {
                 let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
                 let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
                     m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
                 });
-                if rushed {
-                    // The SVD could not finish in time. The normal equations cost a small part
-                    // of it, and a ridge at their rounding level keeps them positive definite.
+                if !conditioned {
+                    // The normal equations cost a small part of the SVD, and a ridge at their
+                    // rounding level keeps them positive definite.
                     let ridge = smax2 * ata.ncols() as f64 * f64::EPSILON;
                     for i in 0..ata.ncols() {
                         ata[(i, i)] += ridge;
                     }
                 }
-                return Some((smax2.sqrt(), Self::Normal { ata, g }));
+                let cheap = !conditioned;
+                return Some((smax2.sqrt(), Self::Normal { ata, g, cheap }));
             }
         }
         // nalgebra's SVD can give up on repeated columns; the verified one does not.
@@ -251,7 +258,7 @@ impl LmFactor {
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
-            Self::Normal { ata, g } => {
+            Self::Normal { ata, g, .. } => {
                 let mut damped = ata.clone();
                 for i in 0..damped.ncols() {
                     damped[(i, i)] += lambda;
@@ -493,7 +500,7 @@ mod tests {
         let a = DMatrix::from_fn(40, 3, |i, j| ((j / 2) * i) as f64 + 1.0);
         let b = DVector::from_element(40, 1.0);
         let (_, factor) = LmFactor::new(&a, &b, None, true).unwrap();
-        assert!(matches!(factor, LmFactor::Normal { .. }));
+        assert!(matches!(factor, LmFactor::Normal { cheap: true, .. }));
         let mut step = DVector::zeros(3);
         assert!(factor.step(&a, 0.0, &mut step) > 0.0 && step.iter().all(|v| v.is_finite()));
     }
@@ -550,6 +557,6 @@ mod tests {
         let instant = crate::tracker::Tracker::new(5.0, 1.0);
         assert!(blocked::svd_overruns(20_800, 2_600, &minute));
         assert!(!blocked::svd_overruns(8_000, 1_000, &minute));
-        assert!(!blocked::svd_overruns(400, 100, &instant));
+        assert!(!blocked::svd_overruns(100_000, 200, &instant));
     }
 }

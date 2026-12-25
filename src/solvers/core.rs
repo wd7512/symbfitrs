@@ -201,7 +201,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 break (pred, sse_t, clipped);
             }
             // Short of time, don't keep trying: one trial can itself outlast the budget.
-            if rushed {
+            if matches!(fac, LmFactor::Normal { cheap: true, .. }) {
                 return Ok(Status::Deadline);
             }
             if damping.exhausted(scale) {

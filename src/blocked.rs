@@ -11,6 +11,8 @@ const PROBE: usize = 8;
 
 /// A low estimate of the m n² per second that an SVD of an m × n matrix gets through.
 const SVD_RATE: f64 = 2e8;
+/// Below this many columns the estimate is several times too high, so the SVD is just run.
+const RUSH_COLUMNS: usize = 512;
 
 /// Aᵀ B. `gemm` is cache-blocked, unlike nalgebra's `tr_mul`, but needs Aᵀ copied out, which
 /// only pays with many columns in B.
@@ -97,9 +99,8 @@ pub(crate) enum Large {
 /// Whether the SVD of an m × q Jacobian, which cannot be interrupted, would not finish before
 /// the deadline.
 pub(crate) fn svd_overruns(m: usize, q: usize, tr: &Tracker) -> bool {
-    let needed = (m * q) as f64 * q as f64 / SVD_RATE;
-    // Size first, so that small fits never read the clock.
-    needed > 1.0 && needed > tr.remaining_s()
+    // Size first, so that smaller fits never read the clock.
+    q >= RUSH_COLUMNS && (m * q) as f64 * q as f64 / SVD_RATE > tr.remaining_s()
 }
 
 impl Large {
