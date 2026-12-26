@@ -8,7 +8,7 @@ use nalgebra::DMatrix;
 
 use crate::bends::use_bends;
 use crate::constants::{
-    CLOSE, GOOD_FIT, HUGE, NUDGE, PARTS_NFEV, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING,
+    CLOSE, GOOD_FIT, HUGE, NEAR, NUDGE, PARTS_NFEV, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING,
 };
 use crate::fit::fit_with;
 use crate::jumps::search_jumps;
@@ -99,7 +99,9 @@ fn huge(prob: &Problem, tr: &Tracker) -> bool {
         .fold(0.0_f64, |m, p| m.max(p.abs()));
     // The data is read only for a fit that could be past the limit.
     largest > HUGE && {
-        let size = prob.y_eff.iter().map(|y| y * y).sum::<f64>() * prob.inv_scale;
+        // Parameters are on the scale of y, whatever the weights.
+        let y = prob.raw_y.as_ref().unwrap_or(&prob.y_eff);
+        let size = y.iter().map(|y| y * y).sum::<f64>() * prob.inv_scale;
         largest > HUGE * (1.0 + size.sqrt())
     }
 }
@@ -225,5 +227,11 @@ fn check_jumps(
     if !right && tr.best_theta.as_ref() == Some(&guess) {
         again = fit_with(prob, &guess, tr, opts);
     }
-    (better(prob, tr, before, reason) || !right).then_some(again)
+    // A fit whose number was only a little off keeps its status, unless the new one is better.
+    let keep = if jumps {
+        right
+    } else {
+        off <= NEAR * loss.sqrt()
+    };
+    (better(prob, tr, before, reason) || !keep).then_some(again)
 }

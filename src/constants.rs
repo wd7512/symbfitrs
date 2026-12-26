@@ -27,6 +27,8 @@ pub const Y_ROUNDING: f64 = 1e-14;
 pub const HUGE: f64 = 100.0;
 /// A reported RMS residual this close to the true one, relatively, needs no new fit.
 pub const CLOSE: f64 = 1e-4;
+/// One this close was no false claim, so the status stands unless the new fit is better.
+pub const NEAR: f64 = 0.1;
 /// Evaluations per parameter for that new fit.
 pub const PARTS_NFEV: usize = 100;
 /// Relative step for asking whether a parameter of a converged square root fit changes any prediction.

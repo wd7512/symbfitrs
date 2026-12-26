@@ -116,3 +116,12 @@ def test_loss_is_the_models_own_when_parts_cancel(expr):
     model = sf.compile(expr, variables=["u", "v", "w"], params=params)
     result = model.fit(x, y)
     assert result.loss == pytest.approx(np.mean((model.predict(x, result.params) - y) ** 2))
+
+
+def test_loss_is_the_models_own_under_large_weights():
+    x = np.array([np.linspace(-1.5, 2.0, 20), np.cos(1.7 * np.arange(20))])
+    model = sf.compile("(w/(1+a^2)+(b+a))*a", variables=["u", "w"])
+    y, weights = model.predict(x, [-1.5, 1.9]), np.full(20, 1e16)
+    result = model.fit(x, y, p0=[1.0, 1.0], weights=weights)
+    miss = (model.predict(x, result.params) - y) * weights
+    assert result.loss == pytest.approx(np.mean(miss**2))

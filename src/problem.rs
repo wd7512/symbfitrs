@@ -123,7 +123,7 @@ pub struct Problem {
     pub p: usize,
     pub m: usize,
     pub y_eff: Vec<f64>,
-    raw_y: Option<Vec<f64>>,
+    pub(crate) raw_y: Option<Vec<f64>>,
     pub w: Option<Vec<f64>>,
     pub inv_scale: f64, // 1 / (m · denom)
     pub lin: Vec<usize>,
