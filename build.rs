@@ -1,5 +1,5 @@
-//! Keeps each fitting function at a chosen place in its 64-byte block of memory. Without this,
-//! any code change moves them, which alone made fits up to 1% slower. Linux on x86-64 only.
+//! Keeps each fitting function at a chosen place in memory. Without this, any code change moves
+//! them, which alone made fits up to 1% slower. Linux on x86-64 only.
 
 /// Where each function starts, and its name in the compiled library: below 64, the place in its
 /// 64-byte block; from 64, the place in its 4096-byte page, which also undoes the growth of the
@@ -75,6 +75,7 @@ fn main() {
         format!(". = ALIGN({block}) + {at}; *(.text.*{name}*)\n")
     };
     let functions: String = FIT.map(place).concat();
+    // The whole group starts at one place in its page too: the code before it grows.
     let script =
         format!("SECTIONS {{ .text.fit ALIGN(4096) + 576 : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;");
     let path = var("OUT_DIR") + "/fit.ld";
