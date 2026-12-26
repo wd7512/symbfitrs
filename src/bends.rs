@@ -70,7 +70,7 @@ pub(crate) fn use_bends(
 
 /// Fit from `start`, for at most `work` evaluations unless it gets lower, and keep it if it is
 /// better. Returns the label of the answer it brought.
-fn refit(
+pub(crate) fn refit(
     prob: &mut Problem,
     tr: &mut Tracker,
     opts: &Opts,
@@ -190,7 +190,7 @@ fn place(args: &mut Bound, theta: &[f64], j: usize, values: &mut [f64]) -> Optio
 
 /// Whether the residuals show nothing along any variable: averaged over eight stretches of it,
 /// they are no further from 0 than scatter alone would put them. Then no new start is tried.
-fn scatter(variables: &[Vec<f64>], residual: &[f64]) -> bool {
+pub(crate) fn scatter(variables: &[Vec<f64>], residual: &[f64]) -> bool {
     const STRETCHES: usize = 8;
     let total: f64 = residual.iter().map(|r| r * r).sum();
     variables.iter().all(|along| {

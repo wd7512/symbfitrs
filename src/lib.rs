@@ -18,6 +18,7 @@ pub mod expr;
 mod finish;
 pub mod fit;
 mod jumps;
+mod leaps;
 pub mod linalg;
 pub mod problem;
 #[cfg(feature = "python")]

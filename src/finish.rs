@@ -67,6 +67,7 @@ pub(crate) fn fit_checked(
     if prob.checks.2 {
         status = use_bends(prob, tr, &opts, status);
     }
+    status = crate::leaps::retry_leap(prob, theta0, tr, &opts, status);
     let solved = matches!(tr.reason, "exact" | "linear");
     if prob.checks.1 && status == Status::Converged && !solved && flat(prob, tr, &opts) {
         status = Status::Stalled;

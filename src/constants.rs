@@ -71,3 +71,11 @@ pub const ERFCX_CF_TERMS: i32 = 80;
 pub const ERFCX_CF_SHORT_FROM: f64 = 8.0;
 /// Terms of the erfcx continued fraction for x ≥ `ERFCX_CF_SHORT_FROM`.
 pub const ERFCX_CF_SHORT_TERMS: i32 = 12;
+
+/// A parameter that ends this far from its start, relative to 1 + |start|, has leapt.
+pub(crate) const LEAP: f64 = 10.0;
+/// A fit that leaves more than this share of the spread unexplained is poor.
+pub(crate) const POOR_FIT: f64 = 0.1;
+/// The step limit of the new run after a leap, and the fewest evaluations it gets to get lower.
+pub(crate) const LEAP_CAP: f64 = 10.0;
+pub(crate) const LEAP_WORK: usize = 40;
