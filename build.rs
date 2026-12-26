@@ -16,7 +16,7 @@ const FIT: [(u32, &str); 52] = [
     (0, "7solvers4core5solve*6varpro6VarPro"),
     (32, "5Bound11output_into"),
     (32, "5Bound3new"),
-    (48, "5Bound4eval"),
+    (48, "5Bound3run"),
     (48, "7tracker*7Tracker6record"),
     (16, "7Problem16separable_target"),
     (48, "8Compiled3fit"),

@@ -1,0 +1,1 @@
+- Faster fits: derivatives reuse the values already computed, for accepted steps only.

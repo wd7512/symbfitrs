@@ -412,19 +412,6 @@ impl Graph {
         r
     }
 
-    fn nonlinear_derivatives(&self, grads: &[Id], linear: &[usize]) -> Option<Arc<Program>> {
-        if linear.len() < 4 || linear.len() == grads.len() {
-            return None;
-        }
-        let outputs: Vec<_> = grads
-            .iter()
-            .copied()
-            .enumerate()
-            .filter_map(|(j, derivative)| (!linear.contains(&j)).then_some(derivative))
-            .collect();
-        Some(Arc::new(self.program(&outputs)))
-    }
-
     fn linear_params(&self, f: Id, grads: &[Id]) -> Vec<usize> {
         let n = grads.len();
         // greedy jointly-linear set: θ_j joins if ∂f/∂θ_j depends on no parameter in the set or θ_j
@@ -476,20 +463,33 @@ impl Graph {
 
     /// A tape computing `outputs` (one register each).
     pub(crate) fn program(&self, outputs: &[Id]) -> Program {
-        let mut needed = vec![false; self.nodes.len()];
-        let mut stack: Vec<Id> = outputs.to_vec();
-        while let Some(i) = stack.pop() {
-            if std::mem::replace(&mut needed[i as usize], true) {
-                continue;
+        self.split_program(outputs, 0).0
+    }
+
+    /// The program of `outputs` with every op that the first `head` of them need placed first,
+    /// and the number of those ops.
+    fn split_program(&self, outputs: &[Id], head: usize) -> (Program, usize) {
+        // 1: the head needs the node; 2: only a later output does.
+        let mut pass = vec![0u8; self.nodes.len()];
+        for (rank, roots) in [(1, &outputs[..head]), (2, outputs)] {
+            let mut stack: Vec<Id> = roots.to_vec();
+            while let Some(i) = stack.pop() {
+                if pass[i as usize] == 0 {
+                    pass[i as usize] = rank;
+                    self.nodes[i as usize].visit_args(|a| stack.push(a));
+                }
             }
-            self.nodes[i as usize].visit_args(|a| stack.push(a));
         }
         let mut reg = vec![u32::MAX; self.nodes.len()];
         let mut ops = Vec::new();
-        for (i, n) in self.nodes.iter().enumerate() {
-            if !needed[i] {
-                continue;
-            }
+        let (pass, nodes) = (&pass, &self.nodes);
+        let in_order = |rank| {
+            nodes
+                .iter()
+                .enumerate()
+                .filter(move |&(i, _)| pass[i] == rank)
+        };
+        for (i, n) in in_order(1).chain(in_order(2)) {
             let r = |id: Id| reg[id as usize];
             let op = match *n {
                 Node::Select(c, a, b) => Op::Select(r(c), r(a), r(b)),
@@ -503,10 +503,9 @@ impl Graph {
             reg[i] = ops.len() as u32;
             ops.push(op);
         }
-        Program {
-            ops,
-            outputs: outputs.iter().map(|&o| vec![reg[o as usize]]).collect(),
-        }
+        let split = pass.iter().filter(|&&rank| rank == 1).count();
+        let outputs = outputs.iter().map(|&o| vec![reg[o as usize]]).collect();
+        (Program { ops, outputs }, split)
     }
 }
 
@@ -766,7 +765,7 @@ fn separable_program(
     grads: &[Id],
     linear: &[usize],
     n: usize,
-) -> Option<Program> {
+) -> Option<(Program, Vec<Id>)> {
     if linear.is_empty() {
         return None;
     }
@@ -777,7 +776,7 @@ fn separable_program(
     let c = g.zeroed(f, &zero, &mut HashMap::new());
     let mut outs = vec![c];
     outs.extend(linear.iter().map(|&k| grads[k]));
-    Some(g.program(&outs))
+    Some((g.program(&outs), outs))
 }
 
 /// A compiled model: tapes for the model, its Jacobian and its separable parts.
@@ -791,7 +790,9 @@ pub struct Compiled {
     pub f: Arc<Program>,
     /// outputs: [f, ∂f/∂θ_0, …]
     pub fj: Arc<Program>,
-    pub(crate) fj_nonlin: Option<Arc<Program>>,
+    /// The solver's tape and where to split it: the values first (`sep`'s outputs, or f without
+    /// linear params), then ∂f/∂θ_j for each nonlinear θ_j from the same intermediate results.
+    pub(crate) split: (Arc<Program>, usize),
     /// outputs: [c, Φ_0, …] with f = c(β) + Σ Φ_k(β) θ_linear[k]; None without linear params
     pub sep: Option<Arc<Program>>,
     /// Compile-time mixture verdict for the spectral start; `None` for other models.
@@ -840,6 +841,13 @@ pub fn compile(
 
     let linear = g.linear_params(f, &grads);
     let sep = separable_program(&mut g, f, &grads, &linear, n);
+    let mut outs = sep
+        .as_ref()
+        .map_or_else(|| vec![f], |(_, values)| values.clone());
+    let head = outs.len();
+    outs.extend((0..n).filter(|j| !linear.contains(j)).map(|j| grads[j]));
+    let (split, split_at) = g.split_program(&outs, head);
+    let split = (Arc::new(split), split_at);
     let fj_out = [&[f], &grads[..]].concat();
     let model = Arc::new(g.program(&[f]));
     let spectral = crate::spectral::detect(&model, n);
@@ -849,8 +857,8 @@ pub fn compile(
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),
-        fj_nonlin: g.nonlinear_derivatives(&grads, &linear),
-        sep: sep.map(Arc::new),
+        split,
+        sep: sep.map(|(program, _)| Arc::new(program)),
         spectral,
         params,
         variables: variables.to_vec(),
