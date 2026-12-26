@@ -1,6 +1,6 @@
-"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330 and 351) or a wrong
-status (331). The guards check that a right start still ends right, and for 331 that a right
-answer still says converged.
+"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330, 351 and 368) or a
+wrong status (331). The guards check that a right start still ends right, and for 331 that a
+right answer still says converged.
 
 All but the guards start unsolved and count towards S once fixed, so bringing a bug back
 lowers S. They are judged on quality only, never timed, and stay outside ``PANEL_SHA256``:
@@ -16,7 +16,7 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "0c2c387b3e2938f83a6c50649d650df05cf0194fa8f38ebdd6f881883430e276"
+SHA256 = "04e0bfd64c5f816355d7bb5b6960ba5b945a2e3ea25d1277fbfa3efa4c2e5c38"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -28,6 +28,30 @@ STEP_TOL = 0.04
 def _case(name, expr, x, y, p0, truth, target=1e-12, **extra):
     case = Case(f"bug/{name}", expr, x.tolist(), y.tolist(), p0, target, BUDGET_MS, truth=truth)
     return asdict(case) | extra
+
+
+def _cancels() -> list[dict]:
+    """Issue 368: parts of the model cancel at a huge parameter, and the fit reports a loss of 0
+    for a wrong answer. The gate reads the reported loss, so only known parameters show it."""
+    u = np.linspace(-1.5, 2.0, 20)
+    w = np.cos(1.7 * np.arange(20))
+    x = np.array([u, w])
+    one, two = "(w/(1+a^2)+(b+a))*a", "(w/(1+u^2)-a/(1+u^2))*(c+exp(a))"
+
+    def row(name, expr, y, truth, p0):
+        return _case(name, expr, x, y, p0, truth, variables=["u", "w"])
+
+    def first(a, b):
+        return (w / (1 + a**2) + (b + a)) * a
+
+    def second(a, c):
+        return (w / (1 + u**2) - a / (1 + u**2)) * (c + np.exp(a))
+
+    return [
+        row("368-sum", one, first(-1.5, 1.9), [-1.5, 1.9], [1.0, 1.0]),
+        row("368-product", two, second(-1.6, 1.7), [-1.6, 1.7], [1.0, 1.0]),
+        row("368-right", one, first(-1.5, 1.9), [-1.5, 1.9], [-1.4, 2.0]),
+    ]
 
 
 def cases() -> list[dict]:
@@ -184,6 +208,7 @@ def cases() -> list[dict]:
             param_tol=STEP_TOL,
         ),
     ]
+    rows += _cancels()
     if canonical(rows) != SHA256:
         raise ValueError("the bug cases changed: re-pin SHA256")
     return rows
