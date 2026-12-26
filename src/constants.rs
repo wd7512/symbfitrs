@@ -23,6 +23,12 @@ pub const SAME_FIT: f64 = 1e-10;
 pub const GOOD_FIT: f64 = 0.1;
 /// Residuals this small, over the RMS of y, are rounding.
 pub const Y_ROUNDING: f64 = 1e-14;
+/// A parameter past this times 1 + the RMS of y can hide rounding in the linear solve.
+pub const HUGE: f64 = 100.0;
+/// A reported RMS residual this close to the true one, relatively, needs no new fit.
+pub const CLOSE: f64 = 1e-4;
+/// Evaluations per parameter for that new fit.
+pub const PARTS_NFEV: usize = 100;
 /// Relative step for asking whether a parameter of a converged square root fit changes any prediction.
 pub const NUDGE: f64 = 0.01;
 /// Damping above this multiple of the largest squared singular value means no step helps.

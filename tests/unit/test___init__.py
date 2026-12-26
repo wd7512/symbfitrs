@@ -103,3 +103,16 @@ def test_result_sets_every_dataclass_field():
     )
     assert set(vars(built)) == {f.name for f in dataclasses.fields(sf.FitResult)}
     assert repr(built) == repr(expected) and built.reason == "ftol" and built["a"] == 1.5
+
+
+@pytest.mark.parametrize(
+    "expr",
+    ["c*u+(w+f*w)*e", "p5*(p2*(p0*u+p1*v) + p4*(p3*w+w))"],
+)
+def test_loss_is_the_models_own_when_parts_cancel(expr):
+    u, v, w, y = np.random.default_rng(0).standard_normal((4, 20))
+    x = np.array([u, v, w])
+    params = [f"p{i}" for i in range(6)] if "p0" in expr else None
+    model = sf.compile(expr, variables=["u", "v", "w"], params=params)
+    result = model.fit(x, y)
+    assert result.loss == pytest.approx(np.mean((model.predict(x, result.params) - y) ** 2))
