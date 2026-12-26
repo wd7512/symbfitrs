@@ -7,8 +7,9 @@ not listed here.
 
 - A fit whose first step threw a parameter far out, to where the model is flat, ended `converged`
   there. A fit that ends far from its start and leaves a pattern in the misfit is now run once more
-  from the start with capped steps, and the lower answer is kept (#314). Such a fit takes longer,
-  also when its answer was already right.
+  from the start with capped steps, and the new answer is kept only
+  if that run converges and is lower (#314). Such a fit takes longer, even if the new run is
+  then dropped.
 
 ## 0.5.0 (2026-12-25)
 
