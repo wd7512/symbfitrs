@@ -135,6 +135,8 @@ pub struct Problem {
     /// empty: its derivatives then need only the rest of the tape.
     held: Vec<f64>,
     head: usize,
+    /// Not so when `sep`'s values read a linear parameter, which they are given as 0.
+    reuse: bool,
     pub sep: Option<Tape>,
     pub(crate) checks: (bool, bool, bool),
 }
@@ -175,6 +177,8 @@ impl Problem {
         } else {
             (tape(&c.fj)?, Some(split))
         };
+        let linear = |op: &Op| matches!(op, Op::Param(j) if c.linear.contains(&(*j as usize)));
+        let reuse = !c.split.0.ops[..c.split.1].iter().any(linear);
         Ok(Problem {
             p,
             m,
@@ -188,6 +192,7 @@ impl Problem {
             fj,
             held: Vec::new(),
             head: c.split.1,
+            reuse,
             sep,
             x,
             checks: c.checks,
@@ -294,7 +299,7 @@ impl Problem {
     pub fn jacobian(&mut self, theta: &[f64], jac: &mut DMatrix<f64>) {
         let m = self.m;
         let fj = self.fj.get(&self.x, m, self.p);
-        if self.lin.is_empty() && self.held == theta {
+        if self.lin.is_empty() && !self.held.is_empty() && self.held == theta {
             fj.eval_tail(self.head, theta);
         } else {
             fj.eval(theta);
@@ -332,13 +337,15 @@ impl Problem {
     /// Weighted target `w (y − c)` and basis `w Φ` at θ (α ignored).
     pub fn separable_target(&mut self, theta: &[f64], target: &mut [f64], phi: &mut DMatrix<f64>) {
         let m = self.m;
-        theta.clone_into(&mut self.held);
         let sep = self
             .sep
             .as_mut()
             .expect("separable() on a model without linear params");
         let sep = sep.get(&self.x, m, self.p);
         sep.eval_head(self.head, theta);
+        if self.reuse {
+            theta.clone_into(&mut self.held);
+        }
         sep.output_into(0, target);
         let s = phi.as_mut_slice();
         for k in 0..self.lin.len() {
@@ -463,6 +470,9 @@ mod tests {
             "sqrt(a*x) + exp(b*x)*c",
             "step(x - a) + sign(x - b) + wrap(c*x)",
             "a*exp(-b*x) + c",
+            "a*tanh(b*x + d*step(t)) + c",
+            "a*exp(-b*x)*sign(x - t) + c",
+            "a*step(x - t)*exp(-b*x) + c",
             "a*exp(-e*x) + b*sin(f*x) + c*x^g + d",
             "a*x + b",
         ] {
@@ -503,10 +513,15 @@ mod tests {
             }
             let (mut target, mut phi) = (vec![0.0; m], DMatrix::zeros(m, used.lin.len()));
             let mut jac = DMatrix::zeros(m, used.nonlin.len());
-            for trial in [&lower, &upper, &lower] {
-                used.separable_target(trial, &mut target, &mut phi);
-            }
-            for theta in [&lower, &lower, &upper] {
+            // Variable projection gives the values its linear parameters as 0; the second
+            // and third Jacobians follow no values at their own θ.
+            let mut trial = upper.clone();
+            used.lin.iter().for_each(|&i| trial[i] = 0.0);
+            used.separable_target(&trial, &mut target, &mut phi);
+            for theta in [&upper, &upper, &lower] {
+                if theta == &lower {
+                    used.separable_target(&trial, &mut target, &mut phi);
+                }
                 used.jacobian_nonlinear(theta, &mut jac);
                 let want = whole(theta).select_columns(&used.nonlin);
                 assert_eq!(bits(&jac), bits(&want), "{expr} separable");
