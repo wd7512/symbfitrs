@@ -108,8 +108,12 @@ class BoundsReport:
     n_nonfinite: int
 
 
+_F64 = np.dtype(np.float64)
+
+
 def _bytes(a, n: int | None, what: str) -> bytes:
-    a = np.ascontiguousarray(a, dtype=np.float64)
+    if type(a) is not np.ndarray or a.dtype is not _F64 or a.ndim != 1:
+        a = np.ascontiguousarray(a, dtype=np.float64)
     if a.ndim != 1 or (n is not None and a.size != n):
         raise ValueError(f"{what} must be 1-D" + (f" with {n} values" if n is not None else ""))
     return a.tobytes()
@@ -134,7 +138,12 @@ def _columns(x, variables: Sequence[str]) -> list:
 def _args(variables, x, y, weights, p0):
     yb = _bytes(y, None, "y")
     m = len(yb) // 8
-    xs = [_bytes(c, m, f"x[{v!r}]") for v, c in zip(variables, _columns(x, variables), strict=True)]
+    one = len(variables) == 1 and type(x) is np.ndarray and x.dtype is _F64
+    if one and x.shape in ((m,), (1, m)):  # the usual call, with nothing to check
+        xs = [x.tobytes()]
+    else:
+        columns = zip(variables, _columns(x, variables), strict=True)
+        xs = [_bytes(c, m, f"x[{v!r}]") for v, c in columns]
     w = None if weights is None else _bytes(weights, m, "weights")
     # One start is the common case: convert it as before multi-start. A list skips the ndim
     # lookup; a nested list fails float() and goes to _starts.
