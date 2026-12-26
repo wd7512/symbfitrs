@@ -16,7 +16,7 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "d1551c21b7b89e8062133476d9a89072e5016ee0b5a094a954b85a853bde815f"
+SHA256 = "fa2ce5f9e1659c6d58a51105ff99c15ff415c4e2b211e5b8bec0d1abcc9c39cf"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -38,8 +38,10 @@ def _leaps() -> list[dict]:
     poisson = (1.0 / np.maximum(np.sqrt(gauss), 1e-8)).tolist()
     bell = "a*exp(-(c - x)^2/(2*w^2))"
     at = np.linspace(0.0, 16.0, 17)
-    tan = np.round(140.0 * np.tan(0.15 * (1 - at / 16) - 0.25 * (at / 16)), 6)
-    by_root = (1.0 / np.maximum(np.sqrt(np.abs(tan)), 1e-8)).tolist()
+    tan = 140.0 * np.tan(0.15 * (1 - at / 16) - 0.25 * (at / 16))
+    # YFITU's weights, but with the zero's error kept at 0.01, not 1e-8: its weight of 1e8 made
+    # the outcome depend on the last bit of the data.
+    by_root = (1.0 / np.maximum(np.sqrt(np.abs(tan)), 1e-2)).tolist()
     rise = np.linspace(0.3, 8.0, 60)
     bump = np.linspace(0.0, 10.0, 60)
     pulse = np.linspace(-8.0, 8.0, 80)
@@ -62,8 +64,8 @@ def _leaps() -> list[dict]:
             at,
             tan,
             [0.6, -0.6, 20.0],
-            None,  # the zero's weight of 1e8 makes the last digits of the parameters fragile
-            target=1e-2,
+            [0.15, -0.25, 140.0],
+            target=1e-10,
             weights=by_root,
             names=["a", "b", "d"],
         ),
