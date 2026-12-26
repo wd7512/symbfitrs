@@ -3,6 +3,13 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## Unreleased
+
+- A fit whose first step threw a parameter far out, to where the model is flat, ended `converged`
+  there. A fit that ends far from its start and leaves a pattern in the misfit is now run once more
+  from the start with capped steps, and the lower answer is kept (#314). Such a fit takes longer,
+  also when its answer was already right.
+
 ## 0.5.0 (2026-12-25)
 
 Fewer wrong answers and wrong labels. Some fits are slower for it. No function signature changes.

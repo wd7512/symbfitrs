@@ -655,3 +655,27 @@ def test_one_column_input_forms_fit_alike():
         assert np.array_equal(model.fit(form, y, budget_ms=None, max_iterations=50).params, want)
     with pytest.raises(ValueError, match=r"x\['x'\] must be 1-D with 30 values"):
         model.fit(x[:-1], y)
+
+
+@pytest.mark.parametrize(
+    "expr, names, x, truth, p0",
+    [
+        ("v*x^n/(k^n + x^n)", "v k n", (0.3, 8, 60), [10, 2.5, 2], [4.1, 11.0, 12.5]),
+        ("a/cosh((x - c)/w)^2 + b", "a c w b", (-8, 8, 80), [3, -2, 1.2, 0.5], [12.9, -9.4, 5.7, 0.4]),
+        ("a*tanh(k*(x - c)) + b", "a k c b", (-5, 5, 60), [2, 3, 1, 1], [7.7, 10.7, 4.0, 0.3]),
+    ],
+)
+def test_a_fit_that_leaps_into_a_flat_region_is_run_again(expr, names, x, truth, p0):
+    m = sf.compile(expr, variables=["x"], params=names.split())
+    x = np.linspace(*x)
+    r = m.fit(x, m.predict(x, np.array(truth, float)), p0=p0, budget_ms=1000)
+    assert r.converged and r.loss < 1e-20
+
+
+def test_a_right_fit_far_from_its_start_is_not_run_again():
+    m = sf.compile("a*exp(-b*x) + c")
+    x = np.linspace(0, 5, 100)
+    y = 500 * np.exp(-0.8 * x) + 2 + np.random.default_rng(0).normal(0, 0.05, x.size)
+    r = m.fit(x, y, p0=[1, 1, 1], budget_ms=1000)
+    again = m.fit(x, y, p0=r.params, budget_ms=1000)
+    assert r.converged and r.nfev < 30 and r.loss == pytest.approx(again.loss)

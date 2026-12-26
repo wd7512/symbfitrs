@@ -30,7 +30,8 @@ TOP_LEVEL = {
 }
 BUDGETS = {
     "src/lib.rs": 40,
-    "src/constants.rs": 30,
+    # +2 (#314): the leap retry's numbers.
+    "src/constants.rs": 32,
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
     # -74 (#330): the checks after a fit moved to finish.rs.
@@ -39,9 +40,12 @@ BUDGETS = {
     # +2 (owner-approved, #351): then look for the place of a jump.
     # +41 (owner-approved, #331): a parameter that changes no prediction.
     # +5 (coordinator-approved, #331): fits without a bend skip the bend retry.
-    "src/finish.rs": 158,
+    # +1 (#314): then the leap retry.
+    "src/finish.rs": 159,
     # Moving an unused abs, max, min or where back into the data (#331).
     "src/bends.rs": 187,
+    # A fit that leapt into a flat region, run again with capped steps (#314).
+    "src/leaps.rs": 40,
     # The search for the place of a jump (owner-approved, #351).
     "src/jumps.rs": 216,
     # +7 (owner-approved, #276): physical/optimised start and bound mapping helpers.
