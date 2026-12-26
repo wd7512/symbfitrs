@@ -16,7 +16,7 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "04e0bfd64c5f816355d7bb5b6960ba5b945a2e3ea25d1277fbfa3efa4c2e5c38"
+SHA256 = "529d95c76f45e15d824a37f786d855cd0b4e445829df08ee96af0817642c6422"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -36,21 +36,19 @@ def _cancels() -> list[dict]:
     u = np.linspace(-1.5, 2.0, 20)
     w = np.cos(1.7 * np.arange(20))
     x = np.array([u, w])
-    one, two = "(w/(1+a^2)+(b+a))*a", "(w/(1+u^2)-a/(1+u^2))*(c+exp(a))"
+    one = "(u/(1+w^2)-a/(1+w^2))*(c+exp(a))"
+    two = "(w/(1+u^2)-a/(1+u^2))*(c+exp(a))"
 
-    def row(name, expr, y, truth, p0):
-        return _case(name, expr, x, y, p0, truth, variables=["u", "w"])
+    def row(name, expr, y, p0):
+        return _case(name, expr, x, y, p0, [-1.6, 1.7], variables=["u", "w"])
 
-    def first(a, b):
-        return (w / (1 + a**2) + (b + a)) * a
-
-    def second(a, c):
-        return (w / (1 + u**2) - a / (1 + u**2)) * (c + np.exp(a))
+    def value(p, q):
+        return (p / (1 + q**2) + 1.6 / (1 + q**2)) * (1.7 + np.exp(-1.6))
 
     return [
-        row("368-sum", one, first(-1.5, 1.9), [-1.5, 1.9], [1.0, 1.0]),
-        row("368-product", two, second(-1.6, 1.7), [-1.6, 1.7], [1.0, 1.0]),
-        row("368-right", one, first(-1.5, 1.9), [-1.5, 1.9], [-1.4, 2.0]),
+        row("368-first", one, value(u, w), [1.0, 1.0]),
+        row("368-second", two, value(w, u), [1.0, 1.0]),
+        row("368-right", one, value(u, w), [-1.5, 1.8]),
     ]
 
 
