@@ -661,7 +661,13 @@ def test_one_column_input_forms_fit_alike():
     "expr, names, x, truth, p0",
     [
         ("v*x^n/(k^n + x^n)", "v k n", (0.3, 8, 60), [10, 2.5, 2], [4.1, 11.0, 12.5]),
-        ("a/cosh((x - c)/w)^2 + b", "a c w b", (-8, 8, 80), [3, -2, 1.2, 0.5], [12.9, -9.4, 5.7, 0.4]),
+        (
+            "a/cosh((x - c)/w)^2 + b",
+            "a c w b",
+            (-8, 8, 80),
+            [3, -2, 1.2, 0.5],
+            [12.9, -9.4, 5.7, 0.4],
+        ),
         ("a*tanh(k*(x - c)) + b", "a k c b", (-5, 5, 60), [2, 3, 1, 1], [7.7, 10.7, 4.0, 0.3]),
     ],
 )
@@ -679,3 +685,23 @@ def test_a_right_fit_far_from_its_start_is_not_run_again():
     r = m.fit(x, y, p0=[1, 1, 1], budget_ms=1000)
     again = m.fit(x, y, p0=r.params, budget_ms=1000)
     assert r.converged and r.nfev < 30 and r.loss == pytest.approx(again.loss)
+
+
+def test_uneven_weights_and_an_offset_do_not_hide_a_leap():
+    m = sf.compile("a*exp(-((x - c)/w)^4) + b", variables=["x"], params=["a", "c", "w", "b"])
+    x = np.linspace(0, 10, 60)
+    y = 4 * np.exp(-(((x - 6) / 1.2) ** 4)) + 101
+    weights = np.linspace(0.5, 1.5, 60)
+    r = m.fit(x, y, p0=[1, 1.4, 7, 2.1], weights=weights, budget_ms=1000)
+    assert r.converged and r.loss < 1e-20
+
+
+def test_a_new_run_that_does_not_converge_is_dropped():
+    m = sf.compile("a*(x+s)^p+b", variables=["x"], params=["a", "s", "p", "b"])
+    x = np.linspace(0.2, 10, 80)
+    g = np.random.default_rng(3)
+    y = m.predict(x, np.array([2, 1, 1.7, 3.0]))
+    y = y + 0.2 * np.std(y) * g.standard_normal(80)
+    weights = 1 / (0.05 * np.abs(y) + 0.05 * np.std(y))
+    r = m.fit(x, y, p0=np.ones(4), weights=weights, budget_ms=1000)
+    assert r.converged and r.nfev < 2100

@@ -79,3 +79,5 @@ pub(crate) const POOR_FIT: f64 = 0.1;
 /// The step limit of the new run after a leap, and the fewest evaluations it gets to get lower.
 pub(crate) const LEAP_CAP: f64 = 10.0;
 pub(crate) const LEAP_WORK: usize = 40;
+/// The most evaluations that new run may take.
+pub(crate) const LEAP_MOST: usize = 2000;

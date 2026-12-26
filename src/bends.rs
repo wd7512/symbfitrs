@@ -58,7 +58,7 @@ pub(crate) fn use_bends(
                 continue;
             }
             let before = tr.best_loss;
-            status = refit(prob, tr, opts, &start, work).unwrap_or(status);
+            status = refit(prob, tr, opts, &start, (work, false)).unwrap_or(status);
             // A fit from here that gains little is the last, so a right answer pays for one.
             if tr.best_loss > 0.99 * before {
                 break 'bends;
@@ -69,13 +69,14 @@ pub(crate) fn use_bends(
 }
 
 /// Fit from `start`, for at most `work` evaluations unless it gets lower, and keep it if it is
-/// better. Returns the label of the answer it brought.
+/// better. Returns the label of the answer it brought. With `whole`, only an answer that
+/// converged is kept.
 pub(crate) fn refit(
     prob: &mut Problem,
     tr: &mut Tracker,
     opts: &Opts,
     start: &[f64],
-    work: usize,
+    (work, whole): (usize, bool),
 ) -> Option<Status> {
     let (limit, reason, before, steps) = (tr.max_nfev, tr.reason, tr.best_loss, tr.steps);
     let rows = tr.trace.as_ref().map_or(0, Vec::len);
@@ -91,7 +92,7 @@ pub(crate) fn refit(
         }
     }
     // Cut off or stuck with next to nothing gained: the fit's own answer and label stay.
-    if again != Status::Converged && tr.best_loss > 0.99 * before {
+    if again != Status::Converged && (whole || tr.best_loss > 0.99 * before) {
         (tr.best_theta, tr.best_loss, tr.reason) = (held, before, reason);
         tr.hist_t_ms.truncate(history);
         tr.hist_loss.truncate(history);
