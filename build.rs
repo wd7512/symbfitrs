@@ -71,7 +71,7 @@ fn main() {
     let place = |(offset, name)| format!(". = ALIGN(64) + {offset}; *(.text.*{name}*)\n");
     let functions: String = FIT.map(place).concat();
     let script =
-        format!("SECTIONS {{ .text.fit : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;");
+        format!("SECTIONS {{ .text.fit ALIGN(4096) + 576 : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;");
     let path = var("OUT_DIR") + "/fit.ld";
     std::fs::write(&path, script).expect("write the linker script");
     println!("cargo:rustc-link-arg-cdylib=-T{path}");
