@@ -36,6 +36,15 @@ const MAX_POINTS: usize = 256;
 const MAX_VISITS: usize = 4096;
 /// Schur iteration cap for the small shift matrix.
 const SCHUR_MAX_ITERS: usize = 512;
+/// Passes the subspace iteration gets, and the movement at which it has settled.
+const SUBSPACE_ITERS: usize = 8;
+const SUBSPACE_TOL: f64 = 1e-8;
+/// The SVD runs instead below this window or this many rows per mode (it is
+/// as cheap there), and for a mode this weak or a remainder this close.
+const SUBSPACE_MIN_ROWS: usize = 24;
+const SUBSPACE_ROWS_PER_MODE: usize = 5;
+const SUBSPACE_WEAKEST: f64 = 1e-6;
+const SUBSPACE_GAP: f64 = 0.1;
 
 /// A detected mixture: carrier kind, the rate/frequency parameter
 /// indices in program (sum-term) order, and whether an offset
@@ -250,6 +259,57 @@ fn expired(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
 
+/// The dominant `rank`-dimensional column space by subspace iteration,
+/// a small fraction of the SVD's cost. `None` where that would not pay
+/// or could not be trusted, and the SVD decides instead.
+fn iterate(hankel: &DMatrix<f64>, rank: usize) -> Option<DMatrix<f64>> {
+    if hankel.nrows() < SUBSPACE_MIN_ROWS.max(SUBSPACE_ROWS_PER_MODE * rank) {
+        return None;
+    }
+    let mut q = leading_columns(hankel, rank)?;
+    for _ in 0..SUBSPACE_ITERS {
+        // Through the two halves, never `H Hᵀ`, which squares the conditioning.
+        let next = (hankel * hankel.tr_mul(&q).qr().q()).qr().q();
+        let moved = (&next - &q * (q.transpose() * &next)).norm();
+        q = next;
+        if moved < SUBSPACE_TOL {
+            return Some(q);
+        }
+    }
+    None
+}
+
+/// A first basis by pivoted Gram-Schmidt, which also shows in one pass a mode
+/// barely above rounding or noise close behind the last one.
+fn leading_columns(hankel: &DMatrix<f64>, rank: usize) -> Option<DMatrix<f64>> {
+    let mut rest = hankel.clone();
+    let mut q = DMatrix::zeros(hankel.nrows(), rank);
+    let largest = |m: &DMatrix<f64>| {
+        let norms = m.column_iter().map(|c| c.norm()).enumerate();
+        norms.max_by(|a, b| a.1.total_cmp(&b.1))
+    };
+    let mut pivots = Vec::with_capacity(rank);
+    for k in 0..rank {
+        let (j, norm) = largest(&rest)?;
+        pivots.push(norm);
+        let u = rest.column(j) / norm;
+        let along = rest.tr_mul(&u);
+        rest.ger(-1.0, &u, &along, 1.0);
+        q.set_column(k, &u);
+    }
+    let (first, last, behind) = (pivots[0], pivots[rank - 1], largest(&rest)?.1);
+    (last > SUBSPACE_WEAKEST * first && behind < SUBSPACE_GAP * last).then_some(q)
+}
+
+/// The same space from the singular value decomposition.
+fn dominant(hankel: DMatrix<f64>, rank: usize) -> Option<DMatrix<f64>> {
+    let svd = hankel.try_svd_unordered(true, false, SVD_EPS, SVD_MAX_ITERS)?;
+    let (u, s) = (svd.u?, svd.singular_values);
+    let mut order: Vec<usize> = (0..s.len()).collect();
+    order.sort_by(|&a, &b| s[b].partial_cmp(&s[a]).unwrap_or(Ordering::Equal));
+    (s[order[rank - 1]] > 0.0).then(|| u.select_columns(&order[..rank]))
+}
+
 /// Modes of one sampled run: dominant Hankel subspace, its shift,
 /// and the shift's eigenvalues.
 fn pencil_modes(seq: &[f64], rank: usize, deadline: Option<Instant>) -> Option<Vec<Complex<f64>>> {
@@ -266,20 +326,7 @@ fn pencil_modes(seq: &[f64], rank: usize, deadline: Option<Instant>) -> Option<V
     if expired(deadline) {
         return None;
     }
-    let svd = hankel.try_svd_unordered(true, false, SVD_EPS, SVD_MAX_ITERS)?;
-    let (u, s) = (svd.u?, svd.singular_values);
-    if s.len() < rank {
-        return None;
-    }
-    let mut order: Vec<usize> = (0..s.len()).collect();
-    order.sort_by(|&a, &b| s[b].partial_cmp(&s[a]).unwrap_or(Ordering::Equal));
-    if s[order[rank - 1]].partial_cmp(&0.0) != Some(Ordering::Greater) {
-        return None;
-    }
-    let mut sub = DMatrix::zeros(rows, rank);
-    for (c, &col) in order[..rank].iter().enumerate() {
-        sub.column_mut(c).copy_from(&u.column(col));
-    }
+    let sub = iterate(&hankel, rank).or_else(|| dominant(hankel, rank))?;
     let top = sub.rows(0, rows - 1).clone_owned();
     let lower = sub.rows(1, rows - 1).clone_owned();
     let gram = top.transpose() * &top;
@@ -557,6 +604,26 @@ mod tests {
         apply(&mut prob, &mut theta, start);
         let after = loss_of(&mut prob, &theta);
         (theta, before, after)
+    }
+
+    #[test]
+    fn the_iteration_agrees_with_the_svd_and_leaves_noise_to_it() {
+        let projector = |q: &DMatrix<f64>| q * q.transpose();
+        let decays = |i: usize, j: usize| {
+            let t = (i + j) as f64 * 0.02;
+            (-t).exp() + 0.5 * (-4.0 * t).exp()
+        };
+        let clean = DMatrix::from_fn(40, 80, decays);
+        let fast = iterate(&clean, 2).unwrap();
+        let full = dominant(clean.clone(), 2).unwrap();
+        assert!((projector(&fast) - projector(&full)).norm() < 1e-8);
+        let noisy = DMatrix::from_fn(40, 80, |i, j| {
+            decays(i, j)
+                + 1e-2 * ((i + j) as f64 * 12.9898).sin()
+                + 1e-2 * ((i + j) as f64 * 78.233).sin()
+                + 1e-2 * ((i + j) as f64 * 37.719).sin()
+        });
+        assert!(iterate(&noisy, 2).is_none());
     }
 
     #[test]

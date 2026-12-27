@@ -80,7 +80,8 @@ BUDGETS = {
     # gate failed every version that added a capped loop copy or runtime checks to it).
     "src/solvers/core.rs": 254,
     "src/solvers/varpro.rs": 220,
-    "src/spectral.rs": 340,
+    # +28: subspace iteration ahead of the SVD for the spectral start estimate.
+    "src/spectral.rs": 368,
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
