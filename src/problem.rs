@@ -460,6 +460,7 @@ mod tests {
     /// Derivatives taken from the values the split tape already holds equal a fresh full pass
     /// of the unsplit tape, bit for bit, whatever was evaluated in between.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn split_tape_derivatives_match_the_whole_tape() {
         let x: Vec<f64> = vec![0.0, 0.25, 0.5, 1.0, 2.0, 4.0, f64::INFINITY, f64::NAN];
         let m = x.len();
