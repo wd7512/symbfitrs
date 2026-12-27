@@ -23,8 +23,9 @@ pub const SAME_FIT: f64 = 1e-10;
 pub const GOOD_FIT: f64 = 0.1;
 /// Residuals this small, over the RMS of y, are rounding.
 pub const Y_ROUNDING: f64 = 1e-14;
-/// A parameter past this times 1 + the RMS of y can hide rounding in the linear solve.
-pub const HUGE: f64 = 100.0;
+/// A parameter past this times 1 + the RMS of y can hide rounding in the linear solve. Smaller
+/// ones move the model by about 1e-12 of y at most, so those fits are not checked.
+pub const HUGE: f64 = 1e4;
 /// A reported RMS residual this close to the true one, relatively, needs no new fit. Rounding
 /// alone moves it by 4e-4 at huge parameters, which must not start one on some CPUs only.
 pub const CLOSE: f64 = 1e-2;
