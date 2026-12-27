@@ -236,6 +236,10 @@ impl Lsq for VarPro<'_> {
                 j.gemm(-1.0, &u, &utd, 1.0);
             }
         }
+        // Only rounding is left of these, which the column scaling would blow up.
+        for &i in &prob.absorbed {
+            j.column_mut(i).fill(0.0);
+        }
         Ok(true)
     }
 }

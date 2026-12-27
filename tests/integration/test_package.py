@@ -655,3 +655,14 @@ def test_one_column_input_forms_fit_alike():
         assert np.array_equal(model.fit(form, y, budget_ms=None, max_iterations=50).params, want)
     with pytest.raises(ValueError, match=r"x\['x'\] must be 1-D with 30 values"):
         model.fit(x[:-1], y)
+
+
+@pytest.mark.parametrize(
+    "expr, p0",
+    [("a*exp(-b*(x - c))", [2.2, 0.87, 1.1]), ("a*exp(-b*x + c)", [2.2, 0.87, 1.1])],
+)
+def test_a_parameter_that_the_amplitude_absorbs_does_not_stop_the_fit(expr, p0):
+    x = np.linspace(0.0, 5.0, 50)
+    y = 2.0 * np.exp(-0.7 * (x - 1.0))
+    r = sf.compile(expr, variables=["x"], params=["a", "b", "c"]).fit(x, y, p0=p0)
+    assert r.converged and r.loss < 1e-20

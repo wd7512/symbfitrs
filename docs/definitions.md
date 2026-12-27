@@ -39,6 +39,9 @@ minimum. This happens **even when the curve fits the data well**, for example `c
 parameters fixed by their bounds. A parameter inside `step`, `sign` or a condition is not asked,
 since a right one can move between two data points without changing a prediction.
 
+A parameter that a linear one absorbs, such as `c` in `a*exp(-b*(x-c))`, is normally returned at its
+start value, since the data can't determine it.
+
 ### Stopping tests
 
 `reason` names the test that a `converged` fit met.

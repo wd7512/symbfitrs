@@ -128,6 +128,8 @@ pub struct Problem {
     pub inv_scale: f64, // 1 / (m · denom)
     pub lin: Vec<usize>,
     pub nonlin: Vec<usize>,
+    /// Positions in `nonlin` of the parameters that the linear ones absorb.
+    pub(crate) absorbed: Vec<usize>,
     pub(crate) x: Vec<Vec<f64>>,
     pub(crate) f: Tape,
     fj: Tape,
@@ -196,6 +198,7 @@ impl Problem {
             sep,
             x,
             checks: c.checks,
+            absorbed: c.absorbed.clone(),
         })
     }
 

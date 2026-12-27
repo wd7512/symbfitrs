@@ -3,6 +3,12 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## Unreleased
+
+- When a linear parameter absorbs another, as `a` does `c` in `a*exp(-b*(x-c))`, the fit ended
+  `converged` with the other parameters unfitted. The absorbed one is now returned at its
+  start value, since the data can't determine it (#374).
+
 ## 0.5.0 (2026-12-25)
 
 Fewer wrong answers and wrong labels. Some fits are slower for it. No function signature changes.

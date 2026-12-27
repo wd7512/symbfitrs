@@ -442,6 +442,56 @@ impl Graph {
         linear
     }
 
+    /// The positions in `nonlinear` of the parameters that the linear ones absorb: each basis
+    /// function is a factor free of the data times one free of the parameter, as `c` in
+    /// `a*exp(-b*(x-c))`. After projection nothing of their column is left but rounding.
+    fn absorbed(&self, offset: Id, bases: &[Id], nonlinear: &[usize]) -> Vec<usize> {
+        let data = self.reaches(|node| matches!(node, Node::Var(_)));
+        let absorbed = |i: &usize| {
+            let q = nonlinear[*i] as u32;
+            let used = self.reaches(|node| matches!(node, Node::Param(p) if *p == q));
+            !used[offset as usize]
+                && bases.iter().any(|&b| used[b as usize])
+                && bases.iter().all(|&b| self.splits(b, &used, &data, false))
+        };
+        (0..nonlinear.len()).filter(absorbed).collect()
+    }
+
+    /// Whether each node is, or is computed from, a `leaf`.
+    fn reaches(&self, leaf: impl Fn(&Node) -> bool) -> Vec<bool> {
+        let mut out: Vec<bool> = Vec::with_capacity(self.nodes.len());
+        for node in &self.nodes {
+            let mut on = leaf(node);
+            node.visit_args(|a| on |= out[a as usize]);
+            out.push(on);
+        }
+        out
+    }
+
+    /// Whether `id` is a part free of the data times (under an exponential, `sum`: plus) a part
+    /// free of the parameter that `used` marks.
+    fn splits(&self, id: Id, used: &[bool], data: &[bool], sum: bool) -> bool {
+        let go = |id, sum| self.splits(id, used, data, sum);
+        let free = |id: Id| !used[id as usize] && !data[id as usize];
+        if !used[id as usize] || !data[id as usize] {
+            return true;
+        }
+        match self.nodes[id as usize] {
+            Node::Un(Un::Neg, a) => go(a, sum),
+            Node::Bin(Bin::Add | Bin::Sub, a, b) => sum && go(a, true) && go(b, true),
+            Node::Bin(Bin::Mul | Bin::MulZ, a, b) if sum => {
+                free(a) && go(b, true) || free(b) && go(a, true)
+            }
+            Node::Bin(Bin::Div, a, b) if sum => free(b) && go(a, true),
+            _ if sum => false,
+            Node::Bin(Bin::Mul | Bin::MulZ | Bin::Div, a, b) => go(a, false) && go(b, false),
+            Node::Bin(Bin::Pow, a, b) => free(b) && go(a, false) || free(a) && go(b, true),
+            Node::Un(Un::Sqrt, a) | Node::PowI(a, _) => go(a, false),
+            Node::Un(Un::Exp, a) => go(a, true),
+            _ => false,
+        }
+    }
+
     /// Parameters each node depends on (bitsets over parameter indices).
     fn depends(&self, n_params: usize) -> Vec<Vec<u64>> {
         let words = n_params.div_ceil(64).max(1);
@@ -801,6 +851,8 @@ pub struct Compiled {
     pub(crate) shape: Option<crate::shape_start::Shape>,
     /// Which checks fits of this model need after solving: see `finish::checks`.
     pub(crate) checks: (bool, bool, bool),
+    /// Positions among the nonlinear parameters of those that the linear ones absorb.
+    pub(crate) absorbed: Vec<usize>,
 }
 
 /// Parse `expr` and build its tapes. `params` fixes the parameter order (and set); by default
@@ -845,6 +897,10 @@ pub fn compile(
         .as_ref()
         .map_or_else(|| vec![f], |(_, values)| values.clone());
     let head = outs.len();
+    let nonlinear: Vec<usize> = (0..n).filter(|j| !linear.contains(j)).collect();
+    let absorbed = sep.as_ref().map_or_else(Vec::new, |(_, values)| {
+        g.absorbed(values[0], &values[1..], &nonlinear)
+    });
     outs.extend((0..n).filter(|j| !linear.contains(j)).map(|j| grads[j]));
     let (split, split_at) = g.split_program(&outs, head);
     let split = (Arc::new(split), split_at);
@@ -863,6 +919,7 @@ pub fn compile(
         params,
         variables: variables.to_vec(),
         linear,
+        absorbed,
     })
 }
 
