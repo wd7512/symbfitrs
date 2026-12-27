@@ -43,7 +43,7 @@ BUDGETS = {
     # +4 (#368): a reset shared with the check of parts.
     "src/finish.rs": 162,
     # The loss check for models solved in parts (#368).
-    "src/parts.rs": 77,
+    "src/parts.rs": 88,
     # Moving an unused abs, max, min or where back into the data (#331).
     "src/bends.rs": 187,
     # The search for the place of a jump (owner-approved, #351).

@@ -4,7 +4,7 @@
 //! Both functions are kept out of `.text`, so that they move nothing there: moved hot functions
 //! alone have made large fits slower.
 
-use crate::constants::{CLOSE, HUGE, NEAR, PARTS_NFEV};
+use crate::constants::{CLOSE, HUGE, NEAR, PARTS_NFEV, SAME_FIT, Y_ROUNDING};
 use crate::finish::{better, fit_checked, flat, forget};
 use crate::fit::fit_with;
 use crate::problem::Problem;
@@ -47,7 +47,7 @@ fn check_parts(
     }
     // Parameters are on the scale of y, whatever the weights.
     let y = prob.raw_y.as_ref().unwrap_or(&prob.y_eff);
-    let size = y.iter().map(|y| y * y).sum::<f64>() * prob.inv_scale;
+    let size = size_about(prob, y, 0.0);
     if largest <= HUGE * (1.0 + size.sqrt()) {
         return status;
     }
@@ -56,7 +56,13 @@ fn check_parts(
     let sse = prob.residual(&best, &mut buffer);
     let loss = sse * prob.inv_scale;
     let off = (loss.sqrt() - tr.best_loss.sqrt()).abs();
-    if off <= CLOSE * loss.sqrt() {
+    // As for jumps: a difference that is nothing next to the spread of y, or rounding.
+    let y = &prob.y_eff;
+    let mean = y.iter().sum::<f64>() / y.len() as f64;
+    let right = off
+        <= SAME_FIT * size_about(prob, y, mean).sqrt()
+            + Y_ROUNDING * size_about(prob, y, 0.0).sqrt();
+    if right || off <= CLOSE * loss.sqrt() {
         tr.best_loss = loss;
         return status;
     }
@@ -75,16 +81,25 @@ fn check_parts(
     tr.max_nfev = user;
     // A fit whose number was only a little off keeps its status, unless the new one is better.
     let improved = better(prob, tr, loss, reason);
+    if !(improved || off > NEAR * loss.sqrt()) {
+        return status;
+    }
     match again {
         Status::Limit("max_nfev") if user.is_none_or(|n| tr.nfev < n) => Status::Stalled,
-        again if improved || off > NEAR * loss.sqrt() => {
-            let stuck = prob.checks.1 && again == Status::Converged && flat(prob, tr, &whole);
-            if stuck {
-                Status::Stalled
-            } else {
-                again
-            }
+        // The refit ends with the same question as any fit of a square root.
+        Status::Converged
+            if prob.checks.1
+                && !matches!(tr.reason, "exact" | "linear")
+                && flat(prob, tr, &whole) =>
+        {
+            Status::Stalled
         }
-        _ => status,
+        again => again,
     }
+}
+
+/// Mean squared distance of the weighted data from `about`.
+#[inline(always)]
+fn size_about(prob: &Problem, y: &[f64], about: f64) -> f64 {
+    y.iter().map(|y| (y - about).powi(2)).sum::<f64>() * prob.inv_scale
 }

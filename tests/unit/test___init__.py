@@ -125,3 +125,9 @@ def test_loss_is_the_models_own_under_large_weights():
     result = model.fit(x, y, p0=[1.0, 1.0], weights=weights)
     miss = (model.predict(x, result.params) - y) * weights
     assert result.loss == pytest.approx(np.mean(miss**2))
+
+
+def test_a_right_fit_with_a_huge_parameter_keeps_its_status():
+    u, _, w, y = np.random.default_rng(0).standard_normal((4, 30))
+    model = sf.compile("(w/(1+u^2)-a/(1+u^2))*(c+exp(a))", variables=["u", "w"])
+    assert model.fit(np.array([u, w]), (y + 100) * 1e-6).status == "converged"
