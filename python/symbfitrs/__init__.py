@@ -138,16 +138,17 @@ def _columns(x, variables: Sequence[str]) -> list:
 def _args(variables, x, y, weights, p0):
     yb = _bytes(y, None, "y")
     m = len(yb) // 8
-    one = len(variables) == 1 and type(x) is np.ndarray and x.dtype is _F64
-    if one and x.shape in ((m,), (1, m)):  # the usual call, with nothing to check
-        xs = [x.tobytes()]
+    k = len(variables)  # the usual x, k float64 rows (one may be 1-D), has nothing to check
+    if type(x) is np.ndarray and x.dtype is _F64 and x.shape in ((k, m), k == 1 and (m,)):
+        xs = [x.tobytes()] if k == 1 else [c.tobytes() for c in x]
     else:
         columns = zip(variables, _columns(x, variables), strict=True)
         xs = [_bytes(c, m, f"x[{v!r}]") for v, c in columns]
     w = None if weights is None else _bytes(weights, m, "weights")
-    # One start is the common case: convert it as before multi-start. A list skips the ndim
-    # lookup; a nested list fails float() and goes to _starts.
-    if p0 is not None and (type(p0) is list or getattr(p0, "ndim", 1) == 1):
+    # One start is the common case: convert it as before multi-start. A list skips the other
+    # checks; a nested list fails float() and goes to _starts, as an array does (one step there).
+    kind = type(p0)
+    if kind is list or p0 is not None and kind is not np.ndarray and getattr(p0, "ndim", 1) == 1:
         try:
             return xs, yb, w, [float(v) for v in p0]
         except TypeError:
@@ -158,7 +159,7 @@ def _args(variables, x, y, weights, p0):
 def _starts(p0) -> list[float] | list[list[float]]:
     """Several starts (or an array start) as nested or flat lists; `_args` handles None."""
     a = np.asarray(p0, dtype=np.float64)
-    if a.ndim not in (1, 2) or not len(a):
+    if a.ndim not in (1, 2) or a.ndim == 2 and not len(a):
         raise ValueError("p0 must be 1-D (one start) or 2-D (one start per row, at least one)")
     return a.tolist()
 
