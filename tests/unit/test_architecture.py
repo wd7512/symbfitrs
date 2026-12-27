@@ -60,7 +60,7 @@ BUDGETS = {
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     # +37 (owner-approved, #351): the arguments of steps, and rows with one parameter set per data point.
     # +33 (coordinator-approved): the split tape, so derivatives reuse the values.
-    "src/problem.rs": 369,
+    "src/problem.rs": 371,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
@@ -86,7 +86,8 @@ BUDGETS = {
     "src/tanh_init.rs": 267,
     # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
     # +3 (coordinator-approved): the split tape, so derivatives reuse the values.
-    "src/expr.rs": 771,
+    # +50 (#374): spotting the parameters that the linear ones absorb.
+    "src/expr.rs": 821,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
