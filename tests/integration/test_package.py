@@ -601,6 +601,40 @@ def test_quotient_by_an_infinite_power_has_a_finite_derivative():
     np.testing.assert_allclose(m.predict(x, r.params), y, atol=1e-12)
 
 
+def test_large_exponential_mixture_with_offset_fits_to_rounding():
+    # A non-orthogonal basis in the low-rank path once ended this at 1e-5, "converged".
+    k = 150
+    rng = np.random.default_rng([77, 1, k, len("expoff")])
+    a = rng.uniform(0.3, 3.0, k)
+    x = np.linspace(0, 1.3, 10 * k)
+    b = np.exp(rng.uniform(np.log(0.15), np.log(9.0), k))
+    start = np.r_[a, b * np.exp(0.2 * rng.standard_normal(k)), 0.0]
+    terms = [f"a{i}*(1.0*exp(-b{i}*x))" for i in range(k)]
+    while len(terms) > 1:  # a balanced sum keeps the expression shallow
+        terms = [f"({'+'.join(terms[i : i + 2])})" for i in range(0, len(terms), 2)]
+    params = [f"a{i}" for i in range(k)] + [f"b{i}" for i in range(k)] + ["d"]
+    model = sf.compile(terms[0] + "+d", variables=["x"], params=params)
+    result = model.fit(x, np.exp(-np.outer(x, b)) @ a + 0.7, p0=start, budget_ms=None, max_nfev=200)
+    assert result.loss < 1e-20
+
+
+def test_large_mixture_started_from_a_few_distinct_rates_does_not_fail():
+    # The plain SVD of its Jacobian once gave up here: "factorisation failed".
+    k = 128
+    rng = np.random.default_rng(1)
+    x = np.linspace(0, 4, 800)
+    a, b = rng.uniform(0.5, 2, 12), rng.uniform(0.1, 8, 12)
+    terms = [f"a{i}*exp(-b{i}*x)" for i in range(k)]
+    while len(terms) > 1:
+        terms = [f"({'+'.join(terms[i : i + 2])})" for i in range(0, len(terms), 2)]
+    params = [f"a{i}" for i in range(k)] + [f"b{i}" for i in range(k)]
+    model = sf.compile(terms[0], variables=["x"], params=params)
+    start = np.r_[np.ones(k), np.linspace(0.2, 6, 10)[np.arange(k) % 10]]
+    result = model.fit(x, np.exp(-np.outer(x, b)) @ a, p0=start, budget_ms=None, max_nfev=200)
+    assert result.status != "failure"
+    assert result.loss < 1e-18
+
+
 def test_history_ends_at_the_returned_loss_when_a_new_bend_start_is_dropped():
     m = sf.compile("a*abs(x-b)+abs(u)*x", variables=["x"], params=["a", "b", "u"])
     x = np.linspace(0, 5, 40)
