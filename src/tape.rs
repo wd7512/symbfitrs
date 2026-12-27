@@ -83,6 +83,7 @@ pub struct Bound {
     off: Vec<usize>,
     width: Vec<usize>,
     instrs: Vec<Instr>, // parameter-dependent ops, pre-decoded, in order
+    at: Vec<usize>,     // the op each of `instrs` came from
     buf: Vec<f64>,
     m: usize,
 }
@@ -365,6 +366,7 @@ impl Bound {
             off,
             width,
             instrs: Vec::with_capacity(n),
+            at: Vec::with_capacity(n),
             buf: vec![0.0; total],
             m,
         };
@@ -373,6 +375,7 @@ impl Bound {
             let op = &bound.program.ops[i];
             if dynamic {
                 bound.instrs.push(decode(op, i, &bound.off, &bound.width));
+                bound.at.push(i);
             } else {
                 match *op {
                     Op::Var(j) => {
@@ -410,8 +413,26 @@ impl Bound {
     /// Run the parameter-dependent ops for `theta`, walking the
     /// pre-decoded instruction stream in program order.
     pub fn eval(&mut self, theta: &[f64]) {
+        self.run(theta, 0, self.instrs.len());
+    }
+
+    /// Run the first `ops` ops, which use no later one: enough for the outputs that need no more.
+    pub(crate) fn eval_head(&mut self, ops: usize, theta: &[f64]) {
+        let end = self.at.partition_point(|&i| i < ops);
+        self.run(theta, 0, end);
+    }
+
+    /// Run the other ops, after `eval_head` at the same values of the parameters it read. They
+    /// may reuse its working registers, so run `eval_head` again before the next call.
+    pub(crate) fn eval_tail(&mut self, ops: usize, theta: &[f64]) {
+        let start = self.at.partition_point(|&i| i < ops);
+        self.run(theta, start, self.instrs.len());
+    }
+
+    #[inline(never)] // one copy of the loop, pinned in build.rs
+    fn run(&mut self, theta: &[f64], from: usize, to: usize) {
         let m = self.m;
-        for ins in &self.instrs {
+        for ins in &self.instrs[from..to] {
             run_one(&mut self.buf, *ins, theta, m);
         }
     }
@@ -771,7 +792,7 @@ mod tests {
         assert_bit_identical(prog, &[vec![-1.0, -0.25, 0.0, 0.5]], &[&[-0.8], &[0.0]]);
     }
 
-    /// Enumerates compiled tapes (f/fj/sep/fj_nonlin), hence long.
+    /// Enumerates compiled tapes (f/fj/sep/split), hence long.
     #[test]
     #[allow(clippy::too_many_lines)]
     fn bit_identical_compiled_expressions() {
@@ -803,25 +824,19 @@ mod tests {
             ),
         ];
         let mut n_sep = 0;
-        let mut n_fj_nonlin = 0;
         for (expr, theta) in cases {
             let c = crate::expr::compile(expr, &["x".to_string()], None).unwrap();
             let theta2: Vec<f64> = theta.iter().map(|v| v + 0.13).collect();
-            let mut tapes = vec![c.f.clone(), c.fj.clone()];
+            let mut tapes = vec![c.f.clone(), c.fj.clone(), c.split.0.clone()];
             if let Some(sep) = &c.sep {
                 n_sep += 1;
                 tapes.push(sep.clone());
-            }
-            if let Some(fjn) = &c.fj_nonlin {
-                n_fj_nonlin += 1;
-                tapes.push(fjn.clone());
             }
             for prog in tapes {
                 assert_bit_identical(prog, std::slice::from_ref(&x), &[theta, &theta2]);
             }
         }
         assert!(n_sep > 0, "no case produced a sep tape");
-        assert!(n_fj_nonlin > 0, "no case produced an fj_nonlin tape");
         // Two variables, and the degenerate m == 1 width case.
         let c = crate::expr::compile(
             "a*sin(b*x + c*y) + d*exp(-e*y) + f*x*y",

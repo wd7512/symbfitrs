@@ -131,7 +131,12 @@ pub struct Problem {
     pub(crate) x: Vec<Vec<f64>>,
     pub(crate) f: Tape,
     fj: Tape,
-    fj_nonlin: Option<Tape>,
+    /// The θ whose values the split tape (`sep`, or `fj` without linear params) holds, else
+    /// empty: its derivatives then need only the rest of the tape.
+    held: Vec<f64>,
+    head: usize,
+    /// Not so when `sep`'s values read a linear parameter, which they are given as 0.
+    reuse: bool,
     pub sep: Option<Tape>,
     pub(crate) checks: (bool, bool, bool),
 }
@@ -166,6 +171,14 @@ impl Problem {
             None => (y, None),
         };
         let tape = |prog| Tape::new(prog, &x, m, p);
+        let split = tape(&c.split.0)?;
+        let (fj, sep) = if c.linear.is_empty() {
+            (split, None)
+        } else {
+            (tape(&c.fj)?, Some(split))
+        };
+        let linear = |op: &Op| matches!(op, Op::Param(j) if c.linear.contains(&(*j as usize)));
+        let reuse = !c.split.0.ops[..c.split.1].iter().any(linear);
         Ok(Problem {
             p,
             m,
@@ -176,9 +189,11 @@ impl Problem {
             nonlin: (0..p).filter(|i| !c.linear.contains(i)).collect(),
             lin: c.linear.clone(),
             f: tape(&c.f)?,
-            fj: tape(&c.fj)?,
-            fj_nonlin: c.fj_nonlin.as_ref().map(tape).transpose()?,
-            sep: c.sep.as_ref().map(tape).transpose()?,
+            fj,
+            held: Vec::new(),
+            head: c.split.1,
+            reuse,
+            sep,
             x,
             checks: c.checks,
         })
@@ -186,8 +201,16 @@ impl Problem {
 
     /// r = w (f − y); returns Σ r² (non-finite if the model overflowed).
     pub fn residual(&mut self, theta: &[f64], out: &mut [f64]) -> f64 {
-        let f = self.f.get(&self.x, self.m, self.p);
-        f.eval(theta);
+        let f = if self.lin.is_empty() {
+            theta.clone_into(&mut self.held);
+            let fj = self.fj.get(&self.x, self.m, self.p);
+            fj.eval_head(self.head, theta);
+            fj
+        } else {
+            let f = self.f.get(&self.x, self.m, self.p);
+            f.eval(theta);
+            f
+        };
         f.output_into(0, out);
         self.weighted_sse(out)
     }
@@ -268,6 +291,7 @@ impl Problem {
     }
 
     pub fn derivative_tape(&mut self) -> &mut Bound {
+        self.held.clear();
         self.fj.get(&self.x, self.m, self.p)
     }
 
@@ -275,7 +299,12 @@ impl Problem {
     pub fn jacobian(&mut self, theta: &[f64], jac: &mut DMatrix<f64>) {
         let m = self.m;
         let fj = self.fj.get(&self.x, m, self.p);
-        fj.eval(theta);
+        if self.lin.is_empty() && !self.held.is_empty() && self.held == theta {
+            fj.eval_tail(self.head, theta);
+        } else {
+            fj.eval(theta);
+        }
+        self.held.clear();
         let s = jac.as_mut_slice();
         for j in 0..self.p {
             let col = &mut s[j * m..(j + 1) * m];
@@ -287,16 +316,20 @@ impl Problem {
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
     pub fn jacobian_nonlinear(&mut self, theta: &[f64], out: &mut DMatrix<f64>) {
         let m = self.m;
-        let (tape, nonlinear_only) = match &mut self.fj_nonlin {
-            Some(tape) => (tape, true),
-            None => (&mut self.fj, false),
+        let Some(sep) = &mut self.sep else {
+            return self.jacobian(theta, out); // no linear params: all are nonlinear
         };
-        let tape = tape.get(&self.x, m, self.p);
-        tape.eval(theta);
+        let tape = sep.get(&self.x, m, self.p);
+        let held = &self.held;
+        if held.len() == theta.len() && self.nonlin.iter().all(|&i| held[i] == theta[i]) {
+            tape.eval_tail(self.head, theta);
+        } else {
+            tape.eval(theta);
+        }
+        self.held.clear();
         let s = out.as_mut_slice();
-        for (c, &j) in self.nonlin.iter().enumerate() {
-            let register = if nonlinear_only { c } else { j + 1 };
-            tape.output_into(register, &mut s[c * m..(c + 1) * m]);
+        for c in 0..self.nonlin.len() {
+            tape.output_into(1 + self.lin.len() + c, &mut s[c * m..(c + 1) * m]);
         }
         self.weight_columns(s);
     }
@@ -309,7 +342,10 @@ impl Problem {
             .as_mut()
             .expect("separable() on a model without linear params");
         let sep = sep.get(&self.x, m, self.p);
-        sep.eval(theta);
+        sep.eval_head(self.head, theta);
+        if self.reuse {
+            theta.clone_into(&mut self.held);
+        }
         sep.output_into(0, target);
         let s = phi.as_mut_slice();
         for k in 0..self.lin.len() {
@@ -420,6 +456,79 @@ impl Compiled {
 mod tests {
     use super::*;
     use crate::expr::compile;
+
+    /// Derivatives taken from the values the split tape already holds equal a fresh full pass
+    /// of the unsplit tape, bit for bit, whatever was evaluated in between.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn split_tape_derivatives_match_the_whole_tape() {
+        let x: Vec<f64> = vec![0.0, 0.25, 0.5, 1.0, 2.0, 4.0, f64::INFINITY, f64::NAN];
+        let m = x.len();
+        for expr in [
+            "tanh(a*x + b)",
+            "log(a*x + b) + atan(c*x + d) / (e*x + f)",
+            "h*log(a*x + b) + g*atan(c*x + d) / (e*x + f)",
+            "sqrt(a*x) + exp(b*x)*c",
+            "step(x - a) + sign(x - b) + wrap(c*x)",
+            "a*exp(-b*x) + c",
+            "a*tanh(b*x + d*step(t)) + c",
+            "a*exp(-b*x)*sign(x - t) + c",
+            "a*step(x - t)*exp(-b*x) + c",
+            "a*exp(-e*x) + b*sin(f*x) + c*x^g + d",
+            "a*x + b",
+        ] {
+            let c = compile(expr, &["x".into()], None).unwrap();
+            let p = c.params.len();
+            let problem = || Problem::new(&c, vec![x.clone()], vec![0.5; m], None).unwrap();
+            let lower: Vec<f64> = (0..p).map(|i| 0.3 + 0.2 * i as f64).collect();
+            let upper: Vec<f64> = (0..p).map(|i| 1.9 - 0.1 * i as f64).collect();
+            let whole = |theta: &[f64]| {
+                let mut tape = Bound::new(c.fj.clone(), std::slice::from_ref(&x), m, p).unwrap();
+                tape.eval(theta);
+                let mut jac = DMatrix::zeros(m, p);
+                for (j, column) in jac.as_mut_slice().chunks_mut(m).enumerate() {
+                    tape.output_into(1 + j, column);
+                }
+                jac
+            };
+            let bits = |j: &DMatrix<f64>| j.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            let mut used = problem();
+            let mut r = vec![0.0; m];
+            // Right after the values, again, after another trial, and after outside use.
+            for step in 0..4 {
+                used.residual(&lower, &mut r);
+                if step == 2 {
+                    used.residual(&upper, &mut r);
+                }
+                if step == 3 {
+                    used.derivative_tape().eval(&upper);
+                }
+                for _ in 0..1 + usize::from(step == 1) {
+                    let mut jac = DMatrix::zeros(m, p);
+                    used.jacobian(&lower, &mut jac);
+                    assert_eq!(bits(&jac), bits(&whole(&lower)), "{expr} step {step}");
+                }
+            }
+            if used.sep.is_none() {
+                continue;
+            }
+            let (mut target, mut phi) = (vec![0.0; m], DMatrix::zeros(m, used.lin.len()));
+            let mut jac = DMatrix::zeros(m, used.nonlin.len());
+            // Variable projection gives the values its linear parameters as 0; the second
+            // and third Jacobians follow no values at their own θ.
+            let mut trial = upper.clone();
+            used.lin.iter().for_each(|&i| trial[i] = 0.0);
+            used.separable_target(&trial, &mut target, &mut phi);
+            for theta in [&upper, &upper, &lower] {
+                if theta == &lower {
+                    used.separable_target(&trial, &mut target, &mut phi);
+                }
+                used.jacobian_nonlinear(theta, &mut jac);
+                let want = whole(theta).select_columns(&used.nonlin);
+                assert_eq!(bits(&jac), bits(&want), "{expr} separable");
+            }
+        }
+    }
 
     #[test]
     fn weighted_residual_subtracts_before_scaling() {

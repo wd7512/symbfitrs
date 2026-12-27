@@ -55,7 +55,8 @@ BUDGETS = {
     "src/python.rs": 298,
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     # +37 (owner-approved, #351): the arguments of steps, and rows with one parameter set per data point.
-    "src/problem.rs": 336,
+    # +33 (coordinator-approved): the split tape, so derivatives reuse the values.
+    "src/problem.rs": 369,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
@@ -64,7 +65,8 @@ BUDGETS = {
     # +23 (#291): routes large fits to the kernels in blocked.rs.
     "src/linalg.rs": 367,
     "src/blocked.rs": 128,
-    "src/tape.rs": 380,
+    # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
+    "src/tape.rs": 391,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
@@ -78,7 +80,8 @@ BUDGETS = {
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
-    "src/expr.rs": 768,
+    # +3 (coordinator-approved): the split tape, so derivatives reuse the values.
+    "src/expr.rs": 771,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
