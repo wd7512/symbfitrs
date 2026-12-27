@@ -77,7 +77,7 @@ pub(crate) fn fit_checked(
 /// Whether some parameter changes no prediction: 1% either way, the loss stays the same. Such a
 /// fit can't tell that it is at a minimum.
 #[cold]
-fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
+pub(crate) fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
     let Some(best) = &tr.best_theta else {
         return false;
     };
@@ -152,6 +152,17 @@ pub(crate) fn better(prob: &Problem, tr: &mut Tracker, before: f64, reason: &'st
     better
 }
 
+/// Make `guess`, with its true `sse`, the only answer so far.
+#[inline(always)]
+pub(crate) fn forget(tr: &mut Tracker, guess: &[f64], sse: f64) {
+    tr.best_theta = None;
+    tr.best_loss = f64::INFINITY;
+    tr.hist_t_ms.clear();
+    tr.hist_loss.clear();
+    tr.trace.iter_mut().for_each(Vec::clear);
+    tr.record(guess, sse);
+}
+
 /// A parameter inside step, sign or wrap is solved as linear: fast and exact when the data
 /// cross no jump, but with the wrong loss when they do. Unless that answer is right and good,
 /// it and `theta0` both start a fit of the real model.
@@ -176,12 +187,7 @@ fn check_jumps(
         return None;
     }
     if !right {
-        tr.best_theta = None;
-        tr.best_loss = f64::INFINITY;
-        tr.hist_t_ms.clear();
-        tr.hist_loss.clear();
-        tr.trace.iter_mut().for_each(Vec::clear);
-        tr.record(&guess, sse);
+        forget(tr, &guess, sse);
     }
     let (reason, before) = (tr.reason, tr.best_loss);
     let mut again = fit_with(prob, theta0, tr, opts);

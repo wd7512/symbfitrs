@@ -12,7 +12,7 @@ use crate::problem::{Problem, Transform};
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
 use crate::tracker::{valid_trial, Tracker};
-use crate::{finish::fit_checked, fit::clamp_start, fit::fit};
+use crate::{fit::clamp_start, fit::fit, parts::fit_true};
 
 /// Data for one fit: one column per variable, targets, optional weights and start.
 #[derive(Clone, Debug, Default)]
@@ -271,7 +271,7 @@ impl StartCtx<'_> {
         }
         let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
         let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
-            Some(opts) => fit_checked(prob, &theta0, &mut tr, opts),
+            Some(opts) => fit_true(prob, &theta0, &mut tr, opts),
             None => fit(prob, &theta0, &mut tr),
         }))
         .unwrap_or_else(|e| {
