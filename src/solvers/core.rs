@@ -7,6 +7,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use super::{Bounds, Lsq, Status};
+use crate::blocked::svd_overruns;
 use crate::linalg::LmFactor;
 use crate::problem::Transform;
 use crate::tracker::Stop;
@@ -127,7 +128,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
             None
         };
         let jsr = selected.as_ref().unwrap_or(&js);
-        let Some((scale, fac)) = LmFactor::new(jsr, &r, selected.is_none().then_some(&grad)) else {
+        let rushed = svd_overruns(jsr.nrows(), jsr.ncols(), f.tracker());
+        let known = selected.is_none().then_some(&grad);
+        let Some((scale, fac)) = LmFactor::new(jsr, &r, known, rushed) else {
             return Ok(Status::Failure("factorisation failed".into()));
         };
         let xs_norm = x.component_mul(&d).norm();
@@ -196,6 +199,10 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 };
                 damping.accept(rho);
                 break (pred, sse_t, clipped);
+            }
+            // Short of time, don't keep trying: one trial can itself outlast the budget.
+            if matches!(fac, LmFactor::Normal { cheap: true, .. }) {
+                return Ok(Status::Deadline);
             }
             if damping.exhausted(scale) {
                 return Ok(Status::Stalled);

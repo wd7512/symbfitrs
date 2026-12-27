@@ -94,7 +94,8 @@ def test_fitting_functions_are_pinned():
     assert pins
     wrong = []
     for want, name in pins:
-        found = [int(at, 16) % 64 for at, symbol in functions if fnmatchcase(symbol, f"*{name}*")]
+        size = 64 if int(want) < 64 else 4096  # as build.rs reads it
+        found = [int(at, 16) % size for at, symbol in functions if fnmatchcase(symbol, f"*{name}*")]
         if found != [int(want)]:
             wrong.append(f"{name}: expected one function at {want}, found {found}")
     assert not wrong, "Update FIT in build.rs:\n" + "\n".join(wrong)

@@ -248,6 +248,7 @@ def sweep_rows(tax: dict, src: dict, rows: list[dict] | None = None) -> list[dic
                     # Speed comparisons the source says its timing can't settle.
                     if (
                         target
+                        and res["status"] != "unsolved"  # no solve, so no speed to settle
                         and b in src.get("unsettled", {}).get(kind, [])
                         and is_strong(
                             tax, home[row], c, iface.get(c, iface.get("*", comps[c]["interface"]))

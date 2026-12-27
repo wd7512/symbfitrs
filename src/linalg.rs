@@ -7,6 +7,8 @@
 use nalgebra::linalg::{Cholesky, QR};
 use nalgebra::{DMatrix, DVector, Dyn};
 
+use crate::blocked::{self, Large};
+
 /// The left basis, kept unfused so a residual evaluation does not form Q: `U = Q U_r`
 /// on the tall path, and U itself on the wide path.
 pub(crate) enum Basis {
@@ -31,7 +33,12 @@ pub fn factor(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool) -> Option<Factor
     factor_with(a, b, want_u, true)
 }
 
-fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -> Option<Factor> {
+pub(crate) fn factor_with(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    want_u: bool,
+    verify: bool,
+) -> Option<Factor> {
     let (m, n) = a.shape();
     if n == 0 || !a.iter().all(|v| v.is_finite()) || !b.iter().all(|v| v.is_finite()) {
         return None;
@@ -39,6 +46,11 @@ fn factor_with(a: &DMatrix<f64>, b: &DVector<f64>, want_u: bool, verify: bool) -
     let (s, v, g, basis) = if m > n {
         let qr = a.clone().qr();
         let r = qr.r();
+        // Values too large to square overflow the QR, and an SVD of what is left never
+        // converges. Small fits lose no time there, so only large ones look.
+        if n >= LARGE_COLUMNS && !r.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         let mut qtb = b.clone();
         qr.q_tr_mul(&mut qtb);
         let (ur, s, v) = if verify {
@@ -154,6 +166,14 @@ fn rotate(a: &mut DMatrix<f64>, [p, q]: [usize; 2], c: f64, s: f64) {
 }
 
 impl Factor {
+    /// U of a matrix that is not tall.
+    pub(crate) fn wide_basis(&self) -> Option<&DMatrix<f64>> {
+        match self.basis.as_ref()? {
+            Basis::Wide(u) => Some(u),
+            Basis::Tall(..) => None,
+        }
+    }
+
     /// The left singular vectors U, formed only when a projected Jacobian needs them.
     pub fn u(&self) -> Option<DMatrix<f64>> {
         match self.basis.as_ref()? {
@@ -192,7 +212,12 @@ impl Factor {
 }
 
 pub(crate) enum LmFactor {
-    Normal { ata: DMatrix<f64>, g: DVector<f64> },
+    /// `cheap`: ill-conditioned, so the SVD was due, but it could not have finished in time.
+    Normal {
+        ata: DMatrix<f64>,
+        g: DVector<f64>,
+        cheap: bool,
+    },
     Svd(Factor),
 }
 
@@ -201,26 +226,44 @@ impl LmFactor {
         a: &DMatrix<f64>,
         b: &DVector<f64>,
         grad: Option<&DVector<f64>>,
+        rushed: bool,
     ) -> Option<(f64, Self)> {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
-            let ata = gram(a);
-            if checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some() {
+            let mut ata = if a.ncols() >= LARGE_COLUMNS {
+                blocked::gram(a)
+            } else {
+                gram(a)
+            };
+            let conditioned = checked_cholesky(ata.clone(), FAST_PATH_PIVOT_RATIO).is_some();
+            if conditioned || rushed {
                 let g = grad.map_or_else(|| a.tr_mul(b), Clone::clone);
                 let smax2 = (0..ata.ncols()).fold(0.0_f64, |m, i| {
                     m.max((0..ata.ncols()).map(|j| ata[(i, j)].abs()).sum())
                 });
-                return Some((smax2.sqrt(), Self::Normal { ata, g }));
+                if !conditioned {
+                    // The normal equations cost a small part of the SVD, and a ridge at their
+                    // rounding level keeps them positive definite.
+                    let ridge = smax2 * ata.ncols() as f64 * f64::EPSILON;
+                    for i in 0..ata.ncols() {
+                        ata[(i, i)] += ridge;
+                    }
+                }
+                let cheap = !conditioned;
+                return Some((smax2.sqrt(), Self::Normal { ata, g, cheap }));
             }
         }
-        factor_with(a, b, false, false).map(|f| (f.smax, Self::Svd(f)))
+        // nalgebra's SVD can give up on repeated columns; the verified one does not.
+        factor_with(a, b, false, false)
+            .or_else(|| factor_with(a, b, false, true))
+            .map(|f| (f.smax, Self::Svd(f)))
     }
 
     pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
-            Self::Normal { ata, g } => {
+            Self::Normal { ata, g, .. } => {
                 let mut damped = ata.clone();
                 for i in 0..damped.ncols() {
                     damped[(i, i)] += lambda;
@@ -279,12 +322,26 @@ impl LmFactor {
 pub(crate) enum Projection {
     Normal(Cholesky<f64, Dyn>),
     Svd(Factor, Vec<usize>),
+    /// [`LARGE_COLUMNS`] or more columns: see [`blocked`].
+    Large(Large),
 }
 
 type ProjectedFit = (DVector<f64>, Projection);
 
-pub(crate) fn projected_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<ProjectedFit> {
-    if let Some((x, chol)) = normal_fit(a, b) {
+pub(crate) fn projected_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    nonlinear: usize,
+) -> Option<ProjectedFit> {
+    // With few nonlinear parameters there is little to project, so the kernels only pay from
+    // twice as many columns.
+    let n = a.ncols();
+    if n >= 2 * LARGE_COLUMNS || n.min(nonlinear) >= LARGE_COLUMNS {
+        if let Some((x, large)) = blocked::fit(a, b) {
+            return Some((x, Projection::Large(large)));
+        }
+        // Large and ill-conditioned: `normal_fit` would form AᵀA again only to reject it.
+    } else if let Some((x, chol)) = normal_fit(a, b) {
         return Some((x, Projection::Normal(chol)));
     }
     let fac = factor_with(a, b, true, false)?;
@@ -340,7 +397,7 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
 }
 
 // Scan the Cholesky diagonal in place instead of allocating a pivot vector per fit step.
-fn checked_cholesky(gram: DMatrix<f64>, ratio: f64) -> Option<Cholesky<f64, Dyn>> {
+pub(crate) fn checked_cholesky(gram: DMatrix<f64>, ratio: f64) -> Option<Cholesky<f64, Dyn>> {
     let chol = gram.cholesky()?;
     let l = chol.l_dirty();
     let (mut lo, mut hi) = (f64::INFINITY, 0.0_f64);
@@ -377,6 +434,7 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
 
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
+use crate::constants::LARGE_COLUMNS;
 use crate::constants::{
     FAST_PATH_PIVOT_RATIO, JACOBI_MAX_SWEEPS, JACOBI_ORTHO_EPS, NORMAL_PIVOT_RATIO, RANK_RTOL,
     SCALE_GAIN, SCALE_GAP, SCALE_NOISE, SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
@@ -429,7 +487,7 @@ mod tests {
     fn damping_matches_the_regularized_solution() {
         let a = DMatrix::from_row_slice(4, 2, &[1.0, 0.2, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0]);
         let b = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0]);
-        let (_, factor) = LmFactor::new(&a, &b, None).unwrap();
+        let (_, factor) = LmFactor::new(&a, &b, None, false).unwrap();
         assert!(matches!(factor, LmFactor::Normal { .. }));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {
@@ -440,5 +498,78 @@ mod tests {
             assert!((&step - want).norm() < 1e-12);
             assert!((pred - (b.norm_squared() - (&a * &step + &b).norm_squared())).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn a_rushed_step_on_equal_columns_needs_no_svd() {
+        let a = DMatrix::from_fn(40, 3, |i, j| ((j / 2) * i) as f64 + 1.0);
+        let b = DVector::from_element(40, 1.0);
+        let (_, factor) = LmFactor::new(&a, &b, None, true).unwrap();
+        assert!(matches!(factor, LmFactor::Normal { cheap: true, .. }));
+        let mut step = DVector::zeros(3);
+        assert!(factor.step(&a, 0.0, &mut step) > 0.0 && step.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn a_large_basis_is_given_up_only_when_the_qr_overflows() {
+        let a = DMatrix::from_fn(200, 80, |i, j| ((i * j) as f64 / 97.0).sin());
+        let b = DVector::from_element(200, 1.0);
+        assert!(factor(&(&a * 1e100), &b, false).is_some());
+        assert!(factor(&(&a * 1e290), &b, false).is_none());
+    }
+
+    #[test]
+    fn repeated_columns_go_to_the_svd() {
+        let a = DMatrix::from_fn(200, 80, |i, j| ((i * (j % 3 + 1)) as f64 / 200.0).sin());
+        let (_, projection) = projected_fit(&a, &DVector::from_element(200, 1.0), 80).unwrap();
+        assert!(matches!(projection, Projection::Svd(..)));
+    }
+
+    #[test]
+    fn large_low_rank_projection_matches_the_svd() {
+        // 80 decaying exponentials: numerical rank near ten, far below the column count.
+        let a = DMatrix::from_fn(320, 80, |i, j| {
+            (-(i as f64 / 319.0) * (1.0 + j as f64 / 16.0)).exp()
+        });
+        let b = DVector::from_fn(320, |i, _| (i as f64 / 50.0).sin());
+        let (x, large) = blocked::fit(&a, &b).unwrap();
+        let fac = factor(&a, &b, false).unwrap();
+        let mut want = DVector::zeros(80);
+        fac.solve_with_g(&mut want);
+        assert!(matches!(large, Large::LowRank(ref u) if u.ncols() < 20));
+        assert!(((&a * &x - &b).norm() - (&a * &want - &b).norm()).abs() < 1e-9);
+        assert!(x.norm() < 2.0 * want.norm());
+    }
+
+    #[test]
+    fn full_rank_columns_are_not_compressed() {
+        let a = DMatrix::from_fn(320, 80, |i, j| if i % 80 == j { 1.0 } else { 0.0 });
+        assert!(blocked::compress(&a, 1e-12, 20).is_none());
+    }
+
+    #[test]
+    fn compressed_basis_stays_orthonormal_at_the_noise_floor() {
+        // Exponentials and a constant: pivots near the cut-off are mostly rounding.
+        let a = DMatrix::from_fn(1500, 151, |i, j| {
+            let x = 1.3 * i as f64 / 1499.0;
+            let rate = 0.15 * 60.0_f64.powf((j * 67 % 150) as f64 / 149.0);
+            if j == 150 {
+                1.0
+            } else {
+                (-rate * x).exp()
+            }
+        });
+        let (q, _) = blocked::compress(&a, 40.0 * 8.0 * f64::EPSILON, 37).unwrap();
+        let gram = q.transpose() * &q;
+        assert!((gram - DMatrix::identity(q.ncols(), q.ncols())).amax() < 1e-8);
+    }
+
+    #[test]
+    fn an_svd_that_cannot_finish_in_time_is_recognised() {
+        let minute = crate::tracker::Tracker::new(60_000.0, 1.0);
+        let instant = crate::tracker::Tracker::new(5.0, 1.0);
+        assert!(blocked::svd_overruns(20_800, 2_600, &minute));
+        assert!(!blocked::svd_overruns(8_000, 1_000, &minute));
+        assert!(!blocked::svd_overruns(100_000, 200, &instant));
     }
 }

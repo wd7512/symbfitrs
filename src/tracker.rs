@@ -69,6 +69,11 @@ impl Tracker {
         }
     }
 
+    /// Seconds left before the deadline.
+    pub(crate) fn remaining_s(&self) -> f64 {
+        self.deadline_ns.saturating_sub(self.elapsed_ns()) as f64 / 1e9
+    }
+
     #[inline]
     pub fn elapsed_ns(&self) -> u64 {
         self.t0.elapsed().as_nanos() as u64
