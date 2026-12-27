@@ -138,9 +138,9 @@ fn run<F: Lsq, const BOUNDED: bool>(
         let mut retried = false;
         let (pred, sse_t, clipped) = loop {
             let mut pred = if BOUNDED {
-                fac.step_free(jsr, damping.lambda, free.as_deref(), &mut step)
+                fac.step_free(damping.lambda, free.as_deref(), &mut step)
             } else {
-                fac.step(jsr, damping.lambda, &mut step)
+                fac.step(damping.lambda, &mut step)
             };
             if step.norm() <= o.xtol * (o.xtol + xs_norm) {
                 // after rejected capped trials, lambda was inflated by the retries: a tiny
