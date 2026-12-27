@@ -90,7 +90,7 @@ impl<'a> VarPro<'a> {
         }
         prob.separable_target(&self.theta, r.as_mut_slice(), &mut self.phi);
         // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
-        let Some((alpha, projection)) = projected_fit(&self.phi, r) else {
+        let Some((alpha, projection)) = projected_fit(&self.phi, r, self.dnl.ncols()) else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
@@ -191,6 +191,7 @@ impl Lsq for VarPro<'_> {
         }
         Ok(sse)
     }
+    #[inline]
     fn accept(&mut self) {
         if self.trial.is_some() {
             self.current = self.trial.take();
@@ -215,6 +216,7 @@ impl Lsq for VarPro<'_> {
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
+            Projection::Large(large) => large.project(&self.phi, &self.dnl, j),
             Projection::Normal(chol) => {
                 let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
                 j.copy_from(&self.dnl);

@@ -1,8 +1,10 @@
-//! Keeps each fitting function at a chosen place in its 64-byte block of memory. Without this,
-//! any code change moves them, which alone made fits up to 1% slower. Linux on x86-64 only.
+//! Keeps each fitting function at a chosen place in memory. Without this, any code change moves
+//! them, which alone made fits up to 1% slower. Linux on x86-64 only.
 
-/// Where in its block each function starts, and its name in the compiled library. A name that
-/// matches nothing leaves that function unpinned, which `tests/unit/test_rust_gate.py` rejects.
+/// Where each function starts, and its name in the compiled library: below 64, the place in its
+/// 64-byte block; from 64, the place in its 4096-byte page, which also undoes the growth of the
+/// functions before it. A name that matches nothing leaves that function unpinned, which
+/// `tests/unit/test_rust_gate.py` rejects.
 const FIT: [(u32, &str); 52] = [
     (48, "7problem*7Problem3new"),
     (32, "26extract_arguments_fastcall*9NoVarargs*Cs*_9symbfitrs"),
@@ -14,7 +16,7 @@ const FIT: [(u32, &str); 52] = [
     (48, "9drop_glueNtNtCs*_9symbfitrs4tape5Bound"),
     (48, "9drop_glueNtNtCs*_9symbfitrs7problem7Problem"),
     (0, "7solvers4core5solve*6varpro6VarPro"),
-    (32, "5Bound11output_into"),
+    (1248, "5Bound11output_into"),
     (32, "5Bound3new"),
     (48, "5Bound4eval"),
     (48, "7tracker*7Tracker6record"),
@@ -25,7 +27,7 @@ const FIT: [(u32, &str); 52] = [
     (0, "16___pymethod_fit__"),
     (32, "11finish_growCs*_9symbfitrs"),
     (16, "8LmFactor3new"),
-    (32, "8LmFactor4step"),
+    (2400, "8LmFactor4step"),
     (16, "6Matrix*8cholesky"),
     (16, "21IntoPyObjectConverter*6StringEIB1K_d*13wrap_into_ptr"),
     (32, "11shape_start9loss_over"),
@@ -48,8 +50,8 @@ const FIT: [(u32, &str); 52] = [
     (16, "5tuple*6python6Starts*7extract"),
     (48, "5tuple*6StringEIBG_d*13into_pyobject"),
     (48, "6VarPro*3Lsq8jacobian"),
-    (32, "6VarPro*3Lsq8residual"),
-    (32, "3Vec*6string6StringE*5Clone5clone"),
+    (4064, "6VarPro*3Lsq8residual"),
+    (3936, "3Vec*6string6StringE*5Clone5clone"),
     (48, "3VecdE*17into_bound_py_any"),
     (0, "12___rust_alloc"),
     (48, "19___rust_alloc_zeroed"),
@@ -68,10 +70,14 @@ fn main() {
     if target != "x86_64-linux" || var("CARGO_FEATURE_PYTHON").is_empty() || unreadable {
         return;
     }
-    let place = |(offset, name)| format!(". = ALIGN(64) + {offset}; *(.text.*{name}*)\n");
+    let place = |(at, name): (u32, &str)| {
+        let block = if at < 64 { 64 } else { 4096 };
+        format!(". = ALIGN({block}) + {at}; *(.text.*{name}*)\n")
+    };
     let functions: String = FIT.map(place).concat();
+    // The whole group starts at one place in its page too: the code before it grows.
     let script =
-        format!("SECTIONS {{ .text.fit : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;");
+        format!("SECTIONS {{ .text.fit ALIGN(4096) + 576 : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;");
     let path = var("OUT_DIR") + "/fit.ld";
     std::fs::write(&path, script).expect("write the linker script");
     println!("cargo:rustc-link-arg-cdylib=-T{path}");
