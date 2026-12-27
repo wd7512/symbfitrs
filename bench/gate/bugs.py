@@ -1,6 +1,6 @@
-"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330 and 351) or a wrong
-status (331). The guards check that a right start still ends right, and for 331 that a right
-answer still says converged.
+"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330, 351 and 314) or a
+wrong status (331). The guards check that a right start still ends right, and for 331 and 314
+that a right answer still says converged.
 
 All but the guards start unsolved and count towards S once fixed, so bringing a bug back
 lowers S. They are judged on quality only, never timed, and stay outside ``PANEL_SHA256``:
@@ -16,7 +16,7 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "0c2c387b3e2938f83a6c50649d650df05cf0194fa8f38ebdd6f881883430e276"
+SHA256 = "fa2ce5f9e1659c6d58a51105ff99c15ff415c4e2b211e5b8bec0d1abcc9c39cf"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -28,6 +28,92 @@ STEP_TOL = 0.04
 def _case(name, expr, x, y, p0, truth, target=1e-12, **extra):
     case = Case(f"bug/{name}", expr, x.tolist(), y.tolist(), p0, target, BUDGET_MS, truth=truth)
     return asdict(case) | extra
+
+
+def _leaps() -> list[dict]:
+    """Issue 314: the first step leaps far out, where the fit stops as "converged"."""
+    peak = np.linspace(-10.0, 10.0, 100)
+    # FitBenchmarking's gauss_exact: 12 decimals, so the far tails are 0, and Poisson weights.
+    gauss = np.round(5.0 * np.exp(-((peak + 3.0) ** 2) / 4.5), 12)
+    poisson = (1.0 / np.maximum(np.sqrt(gauss), 1e-8)).tolist()
+    bell = "a*exp(-(c - x)^2/(2*w^2))"
+    at = np.linspace(0.0, 16.0, 17)
+    tan = 140.0 * np.tan(0.15 * (1 - at / 16) - 0.25 * (at / 16))
+    # YFITU's weights, but with the zero's error kept at 0.01, not 1e-8: its weight of 1e8 made
+    # the outcome depend on the last bit of the data.
+    by_root = (1.0 / np.maximum(np.sqrt(np.abs(tan)), 1e-2)).tolist()
+    rise = np.linspace(0.3, 8.0, 60)
+    bump = np.linspace(0.0, 10.0, 60)
+    pulse = np.linspace(-8.0, 8.0, 80)
+    ramp = np.linspace(-5.0, 5.0, 60)
+    right = [5.0, -3.0, 1.5]
+    return [
+        _case(
+            "314-gauss",
+            bell,
+            peak,
+            gauss,
+            [1.0, -3.0, 14.0],
+            right,
+            target=1e-10,
+            weights=poisson,
+        ),
+        _case(
+            "314-tan",
+            "d*tan(a*(1 - x/16) + b*(x/16))",
+            at,
+            tan,
+            [0.6, -0.6, 20.0],
+            [0.15, -0.25, 140.0],
+            target=1e-10,
+            weights=by_root,
+            names=["a", "b", "d"],
+        ),
+        _case(
+            "314-hill",
+            "v*x^n/(k^n + x^n)",
+            rise,
+            10.0 * rise**2 / (2.5**2 + rise**2),
+            [4.1, 11.0, 12.5],
+            [10.0, 2.5, 2.0],
+            names=["v", "k", "n"],
+        ),
+        _case(
+            "314-flat-top",
+            "a*exp(-((x - c)/w)^4) + b",
+            bump,
+            4.0 * np.exp(-(((bump - 6.0) / 1.2) ** 4)) + 1.0,
+            [1.0, 1.4, 7.0, 2.1],
+            None,
+        ),
+        _case(
+            "314-sech",
+            "a/cosh((x - c)/w)^2 + b",
+            pulse,
+            3.0 / np.cosh((pulse + 2.0) / 1.2) ** 2 + 0.5,
+            [12.9, -9.4, 5.7, 0.4],
+            None,
+        ),
+        _case(
+            "314-tanh",
+            "a*tanh(k*(x - c)) + b",
+            ramp,
+            2.0 * np.tanh(3.0 * (ramp - 1.0)) + 1.0,
+            [7.7, 10.7, 4.0, 0.3],
+            None,
+        ),
+        _case(
+            "314-right",
+            bell,
+            peak,
+            gauss,
+            [5.1, -2.9, 1.6],
+            right,
+            target=1e-10,
+            weights=poisson,
+            converges=True,
+        ),
+    ]
 
 
 def cases() -> list[dict]:
@@ -184,6 +270,7 @@ def cases() -> list[dict]:
             param_tol=STEP_TOL,
         ),
     ]
+    rows += _leaps()
     if canonical(rows) != SHA256:
         raise ValueError("the bug cases changed: re-pin SHA256")
     return rows
