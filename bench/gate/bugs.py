@@ -1,5 +1,5 @@
-"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330, 351 and 314) or a
-wrong status (331). The guards check that a right start still ends right, and for 331 and 314
+"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330, 351, 314 and 368) or
+a wrong status (331). The guards check that a right start still ends right, and for 331 and 314
 that a right answer still says converged.
 
 All but the guards start unsolved and count towards S once fixed, so bringing a bug back
@@ -16,7 +16,7 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "fa2ce5f9e1659c6d58a51105ff99c15ff415c4e2b211e5b8bec0d1abcc9c39cf"
+SHA256 = "69b9392a5be08e230b90128c44eebbd9d9d01fce5ad1671e0a9fb41daef8c63c"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -113,6 +113,28 @@ def _leaps() -> list[dict]:
             weights=poisson,
             converges=True,
         ),
+    ]
+
+
+def _cancels() -> list[dict]:
+    """Issue 368: parts of the model cancel at a huge parameter, and the fit reports a loss of 0
+    for a wrong answer. The gate reads the reported loss, so only known parameters show it."""
+    u = np.linspace(-1.5, 2.0, 20)
+    w = np.cos(1.7 * np.arange(20))
+    x = np.array([u, w])
+    one = "(u/(1+w^2)-a/(1+w^2))*(c+exp(a))"
+    two = "(w/(1+u^2)-a/(1+u^2))*(c+exp(a))"
+
+    def row(name, expr, y, p0):
+        return _case(name, expr, x, y, p0, [-1.6, 1.7], variables=["u", "w"])
+
+    def value(p, q):
+        return (p / (1 + q**2) + 1.6 / (1 + q**2)) * (1.7 + np.exp(-1.6))
+
+    return [
+        row("368-first", one, value(u, w), [1.0, 1.0]),
+        row("368-second", two, value(w, u), [1.0, 1.0]),
+        row("368-right", one, value(u, w), [-1.5, 1.8]),
     ]
 
 
@@ -271,6 +293,7 @@ def cases() -> list[dict]:
         ),
     ]
     rows += _leaps()
+    rows += _cancels()
     if canonical(rows) != SHA256:
         raise ValueError("the bug cases changed: re-pin SHA256")
     return rows
