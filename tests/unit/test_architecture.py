@@ -30,8 +30,8 @@ TOP_LEVEL = {
 }
 BUDGETS = {
     "src/lib.rs": 40,
-    # +3 (#314): the leap retry's numbers.
-    "src/constants.rs": 33,
+    # +5 (#314): the leap retry's numbers.
+    "src/constants.rs": 35,
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
     # -74 (#330): the checks after a fit moved to finish.rs.
