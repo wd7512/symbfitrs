@@ -1,4 +1,4 @@
-"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330, 351, 314 and 368) or
+"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330, 351, 314, 368 and 374) or
 a wrong status (331). The guards check that a right start still ends right, and for 331 and 314
 that a right answer still says converged.
 
@@ -16,7 +16,7 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "69b9392a5be08e230b90128c44eebbd9d9d01fce5ad1671e0a9fb41daef8c63c"
+SHA256 = "f005f4bf9855de5511dcb961f8995f8299375de29055334af180e8951d8c7007"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -28,6 +28,39 @@ STEP_TOL = 0.04
 def _case(name, expr, x, y, p0, truth, target=1e-12, **extra):
     case = Case(f"bug/{name}", expr, x.tolist(), y.tolist(), p0, target, BUDGET_MS, truth=truth)
     return asdict(case) | extra
+
+
+def _absorbed() -> list[dict]:
+    """Issue 374: a linear parameter absorbs another one, which leaves nothing of that one's
+    column but rounding, and the fit ends "converged" with the rest unfitted."""
+    x = np.linspace(0.0, 5.0, 50)
+    decay = 2.0 * np.exp(-0.7 * (x - 1.0))
+    rise = np.linspace(0.2, 5.0, 60)
+    steep = 2.0 * (rise / 1.5) ** 1.3 + 1.0
+    off = [2.04, 0.69, 1.1]
+    return [
+        _case("374-shift", "a*exp(-b*(x - c))", x, decay, off, None),
+        _case("374-far", "a*exp(-b*(x - c))", x + 1000.0, decay, [2.04, 0.69, 1001.02], None),
+        _case("374-offset", "a*exp(-b*(x - c)) + d", x, decay + 0.5, off + [0.51], None),
+        _case(
+            "374-power",
+            "a*(x/c)^b + d",
+            rise,
+            steep,
+            [1.88, 1.44, 0.54, 1.07],
+            None,
+            names=["a", "c", "b", "d"],
+        ),
+        _case(
+            "374-right",
+            "a*exp(-b*x)",
+            x,
+            decay,
+            [3.5, 0.8],
+            [2.0 * float(np.exp(0.7)), 0.7],
+            converges=True,
+        ),
+    ]
 
 
 def _leaps() -> list[dict]:
@@ -294,6 +327,7 @@ def cases() -> list[dict]:
     ]
     rows += _leaps()
     rows += _cancels()
+    rows += _absorbed()
     if canonical(rows) != SHA256:
         raise ValueError("the bug cases changed: re-pin SHA256")
     return rows
