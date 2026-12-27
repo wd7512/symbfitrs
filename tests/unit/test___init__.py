@@ -103,3 +103,25 @@ def test_result_sets_every_dataclass_field():
     )
     assert set(vars(built)) == {f.name for f in dataclasses.fields(sf.FitResult)}
     assert repr(built) == repr(expected) and built.reason == "ftol" and built["a"] == 1.5
+
+
+@pytest.mark.parametrize(
+    "expr",
+    ["c*u+(w+f*w)*e", "p5*(p2*(p0*u+p1*v) + p4*(p3*w+w))"],
+)
+def test_loss_is_the_models_own_when_parts_cancel(expr):
+    u, v, w, y = np.random.default_rng(0).standard_normal((4, 20))
+    x = np.array([u, v, w])
+    params = [f"p{i}" for i in range(6)] if "p0" in expr else None
+    model = sf.compile(expr, variables=["u", "v", "w"], params=params)
+    result = model.fit(x, y)
+    assert result.loss == pytest.approx(np.mean((model.predict(x, result.params) - y) ** 2))
+
+
+def test_loss_is_the_models_own_under_large_weights():
+    x = np.array([np.linspace(-1.5, 2.0, 20), np.cos(1.7 * np.arange(20))])
+    model = sf.compile("(w/(1+a^2)+(b+a))*a", variables=["u", "w"])
+    y, weights = model.predict(x, [-1.5, 1.9]), np.full(20, 1e16)
+    result = model.fit(x, y, p0=[1.0, 1.0], weights=weights)
+    miss = (model.predict(x, result.params) - y) * weights
+    assert result.loss == pytest.approx(np.mean(miss**2))
