@@ -3,18 +3,34 @@ Implements a controller for symbfitrs (https://github.com/wd7512/symbfitrs).
 
 symbfitrs compiles a symbolic expression, so only problems whose model is
 available as a formula can be run: NIST equations, and the Mantid-format
-components that symbfitrs' own benchmark translates to SymPy. Every other
+components written out below. Every other
 problem raises IncompatibleProblemError in setup.
 """
 
-import os
-import time
+import re
 
 import numpy as np
 from fitbenchmarking.controllers.base_controller import Controller
 from fitbenchmarking.utils.exceptions import IncompatibleProblemError
 
 import symbfitrs
+
+# Mantid fit functions (from the Mantid documentation), as formulas.
+MANTID = {
+    "FlatBackground": "{A0}",
+    "LinearBackground": "{A0} + {A1}*x",
+    "Gaussian": "{Height}*exp(-(x - {PeakCentre})^2 / (2*{Sigma}^2))",
+    "GausDecay": "{A}*exp(-({Sigma}*x)^2)",
+    "GausOsc": "{A}*exp(-({Sigma}*x)^2 / 2)*cos(2*pi*{Frequency}*x + {Phi})",
+    "ExpDecayOsc": "{A}*exp(-{Lambda}*x)*cos(2*pi*{Frequency}*x + {Phi})",
+    "StretchExpMuon": "{A}*exp(-({Lambda}*x)^{Beta})",
+    "BackToBackExponential": (
+        "{I}*{A}*{B}*(exp({A}*({A}*{S}^2 + 2*x - 2*{X0})/2)"
+        "*erfc(sqrt(2)*({A}*{S}^2 + x - {X0})/(2*{S}))"
+        " + exp({B}*({B}*{S}^2 + 2*{X0} - 2*x)/2)"
+        "*erfc(sqrt(2)*({B}*{S}^2 + {X0} - x)/(2*{S}))) / (2*({A} + {B}))"
+    ),
+}
 
 # "default" is the library's out-of-the-box 5 ms budget; "converge" lets the
 # solver run until its own stopping rule fires (10 s safety cap).
@@ -86,7 +102,9 @@ class SymbfitrsController(Controller):
         self._bounds = None
         if self.value_ranges is not None:
             self._bounds = {
-                n: r for n, r in zip(self.par_names, self.value_ranges, strict=False) if r is not None
+                n: r
+                for n, r in zip(self.par_names, self.value_ranges, strict=False)
+                if r is not None
             }
 
     def fit(self):
@@ -95,10 +113,7 @@ class SymbfitrsController(Controller):
             weights = 1.0 / np.asarray(self.data_e, float)
         # Compiled here, not in setup, so that every timed run pays for it.
         expr, names = self._formula
-        start = time.perf_counter()
-        model = symbfitrs.compile(expr, ["x"], names)
-        self._compile_s = time.perf_counter() - start
-        self._result = model.fit(
+        self._result = symbfitrs.compile(expr, ["x"], names).fit(
             np.asarray(self.data_x, float),
             np.asarray(self.data_y, float),
             p0=self.initial_params,
@@ -109,9 +124,6 @@ class SymbfitrsController(Controller):
 
     def cleanup(self):
         r = self._result
-        if os.environ.get("COMPILE_LOG"):
-            with open(os.environ["COMPILE_LOG"], "a") as log:
-                print(self.problem.name, self.parameter_set, self.minimizer, self._compile_s, sep="\t", file=log)
         if not np.isfinite(r.loss):
             self.flag = 3
         elif r.status == "converged":
@@ -124,28 +136,36 @@ class SymbfitrsController(Controller):
 
 
 def _mantid_expression(problem, names):
-    """Rebuild the SymPy form of a Mantid-format function and print it."""
-    import sympy as sp
-
-    from bench.models.symbolic import expwerfc
-    from bench.suites.fitbenchmarking import X, parse_function
-
+    """The sum of a Mantid function's components, with parameters p0, p1, ..."""
     func = problem.additional_info.get("mantid_equation")
     if func is None:
         raise IncompatibleProblemError("symbfitrs: no function string")
-    expr, params, _, _ = parse_function(func)
-    by_name = {}
-    for s in params:
-        prefix, short = (
-            s.name.split("_", 1) if s.name.startswith("f") and "_" in s.name else ("", s.name)
-        )
-        by_name[f"{prefix}.{short}"] = s
-        by_name.setdefault(short, s)
-    missing = [n for n in names if n not in by_name]
-    if missing or len(names) != len(params):
-        raise IncompatibleProblemError(f"symbfitrs: parameter names differ {missing}")
-    safe = [sp.Symbol(f"p{i}") for i in range(len(names))]
-    expr = expr.subs({by_name[n]: p for n, p in zip(names, safe, strict=False)}, simultaneous=True)
-    expr = expr.subs(X, sp.Symbol("x"))
-    expr = expr.replace(expwerfc, lambda a, b: sp.exp(a) * sp.erfc(b))
-    return str(expr).replace("Abs(", "abs("), [s.name for s in safe]
+    if "ties=" in func or "constraints=" in func:
+        raise IncompatibleProblemError("symbfitrs: ties and constraints not handled")
+    components = [c for c in func.split(";") if c.strip()]
+    used = set()
+    terms = [
+        _term(c, f"f{i}." if len(components) > 1 else "", names, used)
+        for i, c in enumerate(components)
+    ]
+    if len(used) != len(names):
+        raise IncompatibleProblemError("symbfitrs: parameter names differ")
+    return " + ".join(f"({t})" for t in terms), [f"p{i}" for i in range(len(names))]
+
+
+def _term(component, prefix, names, used):
+    """One component as a formula, naming its parameter `prefix + name` as p<index>."""
+    kind = re.search(r"name\s*=\s*(\w+)", component)[1]
+
+    def parameter(name):
+        index = names.index(prefix + name)
+        used.add(index)
+        return f"p{index}"
+
+    if kind == "UserFunction":
+        formula, rest = re.search(r"Formula\s*=([^,]+),(.*)", component).groups()
+        own = {a.split("=")[0].strip() for a in rest.split(",") if "=" in a}
+        return re.sub(r"[A-Za-z_]\w*", lambda m: parameter(m[0]) if m[0] in own else m[0], formula)
+    if kind in MANTID:
+        return re.sub(r"\{(\w+)\}", lambda m: parameter(m[1]), MANTID[kind])
+    raise IncompatibleProblemError(f"symbfitrs: function {kind} has no formula")

@@ -1,19 +1,23 @@
 # symbfitrs inside FitBenchmarking
 
-[FitBenchmarking](https://github.com/fitbenchmarking/fitbenchmarking) `67bbc42` with
-symbfitrs 0.5.0 from PyPI as one of its solvers. Run 2026-12-26/27.
+```bash
+./run.sh ~/fitbench              # everything, about 5 hours
+./run.sh ~/fitbench Misra1a      # only problem files whose name contains a filter
+```
 
-Environment: conda `python=3.11 mantid=6.15 gsl`, FitBenchmarking installed editable with
-`fitbenchmarking.patch`, its solver extras, `pygsl`, `pyceres`, `theseus-ai`, RALFit built from
-source. Put `symbfitrs_controller.py` in `fitbenchmarking/controllers/`, set `PYTHONPATH` to this
-repository's root and `OMP_NUM_THREADS=1`.
+`run.sh` installs FitBenchmarking `67bbc42`, its solvers and symbfitrs from PyPI
+(`SYMBFITRS=x.y.z` picks the version), runs both passes and prints the report. It can be stopped
+and started again. Nothing else from this repository is used. A full run needs about 20 GB of disk.
 
-Run from a directory beside the FitBenchmarking clone (named `fb`):
+| File | What it does |
+|---|---|
+| `symbfitrs_controller.py` | symbfitrs as a FitBenchmarking solver |
+| `fitbenchmarking.patch` | registers it, and adds the `FRESH_START` timing switch |
+| `run.py`, `report.py`, `opts.ini` | run and score |
 
-1. Scores: `python isolate.py`, then `python analyse.py sets` (`results.txt`).
-2. Timing: in `fitbenchmarking/core/fitting_benchmarking.py` add
-   `setup=controller.prepare` to the `timeit.Timer` calls, then `python timing.py` and
-   `python speed.py` (`speed.txt`). Without this, GSL, Ceres and others start each repeat from
-   their previous answer.
-
-Compile time is inside the timed fit. Set `COMPILE_LOG` to a file to record it separately.
+- Compile time is inside the timed fit.
+- The patch also passes the Mantid function string to the solver, and stops GoFit failing on a
+  second run.
+- Scores come from FitBenchmarking as shipped. GSL, Ceres, Minuit and others start repeats from
+  their previous answer there, so the report also has a fresh-start pass.
+- MATLAB solvers, levmar and Paramonte are not installed, and SIF sets are not loaded.

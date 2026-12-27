@@ -13,6 +13,36 @@ index 70ecaae7..3473096a 100644
              if not self.cost_func.jacobian.use_default_jac:
                  self._options["jac"] = self.cost_func.jac_res
              xopt, status = regularisation(
+diff --git a/fitbenchmarking/core/fitting_benchmarking.py b/fitbenchmarking/core/fitting_benchmarking.py
+index 81151a8b..7253218f 100644
+--- a/fitbenchmarking/core/fitting_benchmarking.py
++++ b/fitbenchmarking/core/fitting_benchmarking.py
+@@ -570,6 +570,9 @@ class Fit:
+             controller.problem.multifit and controller.software != "mantid"
+         )
+ 
++        # FRESH_START: set the solver up again, untimed, before every run.
++        fresh = controller.prepare if os.environ.get("FRESH_START") else "pass"
++
+         try:
+             with self._grabbed_output:
+                 if combine_datasets:
+@@ -579,13 +582,13 @@ class Fit:
+                 if tracker:
+                     tracker.start_task()
+                     tracker_started = True
+-                    runtimes = timeit.Timer(stmt=controller.execute).repeat(
++                    runtimes = timeit.Timer(stmt=controller.execute, setup=fresh).repeat(
+                         num_runs, 1
+                     )
+                     energy = tracker.stop_task().energy_consumed / num_runs
+                     tracker_stopped = True
+                 else:
+-                    runtimes = timeit.Timer(stmt=controller.execute).repeat(
++                    runtimes = timeit.Timer(stmt=controller.execute, setup=fresh).repeat(
+                         num_runs, 1
+                     )
+                 controller.cleanup()
 diff --git a/fitbenchmarking/parsing/mantiddev_parser.py b/fitbenchmarking/parsing/mantiddev_parser.py
 index 508bb500..84befbb2 100644
 --- a/fitbenchmarking/parsing/mantiddev_parser.py
