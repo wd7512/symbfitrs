@@ -30,8 +30,8 @@ TOP_LEVEL = {
 }
 BUDGETS = {
     "src/lib.rs": 40,
-    # +1 (#368): limits for fits whose parts cancel.
-    "src/constants.rs": 32,
+    # +4 (#368): limits for fits whose parts cancel.
+    "src/constants.rs": 34,
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
     # -74 (#330): the checks after a fit moved to finish.rs.
