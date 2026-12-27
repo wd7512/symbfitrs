@@ -22,7 +22,7 @@ use crate::tracker::Tracker;
 
 /// Fit `prob` from `theta0` under `tr`'s deadline.
 pub fn fit(prob: &mut Problem, theta0: &[f64], tr: &mut Tracker) -> Status {
-    crate::finish::fit_checked(prob, theta0, tr, &Opts::default())
+    crate::parts::fit_true(prob, theta0, tr, &Opts::default())
 }
 
 /// One solve with options. A bound on a linear parameter turns variable projection off;

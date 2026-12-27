@@ -7,9 +7,7 @@ use std::borrow::Cow;
 use nalgebra::DMatrix;
 
 use crate::bends::use_bends;
-use crate::constants::{
-    CLOSE, GOOD_FIT, HUGE, NEAR, NUDGE, PARTS_NFEV, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING,
-};
+use crate::constants::{GOOD_FIT, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
 use crate::fit::fit_with;
 use crate::jumps::search_jumps;
 use crate::problem::Problem;
@@ -60,7 +58,7 @@ pub(crate) fn fit_checked(
         // From here on every parameter is fitted by the model's own derivatives, which is what
         // any step limit does.
         opts.to_mut().step_limit.get_or_insert(f64::INFINITY);
-        status = check_jumps(prob, theta0, tr, &opts, true).unwrap_or(status);
+        status = check_jumps(prob, theta0, tr, &opts).unwrap_or(status);
         status = search_jumps(prob, tr, &opts, status);
     }
     if tiny && status == Status::Converged {
@@ -69,20 +67,6 @@ pub(crate) fn fit_checked(
     if prob.checks.2 {
         status = use_bends(prob, tr, &opts, status);
     }
-    if !prob.lin.is_empty() && huge(prob, tr) {
-        // The linear solve reads the model in parts, which round unlike the whole when a
-        // parameter is huge. Then fit the model itself.
-        opts.to_mut().step_limit.get_or_insert(f64::INFINITY);
-        // Parts that cancel can crawl for ever, so these fits get bounded work.
-        let user = tr.max_nfev;
-        let cap = tr.nfev + PARTS_NFEV * (prob.p + 1);
-        tr.max_nfev = Some(user.map_or(cap, |n| n.min(cap)));
-        status = check_jumps(prob, theta0, tr, &opts, false).unwrap_or(status);
-        tr.max_nfev = user;
-        if status == Status::Limit("max_nfev") && user.is_none_or(|n| tr.nfev < n) {
-            status = Status::Stalled;
-        }
-    }
     let solved = matches!(tr.reason, "exact" | "linear");
     if prob.checks.1 && status == Status::Converged && !solved && flat(prob, tr, &opts) {
         status = Status::Stalled;
@@ -90,26 +74,10 @@ pub(crate) fn fit_checked(
     status
 }
 
-/// Whether a parameter is far larger than the data.
-fn huge(prob: &Problem, tr: &Tracker) -> bool {
-    let largest = tr
-        .best_theta
-        .iter()
-        .flatten()
-        .fold(0.0_f64, |m, p| m.max(p.abs()));
-    // The data is read only for a fit that could be past the limit.
-    largest > HUGE && {
-        // Parameters are on the scale of y, whatever the weights.
-        let y = prob.raw_y.as_ref().unwrap_or(&prob.y_eff);
-        let size = y.iter().map(|y| y * y).sum::<f64>() * prob.inv_scale;
-        largest > HUGE * (1.0 + size.sqrt())
-    }
-}
-
 /// Whether some parameter changes no prediction: 1% either way, the loss stays the same. Such a
 /// fit can't tell that it is at a minimum.
 #[cold]
-fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
+pub(crate) fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
     let Some(best) = &tr.best_theta else {
         return false;
     };
@@ -184,6 +152,17 @@ pub(crate) fn better(prob: &Problem, tr: &mut Tracker, before: f64, reason: &'st
     better
 }
 
+/// Make `guess`, with its true `sse`, the only answer so far.
+#[inline(always)]
+pub(crate) fn forget(tr: &mut Tracker, guess: &[f64], sse: f64) {
+    tr.best_theta = None;
+    tr.best_loss = f64::INFINITY;
+    tr.hist_t_ms.clear();
+    tr.hist_loss.clear();
+    tr.trace.iter_mut().for_each(Vec::clear);
+    tr.record(guess, sse);
+}
+
 /// A parameter inside step, sign or wrap is solved as linear: fast and exact when the data
 /// cross no jump, but with the wrong loss when they do. Unless that answer is right and good,
 /// it and `theta0` both start a fit of the real model.
@@ -192,7 +171,6 @@ fn check_jumps(
     theta0: &[f64],
     tr: &mut Tracker,
     opts: &Opts,
-    jumps: bool,
 ) -> Option<Status> {
     let guess = tr.best_theta.clone().unwrap_or_else(|| theta0.to_vec());
     let mut buffer = vec![0.0; prob.m];
@@ -205,21 +183,11 @@ fn check_jumps(
     let off = (loss.sqrt() - tr.best_loss.sqrt()).abs();
     let right = off <= SAME_FIT * spread.sqrt() + rounding;
     let good = loss <= GOOD_FIT * spread + rounding * rounding;
-    if !jumps && (right || off <= CLOSE * loss.sqrt()) {
-        // Nothing to fit again: only the number was off.
-        tr.best_loss = loss;
-        return None;
-    }
     if right && good && prob.residual(theta0, &mut buffer) >= sse {
         return None;
     }
     if !right {
-        tr.best_theta = None;
-        tr.best_loss = f64::INFINITY;
-        tr.hist_t_ms.clear();
-        tr.hist_loss.clear();
-        tr.trace.iter_mut().for_each(Vec::clear);
-        tr.record(&guess, sse);
+        forget(tr, &guess, sse);
     }
     let (reason, before) = (tr.reason, tr.best_loss);
     let mut again = fit_with(prob, theta0, tr, opts);
@@ -227,11 +195,5 @@ fn check_jumps(
     if !right && tr.best_theta.as_ref() == Some(&guess) {
         again = fit_with(prob, &guess, tr, opts);
     }
-    // A fit whose number was only a little off keeps its status, unless the new one is better.
-    let keep = if jumps {
-        right
-    } else {
-        off <= NEAR * loss.sqrt()
-    };
-    (better(prob, tr, before, reason) || !keep).then_some(again)
+    (better(prob, tr, before, reason) || !right).then_some(again)
 }

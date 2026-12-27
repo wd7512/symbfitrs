@@ -40,8 +40,10 @@ BUDGETS = {
     # +2 (owner-approved, #351): then look for the place of a jump.
     # +41 (owner-approved, #331): a parameter that changes no prediction.
     # +5 (coordinator-approved, #331): fits without a bend skip the bend retry.
-    # +35 (#368): check the loss against the model itself when a parameter is huge.
-    "src/finish.rs": 193,
+    # +4 (#368): a reset shared with the check of parts.
+    "src/finish.rs": 162,
+    # The loss check for models solved in parts (#368).
+    "src/parts.rs": 77,
     # Moving an unused abs, max, min or where back into the data (#331).
     "src/bends.rs": 187,
     # The search for the place of a jump (owner-approved, #351).
