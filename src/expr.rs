@@ -442,53 +442,52 @@ impl Graph {
         linear
     }
 
-    /// The `nonlinear` parameters (as positions in that list) that the linear ones absorb: each
-    /// basis function is a factor free of the data times one free of the parameter, as `c` in
+    /// The positions in `nonlinear` of the parameters that the linear ones absorb: each basis
+    /// function is a factor free of the data times one free of the parameter, as `c` in
     /// `a*exp(-b*(x-c))`. After projection nothing of their column is left but rounding.
-    fn absorbed(&self, offset: Id, bases: &[Id], nonlinear: &[usize], n: usize) -> Vec<usize> {
-        let deps = self.depends(n);
-        let mut data: Vec<bool> = Vec::with_capacity(self.nodes.len());
-        for node in &self.nodes {
-            let mut on = matches!(node, Node::Var(_));
-            node.visit_args(|a| on |= data[a as usize]);
-            data.push(on);
-        }
-        let hits = |id: Id, q: usize| deps[id as usize][q / 64] >> (q % 64) & 1 == 1;
-        let absorbed = |&q: &usize| {
-            let used = |id: Id| hits(id, q);
-            !used(offset)
-                && bases.iter().any(|&b| used(b))
+    fn absorbed(&self, offset: Id, bases: &[Id], nonlinear: &[usize]) -> Vec<usize> {
+        let data = self.reaches(|node| matches!(node, Node::Var(_)));
+        let absorbed = |i: &usize| {
+            let q = nonlinear[*i] as u32;
+            let used = self.reaches(|node| matches!(node, Node::Param(p) if *p == q));
+            !used[offset as usize]
+                && bases.iter().any(|&b| used[b as usize])
                 && bases.iter().all(|&b| self.splits(b, &used, &data, false))
         };
-        (0..nonlinear.len())
-            .filter(|&i| absorbed(&nonlinear[i]))
-            .collect()
+        (0..nonlinear.len()).filter(absorbed).collect()
     }
 
-    /// Whether `id` is a part free of the data times (or, under an exponential, `plus`) a part
-    /// free of the parameter that `used` tells of.
-    fn splits(&self, id: Id, used: &dyn Fn(Id) -> bool, data: &[bool], plus: bool) -> bool {
-        let free = |id: Id| !used(id) && !data[id as usize];
-        let both = |a, b| self.splits(a, used, data, plus) && self.splits(b, used, data, plus);
-        if !used(id) || !data[id as usize] {
+    /// Whether each node is, or is computed from, a `leaf`.
+    fn reaches(&self, leaf: impl Fn(&Node) -> bool) -> Vec<bool> {
+        let mut out: Vec<bool> = Vec::with_capacity(self.nodes.len());
+        for node in &self.nodes {
+            let mut on = leaf(node);
+            node.visit_args(|a| on |= out[a as usize]);
+            out.push(on);
+        }
+        out
+    }
+
+    /// Whether `id` is a part free of the data times (under an exponential, `sum`: plus) a part
+    /// free of the parameter that `used` marks.
+    fn splits(&self, id: Id, used: &[bool], data: &[bool], sum: bool) -> bool {
+        let go = |id, sum| self.splits(id, used, data, sum);
+        let free = |id: Id| !used[id as usize] && !data[id as usize];
+        if !used[id as usize] || !data[id as usize] {
             return true;
         }
         match self.nodes[id as usize] {
-            Node::Un(Un::Neg, a) => self.splits(a, used, data, plus),
-            Node::Bin(Bin::Add | Bin::Sub, a, b) if plus => both(a, b),
-            Node::Bin(Bin::Mul | Bin::MulZ, a, b) if plus => {
-                (free(a) && self.splits(b, used, data, true))
-                    || (free(b) && self.splits(a, used, data, true))
+            Node::Un(Un::Neg, a) => go(a, sum),
+            Node::Bin(Bin::Add | Bin::Sub, a, b) => sum && go(a, true) && go(b, true),
+            Node::Bin(Bin::Mul | Bin::MulZ, a, b) if sum => {
+                free(a) && go(b, true) || free(b) && go(a, true)
             }
-            Node::Bin(Bin::Div, a, b) if plus => free(b) && self.splits(a, used, data, true),
-            _ if plus => false,
-            Node::Bin(Bin::Mul | Bin::MulZ | Bin::Div, a, b) => both(a, b),
-            Node::Un(Un::Sqrt, a) | Node::PowI(a, _) => self.splits(a, used, data, false),
-            Node::Un(Un::Exp, a) => self.splits(a, used, data, true),
-            Node::Bin(Bin::Pow, a, b) => {
-                (free(b) && self.splits(a, used, data, false))
-                    || (free(a) && self.splits(b, used, data, true))
-            }
+            Node::Bin(Bin::Div, a, b) if sum => free(b) && go(a, true),
+            _ if sum => false,
+            Node::Bin(Bin::Mul | Bin::MulZ | Bin::Div, a, b) => go(a, false) && go(b, false),
+            Node::Bin(Bin::Pow, a, b) => free(b) && go(a, false) || free(a) && go(b, true),
+            Node::Un(Un::Sqrt, a) | Node::PowI(a, _) => go(a, false),
+            Node::Un(Un::Exp, a) => go(a, true),
             _ => false,
         }
     }
@@ -900,7 +899,7 @@ pub fn compile(
     let head = outs.len();
     let nonlinear: Vec<usize> = (0..n).filter(|j| !linear.contains(j)).collect();
     let absorbed = sep.as_ref().map_or_else(Vec::new, |(_, values)| {
-        g.absorbed(values[0], &values[1..], &nonlinear, n)
+        g.absorbed(values[0], &values[1..], &nonlinear)
     });
     outs.extend((0..n).filter(|j| !linear.contains(j)).map(|j| grads[j]));
     let (split, split_at) = g.split_program(&outs, head);

@@ -6,7 +6,8 @@ not listed here.
 ## Unreleased
 
 - When a linear parameter absorbs another, as `a` does `c` in `a*exp(-b*(x-c))`, the fit ended
-  `converged` with the other parameters unfitted. The absorbed one now stays at its start (#374).
+  `converged` with the other parameters unfitted. The absorbed one is now returned at its
+  start value, since the data can't determine it (#374).
 
 ## 0.5.0 (2026-12-25)
 

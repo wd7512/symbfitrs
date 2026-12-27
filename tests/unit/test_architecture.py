@@ -86,8 +86,8 @@ BUDGETS = {
     "src/tanh_init.rs": 267,
     # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
     # +3 (coordinator-approved): the split tape, so derivatives reuse the values.
-    # +50 (#374): spotting the parameters that the linear ones absorb.
-    "src/expr.rs": 821,
+    # +47 (#374): spotting the parameters that the linear ones absorb.
+    "src/expr.rs": 818,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
