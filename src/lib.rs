@@ -11,6 +11,7 @@
 //! * [`driver`]   single fits and threaded batches of (expression, data) jobs
 
 mod bends;
+mod blocked;
 pub mod constants;
 pub mod driver;
 pub mod expr;
