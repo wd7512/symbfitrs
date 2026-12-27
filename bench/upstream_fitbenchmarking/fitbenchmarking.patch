@@ -1,0 +1,57 @@
+diff --git a/fitbenchmarking/controllers/gofit_controller.py b/fitbenchmarking/controllers/gofit_controller.py
+index 70ecaae7..3473096a 100644
+--- a/fitbenchmarking/controllers/gofit_controller.py
++++ b/fitbenchmarking/controllers/gofit_controller.py
+@@ -126,8 +126,8 @@ class GOFitController(Controller):
+                 **self._options,
+             )
+         elif self.minimizer == "regularisation":
+-            del self._options["eps_r"]
+-            del self._options["samples"]
++            self._options.pop("eps_r", None)
++            self._options.pop("samples", None)
+             if not self.cost_func.jacobian.use_default_jac:
+                 self._options["jac"] = self.cost_func.jac_res
+             xopt, status = regularisation(
+diff --git a/fitbenchmarking/parsing/mantiddev_parser.py b/fitbenchmarking/parsing/mantiddev_parser.py
+index 508bb500..84befbb2 100644
+--- a/fitbenchmarking/parsing/mantiddev_parser.py
++++ b/fitbenchmarking/parsing/mantiddev_parser.py
+@@ -40,6 +40,9 @@ class MantidDevParser(FitbenchmarkParser):
+         Sets any additional info for a fitting problem.
+         """
+         super()._set_additional_info()
++        self.fitting_problem.additional_info["mantid_equation"] = (
++            self._entries["function"]
++        )
+ 
+     def _dense_jacobian(self) -> Callable | None:
+         """
+diff --git a/fitbenchmarking/utils/options.py b/fitbenchmarking/utils/options.py
+index f616ef07..67ad22a7 100644
+--- a/fitbenchmarking/utils/options.py
++++ b/fitbenchmarking/utils/options.py
+@@ -196,6 +196,7 @@ class Options:
+         "scipy_leastsq": ["lm-leastsq"],
+         "scipy_go": ["differential_evolution", "shgo", "dual_annealing"],
+         "theseus": ["Levenberg_Marquardt", "Gauss-Newton"],
++        "symbfitrs": ["symbfitrs-default", "symbfitrs-converge"],
+     }
+     VALID_FITTING = {
+         "algorithm_type": [
+@@ -239,6 +240,7 @@ class Options:
+             "scipy_leastsq",
+             "scipy_go",
+             "theseus",
++            "symbfitrs",
+         ],
+         "jac_method": [
+             "best_available",
+@@ -338,6 +340,7 @@ class Options:
+     }
+ 
+     DEFAULT_MINIMIZERS = {
++        "symbfitrs": ["symbfitrs-default", "symbfitrs-converge"],
+         "aoclda": [
+             "gn",
+             "gn_reg",

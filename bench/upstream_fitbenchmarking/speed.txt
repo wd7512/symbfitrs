@@ -1,0 +1,40 @@
+fits 136
+## symbfitrs/symbfitrs-default solved 129
+aoclda/gn                            solved 107  median   21.4x  faster 105/105 CUTEst:391.59(1/1) NIST:8.83(46/46) Poisson:99.36(3/3) simple_tests:20.62(14/14) spectra:1394.58(41/41)
+bumps/lm-bumps                       solved 124  median   87.6x  faster 120/120 CUTEst:19.86(1/1) NIST:69.08(46/46) Neutron:216.97(13/13) Poisson:120.71(3/3) simple_tests:97.89(16/16) spectra:87.57(41/41)
+ceres/Dogleg                         solved 108  median  175.7x  faster 107/107 CUTEst:338.84(1/1) NIST:87.64(46/46) Poisson:1247.33(3/3) simple_tests:195.19(16/16) spectra:216.83(41/41)
+ceres/Levenberg_Marquardt            solved 105  median   52.5x  faster 104/104 NIST:22.50(45/45) Poisson:122.57(3/3) simple_tests:76.89(15/15) spectra:57.96(41/41)
+galahad/nls                          solved  62  median   21.7x  faster  60/ 60 NIST:10.59(33/33) Poisson:58.06(3/3) simple_tests:48.17(18/18) spectra:230.23(6/6)
+gsl/lmder                            solved 110  median   14.8x  faster 106/106 CUTEst:7.93(1/1) NIST:3.79(46/46) Poisson:57.14(2/2) simple_tests:14.87(16/16) spectra:18.00(41/41)
+gsl/lmsder                           solved 111  median   15.0x  faster 107/107 CUTEst:7.38(1/1) NIST:4.11(46/46) Poisson:56.14(3/3) simple_tests:15.62(16/16) spectra:17.95(41/41)
+lmfit/leastsq                        solved 120  median   47.0x  faster 117/117 CUTEst:7.34(1/1) NIST:22.17(45/45) Neutron:204.70(11/11) Poisson:70.98(3/3) simple_tests:53.10(16/16) spectra:51.81(41/41)
+mantid/Levenberg-Marquardt           solved 122  median   14.3x  faster 118/118 CUTEst:45.38(1/1) NIST:42.40(46/46) Neutron:8.11(11/11) Poisson:11.35(3/3) simple_tests:28.63(16/16) spectra:4.47(41/41)
+minuit/migrad                        solved  81  median  115.8x  faster  80/ 80 CUTEst:17.62(1/1) NIST:24.41(21/21) Neutron:4806.95(8/8) Poisson:392.56(3/3) simple_tests:46.77(6/6) spectra:119.82(41/41)
+ralfit/gn                            solved 107  median   19.5x  faster 105/105 CUTEst:292.97(1/1) NIST:5.09(46/46) Poisson:130.85(3/3) simple_tests:18.68(14/14) spectra:1528.21(41/41)
+scipy_leastsq/lm-leastsq             solved 109  median   19.9x  faster 106/106 CUTEst:5.03(1/1) NIST:5.63(45/45) Poisson:34.37(3/3) simple_tests:28.09(16/16) spectra:25.13(41/41)
+scipy_ls/lm-scipy                    solved 110  median   23.3x  faster 107/107 CUTEst:7.28(1/1) NIST:9.60(46/46) Poisson:30.80(3/3) simple_tests:24.42(16/16) spectra:25.99(41/41)
+scipy_ls/trf                         solved 111  median   30.4x  faster 108/108 CUTEst:17.21(1/1) NIST:20.57(47/47) Poisson:40.88(3/3) simple_tests:39.21(16/16) spectra:30.61(41/41)
+## symbfitrs/symbfitrs-converge solved 129
+aoclda/gn                            solved 107  median   22.2x  faster 105/105 CUTEst:402.09(1/1) NIST:8.83(46/46) Poisson:103.70(3/3) simple_tests:21.97(14/14) spectra:1465.08(41/41)
+bumps/lm-bumps                       solved 124  median   91.5x  faster 120/120 CUTEst:20.39(1/1) NIST:66.41(46/46) Neutron:225.28(13/13) Poisson:120.56(3/3) simple_tests:109.11(16/16) spectra:91.68(41/41)
+ceres/Dogleg                         solved 108  median  173.2x  faster 107/107 CUTEst:347.92(1/1) NIST:89.20(46/46) Poisson:1245.76(3/3) simple_tests:216.35(16/16) spectra:222.39(41/41)
+ceres/Levenberg_Marquardt            solved 105  median   55.3x  faster 104/104 NIST:23.91(45/45) Poisson:129.63(3/3) simple_tests:73.70(15/15) spectra:60.11(41/41)
+galahad/nls                          solved  62  median   22.8x  faster  60/ 60 NIST:10.35(33/33) Poisson:61.41(3/3) simple_tests:53.64(18/18) spectra:231.97(6/6)
+gsl/lmder                            solved 110  median   16.7x  faster 106/106 CUTEst:8.15(1/1) NIST:3.88(46/46) Poisson:58.23(2/2) simple_tests:15.70(16/16) spectra:18.57(41/41)
+gsl/lmsder                           solved 111  median   16.0x  faster 107/107 CUTEst:7.58(1/1) NIST:4.25(46/46) Poisson:56.07(3/3) simple_tests:16.97(16/16) spectra:18.57(41/41)
+lmfit/leastsq                        solved 120  median   49.0x  faster 117/117 CUTEst:7.53(1/1) NIST:21.73(45/45) Neutron:218.55(11/11) Poisson:74.09(3/3) simple_tests:59.31(16/16) spectra:53.68(41/41)
+mantid/Levenberg-Marquardt           solved 122  median   15.9x  faster 118/118 CUTEst:46.60(1/1) NIST:43.29(46/46) Neutron:8.53(11/11) Poisson:11.85(3/3) simple_tests:29.79(16/16) spectra:4.60(41/41)
+minuit/migrad                        solved  81  median  119.2x  faster  80/ 80 CUTEst:18.09(1/1) NIST:26.16(21/21) Neutron:5172.74(8/8) Poisson:392.06(3/3) simple_tests:51.84(6/6) spectra:122.74(41/41)
+ralfit/gn                            solved 107  median   20.4x  faster 105/105 CUTEst:300.83(1/1) NIST:5.25(46/46) Poisson:130.69(3/3) simple_tests:19.76(14/14) spectra:1562.80(41/41)
+scipy_leastsq/lm-leastsq             solved 109  median   21.7x  faster 106/106 CUTEst:5.16(1/1) NIST:6.19(45/45) Poisson:34.33(3/3) simple_tests:29.92(16/16) spectra:26.04(41/41)
+scipy_ls/lm-scipy                    solved 110  median   24.4x  faster 107/107 CUTEst:7.47(1/1) NIST:9.58(46/46) Poisson:30.76(3/3) simple_tests:26.16(16/16) spectra:26.62(41/41)
+scipy_ls/trf                         solved 111  median   31.2x  faster 108/108 CUTEst:17.67(1/1) NIST:21.30(47/47) Poisson:43.24(3/3) simple_tests:39.82(16/16) spectra:31.86(41/41)
+## unsolved in this pass
+CUTEst__YFITU_dat YFITU 268.5706409999858 3.383392270304224e-14 lmfit/leastsq
+Mantid_System_Test_Data__spectrum_7 osi97935_graphite002_red.nxs(Spectrum 07 24270.924229781347 1890.494776695317 ralfit/gn
+Muon__Muon_67068_coadd_67108_long EMU 67068 coadd 67108 39769.36723892972 806.1289506705644 mantid/Levenberg-Marquardt
+Neutron__ENGINX193749_calibration_peak5 ENGINX 193749 calibration, spectrum 651, 15.199290179340995 14.599059434995633 galahad/nls
+Neutron__ENGINX193749_calibration_peak6 ENGINX 193749 calibration, spectrum 651, 25.311645150256915 23.535484000605848 bumps/lm-bumps
+simple_tests__gauss_exact-fba_txt gauss-exact-fba 93.0584740586628 4.283268584885327e-10 gsl/lmder
+simple_tests__gauss_exact_dat gauss_exact, Start 2 93.0584740586628 4.283268555513195e-10 gsl/lmsder
+not run [('Muon__Muon_EMU_73673', 'EMU 73673'), ('Neutron__ENGINX193749_calibration_peak23', 'ENGINX 193749 calibration, spectrum 651, peak 23'), ('Neutron__ENGINX236516_vanadium_bank1_10brk', 'ENGINX 236516 vanadium, bank 1, 10 brk'), ('Neutron__ENGINX236516_vanadium_bank1_20brk', 'ENGINX 236516 vanadium, bank 1, 30 brk')]
