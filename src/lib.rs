@@ -32,3 +32,9 @@ pub mod tape;
 pub mod tracker;
 
 pub use driver::{compile, fit_many, CompiledModel as Model, Data, FitJob, FitOptions, FitResult};
+
+/// Unused. Moves code around, for one trial of the gate against a different build.
+#[unsafe(no_mangle)]
+pub extern "C" fn symbfitrs_trial_probe(x: f64) -> f64 {
+    (x * 1.5).sin().exp()
+}
