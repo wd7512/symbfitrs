@@ -81,7 +81,8 @@ BUDGETS = {
     "src/solvers/core.rs": 254,
     "src/solvers/varpro.rs": 220,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
-    "src/spectral.rs": 368,
+    # +5: short runs try subspace iteration only when the data is smooth.
+    "src/spectral.rs": 373,
     "src/shape_start.rs": 570,
     "src/tanh_init.rs": 267,
     # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
