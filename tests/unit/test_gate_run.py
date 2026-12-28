@@ -287,3 +287,16 @@ def test_m_is_the_panel_cases_alone(monkeypatch):
     result = timing.one_pass("A", "B", timed, 0)
     assert result["log_m"] == 0.0
     assert result["cases"]["area/sparse/p60-n1-0"] == pytest.approx(math.log(0.5))
+
+
+@pytest.mark.parametrize(
+    ("overall", "areas", "test"),
+    [
+        (1.0, {}, "gainer"),  # only the speed claim failed
+        (1.0, {"sparse": 0.98}, "non_regression"),
+        (0.99, {}, "non_regression"),
+    ],
+)
+def test_a_slowdown_under_speed_mode_is_recorded_as_one(overall, areas, test):
+    out = _combine([_with_areas(overall, **areas)] * 8, "speed")
+    assert out["result"] == "fail" and out["timing"]["test"] == test

@@ -210,6 +210,10 @@ def combine(summaries: list[dict]) -> dict:
     }
     judged = out["timing"]["areas"] if first["stage"] == "ltc" else {}
     low = [f"{k} {v:.4f}" for k, v in judged.items() if v < timing["area_m"]]
+    # A failed speed claim may be tried again under another mode; a measured slowdown may not
+    # (ledger.failed), so it is recorded as the test it broke.
+    if result == "fail" and (low or math.exp(mean) < timing["pass_m"]):
+        out["timing"]["test"] = "non_regression"
     out["failures"] = (
         [f"{test} test failed: pooled M {math.exp(mean):.4f} over {n} runners"]
         + [f"area below {timing['area_m']}: {', '.join(low)}"] * bool(low)
