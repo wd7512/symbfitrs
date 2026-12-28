@@ -19,7 +19,7 @@ calibrated = true
 # beyond an early limit decides at once; in between, `machines` more run and pass_m decides.
 machines = 4
 pass_m = 0.998
-early_pass_m = 0.9995
+early_pass_m = 1.05
 early_fail_m = 0.9965
 # Every area of the competitive map (pool.area) also needs pooled M >= area_m. Looser than
 # pass_m, because an area has far fewer timings than the whole panel.
