@@ -43,7 +43,7 @@ from .quality import DEADLINE_MULT, compare, outcomes, signature
 from .timing import ORDERS, one_pass, summarise
 from .workers import ask, worker, write_cases
 
-MODES = ("speed", "accuracy", "feature", "simplify")
+MODES = ("speed", "accuracy", "feature", "simplify", "memory")
 
 
 @dataclass(frozen=True)
@@ -214,8 +214,8 @@ def quality_failures(mode, q, delta_loc):
     rise = q["s_cand"] - q["s_base"] - len(stuck & set(q.get("gained", ())))
     if mode == "accuracy" and rise <= 0:
         failures.append(f"accuracy mode needs S to rise ({q['s_base']} -> {q['s_cand']})")
-    if mode == "speed" and q["runtime_base"] == q["runtime_cand"]:
-        failures.append("speed mode needs a code change; the build is byte-identical")
+    if mode in ("speed", "memory") and q["runtime_base"] == q["runtime_cand"]:
+        failures.append(f"{mode} mode needs a code change; the build is byte-identical")
     if mode == "simplify" and (delta_loc is None or delta_loc >= 0):
         failures.append(f"simplify mode needs production lines to fall (change {delta_loc})")
     return failures
@@ -278,6 +278,8 @@ def decide(args, log=print) -> dict:
             summary["memory"] = memory.measure(args.base_python, cand_python, timed)
             summary["memory_s"] = time.perf_counter() - start
         failures = quality_failures(args.mode, q, summary["delta_loc"])
+        if args.mode == "memory" and args.stage == "ltc":
+            failures += memory.claim(summary["memory"])
     summary["quality"] = q
     if part:
         summary["part"] = part

@@ -42,6 +42,13 @@ passes = 30
 [timing.ltc]
 passes = 10
 
+# `Gate: memory` (memory.claim): one scenario must use `fall` and `floor_mb` less peak memory,
+# none more than `rise` and `floor_mb` more. Hosted identical builds differ by up to 3%.
+[memory]
+fall = 0.10
+rise = 0.05
+floor_mb = 5
+
 [prerelease]
 # Full-workload sign test (owner, 2026-12-09: DECISIONS_0_3_0.md §5.3): one-sided, overall
 # test blocks, per-stratum tests are reported only.

@@ -309,3 +309,25 @@ def test_memory_scenarios_find_their_cases_and_a_worker_reports_its_peak(tmp_pat
     small = scenarios["small_queue8"][0][:2]
     casefile = write_cases(small, tmp_path / "cases.json")
     assert memory.peak_mb(sys.executable, casefile, 8, 2) > 10
+
+
+@pytest.mark.parametrize(
+    ("measured", "reasons"),
+    [
+        ({"a": (100, 100), "b": (100, 102)}, 1),  # identical code, within noise
+        ({"a": (200, 180)}, 0),
+        ({"a": (40, 35.5)}, 1),  # 11%, but under 5 MB
+        ({"a": (200, 181)}, 1),  # over 5 MB, but under 10%
+        ({"a": (200, 150), "b": (100, 106)}, 1),  # a saving does not pay for a rise
+        ({"a": (200, 150), "b": (40, 44)}, 0),  # 10% up, but under 5 MB
+    ],
+)
+def test_memory_mode_needs_a_saving_and_no_rise(measured, reasons):
+    table = {name: {"base": b, "cand": c} for name, (b, c) in measured.items()}
+    assert len(memory.claim(table)) == reasons
+
+
+def test_memory_mode_needs_a_changed_build():
+    q = _q(runtime_base="a", runtime_cand="a")
+    assert run.quality_failures("memory", q, 0)
+    assert not run.quality_failures("memory", _q(runtime_base="a", runtime_cand="b"), 0)

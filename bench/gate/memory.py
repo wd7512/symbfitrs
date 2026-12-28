@@ -1,5 +1,5 @@
-"""Peak memory of the two builds, per scenario, each in a fresh worker. Report only: the
-limit is the owner's to set (DECISIONS_0_3_0.md §6.8).
+"""Peak memory of the two builds, per scenario, each in a fresh worker. It only reports,
+except under ``Gate: memory``, whose claim ``claim`` judges (DECISIONS_0_3_0.md §6.12).
 
 The number is the worker's peak resident size (``VmHWM``), read from outside once its fits
 are done, so it holds Python and numpy (about 33 MB) under what the fits add.
@@ -9,6 +9,7 @@ import statistics
 import tempfile
 from pathlib import Path
 
+from .policy import POLICY
 from .workers import ask, worker, write_cases
 
 REPEATS = 5
@@ -58,11 +59,30 @@ def measure(base_python, cand_python, cases: list[dict]) -> dict[str, dict[str, 
     return out
 
 
+def claim(memory: dict) -> list[str]:
+    """Why a ``Gate: memory`` PR's claim fails: a scenario must fall beyond the runners'
+    noise, and none may rise beyond it ([memory] in policy.toml)."""
+    limit = POLICY["memory"]
+    fell, rose = [], []
+    for name, m in memory.items():
+        saved = m["base"] - m["cand"]
+        if saved >= limit["floor_mb"] and saved >= limit["fall"] * m["base"]:
+            fell.append(name)
+        if -saved > limit["floor_mb"] and -saved > limit["rise"] * m["base"]:
+            rose.append(f"memory rose in {name}: {m['base']:.1f} -> {m['cand']:.1f} MB")
+    if not fell:
+        rose.append(
+            f"memory mode needs a scenario to use {limit['fall']:.0%} and "
+            f"{limit['floor_mb']} MB less"
+        )
+    return rose
+
+
 def table(memory: dict) -> list[str]:
     """Markdown lines."""
     return [
         "",
-        "Peak memory, MB (report only):",
+        "Peak memory, MB:",
         "",
         "| Scenario | Base | Candidate | Ratio |",
         "| --- | ---: | ---: | ---: |",

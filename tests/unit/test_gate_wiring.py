@@ -191,7 +191,7 @@ def test_modes_that_prove_a_gain_may_merge(mode):
     assert automerge.mode_reasons(mode) == []
 
 
-@pytest.mark.parametrize("mode", ["feature", "", "Speed", "speed ", "unknown"])
+@pytest.mark.parametrize("mode", ["feature", "memory", "", "Speed", "speed ", "unknown"])
 def test_other_modes_go_to_the_owner(mode):
     # An allowlist: feature, a missing mode and anything not spelled exactly go to the owner.
     assert automerge.mode_reasons(mode)

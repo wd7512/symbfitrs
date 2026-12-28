@@ -246,3 +246,17 @@ improvements". The terms below are proposed; merging them is the approval.
 5. A build that already failed in any mode cannot use it.
 
 Not caught: an unrelated slowdown inside the same 1%. Review has to.
+
+### 6.12 `Gate: memory`
+
+**Date:** 2026-12-28, owner: "I want another pr type which is memory". Waits for the owner:
+merging it is the approval.
+
+1. The LTC must show a memory scenario (`bench/gate/memory.py`) at least 10% and 5 MB below
+   the base, and none more than 5% and 5 MB above it. Identical code on hosted runners
+   differed by at most 3%.
+2. Everything else is as for `Gate: feature`: no case lost, and the overall and group lines.
+3. Under other modes memory is reported and blocks nothing.
+4. It never merges by itself. The measured build could tamper with its own reading, so the
+   owner reads the code.
+
