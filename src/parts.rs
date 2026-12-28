@@ -46,7 +46,7 @@ fn check_parts(
         return status;
     }
     // Parameters are on the scale of y, whatever the weights.
-    let y = prob.raw_y.as_ref().unwrap_or(&prob.y_eff);
+    let y = prob.targets();
     let size = size_about(prob, y, 0.0);
     if largest <= HUGE * (1.0 + size.sqrt()) {
         return status;
