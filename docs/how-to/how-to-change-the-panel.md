@@ -52,7 +52,8 @@ note.
 ## Area cases
 
 `bench/gate/areas.py` generates them, so there is no evidence file: edit `CASES`, check that
-each case solves, and re-pin `SHA256` to `workload.canonical` of the built rows.
+each case solves, keep at least 13 to an area, and re-pin `SHA256` to `workload.canonical` of
+the built rows.
 
 ## What changes when the panel does
 
