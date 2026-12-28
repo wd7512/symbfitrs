@@ -337,7 +337,7 @@ def test_memory_mode_needs_a_saving_and_no_rise(measured, reasons):
     assert len(memory.claim(table)) == reasons
 
 
-@pytest.mark.parametrize(("seconds", "reasons"), [(1.2, 0), (1.3, 1)])
+@pytest.mark.parametrize(("seconds", "reasons"), [(1.08, 0), (1.12, 1)])
 def test_memory_mode_fails_a_slower_queue(seconds, reasons):
     table = {"q": {"base": 100, "cand": 50, "base_s": 1.0, "cand_s": seconds}}
     assert len(memory.claim(table)) == reasons

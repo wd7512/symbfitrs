@@ -51,7 +51,7 @@ mean_fall = 0.01
 mean_rise = 0.005
 fall = 0.10
 rise = 0.05
-slower = 0.25
+slower = 0.10
 
 [prerelease]
 # Full-workload sign test (owner, 2026-12-09: DECISIONS_0_3_0.md §5.3): one-sided, overall
