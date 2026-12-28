@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import allowance, bugs, fingerprint, ledger
-from .panel import PANEL_SHA256, stage_cases, stc_ids
+from .panel import PANEL_SHA256, stage_cases, stc_ids, timing_cases
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature, unconverged
 from .timing import ORDERS, one_pass, summarise
@@ -231,13 +231,13 @@ def stage_inputs(stage: str, exp: Experiment):
     """Prepare both pinned workloads before starting any quality or timing workers."""
     if exp.native or exp.portable_timing:
         cases = stage_cases(stage) if exp.native else portable_stage_cases(stage)
-        return cases, cases["timed"]
+        return cases, timing_cases(stage, cases["timed"])
     # Portable construction already runs in a separate interpreter. Overlap its
     # startup and case generation with native construction, then join before fitting.
     with ThreadPoolExecutor(max_workers=1) as executor:
         portable = executor.submit(portable_stage_cases, stage)
         timed = stage_cases(stage)["timed"]
-        return portable.result(), timed
+        return portable.result(), timing_cases(stage, timed)
 
 
 def decide(args, log=print) -> dict:

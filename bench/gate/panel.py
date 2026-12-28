@@ -50,6 +50,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from . import areas, bugs
+from .pool import FAMILY_FLOOR
 from .quality import FINISHED, solved
 from .workload import (
     NOISE_SHA256,
@@ -103,7 +104,11 @@ FRONTIER_SHA256 = "594cae5c7557b88ad58192f592d59f184f8307198716ee3a7821904767023
 PANEL_V5_FILE_SHA256 = "7514d81ee18ae54d497160a696137135d7c7822fc228f9217062b036295b5dda"
 PANEL_V4_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d2f823ffa"
 PANEL_FILE_SHA256 = "df5896daac5c5ab5180636f4fa9d0798df2cbdc9750e5b5ff50e8f0b564dbb7e"
-PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256, areas.SHA256])
+# The LTC times one in ``THIN`` of each family's panel cases, and at least ``FAMILY_FLOOR`` of
+# them; the quality run still judges every case. Machine noise is shared by a pass, so timing
+# more of the same family buys little (docs/plans/DECISIONS_0_3_0.md §6.12).
+THIN = 3
+PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256, areas.SHA256, THIN, FAMILY_FLOOR])
 
 
 def stratum(case_id: str) -> str:
@@ -250,7 +255,22 @@ def resolve(ids: list[str], workload: list[dict] | None = None) -> list[dict]:
 def stc_ids() -> set[str]:
     """IDs used for the quality signature, already resolved and checked in LTC."""
     spec = load()
-    return set(spec["stc"]) | set(spec["frontier_stc"]) | areas.stc_ids() | {c["id"] for c in bugs.cases()}
+    return set(spec["stc"]) | set(spec["frontier_stc"]) | {c["id"] for c in bugs.cases()}
+
+
+def timing_cases(stage: str, timed: list[dict]) -> list[dict]:
+    """The cases of ``timed`` that ``stage`` times: the STC all of them; the LTC every area
+    case and, of each panel family, an evenly spaced part."""
+    if stage == "stc":
+        return timed
+    families = {}
+    for case in timed:
+        families.setdefault(case["id"].split("/")[0], []).append(case["id"])
+    keep = set(families.pop("area", []))
+    for ids in families.values():
+        n = min(len(ids), max(FAMILY_FLOOR, round(len(ids) / THIN)))
+        keep |= {ids[i * len(ids) // n] for i in range(n)}
+    return [case for case in timed if case["id"] in keep]
 
 
 def stage_cases(stage: str, workload: list[dict] | None = None) -> dict:

@@ -2,6 +2,8 @@
 
 import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -196,6 +198,7 @@ def test_every_case_alternates_abba_and_baab_between_passes(monkeypatch):
 def test_stage_inputs_preserve_measurement_environments(monkeypatch, experiment, quality, timing):
     monkeypatch.setattr(run, "stage_cases", lambda stage: {"timed": ["native", stage]})
     monkeypatch.setattr(run, "portable_stage_cases", lambda stage: {"timed": ["portable", stage]})
+    monkeypatch.setattr(run, "timing_cases", lambda stage, timed: timed)
     cases, timed = run.stage_inputs("ltc", run.Experiment.parse(experiment))
     assert cases["timed"] == [quality, "ltc"]
     assert timed == [timing, "ltc"]
@@ -207,6 +210,7 @@ def test_portable_pin_error_stops_timing(monkeypatch):
 
     monkeypatch.setattr(run, "stage_cases", lambda stage: {"timed": []})
     monkeypatch.setattr(run, "portable_stage_cases", invalid)
+    monkeypatch.setattr(run, "timing_cases", lambda stage, timed: timed)
     with pytest.raises(ValueError, match="digest mismatch"):
         run.stage_inputs("stc", run.Experiment())
 
@@ -256,6 +260,7 @@ def test_runners_time_the_anchor_under_fix(capsys):
     timed = "matrix.run != 'quality' && needs.plan.outputs.anchor || needs.plan.outputs.base"
     assert gate.count("BASE_SHA: ${{ " + timed + " }}") == 2  # the install and the run
 
+
 def _with_areas(overall, **areas):
     """A runner whose passes carry case log ratios: the areas' own, and the rest at ``overall``."""
     runner = _runner(overall)
@@ -300,3 +305,16 @@ def test_areas_follow_the_map():
         "pstr_investment/x": None,
     }
     assert {i: pool.area(i) for i in ids} == ids
+
+
+def test_a_family_of_enough_cases_has_the_same_line():
+    cases = {f"nist/{i}": math.log(0.98) for i in range(pool.FAMILY_FLOOR)}
+    cases |= {f"shapes/{i}": 0.0 for i in range(pool.FAMILY_FLOOR - 1)}
+    summary = {"timing": {"passes": [{"log_m": 0.0, "cases": cases}]}}
+    assert list(pool.by_family([summary])) == ["family/nist"]
+    assert pool.judge_areas("gainer", "pass", 0.0, 4, {}, {"family/nist": (-0.02, 0.001)}) == "fail"
+    assert pool.judge_areas("speed", "fail", 0.0, 4, {}, {"family/nist": (0.02, 0.001)}) == "fail"
+
+
+def test_the_pooling_job_needs_the_standard_library_only():
+    subprocess.run([sys.executable, "-S", "-c", "import bench.gate.pool"], check=True)

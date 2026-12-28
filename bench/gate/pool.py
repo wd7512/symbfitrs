@@ -34,6 +34,8 @@ KEYS = ("stage", "mode", "perf", "quality", "base_sha", "cand_sha", "delta_loc",
 
 
 # Suites of the map's structured row (docs/competitive/taxonomy.toml).
+# Groups of at least this many timed cases get a line of their own.
+FAMILY_FLOOR = 13
 STRUCTURED = frozenset(
     {"shapes", "stringer2019", "xps_spectra", "soil_retention", "impedance", "ecoli_growth"}
 )
@@ -68,6 +70,31 @@ def by_area(summaries: list[dict]) -> dict[str, list[dict]]:
             logs = [{"log_m": statistics.fmean(p["cases"][i] for i in ids)} for p in passes]
             out.setdefault(name, []).append(summary | {"timing": {"passes": logs}})
     return dict(sorted(out.items()))
+
+
+def by_family(summaries: list[dict]) -> dict[str, list[dict]]:
+    """Like ``by_area``, for each panel family with at least ``FAMILY_FLOOR`` timed cases."""
+    ids = summaries[0]["timing"]["passes"][0].get("cases", {})
+    families = {}
+    for case in ids:
+        families.setdefault(case.split("/")[0], []).append(case)
+    families.pop("area", None)
+    return {
+        f"family/{name}": [
+            summary
+            | {
+                "timing": {
+                    "passes": [
+                        {"log_m": statistics.fmean(p["cases"][i] for i in cases)}
+                        for p in summary["timing"]["passes"]
+                    ]
+                }
+            }
+            for summary in summaries
+        ]
+        for name, cases in sorted(families.items())
+        if len(cases) >= FAMILY_FLOOR
+    }
 
 
 def runner_stats(summary: dict, floor: float) -> dict:
@@ -105,8 +132,11 @@ def gained(mean: float, se: float, tests: int = 1) -> bool:
     return mean > statistics.NormalDist().inv_cdf(1 - POLICY["timing"]["alpha"] / tests) * se
 
 
-def judge_areas(test: str, result: str, mean: float, runners: int, areas: dict) -> str:
-    """``result`` with each area's (mean, se) taken into account."""
+def judge_areas(
+    test: str, result: str, mean: float, runners: int, areas: dict, families: dict | None = None
+) -> str:
+    """``result`` with each area's (mean, se) taken into account. A family has the same line,
+    but a speed-up cannot show in a family alone."""
     timing = POLICY["timing"]
     in_one = any(
         math.exp(m) >= timing["area_gain_m"] and gained(m, se, len(areas))
@@ -114,7 +144,9 @@ def judge_areas(test: str, result: str, mean: float, runners: int, areas: dict) 
     )
     if test == "gainer" and in_one and math.exp(mean) >= timing["pass_m"]:
         result = "pass"
-    if result != "fail" and any(math.exp(m) < timing["area_m"] for m, _ in areas.values()):
+    if result != "fail" and any(
+        math.exp(m) < timing["area_m"] for m, _ in (areas | (families or {})).values()
+    ):
         return "more" if test != "gainer" and runners == timing["machines"] else "fail"
     return result
 
@@ -160,10 +192,11 @@ def combine(summaries: list[dict]) -> dict:
     stats, mean, se = pooled(timed)
     n = len(stats)
     areas = {name: pooled(cut)[1:] for name, cut in by_area(timed).items()}
+    families = {name: pooled(cut)[1:] for name, cut in by_family(timed).items()}
     test = timing_test(first["mode"], first["quality"], first["stage"])
     result = decide(test, mean, se, n, first["mode"])
     if first["stage"] == "ltc":
-        result = judge_areas(test, result, mean, n, areas)
+        result = judge_areas(test, result, mean, n, areas, families)
     out["timing"] = {
         "test": test,
         "outcome": result,
@@ -175,7 +208,7 @@ def combine(summaries: list[dict]) -> dict:
             "passes": sum(r["passes"] for r in stats),
         },
         "runners": stats,
-        "areas": {name: math.exp(m) for name, (m, _) in areas.items()},
+        "areas": {name: math.exp(m) for name, (m, _) in (areas | families).items()},
     }
     judged = out["timing"]["areas"] if first["stage"] == "ltc" else {}
     low = [f"{k} {v:.4f}" for k, v in judged.items() if v < timing["area_m"]]

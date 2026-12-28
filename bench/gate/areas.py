@@ -1,5 +1,6 @@
-"""Gate cases for the competitive map's kinds of problem and sizes that the panel lacks.
-Each kind is an area with its own line beside the overall one (pool.py).
+"""Gate cases for the kinds of problem and sizes that the panel lacks: the competitive map's
+large ones, and queues of fits, bounded fits and fits with no start. Each kind is an area of
+about 13 cases with its own line beside the overall one (pool.py). Timed in the LTC only.
 
 The problems are the gate's own: no model, data or seed is shared with the benchmarks
 behind the map, so a change tuned to the gate cannot tune to our scoreboard. Above 1,000
@@ -15,7 +16,7 @@ from .workload import Case, canonical
 SEED = 20261222
 NOISE = 1e-3  # added to y, so a fit ends at a noise floor and not at rounding error
 BUDGET_MS = 10_000.0
-SHA256 = "ce61d51623bfccb423ae8adebc23a9684b8b4efd9a428292d5b80fba00805f83"
+SHA256 = "7f9d5608aa2b80a2ecb0f35378c27d7ca96f13289ce3c2292bec9c3e97f651f7"
 
 
 def _sum(terms):
@@ -87,55 +88,185 @@ def _long(kind, p, n, rng):
     return text, ("x",), x[None], names, truth, truth * rng.uniform(0.92, 1.08, len(truth)), y
 
 
-# (area, builder, its first argument, p, n, fits per timing measurement, also in STC)
-CASES = (
-    ("large_dense", _dense, "softplus", 50, 200, 8, True),
-    ("large_dense", _dense, "atan", 150, 600, 1, True),
-    ("large_dense", _dense, "softplus", 320, 960, 1, False),
-    ("large_dense", _dense, "atan", 504, 1008, 1, False),
-    ("sparse", _peaks, "narrow", 60, 360, 2, True),
-    ("sparse", _peaks, "narrow", 160, 960, 1, True),
-    ("sparse", _peaks, "narrow", 320, 960, 1, False),
-    ("sparse", _peaks, "narrow", 504, 1008, 1, False),
-    ("separable", _peaks, "broad", 160, 960, 1, True),
-    ("separable", _peaks, "broad", 320, 960, 1, False),
-    ("separable", _peaks, "broad", 504, 1008, 1, False),
-    ("structured", _steps, None, 160, 800, 1, True),
-    ("structured", _steps, None, 320, 960, 1, False),
-    ("structured", _steps, None, 504, 1008, 1, False),
-    ("large_n", _long, "logistic", 4, 20_000, 2, True),
-    ("large_n", _long, "peaks", 8, 20_000, 1, True),
-    ("large_n", _long, "logistic", 4, 200_000, 1, False),
-    ("large_n", _long, "peaks", 8, 200_000, 1, False),
-)
+def _net(kind, p, n, rng):
+    """One hidden tanh layer on ``kind`` inputs: the textbook large dense fit."""
+    d, k = kind, (p - 1) // (kind + 2)
+    x = rng.standard_normal((d, n))
+    w = rng.standard_normal((k, d)) * (1.5 / np.sqrt(d))
+    b = rng.uniform(-2.0, 2.0, k)
+    a = rng.uniform(0.5, 1.5, k) * rng.choice([-1.0, 1.0], k)
+    terms = [
+        f"a{i}*tanh(b{i} + " + " + ".join(f"w{i}_{j}*v{j}" for j in range(d)) + ")"
+        for i in range(k)
+    ]
+    names = [m for i in range(k) for m in (f"a{i}", f"b{i}", *[f"w{i}_{j}" for j in range(d)])]
+    truth = np.r_[np.c_[a, b, w].ravel(), 0.5]
+    y = a @ np.tanh(w @ x + b[:, None]) + 0.5
+    start = truth * rng.uniform(0.95, 1.05, len(truth))
+    return _sum(terms) + " + c", tuple(f"v{j}" for j in range(d)), x, [*names, "c"], truth, start, y
 
 
-def _case(index, area, build, kind, p, n, repeats):
+# Small models for the queue, bounds and default-start areas: expression, names, truth.
+SMALL = {
+    "decay": ("a*exp(-b*x) + c", "abc", (2.0, 0.9, 0.4)),
+    "gauss": ("a*exp(-((x - m)/s)^2) + d", "amsd", (1.8, 1.9, 0.7, 0.3)),
+    "logistic": ("a/(1 + exp(-b*(x - c))) + d", "abcd", (2.0, 1.7, 1.9, 0.4)),
+    "power": ("a*(x + 1)^b + c", "abc", (0.8, 1.4, 0.5)),
+    "rational": ("a/(1 + b*x) + c", "abc", (2.2, 1.3, 0.3)),
+    "wave": ("a*sin(b*x + c) + d", "abcd", (1.5, 1.2, 0.6, 0.2)),
+    "biexp": ("a*exp(-b*x) + c*exp(-d*x)", "abcd", (2.0, 3.0, 1.0, 0.4)),
+}
+
+
+def _value(kind, x, t):
+    if kind == "decay":
+        return t[0] * np.exp(-t[1] * x) + t[2]
+    if kind == "gauss":
+        return t[0] * np.exp(-(((x - t[1]) / t[2]) ** 2)) + t[3]
+    if kind == "logistic":
+        return t[0] / (1 + np.exp(-t[1] * (x - t[2]))) + t[3]
+    if kind == "power":
+        return t[0] * (x + 1) ** t[1] + t[2]
+    if kind == "rational":
+        return t[0] / (1 + t[1] * x) + t[2]
+    if kind == "wave":
+        return t[0] * np.sin(t[1] * x + t[2]) + t[3]
+    return t[0] * np.exp(-t[1] * x) + t[2] * np.exp(-t[3] * x)
+
+
+def _small(kind, p, n, rng):
+    expr, names, base = SMALL[kind]
+    x = np.linspace(0.0, 4.0, n)
+    truth = np.array(base) * rng.uniform(0.9, 1.1, len(base))
+    start = truth * rng.uniform(0.85, 1.15, len(truth))
+    return expr, ("x",), x[None], list(names), truth, start, _value(kind, x, truth)
+
+
+# (area, builder, its first argument, p, n, fits per timing measurement, extra case keys)
+# Sizes are spread evenly; fits per measurement aim at about 4 ms.
+def _table():
+    rows = []
+
+    def add(area, build, kind, p, n, repeats=1, **extra):
+        rows.append((area, build, kind, p, n, repeats, extra))
+
+    dense = ((100, 400, 2), (120, 480, 1), (150, 600, 1), (180, 720, 1), (200, 800, 1))
+    for i, (p, n, r) in enumerate((*dense, (220, 880, 1), (250, 1000, 1), (280, 1120, 1))):
+        add("large_dense", _dense, ("softplus", "atan")[i % 2], p, n, r)
+    add("large_dense", _dense, "softplus", 320, 960)
+    add("large_dense", _dense, "atan", 504, 1008)
+    add("large_dense", _net, 8, 251, 1000)
+    add("large_dense", _net, 16, 253, 1000)
+    add("large_dense", _dense, "softplus", 1000, 2000)
+    for p, n in (
+        (60, 360),
+        (80, 480),
+        (100, 600),
+        (110, 660),
+        (120, 720),
+        (140, 840),
+        (160, 960),
+        (180, 900),
+        (200, 1000),
+        (220, 880),
+        (240, 960),
+        (280, 840),
+        (320, 960),
+    ):
+        add("sparse", _peaks, "narrow", p, n, max(1, 160 // p))
+    for p in (100, 110, 120, 130, 140, 150, 160, 180, 200, 220, 240, 280, 320):
+        add("separable", _peaks, "broad", p, 3 * p)
+    for p in (101, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 220, 240):
+        add("structured", _steps, None, p, 4 * p)
+    for n in (10_000, 15_000, 20_000, 30_000, 50_000, 80_000, 120_000):
+        add("large_n", _long, "logistic", 4, n, max(1, 40_000 // n))
+    for n in (10_000, 15_000, 20_000, 30_000, 50_000, 80_000):
+        add("large_n", _long, "peaks", 8, n)
+    kinds = tuple(SMALL)
+    for i in range(13):
+        kind, n = kinds[i % len(kinds)], (30, 100, 300)[i % 3]
+        p = len(SMALL[kind][2])
+        add("queue", _small, kind, p, n, queue=64, threads=4 if i % 3 == 2 else 1)
+        add("bounds", _small, kind, p, n + 7, 100, bounds_on=i % 2 == 0)
+        add(
+            "default_start",
+            _small,
+            ("decay", "rational", "logistic", "power")[i % 4],
+            3 if i % 4 != 2 else 4,
+            n + 13,
+            100,
+            default_start=True,
+        )
+    return rows
+
+
+CASES = tuple(_table())
+
+
+def _case(index, area, build, kind, p, n, repeats, extra):
     rng = np.random.default_rng([SEED, index])
     args = (p, n, rng) if kind is None else (kind, p, n, rng)
     expr, variables, x, names, truth, start, clean = build(*args)
     noise = NOISE * rng.standard_normal(n)
+    y = np.round(clean + noise, 9)  # shorter numbers: the workers parse them every pass
+    x = np.round(x, 9)
+    target = 1.001 * float(np.mean(noise**2))  # just above what the true parameters give
+    extra = dict(extra)
+    if "bounds_on" in extra:
+        extra |= _bounds(kind, names, truth, start, x[0], y, extra.pop("bounds_on"))
+        target = extra.pop("target", target)
+        start = np.array(extra.pop("start", start))
     case = Case(
-        f"area/{area}/p{p}-n{n}",
+        f"area/{area}/p{p}-n{n}-{index}",
         expr,
         x[0].tolist() if len(x) == 1 else x.tolist(),
-        (clean + noise).tolist(),
+        y.tolist(),
         start.tolist(),
-        1.001 * float(np.mean(noise**2)),  # just above what the true parameters give
+        target,
         BUDGET_MS,
         variables=variables,
         names=names,
     )
-    return asdict(case) | {"repeats": repeats}
+    return asdict(case) | {"repeats": repeats} | extra
+
+
+def _bounds(kind, names, truth, start, x, y, active):
+    """A box round the truth. When ``active``, the offset (the last parameter, or ``c``)
+    may not reach its true value, and the best fit sits on that edge."""
+    lo, hi = 0.25 * truth, 4.0 * truth
+    out = {"bounds": {n: [float(a), float(b)] for n, a, b in zip(names, lo, hi, strict=True)}}
+    if not active or kind == "biexp":
+        return out
+    j = 2 if kind in ("decay", "power", "rational") else 3
+    edge = 0.5 * truth[j]
+    out["bounds"][names[j]] = [float(lo[j]) / 2, float(edge)]
+    # The other parameters refit: Gauss-Newton with the offset held on the edge.
+    free = [i for i in range(len(truth)) if i != j]
+    t = truth.copy()
+    t[j] = edge
+    for _ in range(100):
+        r = y - _value(kind, x, t)
+        jac = []
+        for i in free:
+            u = t.copy()
+            u[i] += 1e-7
+            jac.append((_value(kind, x, u) - _value(kind, x, t)) / 1e-7)
+        step = np.linalg.lstsq(np.array(jac).T, r, rcond=None)[0]
+        t[free] += 0.5 * step
+    begin = np.clip(
+        start, [b[0] for b in out["bounds"].values()], [b[1] for b in out["bounds"].values()]
+    )
+    return out | {
+        "target": 1.001 * float(np.mean((y - _value(kind, x, t)) ** 2)),
+        "start": begin.tolist(),
+    }
 
 
 def cases(stage: str) -> list[dict]:
-    """The stage's cases, with ``repeats``; the whole block is checked against ``SHA256``."""
-    rows = [_case(i, *spec[:-1]) for i, spec in enumerate(CASES)]
+    """The LTC's area cases, checked as one block against ``SHA256``; the STC has none."""
+    if stage == "stc":
+        return []
+    rows = [_case(i, *spec) for i, spec in enumerate(CASES)]
     if canonical(rows) != SHA256:
         raise ValueError("the area cases changed: a new panel version is required")
-    return [row for row, spec in zip(rows, CASES, strict=True) if stage == "ltc" or spec[-1]]
-
-
-def stc_ids() -> set[str]:
-    return {f"area/{a}/p{p}-n{n}" for a, _, _, p, n, _, stc in CASES if stc}
+    return rows
