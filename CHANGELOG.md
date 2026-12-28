@@ -3,11 +3,56 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## Unreleased
+## 0.5.1 (2026-12-28)
 
-- When a linear parameter absorbs another, as `a` does `c` in `a*exp(-b*(x-c))`, the fit ended
-  `converged` with the other parameters unfitted. The absorbed one is now returned at its
-  start value, since the data can't determine it (#374).
+Mostly speed: across the benchmark, fits run about 1.3 times as fast as in 0.5.0. The Python and
+Rust APIs are unchanged.
+
+**Changed: a parameter that the data can't determine now comes back at its starting value** (#374),
+when a linear parameter can make up for it. In `a*exp(-b*(x-c))`, `a` makes up for any `c`, so `c`
+normally stays where it started. Don't read it as a fitted value. These fits often ended `converged`
+with the other parameters, here `b`, not fitted at all. Now they are. Some fits of such models end
+at a different minimum, a few of them at a worse one.
+
+**Fixed: some fits reported a loss that their parameters don't give** (#368), often 0 with
+`converged`. It happened when parts of a model with linear terms cancel at huge parameters. `loss`
+is now worked out from the model itself, and the fit goes on if it was wrong, so these fits can end
+with other parameters or another `status`, and take longer.
+
+Faster:
+
+- Most fits: an accepted step reuses the values it already has to work out the derivatives.
+- Small fits: less time to read the data and the start, and a shorter solver step.
+- Models with 64 or more linear parameters, such as large mixtures, or 64 or more others.
+- Sums of exponentials or sines with hundreds to thousands of points: a cheaper start estimate.
+
+What gets slower:
+
+- Some very large fits (about 600 terms or more) run further past a tight `budget_ms`, by up to 2 s,
+  almost all with the same answers. Others now stop closer to it.
+- Some fits whose parameters are all linear take a few percent longer.
+- Sums of exponentials or sines: a few clean fits need more steps, and about 1 in 100 took over 25%
+  longer. Some noisy ones take up to about 6% longer.
+- A fit that starts at the exact answer can take up to 3 us longer. `compile` takes about 1 us
+  longer, or up to 5% for long formulas.
+
+Because of the shorter solver step, about 1 fit in 6 gives results that differ in the last digits.
+Compare results with a tolerance, not digit by digit.
+
+A linear fit with 64 or more terms and values beyond about 1e155 now says `failure`. It used to say
+`converged` with every parameter 0.
+
+Known problems, also in 0.5.0:
+
+- A fit whose first step leaps far away can stop there and still say `converged` (#314, #331). Try
+  other starts, or `step_limit=10`.
+- `a*exp(-b*(x-c))+d` started far from the data, such as `c` at 50, can still say `converged` at a
+  wrong answer.
+- The reported loss can still be wrong (#368) if the model has no linear term or no finite value,
+  and somewhat too low for data around 1e-12 in size.
+- Large fits can run past `budget_ms` (#349), from about 100 parameters.
+- Formulas nested thousands of levels deep crash the whole process (#332), in Python and in Rust,
+  soonest in a `Pool`.
 
 ## 0.5.0 (2026-12-25)
 
