@@ -42,8 +42,8 @@ impl Lsq for FullLsq<'_> {
 /// the chain rule. A transformed linear parameter must not reach an inner
 /// VarPro: the caller routes those fits to full LM instead.
 pub(crate) struct Transformed<'a> {
-    inner: &'a mut dyn Lsq,
-    cols: &'a [Option<Transform>],
+    pub(crate) inner: &'a mut dyn Lsq,
+    pub(crate) cols: &'a [Option<Transform>],
 }
 
 fn phys(cols: &[Option<Transform>], x: &DVector<f64>) -> DVector<f64> {

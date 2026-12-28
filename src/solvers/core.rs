@@ -47,8 +47,6 @@ impl Default for Opts {
     }
 }
 
-// Out of line: build.rs pins the variable-projection copy.
-#[inline(never)]
 pub fn solve<F: Lsq>(f: &mut F, x0: &DVector<f64>, o: &Opts) -> Status {
     // A step cap runs in the bounded loop (with infinite bounds if none are given), so the
     // default unbounded loop stays exactly as it was.
