@@ -14,7 +14,7 @@ solve), **speed**, then **code quality**.
    | Line | Use it when | Passes when |
    |---|---|---|
    | `Gate: feature` | anything else (default) | no panel case lost, not slower |
-   | `Gate: speed` | you made fitting faster | no panel case lost, S not lower, at least 1% faster across three runners |
+   | `Gate: speed` | you made fitting faster | no panel case lost, S not lower, a clear speed-up overall, or 1% in one area with no slowdown overall |
    | `Gate: accuracy` | more problems solve | no panel case lost, S rises, no slower |
    | `Gate: simplify` | you removed code | no panel case lost, not slower, fewer production lines |
    | `Gate: memory` | you made fitting use less memory | no panel case lost, not slower, 10% and 5 MB less peak memory in a scenario, no scenario up by 5% and 5 MB |
@@ -50,9 +50,12 @@ Both score each problem against one of three objectives: parameter recovery, a f
 reference loss, or the best loss found.
 
 **Make fitting faster.** Profile one of the panel's slower families or a frontier case and
-change the solver. Open the PR with `Gate: speed`. It passes only if no panel case is lost
-and the full panel is at least 1% faster across three runners. Run `uv run gate` first, and
-report the cost in lines as described under [Keep it lean](#keep-it-lean).
+change the solver. Open the PR with `Gate: speed`. It passes if no panel case is lost and
+the long test shows either a speed-up of the full panel beyond the noise of four runners (no
+minimum size), or one area at least 1% faster with the panel no slower. Every other area and
+group still needs M >= 0.99. If the PR also solves more cases, being no slower is enough.
+Run `uv run gate` first, and report
+the cost in lines as described under [Keep it lean](#keep-it-lean).
 
 **Take a box on the competitive map.** Boxes marked ▼ disadvantage, ◆ mixed, ◌ no strong
 rival or ? unverified are open questions. How you answer one depends on the box:
