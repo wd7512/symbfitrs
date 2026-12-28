@@ -180,16 +180,25 @@ fn binary(
     }
 }
 
-/// For a sine and a cosine of the same argument, the other op of the two; they share one
-/// pass, at the earlier. `usize::MAX` for every other op.
-fn pairs(prog: &Program, dynamic: &[bool]) -> Vec<usize> {
+/// For a sine and a cosine of the same column, the other op of the two; they share one
+/// pass, at the earlier. `usize::MAX` for every other op, and empty, costing a fit
+/// nothing, unless the formula takes both of some column.
+fn pairs(prog: &Program, width: &[usize], dynamic: &[bool]) -> Vec<usize> {
+    let column = |i: usize| dynamic[i] && width[i] != 1;
+    let takes = |f: Un| {
+        let mut ops = prog.ops.iter().enumerate();
+        ops.any(|(i, op)| matches!(*op, Op::Un(u, _) if u == f) && column(i))
+    };
+    if !(takes(Un::Sin) && takes(Un::Cos)) {
+        return Vec::new();
+    }
     let mut with = vec![usize::MAX; prog.ops.len()];
     let mut first = vec![usize::MAX; prog.ops.len()];
     for (i, op) in prog.ops.iter().enumerate() {
         let Op::Un(Un::Sin | Un::Cos, x) = *op else {
             continue;
         };
-        if !dynamic[i] {
+        if !column(i) {
             continue;
         }
         let j = first[x as usize];
@@ -221,7 +230,7 @@ fn offsets(
     for (i, op) in prog.ops.iter().enumerate() {
         let head = &mut free[pool(i)];
         // The later of a pair is written early, so it can't take over a dead register.
-        if dynamic[i] && with[i] >= i && *head != usize::MAX {
+        if dynamic[i] && with.get(i).is_none_or(|&j| j >= i) && *head != usize::MAX {
             off.push(off[*head]);
             *head = last[*head];
         } else {
@@ -327,6 +336,9 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
         4 => unary(buf, out, a, wa, f64::sqrt),
         5 => unary(buf, out, a, wa, f64::exp),
         6 => unary(buf, out, a, wa, f64::ln),
+        // A single value goes to std: a block of eight would be wasted on it.
+        7 if wa == 1 => unary(buf, out, a, wa, f64::sin),
+        8 if wa == 1 => unary(buf, out, a, wa, f64::cos),
         7 | 8 | 36 => periodic(buf, ins, wa),
         9 => unary(buf, out, a, wa, f64::tan),
         10 => unary(buf, out, a, wa, f64::tanh),
@@ -396,7 +408,7 @@ impl Bound {
                 }),
             }
         }
-        let with = pairs(&prog, &is_dyn);
+        let with = pairs(&prog, &width, &is_dyn);
         let (off, total) = offsets(&prog, &width, &is_dyn, &with, last);
         // Operand offsets use 31 bits. Reject oversized layouts before narrowing or allocating.
         if total > MAX_SLOTS {
@@ -415,7 +427,7 @@ impl Bound {
             // Decode in the same traversal that evaluates static registers.
             let op = &bound.program.ops[i];
             if dynamic {
-                bound.push(i, with[i]);
+                bound.push(i, with.get(i).copied().unwrap_or(usize::MAX));
             } else {
                 match *op {
                     Op::Var(j) => {
@@ -645,15 +657,8 @@ mod tests {
             Un::Sqrt => x.sqrt(),
             Un::Exp => x.exp(),
             Un::Log => x.ln(),
-            Un::Sin | Un::Cos => {
-                let (mut s, mut c) = ([0.0], [0.0]);
-                crate::trig::sin_cos(&[x], &mut s, &mut c);
-                if u == Un::Sin {
-                    s[0]
-                } else {
-                    c[0]
-                }
-            }
+            Un::Sin => x.sin(),
+            Un::Cos => x.cos(),
             Un::Tan => x.tan(),
             Un::Tanh => x.tanh(),
             Un::Sinh => x.sinh(),
@@ -668,6 +673,17 @@ mod tests {
             Un::Step => step(x),
             Un::Wrap => wrap(x),
         }
+    }
+
+    /// The tape takes the sines and cosines of a column in blocks.
+    fn apply_column(u: Un, x: &[f64]) -> Vec<f64> {
+        let mut y = vec![0.0; x.len()];
+        match u {
+            Un::Sin if x.len() > 1 => crate::trig::sin_cos(x, &mut y, &mut []),
+            Un::Cos if x.len() > 1 => crate::trig::sin_cos(x, &mut [], &mut y),
+            _ => return x.iter().map(|&v| apply_un(u, v)).collect(),
+        }
+        y
     }
 
     fn apply_bin(b: Bin, x: f64, y: f64) -> f64 {
@@ -717,7 +733,7 @@ mod tests {
                 Op::Const(c) => vec![c],
                 Op::Var(j) => vars[j as usize][..m].to_vec(),
                 Op::Param(j) => vec![theta[j as usize]],
-                Op::Un(u, a) => reg(a).iter().map(|&x| apply_un(u, x)).collect(),
+                Op::Un(u, a) => apply_column(u, reg(a)),
                 Op::PowI(a, n) => reg(a).iter().map(|&x| apply_powi(x, n)).collect(),
                 Op::Select(c, a, b) => {
                     let w = reg(c).len().max(reg(a).len()).max(reg(b).len());
