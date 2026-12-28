@@ -47,7 +47,7 @@ const FIT: [(u32, &str); 52] = [
     (16, "3VecdE*7extract"),
     (32, "3VechE*7extract"),
     (32, "3MulRIB*5ConstKj1_"),
-    (16, "5tuple*6python6Starts*7extract"),
+    (16, "25extract_required_argument*6python6Starts"),
     (48, "5tuple*6StringEIBG_d*13into_pyobject"),
     (48, "6VarPro*3Lsq8jacobian"),
     (4064, "6VarPro*3Lsq8residual"),
