@@ -67,8 +67,10 @@ BUDGETS = {
     "src/driver.rs": 400,
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
     # +23 (#291): routes large fits to the kernels in blocked.rs.
-    "src/linalg.rs": 367,
-    "src/blocked.rs": 128,
+    # +7: large normal equations are factorised by blocks.
+    "src/linalg.rs": 374,
+    # +31: the blocked Cholesky.
+    "src/blocked.rs": 159,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
     "src/tape.rs": 391,
     "src/solvers/mod.rs": 70,

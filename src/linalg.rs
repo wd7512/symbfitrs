@@ -268,7 +268,7 @@ impl LmFactor {
                 for i in 0..damped.ncols() {
                     damped[(i, i)] += lambda;
                 }
-                let Some(chol) = damped.cholesky() else {
+                let Some(chol) = cholesky(damped) else {
                     out.fill(0.0);
                     return 0.0;
                 };
@@ -386,9 +386,17 @@ fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     g
 }
 
+fn cholesky(a: DMatrix<f64>) -> Option<Cholesky<f64, Dyn>> {
+    if a.ncols() >= blocked::CHOLESKY_COLUMNS {
+        blocked::cholesky(a)
+    } else {
+        a.cholesky()
+    }
+}
+
 // Scan the Cholesky diagonal in place instead of allocating a pivot vector per fit step.
 pub(crate) fn checked_cholesky(gram: DMatrix<f64>, ratio: f64) -> Option<Cholesky<f64, Dyn>> {
-    let chol = gram.cholesky()?;
+    let chol = cholesky(gram)?;
     let l = chol.l_dirty();
     let (mut lo, mut hi) = (f64::INFINITY, 0.0_f64);
     for i in 0..l.nrows() {
