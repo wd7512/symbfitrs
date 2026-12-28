@@ -44,7 +44,10 @@ def one_pass(base, cand, timed: list[dict], pass_index: int, order_rule="alterna
             a2 = _measure(base, i, repeats)
             b2 = _measure(cand, i, repeats)
         logs[timed[i]["id"]] = math.log((a1 + a2) / (b1 + b2))
-    return {"log_m": sum(logs.values()) / len(logs), "cases": logs}
+    # M is the panel's alone, so the small fits keep their own line however the area cases
+    # (areas.py) move; those are judged by area (pool.py).
+    panel = [v for case, v in logs.items() if not case.startswith("area/")]
+    return {"log_m": sum(panel) / len(panel), "cases": logs}
 
 
 def summarise(passes: list[float], confidence_z: float = 1.959964) -> dict:

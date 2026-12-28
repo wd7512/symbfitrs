@@ -36,14 +36,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import allowance, bugs, fingerprint, ledger
+from . import bugs, fingerprint, ledger, memory
 from .panel import PANEL_SHA256, stage_cases, stc_ids
 from .policy import POLICY
-from .quality import DEADLINE_MULT, compare, outcomes, signature, unconverged
+from .quality import DEADLINE_MULT, compare, outcomes, signature
 from .timing import ORDERS, one_pass, summarise
 from .workers import ask, worker, write_cases
 
-MODES = ("speed", "accuracy", "feature", "simplify", allowance.MODE)
+MODES = ("speed", "accuracy", "feature", "simplify")
 
 
 @dataclass(frozen=True)
@@ -161,9 +161,6 @@ def quality_run(base_python, cand_python, cases, frontier, stc_ids, env=None):
         sides["cand"]["solved"],
     )
     result |= {
-        "unconverged": unconverged(
-            sides["base"]["solved"], sides["base"]["records"], sides["cand"]["records"]
-        ),
         "bench_base": sides["base"]["bench"],
         "bench_cand": sides["cand"]["bench"],
         "runtime_base": sides["base"]["runtime_sha256"],
@@ -212,8 +209,7 @@ def quality_failures(mode, q, delta_loc):
     failures = [f"panel case lost: {case}" for case in q["lost"]]
     if q["s_cand"] < q["s_base"]:
         failures.append(f"solved count S fell: {q['s_base']} -> {q['s_cand']}")
-    # A "stuck" case can be met by the word "stalled" alone, so it is no accuracy gain: only
-    # fix mode, which also guards "converged", may count it.
+    # A "stuck" case can be met by the word "stalled" alone, so it is no accuracy gain.
     stuck = {c["id"] for c in bugs.cases() if c.get("stuck")}
     rise = q["s_cand"] - q["s_base"] - len(stuck & set(q.get("gained", ())))
     if mode == "accuracy" and rise <= 0:
@@ -222,8 +218,6 @@ def quality_failures(mode, q, delta_loc):
         failures.append("speed mode needs a code change; the build is byte-identical")
     if mode == "simplify" and (delta_loc is None or delta_loc >= 0):
         failures.append(f"simplify mode needs production lines to fall (change {delta_loc})")
-    if mode == allowance.MODE:
-        failures += allowance.failures(q)
     return failures
 
 
@@ -240,9 +234,18 @@ def stage_inputs(stage: str, exp: Experiment):
         return portable.result(), timed
 
 
+def written_inputs(stage: str, path):
+    """``stage_inputs`` as ``python -m bench.gate cases`` wrote them."""
+    written = json.loads(path.read_text())
+    if written["stage"] != stage:
+        raise ValueError(f"{path} holds the {written['stage']} cases, not the {stage} ones")
+    return written["quality"], written["timed"]
+
+
 def decide(args, log=print) -> dict:
     exp = Experiment.parse(getattr(args, "experiment", None))
-    cases, timed = stage_inputs(args.stage, exp)
+    written = getattr(args, "cases", None)
+    cases, timed = written_inputs(args.stage, written) if written else stage_inputs(args.stage, exp)
     frontier = cases["frontier"]
     cand_python = args.base_python if exp.same_binary else args.cand_python
     summary = {
@@ -270,18 +273,16 @@ def decide(args, log=print) -> dict:
             args.base_python, cand_python, cases["timed"], frontier, stc_ids(), env or None
         )
         summary["quality_s"] = time.perf_counter() - start
+        if args.stage == "ltc":
+            start = time.perf_counter()
+            summary["memory"] = memory.measure(args.base_python, cand_python, timed)
+            summary["memory_s"] = time.perf_counter() - start
         failures = quality_failures(args.mode, q, summary["delta_loc"])
     summary["quality"] = q
     if part:
         summary["part"] = part
     if getattr(args, "ledger", None):
-        # The allowance is no second try: a build that failed in any mode cannot claim it.
-        entries = ledger.read(args.ledger)
-        modes = MODES if args.mode == allowance.MODE else (args.mode,)
-        found = (
-            ledger.failed(entries, q["runtime_cand"], m, args.stage, PANEL_SHA256) for m in modes
-        )
-        earlier = next(filter(None, found), None)
+        earlier = ledger.failed(ledger.read(args.ledger), q["runtime_cand"], args.mode, args.stage)
         if earlier:
             failures.append(
                 f"build {q['runtime_cand'][:12]} already failed {args.mode} {args.stage} "

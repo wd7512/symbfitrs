@@ -187,6 +187,37 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
    allowance (δ_acc) is gone. Speed mode's gain test now pools 4 runners.
 3. A PR that changes nothing in the build skips the speed test.
 
+### 6.8 A broader LTC: more kinds of problem, a line for each group
+
+**Date:** 2026-12-28, owner: "make the gate change really broad", STC short and LTC longer (about
+2 and 8 minutes a runner at most), and no group losing 1%. Merging it is the approval.
+
+1. 104 cases of the gate's own (`bench/gate/areas.py`), 13 to an area: large dense (to 1,000
+   parameters), sparse, separable and structured (to 320), up to 120,000 observations, queues
+   of fits, bounded fits and fits with no start. Nothing above 1,000 parameters is timed: one
+   such fit takes several seconds.
+2. M and its line (0.998) are the panel's alone, as before: the same cases, passes and
+   machines. The area cases are timed in the LTC beside them. The STC is unchanged.
+3. In LTC each area, and each panel family with 13 cases, also needs pooled M >= 0.99.
+4. A speed-up may show in one area instead of overall (M >= 1.01, level 0.05 / areas), if
+   overall M still passes 0.998. Without this, a faster large model cannot pass as a speed-up.
+5. Each commit's wheel is built once, in its own job, and the cases are written once by a job
+   that never runs the PR's code. Every runner checks all three against those jobs' hashes.
+6. The LTC's quality runner also reports each build's peak memory on 8 scenarios
+   (`bench/gate/memory.py`). It blocks nothing until the owner sets a limit.
+
+### 6.9 Stricter rules
+
+**Date:** 2026-12-22. Waits for the owner: merging it is the approval.
+
+1. A failed build stays failed, also after a panel change, and a failed non-regression test
+   stays failed in every mode.
+2. A PR with 3 failed builds does not merge automatically.
+3. Nor does one that changes a `mod tests` in `src/`.
+
+An approval click for gate changes was proposed and left out (owner, 2026-12-28). Gate changes
+still go to the owner: the gate never merges them itself.
+
 ### 6.10 A case for every solver bug
 
 **Date:** 2026-12-23, owner: each bug's equation goes into the suites, failing first. Waits for
@@ -197,6 +228,8 @@ They are outside `PANEL_SHA256`, so no failed build is reopened. Crashes and sta
 are covered by ordinary tests.
 
 ### 6.11 `Gate: fix`: a correctness fix may cost up to 1% until 0.5.0
+
+**Removed 2026-12-28:** it ended with 0.5.0.
 
 **Date:** 2026-12-24, owner: "0.5.0 can accept slowdowns, then 0.5.XXX will be lots of speed
 improvements". The terms below are proposed; merging them is the approval.

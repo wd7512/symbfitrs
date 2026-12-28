@@ -15,6 +15,8 @@ It reads one command per line on stdin and answers with one JSON line:
 ``batch <repeats>``
     Median wall time of ``Pool(threads=4).fit_many`` over every case at 10 ms each, on up
     to four cores (report-only throughput, DECISIONS_0_3_0.md §5.2).
+``peak <threads> <copies>``
+    Fit every case ``copies`` times, then wait, so the caller can read the peak memory.
 ``time <index> <repeats>``
     Fit case ``index`` ``repeats`` times and return the median wall time of a single
     ``Model.fit`` call in nanoseconds (``perf_counter_ns`` around the call: the cost a
@@ -57,17 +59,39 @@ class Cases:
                 raise ValueError(f"{row['id']}: {exc}") from exc
         return self.models[i]
 
+    def call(self, i, budget_ms):
+        """The case's fit, ready to run. Area cases add ``bounds``, ``default_start`` (no p0)
+        and ``queue`` (that many fits of the model through ``fit_many`` on ``threads``)."""
+        row, (x, y) = self.rows[i], self.data[i]
+        model = self.model(i)
+        start = None if row.get("default_start") else row["p0"]
+        options = {"weights": row["weights"], "budget_ms": budget_ms}
+        if row.get("bounds"):
+            options["bounds"] = row["bounds"]
+        if not row.get("queue"):
+            return lambda: model.fit(x, y, p0=start, **options)
+        pool = symbfitrs.Pool(threads=row.get("threads", 1))
+        jobs = [
+            (model, x, y, [v * (1 + 0.05 * math.sin(k + j)) for j, v in enumerate(start)])
+            for k in range(row["queue"])
+        ]
+
+        def run():
+            fits = pool.fit_many(jobs, budget_ms=budget_ms, progress=False)
+            # The queue is as good as its worst fit.
+            return max(fits, key=lambda fit: fit.loss if math.isfinite(fit.loss) else math.inf)
+
+        return run
+
     def fit(self, i, budget_ms):
-        row = self.rows[i]
-        x, y = self.data[i]
         started = time.perf_counter()
         try:
-            model = self.model(i)
+            run = self.call(i, budget_ms)
         except ValueError:
             # A build that cannot compile the expression cannot solve the case:
             # record it unsolved instead of aborting the whole run (panel v5, #264).
             return _CompileFailure((time.perf_counter() - started) * 1e3)
-        return model.fit(x, y, p0=row["p0"], weights=row["weights"], budget_ms=budget_ms)
+        return run()
 
 
 class _CompileFailure:
@@ -140,6 +164,21 @@ def batch_ms(cases, repeats):
     return statistics.median(times)
 
 
+def peak(cases, threads, copies):
+    """Every case ``copies`` times, through ``fit_many`` when ``threads`` > 1 (memory.py)."""
+    if threads > 1 and hasattr(os, "sched_setaffinity"):
+        os.sched_setaffinity(0, ALL_CPUS[:4])
+    jobs = [
+        (cases.model(i), *cases.data[i], None if row.get("default_start") else row["p0"])
+        for i, row in enumerate(cases.rows)
+    ] * copies
+    if threads > 1:
+        symbfitrs.Pool(threads=threads).fit_many(jobs, budget_ms=60_000, progress=False)
+    else:
+        for model, x, y, p0 in jobs:
+            model.fit(x, y, p0=p0, budget_ms=60_000)
+
+
 def respond(cases, command):
     name, *args = command.split()
     if name == "warm":
@@ -158,18 +197,27 @@ def respond(cases, command):
         i, mult = int(args[0]), float(args[1])
         row = cases.rows[i]
         return record(row, cases.fit(i, row["budget_ms"] * mult))
+    if name == "peak":
+        peak(cases, int(args[0]), int(args[1]))
+        return {}
     if name == "batch":
         return {"ms": batch_ms(cases, int(args[0]))}
     if name == "time":
         i, repeats = int(args[0]), int(args[1])
         row = cases.rows[i]
-        model, (x, y) = cases.model(i), cases.data[i]
-        p0, weights, budget = row["p0"], row["weights"], row["budget_ms"]
+        run = cases.call(i, row["budget_ms"])
+        # A queue on several threads needs them; the worker is otherwise pinned to one core.
+        wide = row.get("threads", 1) > 1 and hasattr(os, "sched_setaffinity")
+        if wide:
+            pinned = os.sched_getaffinity(0)
+            os.sched_setaffinity(0, ALL_CPUS[:4])
         runs = []
         for _ in range(repeats):
             start = time.perf_counter_ns()
-            model.fit(x, y, p0=p0, weights=weights, budget_ms=budget)
+            run()
             runs.append(time.perf_counter_ns() - start)
+        if wide:
+            os.sched_setaffinity(0, pinned)
         return {"ns": statistics.median(runs)}
     raise ValueError(f"unknown command {command!r}")
 

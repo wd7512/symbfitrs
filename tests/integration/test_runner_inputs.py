@@ -1,5 +1,6 @@
 """Exercise the runner's offline inputs and its artifact retry boundary."""
 
+import hashlib
 import os
 import shutil
 import socket
@@ -125,3 +126,42 @@ def test_sagefit_reuses_expected_clone(tmp_path, monkeypatch):
     dest = tmp_path / "sagefit"
     fetch_sagefit.checkout(dest)
     fetch_sagefit.checkout(dest)
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="requires runner shell")
+@pytest.mark.parametrize(
+    ("base", "wheel"),
+    [
+        ("abc", "base/b.whl"),  # the base's own wheel, from its build job
+        ("pypi:1.2.3", "pypi:1.2.3"),
+    ],
+)
+def test_gate_installs_the_base_it_reports(tmp_path, base, wheel):
+    workflow = Path(".github/workflows/gate-v2.yml").read_text()
+    step = workflow.split("name: Install paired builds")[1].split("run: |\n")[1]
+    script = dedent(step.split("      - if:")[0])
+    fake = """
+    bash() {
+        echo "${@:2}" > installed
+    }
+    """
+    for name in ("base/b.whl", "candidate/c.whl", "cases/cases.json"):
+        (tmp_path / name).parent.mkdir()
+        (tmp_path / name).write_text(name)
+    digest = lambda name: hashlib.sha256(name.encode()).hexdigest()  # noqa: E731
+    subprocess.run(
+        ["bash", "-ec", fake + script],
+        cwd=tmp_path,
+        check=True,
+        env=dict(
+            os.environ,
+            RUNNER_TEMP=str(tmp_path),
+            GITHUB_ENV=str(tmp_path / "env"),
+            BASE_SHA=base,
+            BASE_HASH=digest("base/b.whl"),
+            CAND_HASH=digest("candidate/c.whl"),
+            CASES_HASH=digest("cases/cases.json"),
+        ),
+    )
+    installed = (tmp_path / "installed").read_text().split()
+    assert installed[2] == (wheel if wheel.startswith("pypi:") else f"{tmp_path}/{wheel}")

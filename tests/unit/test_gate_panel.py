@@ -1,11 +1,12 @@
 """Gate v2 panel: the selection rule and the pinned panel-v6 membership."""
 
+import collections
 import json
 from pathlib import Path
 
 import pytest
 
-from bench.gate import bugs, panel, worker
+from bench.gate import areas, bugs, panel, pool, worker
 from bench.gate.workload import (
     COMPACT_V5_SHA256,
     NOISE_SHA256,
@@ -177,10 +178,17 @@ def test_edited_panel_file_is_rejected(tmp_path):
 @requires_data
 def test_panel_resolves_to_its_pinned_cases():
     workload = build_compact_v6_workload()
-    for stage, sizes in (("stc", (122, 55)), ("ltc", (1064, 270))):
+    for stage, sizes in (("stc", (122, 55)), ("ltc", (1168, 270))):
         cases = panel.stage_cases(stage, workload)
         assert (len(cases["timed"]), len(cases["frontier"])) == sizes
         assert all(case["repeats"] >= 1 for case in cases["timed"])
+
+
+def test_area_cases_are_pinned_and_each_area_has_enough_of_them():
+    rows = areas.cases("ltc")
+    assert areas.cases("stc") == []
+    sizes = collections.Counter(pool.area(case["id"]) for case in rows)
+    assert len(rows) == len(areas.CASES) and min(sizes.values()) >= pool.FAMILY_FLOOR
 
 
 def test_stc_signature_uses_pinned_subset():
@@ -191,7 +199,7 @@ def test_stc_signature_uses_pinned_subset():
 
 
 def test_adding_bug_cases_leaves_the_ledger_key_alone():
-    assert canonical([panel.PANEL_V5_SHA256, NOISE_SHA256]) == panel.PANEL_SHA256
+    assert canonical([panel.PANEL_V5_SHA256, NOISE_SHA256, areas.SHA256]) == panel.PANEL_SHA256
 
 
 def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):

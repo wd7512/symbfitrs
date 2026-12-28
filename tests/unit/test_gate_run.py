@@ -2,12 +2,13 @@
 
 import json
 import math
-from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
-from bench.gate import allowance, ledger, pool, run
-from bench.gate.policy import POLICY
+from bench.gate import areas, ledger, memory, pool, run, timing
+from bench.gate.workers import write_cases
 
 
 def _q(**extra):
@@ -79,15 +80,11 @@ def test_ledger_rejects_a_build_that_failed_in_the_same_mode_and_stage(tmp_path)
     }
     path.write_text(json.dumps(ledger.entry(summary, 7, "f" * 40)) + "\n")
     entries = ledger.read(path)
-    assert ledger.failed(entries, "c" * 64, "speed", "ltc", "p" * 64)
-    assert not ledger.failed(entries, "c" * 64, "feature", "ltc", "p" * 64)
-    assert not ledger.failed(entries, "c" * 64, "speed", "stc", "p" * 64)
-    # A new panel version is a new test.
-    assert not ledger.failed(entries, "c" * 64, "speed", "ltc", "q" * 64)
-    # Entries from before the panel field were measured on panel-v1.
-    legacy = [{k: v for k, v in entries[0].items() if k != "panel"}]
-    assert ledger.failed(legacy, "c" * 64, "speed", "ltc", ledger.PANEL_V1)
-    assert not ledger.failed(legacy, "c" * 64, "speed", "ltc", "q" * 64)
+    assert ledger.failed(entries, "c" * 64, "speed", "ltc")
+    assert not ledger.failed(entries, "c" * 64, "feature", "ltc")
+    assert not ledger.failed(entries, "c" * 64, "speed", "stc")
+    slower = [entries[0] | {"test": "non_regression"}]
+    assert ledger.failed(slower, "c" * 64, "feature", "ltc")
     assert entries[0]["passes"] == 6
 
 
@@ -211,47 +208,104 @@ def test_portable_pin_error_stops_timing(monkeypatch):
         run.stage_inputs("stc", run.Experiment())
 
 
-def test_fix_mode_lowers_the_line_and_only_that_mode():
-    runners = [_runner(0.992)] * 8
-    assert _combine(runners, "fix")["result"] == "pass"
-    assert _combine(runners, "accuracy")["result"] == "fail"
-    assert _combine([_runner(0.988)] * 8, "fix")["result"] == "fail"
-    assert _combine([_runner(0.99)] * 4, "fix")["result"] == "more"
-
-
-def test_fix_mode_times_a_different_base_than_quality_judges():
-    runners = [_runner(1.0) for _ in range(4)]
-    for runner in runners:
-        runner["quality"]["runtime_base"] = "9" * 64
-    assert _combine(runners, "fix")["result"] == "pass"
-    runners[0]["quality"]["runtime_base"] = "8" * 64
-    assert _combine(runners, "fix")["result"] == "fail"
-    runners[0]["quality"]["runtime_base"] = "9" * 64
-    assert _combine(runners, "feature")["result"] == "fail"
-
-
-def test_a_stalled_label_alone_is_no_gain_outside_fix_mode():
+def test_a_stalled_label_alone_is_no_gain():
     q = {"lost": [], "s_base": 5, "s_cand": 6, "gained": ["bug/331-stuck"]}
     assert run.quality_failures("accuracy", q, 0)
     assert not run.quality_failures("accuracy", q | {"s_cand": 7}, 0)
 
 
-def test_fix_mode_needs_a_bug_case_and_expires(monkeypatch):
-    monkeypatch.setattr(allowance, "dev_version", lambda: "0.4.1")
-    q = {"gained": ["bug/1"], "lost_frontier": []}
-    assert not allowance.failures(q)
-    assert allowance.failures(q | {"gained": ["mgh/x"]})
-    assert allowance.failures(q | {"lost_frontier": ["bug/2"]})
-    assert allowance.failures(q | {"lost_frontier": ["frontier/not-a-bug"]})
-    assert allowance.failures(q | {"unconverged": ["right"]})
-    monkeypatch.setattr(allowance, "dev_version", lambda: "0.5.0")
-    assert "ended" in allowance.failures(q)[0]
+def _with_areas(overall, **areas):
+    """A runner whose passes carry case log ratios: the areas' own, and the rest at ``overall``."""
+    runner = _runner(overall)
+    for p in runner["timing"]["passes"]:
+        cases = {"mgh/a": p["log_m"]}
+        cases |= {f"area/{k}/p50-n1": p["log_m"] + math.log(m / overall) for k, m in areas.items()}
+        p["cases"] = cases
+    return runner
 
 
-def test_runners_time_the_anchor_under_fix(capsys):
-    allowance.main(["anchor", "fix"])
-    allowance.main(["anchor", "accuracy"])
-    assert capsys.readouterr().out == POLICY["allowance"]["anchor"] + "\n"
-    gate = Path(".github/workflows/gate-v2.yml").read_text()
-    timed = "matrix.run != 'quality' && needs.plan.outputs.anchor || needs.plan.outputs.base"
-    assert gate.count("BASE_SHA: ${{ " + timed + " }}") == 2  # the install and the run
+def test_each_area_has_its_own_line():
+    slow = [_with_areas(1.0, sparse=0.98)]
+    assert _combine(slow * 4)["result"] == "more"
+    failed = _combine(slow * 8)
+    assert failed["result"] == "fail" and "sparse" in failed["failures"][-1]
+    assert _combine([_with_areas(1.0, sparse=0.995)] * 4)["result"] == "pass"
+
+
+def test_a_speed_up_may_show_in_one_area():
+    assert _combine([_with_areas(1.0, sparse=1.02)] * 4, "speed")["result"] == "pass"
+    assert _combine([_with_areas(1.0, sparse=1.0)] * 4, "speed")["result"] == "fail"
+    # A small one is not enough, however clear.
+    assert _combine([_with_areas(1.0, sparse=1.008)] * 4, "speed")["result"] == "fail"
+    # Not at the price of the whole, or of another area.
+    assert _combine([_with_areas(0.99, sparse=1.02)] * 4, "speed")["result"] == "fail"
+    both = [_with_areas(1.0, sparse=1.02, large_n=0.98)]
+    assert _combine(both * 4, "speed")["result"] == "fail"
+
+
+def test_stc_has_no_area_lines():
+    slow = [_with_areas(1.0, sparse=0.98) | {"stage": "stc"}] * 4
+    assert _combine(slow, stage="stc")["result"] == "pass"
+
+
+def test_areas_follow_the_map():
+    ids = {
+        "compact_scale/coupled_tanh_p99/0/near": "structured",
+        "compact_scale/exp_mixture_p2/0/near": "separable",
+        "area/separable/p160-n960": "separable_large",
+        "area/sparse/p504-n1512": "sparse",
+        "mgh/x": "dense_small",
+        "pstr_investment/x": None,
+    }
+    assert {i: pool.area(i) for i in ids} == ids
+
+
+def test_a_family_of_enough_cases_has_the_same_line():
+    cases = {f"nist/{i}": math.log(0.98) for i in range(pool.FAMILY_FLOOR)}
+    cases |= {f"shapes/{i}": 0.0 for i in range(pool.FAMILY_FLOOR - 1)}
+    summary = {"timing": {"passes": [{"log_m": 0.0, "cases": cases}]}}
+    assert list(pool.by_family([summary])) == ["family/nist"]
+    assert pool.judge_areas("gainer", "pass", 0.0, 4, {}, {"family/nist": (-0.02, 0.001)}) == "fail"
+    assert pool.judge_areas("speed", "fail", 0.0, 4, {}, {"family/nist": (0.02, 0.001)}) == "fail"
+
+
+def test_the_pooling_job_needs_the_standard_library_only():
+    subprocess.run([sys.executable, "-S", "-c", "import bench.gate.pool"], check=True)
+
+
+def test_written_cases_are_for_one_stage(tmp_path):
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps({"stage": "stc", "quality": {"timed": []}, "timed": []}))
+    assert run.written_inputs("stc", path) == ({"timed": []}, [])
+    with pytest.raises(ValueError, match="not the ltc"):
+        run.written_inputs("ltc", path)
+
+
+def test_m_is_the_panel_cases_alone(monkeypatch):
+    slow = {0: 100, 1: 200}
+    monkeypatch.setattr(timing, "_measure", lambda proc, i, r: slow[i] if proc == "B" else 100)
+    timed = [{"id": "mgh/a", "repeats": 1}, {"id": "area/sparse/p60-n1-0", "repeats": 1}]
+    result = timing.one_pass("A", "B", timed, 0)
+    assert result["log_m"] == 0.0
+    assert result["cases"]["area/sparse/p60-n1-0"] == pytest.approx(math.log(0.5))
+
+
+@pytest.mark.parametrize(
+    ("overall", "areas", "test"),
+    [
+        (1.0, {}, "gainer"),  # only the speed claim failed
+        (1.0, {"sparse": 0.98}, "non_regression"),
+        (0.99, {}, "non_regression"),
+    ],
+)
+def test_a_slowdown_under_speed_mode_is_recorded_as_one(overall, areas, test):
+    out = _combine([_with_areas(overall, **areas)] * 8, "speed")
+    assert out["result"] == "fail" and out["timing"]["test"] == test
+
+
+def test_memory_scenarios_find_their_cases_and_a_worker_reports_its_peak(tmp_path):
+    scenarios = memory.scenarios(areas.cases("ltc"))
+    assert all(cases for name, (cases, _, _) in scenarios.items() if name != "import")
+    small = scenarios["small_queue8"][0][:2]
+    casefile = write_cases(small, tmp_path / "cases.json")
+    assert memory.peak_mb(sys.executable, casefile, 8, 2) > 10

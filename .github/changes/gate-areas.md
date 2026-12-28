@@ -1,0 +1,1 @@
+Speed gate: the long test times more kinds and sizes of problem (to 1,000 parameters and 120,000 observations, queues, bounds, default starts), each group with its own line; the panel's line is unchanged, and wheels and cases are built once for all runners. Bench and CI only.
