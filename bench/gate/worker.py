@@ -197,6 +197,8 @@ def respond(cases, command):
         i, mult = int(args[0]), float(args[1])
         row = cases.rows[i]
         return record(row, cases.fit(i, row["budget_ms"] * mult))
+    if name == "ready":
+        return {}
     if name == "peak":
         peak(cases, int(args[0]), int(args[1]))
         return {}

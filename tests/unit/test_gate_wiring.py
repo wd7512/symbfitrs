@@ -186,7 +186,7 @@ def test_sign_test(lost, gained, p):
     assert sign_test(lost, gained) == pytest.approx(p)
 
 
-@pytest.mark.parametrize("mode", ["speed", "accuracy", "simplify"])
+@pytest.mark.parametrize("mode", ["speed", "accuracy", "simplify", "memory"])
 def test_modes_that_prove_a_gain_may_merge(mode):
     assert automerge.mode_reasons(mode) == []
 
