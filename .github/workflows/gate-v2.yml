@@ -153,14 +153,19 @@ jobs:
       - name: Build the wheel
         id: build
         run: |
-          git cat-file -e "$REV^{commit}" 2>/dev/null || git fetch --no-tags origin "$REV"
-          bash .github/paired-builds.sh build "$REV" "$SIDE" "$RUNNER_TEMP/symbfitrs-paired" \
-            "$RUNNER_TEMP/wheel"
-          echo "sha256=$(cat "$RUNNER_TEMP"/wheel/*.whl | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          if [[ "$REV" == pypi:* ]]; then  # a released wheel: the runners fetch it from PyPI
+            mkdir -p "$RUNNER_TEMP/wheel"
+            echo "$REV" > "$RUNNER_TEMP/wheel/release"
+          else
+            git cat-file -e "$REV^{commit}" 2>/dev/null || git fetch --no-tags origin "$REV"
+            bash .github/paired-builds.sh build "$REV" "$SIDE" "$RUNNER_TEMP/symbfitrs-paired" \
+              "$RUNNER_TEMP/wheel"
+          fi
+          echo "sha256=$(cat "$RUNNER_TEMP"/wheel/* | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gate-v2-${{ inputs.stage }}-wheel-${{ env.SIDE }}
-          path: ${{ runner.temp }}/wheel/*.whl
+          path: ${{ runner.temp }}/wheel/*
           retention-days: 1
           if-no-files-found: error
 
@@ -241,6 +246,8 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
+      - if: needs.plan.outputs.anchor != ''  # `Gate: fix` builds the anchor here
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: false
@@ -260,17 +267,24 @@ jobs:
       - name: Install paired builds
         env:
           BASE_SHA: ${{ matrix.run != 'quality' && needs.plan.outputs.anchor || needs.plan.outputs.base }}
+          BUILT_SHA: ${{ needs.plan.outputs.base }}
           BASE_HASH: ${{ needs.build-base.outputs.sha256 }}
           CAND_HASH: ${{ needs.build-candidate.outputs.sha256 }}
           CASES_HASH: ${{ needs.cases.outputs.sha256 }}
         run: |
           check() { [[ "$(cat "$@" | sha256sum | cut -d' ' -f1)" == "$want" ]]; }
-          want=$BASE_HASH; check "$RUNNER_TEMP"/base/*.whl
+          want=$BASE_HASH; check "$RUNNER_TEMP"/base/*
           want=$CAND_HASH; check "$RUNNER_TEMP"/candidate/*.whl
           want=$CASES_HASH; check "$RUNNER_TEMP"/cases/cases.json
-          base=("$RUNNER_TEMP"/base/*.whl)
-          [[ "$BASE_SHA" == pypi:* ]] && base=("$BASE_SHA")
           echo "BENCH_ROOT=$RUNNER_TEMP/symbfitrs-paired" >> "$GITHUB_ENV"
+          base=("$RUNNER_TEMP"/base/*)
+          if [[ "$BASE_SHA" == pypi:* ]]; then
+            base=("$BASE_SHA")
+          elif [[ "$BASE_SHA" != "$BUILT_SHA" ]]; then  # the `Gate: fix` anchor, a trusted commit
+            bash .github/paired-builds.sh build "$BASE_SHA" anchor "$RUNNER_TEMP/symbfitrs-paired" \
+              "$RUNNER_TEMP/anchor"
+            base=("$RUNNER_TEMP"/anchor/*.whl)
+          fi
           bash .github/paired-builds.sh install "$RUNNER_TEMP/symbfitrs-paired" "${base[0]}" \
             "$RUNNER_TEMP"/candidate/*.whl
       - if: github.event_name == 'pull_request'

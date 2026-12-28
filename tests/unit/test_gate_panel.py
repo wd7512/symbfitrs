@@ -191,6 +191,7 @@ def test_area_cases_are_pinned_and_each_area_has_enough_of_them():
     assert len(rows) == len(areas.CASES) and min(sizes.values()) >= pool.FAMILY_FLOOR
 
 
+@requires_data
 def test_the_ltc_times_a_part_of_each_family_and_every_area_case():
     timed = panel.stage_cases("ltc")["timed"]
     part = panel.timing_cases("ltc", timed)
