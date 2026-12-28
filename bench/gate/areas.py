@@ -1,5 +1,5 @@
 """Gate cases for the kinds of problem and sizes that the panel lacks: the competitive map's
-large ones, and queues of fits, bounded fits and fits with no start. Each kind is an area of
+large ones, queues of fits, bounded fits, fits with no start and one-off fits. Each kind is an area of
 about 13 cases with its own line beside the overall one (pool.py). Timed in the LTC only.
 
 The problems are the gate's own: no model, data or seed is shared with the benchmarks
@@ -16,7 +16,7 @@ from .workload import Case, canonical
 SEED = 20261222
 NOISE = 1e-3  # added to y, so a fit ends at a noise floor and not at rounding error
 BUDGET_MS = 10_000.0
-SHA256 = "bfcd24af2de8c48d7eff07a1404cf947b7132a4ec1878b53ec8db1eb6ab71a1c"
+SHA256 = "0f54654ae6007d135c5239910b32f4683786f895eca6ee9a1b6d2e59ddb274f8"
 
 
 def _sum(terms):
@@ -169,6 +169,77 @@ def _value(kind, x, t):
     return t[0] * np.exp(-t[1] * x) + t[2] * np.exp(-t[3] * x)
 
 
+def _terms(k, text):
+    return " + ".join(text.replace("#", str(i)) for i in range(k))
+
+
+# One-off fits of formulas people fit, short to long: expression, parameter values, x range.
+# Each is compiled and fitted inside the timed call.
+FORMULAS = {
+    "exp": ("a*exp(-b*x)", {"a": 2.0, "b": 0.9}, (0, 4)),
+    "michaelis": ("v*x/(k + x)", {"v": 2.0, "k": 0.8}, (0.1, 5)),
+    "power": ("a*x^b + c", {"a": 0.8, "b": 1.4, "c": 0.5}, (0.1, 4)),
+    "logistic": ("d + (a - d)/(1 + (x/c)^b)", {"a": 0.3, "b": 2.5, "c": 1.8, "d": 2.4}, (0.1, 5)),
+    "gauss": ("a*exp(-0.5*((x - m)/s)^2) + c", {"a": 1.8, "m": 2.0, "s": 0.6, "c": 0.3}, (0, 4)),
+    "weibull": ("a - (a - b)*exp(-(k*x)^d)", {"a": 2.0, "b": 0.3, "k": 0.6, "d": 1.8}, (0.1, 5)),
+    "biexp": (
+        "a*exp(-b*x) + c*exp(-d*x) + e",
+        {"a": 2.0, "b": 3.0, "c": 1.0, "d": 0.4, "e": 0.2},
+        (0, 5),
+    ),
+    "damped": (
+        "a*exp(-g*x)*sin(w*x + f) + c",
+        {"a": 1.8, "g": 0.3, "w": 2.5, "f": 0.6, "c": 0.2},
+        (0, 6),
+    ),
+    "logistic5": (
+        "d + (a - d)/(1 + (x/c)^b)^g",
+        {"a": 0.3, "b": 2.5, "c": 1.8, "d": 2.4, "g": 1.3},
+        (0.1, 5),
+    ),
+    "poly5": (
+        "c0 + c1*x + c2*x^2 + c3*x^3 + c4*x^4 + c5*x^5",
+        {f"c{i}": v for i, v in enumerate((0.5, 1.2, -0.8, 0.3, -0.05, 0.004))},
+        (0, 4),
+    ),
+    "peaks3": (
+        _terms(3, "h#*exp(-((x - m#)/s#)^2)") + " + b0 + b1*x",
+        {f"h{i}": 1.0 + 0.3 * i for i in range(3)}
+        | {f"m{i}": 1.5 + 2.5 * i for i in range(3)}
+        | {f"s{i}": 0.6 for i in range(3)}
+        | {"b0": 0.3, "b1": 0.05},
+        (0, 8),
+    ),
+    "fourier": (
+        "c + " + _terms(6, "a#*cos((# + 1)*x) + b#*sin((# + 1)*x)"),
+        {"c": 0.5}
+        | {f"a{i}": 1.0 / (i + 1) for i in range(6)}
+        | {f"b{i}": 0.7 / (i + 1) for i in range(6)},
+        (0, 6),
+    ),
+    "spectrum": (
+        _terms(8, "h#/(1 + ((x - m#)/s#)^2)") + " + b0 + b1*x + b2*x^2",
+        {f"h{i}": 1.0 + 0.1 * i for i in range(8)}
+        | {f"m{i}": 1.0 + 2.0 * i for i in range(8)}
+        | {f"s{i}": 0.4 for i in range(8)}
+        | {"b0": 0.3, "b1": 0.02, "b2": 0.001},
+        (0, 16),
+    ),
+}
+
+
+def _formula(kind, p, n, rng):
+    expr, base, span = FORMULAS[kind]
+    x = np.linspace(*span, n)
+    truth = np.array(list(base.values())) * rng.uniform(0.95, 1.05, p)
+    # A peak's place is read off the data, so it starts closer than the rest.
+    spread = np.where([name.startswith("m") and kind != "michaelis" for name in base], 0.02, 0.1)
+    start = truth * (1 + spread * rng.uniform(-1.0, 1.0, p))
+    scope = {"x": x, "exp": np.exp, "sin": np.sin, "cos": np.cos}
+    y = eval(expr.replace("^", "**"), scope | dict(zip(base, truth, strict=True)))
+    return expr, ("x",), x[None], list(base), truth, start, y
+
+
 def _small(kind, p, n, rng):
     expr, names, base = SMALL[kind]
     x = np.linspace(0.0, 4.0, n)
@@ -237,6 +308,9 @@ def _table():
     for shape, p, n in (("gauss", 201, 1200), ("gauss", 401, 1600), ("lorentz", 201, 1200)):
         add("sparse", _shared, shape, p, n, later=True)
     add("sparse", _baseline, None, 203, 1000, later=True)
+    for i, (kind, (_, base, _)) in enumerate(FORMULAS.items()):
+        n = max((30, 100, 300)[i % 3], 10 * len(base))
+        add("one_off", _formula, kind, len(base), n, 300, compile=True)
     return rows
 
 
