@@ -39,9 +39,8 @@ const SCHUR_MAX_ITERS: usize = 512;
 /// Passes the subspace iteration gets, and the movement at which it has settled.
 const SUBSPACE_ITERS: usize = 8;
 const SUBSPACE_TOL: f64 = 1e-8;
-/// The SVD runs instead below this window or this many rows per mode (it is
-/// as cheap there), and for a mode this weak or a remainder this close.
-const SUBSPACE_MIN_ROWS: usize = 24;
+/// The SVD runs instead below this many rows per mode (it is as cheap there),
+/// and for a mode this weak or a remainder this close.
 const SUBSPACE_ROWS_PER_MODE: usize = 5;
 const SUBSPACE_WEAKEST: f64 = 1e-6;
 const SUBSPACE_GAP: f64 = 0.1;
@@ -263,7 +262,7 @@ fn expired(deadline: Option<Instant>) -> bool {
 /// a small fraction of the SVD's cost. `None` where that would not pay
 /// or could not be trusted, and the SVD decides instead.
 fn iterate(hankel: &DMatrix<f64>, rank: usize) -> Option<DMatrix<f64>> {
-    if hankel.nrows() < SUBSPACE_MIN_ROWS.max(SUBSPACE_ROWS_PER_MODE * rank) {
+    if hankel.nrows() < SUBSPACE_ROWS_PER_MODE * rank {
         return None;
     }
     let mut q = leading_columns(hankel, rank)?;
