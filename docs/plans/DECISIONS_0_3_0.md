@@ -214,10 +214,9 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
    stays failed in every mode.
 2. A PR with 3 failed builds does not merge automatically.
 3. Nor does one that changes a `mod tests` in `src/`.
-4. A PR that changes `.github/` or `bench/` (not `bench/competitive/`) needs the owner's approval
-   click (`gate-change.yml`). This needs two repository settings: an environment
-   `gate-change` with the owner as required reviewer, and `owner approval` as a required
-   check on dev.
+
+An approval click for gate changes was proposed and left out (owner, 2026-12-28). Gate changes
+still go to the owner: the gate never merges them itself.
 
 ### 6.10 A case for every solver bug
 
