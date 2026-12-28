@@ -2,6 +2,7 @@
 # Sets up FitBenchmarking with symbfitrs from PyPI and runs the comparison (about 5 hours).
 #   ./run.sh [WORKDIR] [problem name filters...]
 # Needs git, curl and Linux x86_64. SYMBFITRS=x.y.z picks the version.
+# Use a new WORKDIR for a new version: finished problems are not run again.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mkdir -p "${1:-fitbench}" && cd "${1:-fitbench}" && pwd)
@@ -21,7 +22,6 @@ if [ ! -f ready ]; then
     git -C fb checkout -q 67bbc42
     git -C fb apply "$here/fitbenchmarking.patch"
     pip install -q -e "./fb[aoclda,bumps,DFO,galahad,gofit,lmfit,minuit,nlopt]" pygsl pyceres
-    pip install -q --only-binary=:all: "symbfitrs==${SYMBFITRS:-0.5.0}"
 
     pip install -q torch --index-url https://download.pytorch.org/whl/cpu
     export CPATH="$work/env/include:$work/env/include/suitesparse" LIBRARY_PATH="$work/env/lib"
@@ -36,6 +36,8 @@ if [ ! -f ready ]; then
     touch ready
 fi
 
+pip install -q --only-binary=:all: "symbfitrs==${SYMBFITRS:-0.5.1}"
+python -c 'import symbfitrs; print("symbfitrs", symbfitrs.__version__)'
 cp "$here/symbfitrs_controller.py" fb/fitbenchmarking/controllers/
 cp "$here/opts.ini" .
 python "$here/run.py" "$@"
