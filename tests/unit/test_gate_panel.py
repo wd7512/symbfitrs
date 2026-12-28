@@ -183,6 +183,13 @@ def test_panel_resolves_to_its_pinned_cases():
         assert all(case["repeats"] >= 1 for case in cases["timed"])
 
 
+def test_area_cases_are_pinned_and_cover_each_area_in_both_stages():
+    stc, ltc = areas.cases("stc"), areas.cases("ltc")
+    assert {c["id"] for c in stc} == areas.stc_ids() < {c["id"] for c in ltc}
+    assert {pool.area(c["id"]) for c in stc} == {pool.area(c["id"]) for c in ltc}
+    assert len(ltc) == len(areas.CASES)
+
+
 def test_stc_signature_uses_pinned_subset():
     spec = panel.load()
     ids = panel.stc_ids() - {c["id"] for c in bugs.cases()}
