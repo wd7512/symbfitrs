@@ -39,8 +39,9 @@ const SCHUR_MAX_ITERS: usize = 512;
 /// Passes the subspace iteration gets, and the movement at which it has settled.
 const SUBSPACE_ITERS: usize = 8;
 const SUBSPACE_TOL: f64 = 1e-8;
-/// The SVD runs instead below this many rows per mode (it is as cheap there),
-/// and for a mode this weak or a remainder this close.
+/// The SVD runs instead below this many rows per mode (it is as cheap there), for
+/// rough data below this window, and for a mode this weak or a remainder this close.
+const SUBSPACE_MIN_ROWS: usize = 24;
 const SUBSPACE_ROWS_PER_MODE: usize = 5;
 const SUBSPACE_WEAKEST: f64 = 1e-6;
 const SUBSPACE_GAP: f64 = 0.1;
@@ -325,7 +326,13 @@ fn pencil_modes(seq: &[f64], rank: usize, deadline: Option<Instant>) -> Option<V
     if expired(deadline) {
         return None;
     }
-    let sub = iterate(&hankel, rank).or_else(|| dominant(hankel, rank))?;
+    // Noise turns a short run often, and there the SVD decides anyway: don't try first.
+    let turns = seq
+        .windows(3)
+        .filter(|w| (w[1] - w[0]) * (w[2] - w[1]) < 0.0);
+    let quick = hankel.nrows() >= SUBSPACE_MIN_ROWS || turns.count() <= rank;
+    let sub = quick.then(|| iterate(&hankel, rank)).flatten();
+    let sub = sub.or_else(|| dominant(hankel, rank))?;
     let top = sub.rows(0, rows - 1).clone_owned();
     let lower = sub.rows(1, rows - 1).clone_owned();
     let gram = top.transpose() * &top;
