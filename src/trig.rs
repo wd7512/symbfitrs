@@ -1,6 +1,14 @@
 //! Sine and cosine of a column in blocks the compiler vectorises, one pass giving both.
-//! Within 1 ulp of std. The reduction and the polynomials are fdlibm's (Copyright 1993
-//! Sun Microsystems; free to use, copy and change if this notice is kept).
+//! Within 1 ulp of std. The reduction and the polynomials are fdlibm's, under its notice:
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
 
 const BLOCK: usize = 8;
 /// Adding and subtracting it rounds to an integer, which the low bits then hold.
