@@ -209,8 +209,7 @@ def quality_failures(mode, q, delta_loc):
     failures = [f"panel case lost: {case}" for case in q["lost"]]
     if q["s_cand"] < q["s_base"]:
         failures.append(f"solved count S fell: {q['s_base']} -> {q['s_cand']}")
-    # A "stuck" case can be met by the word "stalled" alone, so it is no accuracy gain: only
-    # nothing may count it.
+    # A "stuck" case can be met by the word "stalled" alone, so it is no accuracy gain.
     stuck = {c["id"] for c in bugs.cases() if c.get("stuck")}
     rise = q["s_cand"] - q["s_base"] - len(stuck & set(q.get("gained", ())))
     if mode == "accuracy" and rise <= 0:
