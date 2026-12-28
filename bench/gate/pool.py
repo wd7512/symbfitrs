@@ -28,6 +28,7 @@ import statistics
 import sys
 from pathlib import Path
 
+from .memory import table as memory_table
 from .policy import POLICY
 
 EXIT = {"pass": 0, "fail": 1, "more": 0}
@@ -172,6 +173,8 @@ def combine(summaries: list[dict]) -> dict:
     out = {key: first.get(key) for key in KEYS}
     out["runner"] = {"model": "pooled", "features": []}
     failures = list(dict.fromkeys(f for s in summaries for f in s.get("failures", [])))
+    if first.get("memory"):
+        out["memory"] = first["memory"]  # the quality runner's, report only
     results = {s.get("result") for s in timed}
     bases = {s["quality"]["runtime_base"] for s in summaries}
     candidates = {s["quality"]["runtime_cand"] for s in summaries}
@@ -244,6 +247,8 @@ def markdown(summary: dict) -> str:
             "| --- | ---: |",
             *(f"| {k} | {v:.4f} |" for k, v in timing.get("areas", {}).items()),
         ]
+    if summary.get("memory"):
+        lines += memory_table(summary["memory"])
     if summary.get("failures"):
         lines += ["", "## Findings", "", *(f"- {f}" for f in summary["failures"])]
     return "\n".join(lines) + "\n"

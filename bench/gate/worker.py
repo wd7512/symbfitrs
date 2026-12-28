@@ -15,6 +15,8 @@ It reads one command per line on stdin and answers with one JSON line:
 ``batch <repeats>``
     Median wall time of ``Pool(threads=4).fit_many`` over every case at 10 ms each, on up
     to four cores (report-only throughput, DECISIONS_0_3_0.md §5.2).
+``peak <threads> <copies>``
+    Fit every case ``copies`` times, then wait, so the caller can read the peak memory.
 ``time <index> <repeats>``
     Fit case ``index`` ``repeats`` times and return the median wall time of a single
     ``Model.fit`` call in nanoseconds (``perf_counter_ns`` around the call: the cost a
@@ -162,6 +164,21 @@ def batch_ms(cases, repeats):
     return statistics.median(times)
 
 
+def peak(cases, threads, copies):
+    """Every case ``copies`` times, through ``fit_many`` when ``threads`` > 1 (memory.py)."""
+    if threads > 1 and hasattr(os, "sched_setaffinity"):
+        os.sched_setaffinity(0, ALL_CPUS[:4])
+    jobs = [
+        (cases.model(i), *cases.data[i], None if row.get("default_start") else row["p0"])
+        for i, row in enumerate(cases.rows)
+    ] * copies
+    if threads > 1:
+        symbfitrs.Pool(threads=threads).fit_many(jobs, budget_ms=60_000, progress=False)
+    else:
+        for model, x, y, p0 in jobs:
+            model.fit(x, y, p0=p0, budget_ms=60_000)
+
+
 def respond(cases, command):
     name, *args = command.split()
     if name == "warm":
@@ -180,6 +197,9 @@ def respond(cases, command):
         i, mult = int(args[0]), float(args[1])
         row = cases.rows[i]
         return record(row, cases.fit(i, row["budget_ms"] * mult))
+    if name == "peak":
+        peak(cases, int(args[0]), int(args[1]))
+        return {}
     if name == "batch":
         return {"ms": batch_ms(cases, int(args[0]))}
     if name == "time":

@@ -36,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bugs, fingerprint, ledger
+from . import bugs, fingerprint, ledger, memory
 from .panel import PANEL_SHA256, stage_cases, stc_ids
 from .policy import POLICY
 from .quality import DEADLINE_MULT, compare, outcomes, signature
@@ -273,6 +273,10 @@ def decide(args, log=print) -> dict:
             args.base_python, cand_python, cases["timed"], frontier, stc_ids(), env or None
         )
         summary["quality_s"] = time.perf_counter() - start
+        if args.stage == "ltc":
+            start = time.perf_counter()
+            summary["memory"] = memory.measure(args.base_python, cand_python, timed)
+            summary["memory_s"] = time.perf_counter() - start
         failures = quality_failures(args.mode, q, summary["delta_loc"])
     summary["quality"] = q
     if part:

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .memory import table as memory_table
 from .policy import POLICY
 from .run import MODES, Experiment, decide, stage_inputs
 from .workers import write_cases
@@ -67,6 +68,8 @@ def markdown(summary: dict) -> str:
                 for i, p in enumerate(timing["passes"], 1)
             ),
         ]
+    if summary.get("memory"):
+        lines += memory_table(summary["memory"])
     if summary["result"] == "timed":
         lines += ["", "This runner's passes go to the pooled decision."]
     if summary.get("failures"):

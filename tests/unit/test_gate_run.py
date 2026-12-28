@@ -7,7 +7,8 @@ import sys
 
 import pytest
 
-from bench.gate import ledger, pool, run, timing
+from bench.gate import areas, ledger, memory, pool, run, timing
+from bench.gate.workers import write_cases
 
 
 def _q(**extra):
@@ -300,3 +301,11 @@ def test_m_is_the_panel_cases_alone(monkeypatch):
 def test_a_slowdown_under_speed_mode_is_recorded_as_one(overall, areas, test):
     out = _combine([_with_areas(overall, **areas)] * 8, "speed")
     assert out["result"] == "fail" and out["timing"]["test"] == test
+
+
+def test_memory_scenarios_find_their_cases_and_a_worker_reports_its_peak(tmp_path):
+    scenarios = memory.scenarios(areas.cases("ltc"))
+    assert all(cases for name, (cases, _, _) in scenarios.items() if name != "import")
+    small = scenarios["small_queue8"][0][:2]
+    casefile = write_cases(small, tmp_path / "cases.json")
+    assert memory.peak_mb(sys.executable, casefile, 8, 2) > 10

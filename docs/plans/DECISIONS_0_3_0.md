@@ -203,6 +203,8 @@ Q7 (anchor workflow), Q8 (bench hash rounding).
    overall M still passes 0.998. Without this, a faster large model cannot pass as a speed-up.
 5. Each commit's wheel is built once, in its own job, and the cases are written once by a job
    that never runs the PR's code. Every runner checks all three against those jobs' hashes.
+6. The LTC's quality runner also reports each build's peak memory on 8 scenarios
+   (`bench/gate/memory.py`). It blocks nothing until the owner sets a limit.
 
 ### 6.9 Stricter rules
 
