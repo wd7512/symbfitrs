@@ -1,6 +1,7 @@
 //! Python bindings (`symbfitrs._core`). Arrays cross as native-endian float64 bytes, so the
 //! module needs only the stable ABI; `python/symbfitrs` wraps it in the public API.
 
+use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -48,7 +49,7 @@ type RawJob = (
     Option<RawBounds>,
 );
 
-fn data((x, y, w, starts): RawData) -> PyResult<Data> {
+fn data<B: Deref<Target = [u8]>>((x, y, w, starts): RawData<B>) -> PyResult<Data> {
     let (p0, starts) = match starts {
         None => (None, Vec::new()),
         Some(Starts::One(v)) => (Some(v), Vec::new()),
@@ -273,11 +274,7 @@ fn fit_many(
     let results = py.detach(|| {
         std::thread::scope(|s| {
             let worker = s.spawn(|| {
-                let load = |(x, y, w, starts): RawData<PyBackedBytes>| {
-                    let x = x.iter().map(|c| c.to_vec()).collect();
-                    let w = w.map(|w| w.to_vec());
-                    data((x, y.to_vec(), w, starts)).map_err(|e| e.to_string())
-                };
+                let load = |raw| data(raw).map_err(|e| e.to_string());
                 let results = driver::fit_queue(jobs, load, threads, &done, &cancel);
                 *completed.lock().unwrap() = true;
                 wake.notify_one();

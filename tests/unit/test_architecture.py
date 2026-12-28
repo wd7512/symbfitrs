@@ -57,8 +57,7 @@ BUDGETS = {
     # +13 (owner-approved, #269): this feature's own production lines.
     # +4 (owner-approved, #271): the step_limit argument.
     # +33 (owner-approved, #183): multi-start RawData/RawOptions and the trace binding.
-    # +1 (coordinator-approved): queued jobs borrow their data and convert it when they start.
-    "src/python.rs": 299,
+    "src/python.rs": 298,
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     # +37 (owner-approved, #351): the arguments of steps, and rows with one parameter set per data point.
     # +33 (coordinator-approved): the split tape, so derivatives reuse the values.
