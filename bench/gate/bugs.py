@@ -16,7 +16,7 @@ import numpy as np
 
 from .workload import Case, canonical
 
-SHA256 = "f005f4bf9855de5511dcb961f8995f8299375de29055334af180e8951d8c7007"
+SHA256 = "e5fa74a822e0eed7779847e3120799003bbd3bc921bf70dac23603674ab22bb6"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -58,6 +58,36 @@ def _absorbed() -> list[dict]:
             decay,
             [3.5, 0.8],
             [2.0 * float(np.exp(0.7)), 0.7],
+            converges=True,
+        ),
+    ]
+
+
+def _dropped() -> list[dict]:
+    """Issue 379: from a far start a column is tiny beside another, the linear step drops it for
+    that alone, and the fit ends "converged" without it."""
+    late = np.linspace(20.0, 25.0, 60)
+    x = np.linspace(0.0, 5.0, 50)
+    decay = 2.0 * np.exp(-0.7 * (x - 1.0)) + 0.5
+    grow = "a*exp(b*x) + d"
+    return [
+        _case(
+            "379-grow",
+            grow,
+            late,
+            1e-5 * np.exp(0.5 * late) + 2.0,
+            [1.0, 3.0, 0.0],
+            [1e-5, 0.5, 2.0],
+        ),
+        _case("379-far", "a*exp(-b*(x - c)) + d", x, decay, [2.0, 0.7, 100.0, 0.5], None),
+        _case("379-farther", "a*exp(-b*(x - c)) + d", x, decay, [2.0, 0.7, 300.0, 0.5], None),
+        _case(
+            "379-right",
+            grow,
+            late,
+            1e-5 * np.exp(0.5 * late) + 2.0,
+            [2e-5, 0.45, 1.5],
+            [1e-5, 0.5, 2.0],
             converges=True,
         ),
     ]
@@ -328,6 +358,7 @@ def cases() -> list[dict]:
     rows += _leaps()
     rows += _cancels()
     rows += _absorbed()
+    rows += _dropped()
     if canonical(rows) != SHA256:
         raise ValueError("the bug cases changed: re-pin SHA256")
     return rows
