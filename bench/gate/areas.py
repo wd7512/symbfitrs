@@ -16,7 +16,7 @@ from .workload import Case, canonical
 SEED = 20261222
 NOISE = 1e-3  # added to y, so a fit ends at a noise floor and not at rounding error
 BUDGET_MS = 10_000.0
-SHA256 = "7f9d5608aa2b80a2ecb0f35378c27d7ca96f13289ce3c2292bec9c3e97f651f7"
+SHA256 = "bfcd24af2de8c48d7eff07a1404cf947b7132a4ec1878b53ec8db1eb6ab71a1c"
 
 
 def _sum(terms):
@@ -57,6 +57,41 @@ def _peaks(shape, p, n, rng):
     start = np.r_[height * 0.8, centre + rng.uniform(-0.08, 0.08, k)]
     names = [f"h{i}" for i in range(k)] + [f"c{i}" for i in range(k)]
     return _sum(terms), ("x",), x[None], names, truth, start, y
+
+
+def _shared(shape, p, n, rng):
+    """Height and centre of (p - 1)/2 peaks that share one width, as lines measured by one
+    instrument do."""
+    k = (p - 1) // 2
+    x = np.linspace(0.0, float(k), n)
+    height = rng.uniform(0.6, 1.8, k)
+    centre = np.arange(k) + 0.5 + rng.uniform(-0.1, 0.1, k)
+    u = (x - centre[:, None]) / 0.25
+    if shape == "gauss":
+        terms = [f"h{i}*exp(-((x - c{i})/s)^2)" for i in range(k)]
+        y = height @ np.exp(-(u**2))
+    else:
+        terms = [f"h{i}/(1 + ((x - c{i})/s)^2)" for i in range(k)]
+        y = height @ (1.0 / (1.0 + u**2))
+    truth = np.r_[height, centre, 0.25]
+    start = np.r_[height * 0.8, centre + rng.uniform(-0.08, 0.08, k), 0.29]
+    names = [f"h{i}" for i in range(k)] + [f"c{i}" for i in range(k)] + ["s"]
+    return _sum(terms), ("x",), x[None], names, truth, start, y
+
+
+def _baseline(p, n, rng):
+    """A peak on a baseline that is a linear spline through p - 3 knots."""
+    k = p - 3
+    x = np.linspace(0.0, 1.0, n)
+    knots = np.linspace(0.0, 1.0, k)
+    level = 1.0 + 0.3 * np.sin(5.0 * knots + rng.uniform(0.0, 6.0))
+    terms = [f"a{i}*max(1 - abs(x - {t!r})*{k - 1}, 0)" for i, t in enumerate(knots.tolist())]
+    terms.append("h*exp(-((x - m)/s)^2)")
+    peak = np.array([0.8, 0.45, 0.12])
+    y = np.interp(x, knots, level) + peak[0] * np.exp(-(((x - peak[1]) / peak[2]) ** 2))
+    names = [f"a{i}" for i in range(k)] + ["h", "m", "s"]
+    truth = np.r_[level, peak]
+    return _sum(terms), ("x",), x[None], names, truth, np.r_[level * 0.95, 0.7, 0.47, 0.14], y
 
 
 def _steps(p, n, rng):
@@ -197,6 +232,11 @@ def _table():
             100,
             default_start=True,
         )
+    # Appended, so that the cases above keep their seeds (each is seeded by its index): larger
+    # local models of other shapes. memory.py skips `later` ones, so its scenarios keep their cases.
+    for shape, p, n in (("gauss", 201, 1200), ("gauss", 401, 1600), ("lorentz", 201, 1200)):
+        add("sparse", _shared, shape, p, n, later=True)
+    add("sparse", _baseline, None, 203, 1000, later=True)
     return rows
 
 
