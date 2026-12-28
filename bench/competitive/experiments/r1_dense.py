@@ -230,6 +230,9 @@ def build_case(family, p, n, seed, deriv="compiled"):
         truth=truth,
         theta0=np.asarray(theta0, float),
         start=start,
+        expr=expr,
+        variables=variables,
+        params=params,
     )
 
 
