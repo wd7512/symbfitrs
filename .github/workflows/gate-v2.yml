@@ -3,8 +3,12 @@
 # recorded in the ledger. From workflow_dispatch it runs calibration (fixed passes) and replays.
 # On a pull request the gate code, panel and policy come from the base commit, so a PR can't
 # change what judges it; only the two solver builds come from the PR.
-# The jobs that build and run the PR's code (`gate`) have read-only access and keep no git
-# credentials; only `ledger`, which runs the base commit's code on the decision, can push.
+# The jobs that build and run the PR's code (`build-candidate`, `gate`) have read-only access
+# and keep no git credentials; only `ledger`, which runs the base commit's code on the decision,
+# can push.
+# Each commit is built once, in a job of its own, and the cases are written once by a job that
+# never runs the PR's code. The runners check all three files against the hashes those jobs
+# reported, which the PR's build code cannot change for the base or the cases.
 # Runners are pinned to ubuntu-26.04, the image the timing thresholds were calibrated on
 # (docs/plans/GATE_V2_VALIDATION.md): moving the image needs a new calibration.
 # A decision pools [timing] machines hosted runners, each timing base and candidate on itself
@@ -121,8 +125,101 @@ jobs:
             echo "active=true" >> "$GITHUB_OUTPUT"
           fi
 
-  gate:
+  # The base's wheel is built where the PR's code never runs.
+  build-base:
     needs: plan
+    if: needs.plan.outputs.active == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    name: Gate v2 ${{ inputs.stage }} build base
+    permissions:
+      contents: read
+    outputs: &build_outputs
+      sha256: ${{ steps.build.outputs.sha256 }}
+    env:
+      SIDE: base
+      REV: ${{ needs.plan.outputs.base }}
+    steps: &build_steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - run: uv sync --locked --no-install-project
+      - name: Build the wheel
+        id: build
+        run: |
+          git cat-file -e "$REV^{commit}" 2>/dev/null || git fetch --no-tags origin "$REV"
+          bash .github/paired-builds.sh build "$REV" "$SIDE" "$RUNNER_TEMP/symbfitrs-paired" \
+            "$RUNNER_TEMP/wheel"
+          echo "sha256=$(cat "$RUNNER_TEMP"/wheel/*.whl | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gate-v2-${{ inputs.stage }}-wheel-${{ env.SIDE }}
+          path: ${{ runner.temp }}/wheel/*.whl
+          retention-days: 1
+          if-no-files-found: error
+
+  build-candidate:
+    needs: plan
+    if: needs.plan.outputs.active == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    name: Gate v2 ${{ inputs.stage }} build candidate
+    permissions:
+      contents: read
+    outputs: *build_outputs
+    env:
+      SIDE: candidate
+      REV: ${{ needs.plan.outputs.candidate }}
+    steps: *build_steps
+
+  cases:
+    needs: plan
+    if: needs.plan.outputs.active == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    name: Gate v2 ${{ inputs.stage }} cases
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.cases.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - run: uv sync --locked --no-install-project
+      - name: Write the cases
+        id: cases
+        env:
+          STAGE: ${{ inputs.stage }}
+          EXPERIMENT: ${{ inputs.experiment }}
+        run: |
+          uv run --offline --no-sync -m bench.prepare
+          # Panel v4 includes fetched-only PSTR cases; the pinned archive is
+          # fetched in-job (SHA-256 fail-closed) and never bundled.
+          uv run --no-sync python -m bench.fetch_pstr
+          extra=()
+          [[ -n "$EXPERIMENT" && "$GITHUB_EVENT_NAME" != pull_request ]] && extra+=(--experiment "$EXPERIMENT")
+          uv run --no-sync python -m bench.gate cases --stage "$STAGE" "${extra[@]}" --out cases.json
+          echo "sha256=$(sha256sum cases.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gate-v2-${{ inputs.stage }}-cases
+          path: cases.json
+          retention-days: 1
+          if-no-files-found: error
+
+  gate:
+    needs: [plan, build-base, build-candidate, cases]
     if: needs.plan.outputs.active == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 100
@@ -144,27 +241,38 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-      - name: Set isolated build directories
-        run: |
-          echo "BENCH_ROOT=$RUNNER_TEMP/symbfitrs-paired" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/symbfitrs-cargo" >> "$GITHUB_ENV"
+        with:
+          enable-cache: false
       - run: uv sync --locked --no-install-project
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gate-v2-${{ inputs.stage }}-wheel-base
+          path: ${{ runner.temp }}/base
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gate-v2-${{ inputs.stage }}-wheel-candidate
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gate-v2-${{ inputs.stage }}-cases
+          path: ${{ runner.temp }}/cases
       - name: Install paired builds
         env:
           BASE_SHA: ${{ matrix.run != 'quality' && needs.plan.outputs.anchor || needs.plan.outputs.base }}
-          CAND_SHA: ${{ needs.plan.outputs.candidate }}
+          BASE_HASH: ${{ needs.build-base.outputs.sha256 }}
+          CAND_HASH: ${{ needs.build-candidate.outputs.sha256 }}
+          CASES_HASH: ${{ needs.cases.outputs.sha256 }}
         run: |
-          # The workspace is the base commit; make sure the PR's commit is present too.
-          git cat-file -e "$CAND_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$CAND_SHA"
-          bash .github/paired-builds.sh "$BASE_SHA" "$CAND_SHA" "$BENCH_ROOT"
-      - name: Prepare benchmark inputs from the trusted checkout
-        run: |
-          uv run --offline --no-sync -m bench.prepare
-          # Panel v4 includes fetched-only PSTR cases; the pinned archive is
-          # fetched in-job (SHA-256 fail-closed) and never bundled.
-          uv run --no-sync python -m bench.fetch_pstr
+          check() { [[ "$(cat "$@" | sha256sum | cut -d' ' -f1)" == "$want" ]]; }
+          want=$BASE_HASH; check "$RUNNER_TEMP"/base/*.whl
+          want=$CAND_HASH; check "$RUNNER_TEMP"/candidate/*.whl
+          want=$CASES_HASH; check "$RUNNER_TEMP"/cases/cases.json
+          base=("$RUNNER_TEMP"/base/*.whl)
+          [[ "$BASE_SHA" == pypi:* ]] && base=("$BASE_SHA")
+          echo "BENCH_ROOT=$RUNNER_TEMP/symbfitrs-paired" >> "$GITHUB_ENV"
+          bash .github/paired-builds.sh install "$RUNNER_TEMP/symbfitrs-paired" "${base[0]}" \
+            "$RUNNER_TEMP"/candidate/*.whl
       - if: github.event_name == 'pull_request'
         name: Check out the gate ledger
         run: bash .github/gate-ledger.sh checkout "$RUNNER_TEMP/gate-ledger"
@@ -196,6 +304,7 @@ jobs:
             --base-sha "$BASE_SHA" --cand-sha "$CAND_SHA" \
             --base-python "$BENCH_ROOT/base-env/bin/python" \
             --cand-python "$BENCH_ROOT/candidate-env/bin/python" \
+            --cases "$RUNNER_TEMP/cases/cases.json" \
             "${extra[@]}" --summary-json gate/summary.json --summary-md gate/summary.md
           status=$?
           set -e
@@ -282,7 +391,7 @@ jobs:
 
   # Too close to call on the first machines: as many again, decided together.
   gate-more:
-    needs: [plan, pool]
+    needs: [plan, build-base, build-candidate, cases, pool]
     if: ${{ !cancelled() && needs.pool.outputs.result == 'more' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 100

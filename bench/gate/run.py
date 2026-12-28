@@ -240,9 +240,18 @@ def stage_inputs(stage: str, exp: Experiment):
         return portable.result(), timing_cases(stage, timed)
 
 
+def written_inputs(stage: str, path):
+    """``stage_inputs`` as ``python -m bench.gate cases`` wrote them."""
+    written = json.loads(path.read_text())
+    if written["stage"] != stage:
+        raise ValueError(f"{path} holds the {written['stage']} cases, not the {stage} ones")
+    return written["quality"], written["timed"]
+
+
 def decide(args, log=print) -> dict:
     exp = Experiment.parse(getattr(args, "experiment", None))
-    cases, timed = stage_inputs(args.stage, exp)
+    written = getattr(args, "cases", None)
+    cases, timed = written_inputs(args.stage, written) if written else stage_inputs(args.stage, exp)
     frontier = cases["frontier"]
     cand_python = args.base_python if exp.same_binary else args.cand_python
     summary = {

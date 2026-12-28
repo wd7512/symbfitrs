@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 
 from .policy import POLICY
-from .run import MODES, decide
+from .run import MODES, Experiment, decide, stage_inputs
+from .workers import write_cases
 
 EXIT = {"pass": 0, "fail": 1, "fixed": 0, "timed": 0, "checked": 0}
 
@@ -109,8 +110,13 @@ def main(argv=None):
     run.add_argument("--ledger", type=Path, help="ledger.jsonl: reject builds that already failed")
     run.add_argument("--part", choices=("quality", "timing"), help="one half, for pool.py")
     run.add_argument("--experiment", help="calibration-only measurement variants (run.Experiment)")
+    run.add_argument("--cases", type=Path, help="the cases `cases` wrote, instead of making them")
     run.add_argument("--summary-json", type=Path, required=True)
     run.add_argument("--summary-md", type=Path, required=True)
+    cases = actions.add_parser("cases", help="write a stage's cases, once for all runners")
+    cases.add_argument("--stage", choices=("stc", "ltc"), required=True)
+    cases.add_argument("--experiment")
+    cases.add_argument("--out", type=Path, required=True)
     pre = actions.add_parser("prerelease")
     pre.add_argument("--base-python", required=True, help="the last release's PyPI wheel")
     pre.add_argument("--cand-python", required=True)
@@ -121,6 +127,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.action == "prerelease":
         return _prerelease(args)
+    if args.action == "cases":
+        quality, timed = stage_inputs(args.stage, Experiment.parse(args.experiment))
+        write_cases({"stage": args.stage, "quality": quality, "timed": timed}, args.out)
+        return 0
     if args.passes is None and not POLICY["timing"]["calibrated"]:
         parser.error("timing thresholds are not calibrated yet: use --passes")
     if args.experiment and args.ledger:
