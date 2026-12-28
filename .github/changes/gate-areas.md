@@ -1,1 +1,1 @@
-Speed gate: times each kind and size of problem on the competitive map, up to 504 parameters and 200,000 observations, with a line for each area. Bench and CI only.
+Speed gate: the long test times more kinds and sizes of problem (to 1,000 parameters and 120,000 observations, queues, bounds, default starts), each group with its own line; a third of each panel family, 8 passes; wheels and cases are built once for all runners. Bench and CI only.

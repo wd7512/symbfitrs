@@ -106,7 +106,7 @@ PANEL_V4_FILE_SHA256 = "ce263f6ceac060210ed0fc2a7f7c8a703dbb4fae97c2183dfa50444d
 PANEL_FILE_SHA256 = "df5896daac5c5ab5180636f4fa9d0798df2cbdc9750e5b5ff50e8f0b564dbb7e"
 # The LTC times one in ``THIN`` of each family's panel cases, and at least ``FAMILY_FLOOR`` of
 # them; the quality run still judges every case. Machine noise is shared by a pass, so timing
-# more of the same family buys little (docs/plans/DECISIONS_0_3_0.md §6.12).
+# more of the same family buys little (docs/plans/DECISIONS_0_3_0.md §6.8).
 THIN = 3
 PANEL_SHA256 = canonical([PANEL_V5_SHA256, NOISE_SHA256, areas.SHA256, THIN, FAMILY_FLOOR])
 

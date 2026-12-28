@@ -318,3 +318,11 @@ def test_a_family_of_enough_cases_has_the_same_line():
 
 def test_the_pooling_job_needs_the_standard_library_only():
     subprocess.run([sys.executable, "-S", "-c", "import bench.gate.pool"], check=True)
+
+
+def test_written_cases_are_for_one_stage(tmp_path):
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps({"stage": "stc", "quality": {"timed": []}, "timed": []}))
+    assert run.written_inputs("stc", path) == ({"timed": []}, [])
+    with pytest.raises(ValueError, match="not the ltc"):
+        run.written_inputs("ltc", path)

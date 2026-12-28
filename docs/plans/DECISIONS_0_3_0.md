@@ -213,14 +213,20 @@ improvements". The terms below are proposed; merging them is the approval.
 
 Not caught: an unrelated slowdown inside the same 1%. Review has to.
 
-### 6.8 Cases and a line for each area of the competitive map
+### 6.8 A broader LTC: more kinds of problem, a line for each group
 
-**Date:** 2026-12-22. Waits for the owner: merging it is the approval.
+**Date:** 2026-12-28, owner: "make the gate change really broad", STC short and LTC longer (about
+2 and 8 minutes a runner at most), and no group losing 1%. Merging it is the approval.
 
-1. 18 cases of the gate's own (`bench/gate/areas.py`) time what the panel lacked: large
-   dense, sparse, separable and structured models up to 504 parameters, and up to 200,000
-   observations. The larger sizes are timed in LTC only. Nothing above 1,000 parameters is
-   timed: one such fit takes several seconds.
-2. In LTC each area also needs pooled M >= 0.99.
-3. A speed-up may show in one area instead of overall (M >= 1.01, level 0.05 / areas), if
+1. 104 cases of the gate's own (`bench/gate/areas.py`), 13 to an area: large dense (to 1,000
+   parameters), sparse, separable and structured (to 320), up to 120,000 observations, queues
+   of fits, bounded fits and fits with no start. Nothing above 1,000 parameters is timed: one
+   such fit takes several seconds.
+2. The LTC times one in three cases of each panel family, at least 13, and every area case. The
+   quality run still judges all of them. The STC is unchanged.
+3. In LTC each area, and each family with 13 timed cases, also needs pooled M >= 0.99.
+4. A speed-up may show in one area instead of overall (M >= 1.01, level 0.05 / areas), if
    overall M still passes 0.998. Without this, a faster large model cannot pass as a speed-up.
+5. 8 LTC passes, not 10: what differs between machines sets most of the error.
+6. Each commit's wheel is built once, in its own job, and the cases are written once by a job
+   that never runs the PR's code. Every runner checks all three against those jobs' hashes.
