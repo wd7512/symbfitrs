@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from bench.gate import allowance, ledger, pool, run
+from bench.gate import allowance, ledger, pool, run, timing
 from bench.gate.policy import POLICY
 
 
@@ -194,7 +194,6 @@ def test_every_case_alternates_abba_and_baab_between_passes(monkeypatch):
 def test_stage_inputs_preserve_measurement_environments(monkeypatch, experiment, quality, timing):
     monkeypatch.setattr(run, "stage_cases", lambda stage: {"timed": ["native", stage]})
     monkeypatch.setattr(run, "portable_stage_cases", lambda stage: {"timed": ["portable", stage]})
-    monkeypatch.setattr(run, "timing_cases", lambda stage, timed: timed)
     cases, timed = run.stage_inputs("ltc", run.Experiment.parse(experiment))
     assert cases["timed"] == [quality, "ltc"]
     assert timed == [timing, "ltc"]
@@ -206,7 +205,6 @@ def test_portable_pin_error_stops_timing(monkeypatch):
 
     monkeypatch.setattr(run, "stage_cases", lambda stage: {"timed": []})
     monkeypatch.setattr(run, "portable_stage_cases", invalid)
-    monkeypatch.setattr(run, "timing_cases", lambda stage, timed: timed)
     with pytest.raises(ValueError, match="digest mismatch"):
         run.stage_inputs("stc", run.Experiment())
 
@@ -322,3 +320,12 @@ def test_written_cases_are_for_one_stage(tmp_path):
     assert run.written_inputs("stc", path) == ({"timed": []}, [])
     with pytest.raises(ValueError, match="not the ltc"):
         run.written_inputs("ltc", path)
+
+
+def test_m_is_the_panel_cases_alone(monkeypatch):
+    slow = {0: 100, 1: 200}
+    monkeypatch.setattr(timing, "_measure", lambda proc, i, r: slow[i] if proc == "B" else 100)
+    timed = [{"id": "mgh/a", "repeats": 1}, {"id": "area/sparse/p60-n1-0", "repeats": 1}]
+    result = timing.one_pass("A", "B", timed, 0)
+    assert result["log_m"] == 0.0
+    assert result["cases"]["area/sparse/p60-n1-0"] == pytest.approx(math.log(0.5))

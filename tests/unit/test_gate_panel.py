@@ -191,22 +191,6 @@ def test_area_cases_are_pinned_and_each_area_has_enough_of_them():
     assert len(rows) == len(areas.CASES) and min(sizes.values()) >= pool.FAMILY_FLOOR
 
 
-@requires_data
-def test_the_ltc_times_a_part_of_each_family_and_every_area_case():
-    timed = panel.stage_cases("ltc")["timed"]
-    part = panel.timing_cases("ltc", timed)
-
-    def count(rows):
-        return collections.Counter(case["id"].split("/")[0] for case in rows)
-
-    every, kept = count(timed), count(part)
-    assert kept.pop("area") == len(areas.CASES) == every.pop("area")
-    assert kept.keys() == every.keys()
-    for family, n in every.items():
-        assert kept[family] == min(n, max(pool.FAMILY_FLOOR, round(n / panel.THIN)))
-    assert panel.timing_cases("stc", timed) == timed
-
-
 def test_stc_signature_uses_pinned_subset():
     spec = panel.load()
     ids = panel.stc_ids() - {c["id"] for c in bugs.cases()}
@@ -215,12 +199,7 @@ def test_stc_signature_uses_pinned_subset():
 
 
 def test_adding_bug_cases_leaves_the_ledger_key_alone():
-    assert (
-        canonical(
-            [panel.PANEL_V5_SHA256, NOISE_SHA256, areas.SHA256, panel.THIN, pool.FAMILY_FLOOR]
-        )
-        == panel.PANEL_SHA256
-    )
+    assert canonical([panel.PANEL_V5_SHA256, NOISE_SHA256, areas.SHA256]) == panel.PANEL_SHA256
 
 
 def test_build_reproduces_pinned_metadata(tmp_path, monkeypatch):

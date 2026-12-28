@@ -40,7 +40,7 @@ sigma_floor = 0.0048
 passes = 30
 
 [timing.ltc]
-passes = 8
+passes = 10
 
 # `Gate: fix` (allowance.py): until dev is at `until`, a bug fix needs only pooled M >= pass_m
 # against `anchor`. 1% in all, however many fixes use it (owner: see DECISIONS §6.11).
