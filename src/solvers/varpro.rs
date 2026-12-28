@@ -10,6 +10,7 @@ use nalgebra::{DMatrix, DVector};
 use super::core::Opts;
 use super::full::{solve_maybe, FullLsq};
 use super::{Lsq, Status};
+use crate::constants::{SCALE_GAIN, SCALE_GAP};
 use crate::linalg::{linear_fit, projected_fit, Projection};
 use crate::problem::Problem;
 use crate::tracker::{Res, Stop, Tracker};
@@ -38,6 +39,8 @@ pub(crate) fn route(prob: &Problem, linear_constrained: bool) -> Route {
 struct Proj {
     alpha: DVector<f64>,
     projection: Projection,
+    /// β, kept when a column was dropped.
+    dropped_at: Option<DVector<f64>>,
 }
 
 pub struct VarPro<'a> {
@@ -48,6 +51,7 @@ pub struct VarPro<'a> {
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
+    scaled: bool,
 }
 
 impl<'a> VarPro<'a> {
@@ -59,6 +63,7 @@ impl<'a> VarPro<'a> {
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
             current: None,
+            scaled: false,
             prob,
             tr,
         }
@@ -79,7 +84,25 @@ impl<'a> VarPro<'a> {
             .is_some_and(|p| matches!(&p.projection, Projection::Svd(_, keep) if keep.is_empty()))
     }
 
+    /// Whether the answer rests on a column that was dropped only for its size: solving again
+    /// there with every column scaled clearly fits better. Leaves the fit set to do so.
+    fn hides(&mut self) -> bool {
+        let Some(beta) = self.current.as_ref().and_then(|p| p.dropped_at.clone()) else {
+            return false;
+        };
+        let mut r = DVector::zeros(self.prob.m);
+        let before = self.project(&beta, &mut r);
+        self.scaled = true;
+        let after = self.project(&beta, &mut r);
+        self.trial = None;
+        // A gain within rounding of an exact fit is not worth a second run.
+        let noise = 1e-8 * self.prob.y_eff.iter().map(|y| y * y).sum::<f64>().sqrt();
+        self.scaled = after.sqrt() < SCALE_GAIN * before.sqrt() - noise;
+        self.scaled
+    }
+
     /// Solve for α at β; residual into r; returns Σ r² (∞ if Φ or c overflowed).
+    #[inline(always)]
     fn project(&mut self, beta: &DVector<f64>, r: &mut DVector<f64>) -> f64 {
         let prob = &mut *self.prob;
         for (&i, &b) in prob.nonlin.iter().zip(beta.iter()) {
@@ -90,7 +113,8 @@ impl<'a> VarPro<'a> {
         }
         prob.separable_target(&self.theta, r.as_mut_slice(), &mut self.phi);
         // No finiteness scan here: a non-finite Φ or c fails `projected_fit` below.
-        let Some((alpha, projection)) = projected_fit(&self.phi, r, self.dnl.ncols()) else {
+        let Some((alpha, projection)) = projected_fit(&self.phi, r, self.dnl.ncols(), self.scaled)
+        else {
             self.trial = None;
             r.fill(f64::INFINITY);
             return f64::INFINITY;
@@ -100,7 +124,17 @@ impl<'a> VarPro<'a> {
         for (&i, &a) in prob.lin.iter().zip(alpha.iter()) {
             self.theta[i] = a;
         }
-        self.trial = Some(Proj { alpha, projection });
+        // Only a column that is short beside the others, not an empty one, can be worth a
+        // second look.
+        let short = matches!(&projection, Projection::Svd(f, k) if k.len() < alpha.len()
+            && self.phi.column_iter().any(|c| (f64::MIN_POSITIVE..SCALE_GAP * f.smax)
+                .contains(&c.norm())));
+        let dropped_at = short.then(|| beta.clone());
+        self.trial = Some(Proj {
+            alpha,
+            projection,
+            dropped_at,
+        });
         r.norm_squared()
     }
 }
@@ -159,7 +193,10 @@ pub(crate) fn solve_separable(
     vp_opts.transforms = pick(&opts.transforms, &prob.nonlin);
     let mut vp = VarPro::new(prob, tr);
     let beta0 = vp.beta_of(theta0);
-    let status = solve_maybe(&mut vp, &beta0, &vp_opts);
+    let mut status = solve_maybe(&mut vp, &beta0, &vp_opts);
+    if matches!(status, Status::Converged | Status::Stalled) && vp.hides() {
+        status = solve_maybe(&mut vp, &beta0, &vp_opts);
+    }
     if !matches!(status, Status::Converged | Status::Stalled) || !vp.zero_rank() {
         return status;
     }

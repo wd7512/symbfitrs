@@ -318,10 +318,12 @@ pub(crate) enum Projection {
 
 type ProjectedFit = (DVector<f64>, Projection);
 
+#[inline(always)]
 pub(crate) fn projected_fit(
     a: &DMatrix<f64>,
     b: &DVector<f64>,
     nonlinear: usize,
+    scaled: bool,
 ) -> Option<ProjectedFit> {
     // With few nonlinear parameters there is little to project, so the kernels only pay from
     // twice as many columns.
@@ -334,11 +336,38 @@ pub(crate) fn projected_fit(
     } else if let Some((x, chol)) = normal_fit(a, b) {
         return Some((x, Projection::Normal(chol)));
     }
-    let fac = factor_with(a, b, true, false)?;
-    let mut x = DVector::zeros(a.ncols());
+    let (mut x, mut fac) = (DVector::zeros(n), factor_with(a, b, true, false)?);
     fac.solve_with_g(&mut x);
+    if scaled && fac.s.iter().filter(|&&s| s > fac.tol).count() < n {
+        if let Some(better) = scaled_fit(a, b, &x, fac.smax) {
+            (x, fac) = better;
+        }
+    }
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
     Some((x, Projection::Svd(fac, keep)))
+}
+
+/// A column much shorter than the others looks like rank deficiency and is dropped. Solve again
+/// with every column at length 1, and return that answer if it clearly fits better than `x`.
+fn scaled_fit(
+    a: &DMatrix<f64>,
+    b: &DVector<f64>,
+    x: &DVector<f64>,
+    smax: f64,
+) -> Option<(DVector<f64>, Factor)> {
+    // A column of zeros can't help, so an infinite size makes its parameter 0.
+    let norm = |j| Some(a.column(j).norm()).filter(|s| *s > 0.0);
+    let size = DVector::from_fn(a.ncols(), |j, _| norm(j).unwrap_or(f64::INFINITY));
+    if size.min() >= SCALE_GAP * smax {
+        return None;
+    }
+    let unit = DMatrix::from_fn(a.nrows(), a.ncols(), |i, j| a[(i, j)] / size[j]);
+    let fac = factor_with(&unit, b, true, true)?;
+    let mut y = DVector::zeros(a.ncols());
+    fac.solve_with_g(&mut y);
+    y.component_div_assign(&size);
+    let miss = |x: &DVector<f64>| (a * x - b).norm();
+    (miss(&y) < SCALE_GAIN * miss(x) - SCALE_NOISE * b.norm()).then_some((y, fac))
 }
 
 /// Least-squares solution of `a x = b` without the left basis: the same numerical path as
@@ -360,17 +389,7 @@ pub(crate) fn linear_fit(
 fn svd_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<DVector<f64>> {
     let (mut x, factor) = (DVector::zeros(a.ncols()), factor(a, b, false)?);
     factor.solve_with_g(&mut x);
-    // A column of zeros can't help, so an infinite size makes its parameter 0.
-    let norm = |j| Some(a.column(j).norm()).filter(|s| *s > 0.0);
-    let size = DVector::from_fn(a.ncols(), |j, _| norm(j).unwrap_or(f64::INFINITY));
-    if size.min() < SCALE_GAP * factor.smax {
-        let unit = DMatrix::from_fn(a.nrows(), a.ncols(), |i, j| a[(i, j)] / size[j]);
-        let miss = |x: &DVector<f64>| (a * x - b).norm();
-        let enough = SCALE_GAIN * miss(&x) - SCALE_NOISE * b.norm();
-        let scaled = svd_fit(&unit, b).map(|y| y.component_div(&size));
-        return scaled.filter(|y| miss(y) < enough).or(Some(x));
-    }
-    Some(x)
+    Some(scaled_fit(a, b, &x, factor.smax).map_or(x, |(y, _)| y))
 }
 
 /// Form the symmetric Gram matrix once: dot each column pair and mirror it, matching the
@@ -511,7 +530,8 @@ mod tests {
     #[test]
     fn repeated_columns_go_to_the_svd() {
         let a = DMatrix::from_fn(200, 80, |i, j| ((i * (j % 3 + 1)) as f64 / 200.0).sin());
-        let (_, projection) = projected_fit(&a, &DVector::from_element(200, 1.0), 80).unwrap();
+        let (_, projection) =
+            projected_fit(&a, &DVector::from_element(200, 1.0), 80, false).unwrap();
         assert!(matches!(projection, Projection::Svd(..)));
     }
 

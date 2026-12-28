@@ -8,6 +8,9 @@ not listed here.
 - When a linear parameter absorbs another, as `a` does `c` in `a*exp(-b*(x-c))`, the fit ended
   `converged` with the other parameters unfitted. The absorbed one is now returned at its
   start value, since the data can't determine it (#374).
+- From a far start, a model such as `a*exp(b*x)+d` could end `converged` and wrong: the linear
+  step dropped a column only because it was tiny beside another. Such a fit is now run again
+  with the columns scaled (#379).
 
 ## 0.5.0 (2026-12-25)
 

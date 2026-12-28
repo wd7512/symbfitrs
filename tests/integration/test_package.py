@@ -666,3 +666,12 @@ def test_a_parameter_that_the_amplitude_absorbs_does_not_stop_the_fit(expr, p0):
     y = 2.0 * np.exp(-0.7 * (x - 1.0))
     r = sf.compile(expr, variables=["x"], params=["a", "b", "c"]).fit(x, y, p0=p0)
     assert r.converged and r.loss < 1e-20
+
+
+def test_a_column_dropped_only_for_its_size_is_fitted_again():
+    x = np.linspace(20.0, 25.0, 60)
+    y = 1e-5 * np.exp(0.5 * x) + 2.0
+    r = sf.compile("a*exp(b*x) + d", variables=["x"], params=["a", "b", "d"]).fit(
+        x, y, p0=[1.0, 3.0, 0.0]
+    )
+    assert r.converged and r.loss < 1e-20
