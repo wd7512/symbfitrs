@@ -260,7 +260,7 @@ impl LmFactor {
             .map(|f| (f.smax, Self::Svd(f)))
     }
 
-    pub(crate) fn step(&self, a: &DMatrix<f64>, lambda: f64, out: &mut DVector<f64>) -> f64 {
+    pub(crate) fn step(&self, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
             Self::Normal { ata, g, .. } => {
@@ -275,15 +275,6 @@ impl LmFactor {
                 out.copy_from(g);
                 out.scale_mut(-1.0);
                 chol.solve_mut(out);
-                if a.ncols() < 4 {
-                    // Small fits refine through the original A, not the squared system.
-                    let mut r = a.tr_mul(&(a * &*out));
-                    for ((entry, &gradient), &step) in r.iter_mut().zip(g.iter()).zip(out.iter()) {
-                        *entry = (-*entry - gradient) - step * lambda;
-                    }
-                    chol.solve_mut(&mut r);
-                    *out += r;
-                }
                 let pred = -g.dot(out) + lambda * out.norm_squared();
                 if pred.is_finite() {
                     pred
@@ -298,16 +289,15 @@ impl LmFactor {
     /// A damped step over `free`, scattered back into the full `out`.
     pub(crate) fn step_free(
         &self,
-        a: &DMatrix<f64>,
         lambda: f64,
         free: Option<&[usize]>,
         out: &mut DVector<f64>,
     ) -> f64 {
         let Some(free) = free.filter(|free| free.len() < out.len()) else {
-            return self.step(a, lambda, out);
+            return self.step(lambda, out);
         };
         let mut sub = DVector::zeros(free.len());
-        let pred = self.step(a, lambda, &mut sub);
+        let pred = self.step(lambda, &mut sub);
         out.fill(0.0);
         for (k, &j) in free.iter().enumerate() {
             out[j] = sub[k];
@@ -491,7 +481,7 @@ mod tests {
         assert!(matches!(factor, LmFactor::Normal { .. }));
         let mut step = DVector::zeros(2);
         for lambda in [1e-6, 0.2, 10.0] {
-            let pred = factor.step(&a, lambda, &mut step);
+            let pred = factor.step(lambda, &mut step);
             let g = -a.tr_mul(&b);
             let gram = a.tr_mul(&a) + DMatrix::identity(2, 2) * lambda;
             let want = gram.cholesky().unwrap().solve(&g);
@@ -507,7 +497,7 @@ mod tests {
         let (_, factor) = LmFactor::new(&a, &b, None, true).unwrap();
         assert!(matches!(factor, LmFactor::Normal { cheap: true, .. }));
         let mut step = DVector::zeros(3);
-        assert!(factor.step(&a, 0.0, &mut step) > 0.0 && step.iter().all(|v| v.is_finite()));
+        assert!(factor.step(0.0, &mut step) > 0.0 && step.iter().all(|v| v.is_finite()));
     }
 
     #[test]
