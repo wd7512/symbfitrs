@@ -923,6 +923,118 @@ pub fn compile(
     })
 }
 
+/// One additive term of a model: value first, then its derivative by each of `params`.
+pub(crate) struct Term {
+    pub(crate) params: Vec<usize>,
+    pub(crate) value: Program,
+    pub(crate) derivs: Program,
+}
+
+/// The terms of a model that is a sum of terms with few parameters each, else None. Jumps and
+/// kinks may depend on the data only: the finishing steps for them build the full Jacobian.
+pub(crate) fn terms(model: &Program, most: usize) -> Option<Vec<Term>> {
+    let mut moves: Vec<bool> = Vec::with_capacity(model.ops.len());
+    for op in &model.ops {
+        let mut on = matches!(op, Op::Param(_));
+        op.visit_args(|a| on |= moves[a as usize]);
+        let smooth = match op {
+            Op::Un(u, _) => !matches!(u, Un::Step | Un::Sign | Un::Wrap | Un::Sqrt | Un::Abs),
+            Op::Bin(b, ..) => !matches!(b, Bin::Max | Bin::Min | Bin::Lt | Bin::Le | Bin::Mod),
+            _ => true,
+        };
+        if on && !smooth {
+            return None;
+        }
+        moves.push(on);
+    }
+    let mut stack = vec![(model.outputs[0][0], false)];
+    let mut roots = Vec::new();
+    while let Some((id, neg)) = stack.pop() {
+        match model.ops[id as usize] {
+            Op::Bin(Bin::Add, a, b) => stack.extend([(a, neg), (b, neg)]),
+            Op::Bin(Bin::Sub, a, b) => stack.extend([(a, neg), (b, !neg)]),
+            Op::Un(Un::Neg, a) => stack.push((a, !neg)),
+            _ => roots.push((id, neg)),
+        }
+    }
+    // From the formula alone, so that a model which stays dense pays no more than this.
+    let vanishing = can_vanish(model);
+    if 2 * roots.iter().filter(|r| vanishing[r.0 as usize]).count() <= roots.len() {
+        return None;
+    }
+    roots
+        .into_iter()
+        .map(|(id, neg)| term(model, id, neg, most))
+        .collect()
+}
+
+/// By op: whether it can be exactly zero over a range of data, as an underflowing exponential
+/// or a cut-off is. A sum of terms that cannot has a full JᵀJ.
+fn can_vanish(model: &Program) -> Vec<bool> {
+    let mut can: Vec<bool> = Vec::with_capacity(model.ops.len());
+    for &op in &model.ops {
+        let of = |a: u32| can[a as usize];
+        can.push(match op {
+            Op::Const(c) => c == 0.0,
+            Op::Un(Un::Exp | Un::Erfc | Un::Step, _) => true,
+            Op::Bin(Bin::Max | Bin::Min | Bin::Lt | Bin::Le, ..) => true,
+            Op::Un(Un::Log | Un::Cos | Un::Cosh | Un::Acos | Un::Wrap, _) => false,
+            Op::Un(_, a) | Op::PowI(a, _) | Op::Bin(Bin::Div, a, _) => of(a),
+            Op::Bin(Bin::Mul | Bin::MulZ, a, b) => of(a) || of(b),
+            Op::Bin(Bin::Add | Bin::Sub, a, b) => of(a) && of(b),
+            _ => false,
+        });
+    }
+    can
+}
+
+fn term(model: &Program, root: u32, neg: bool, most: usize) -> Option<Term> {
+    let mut ids = std::collections::BTreeSet::new();
+    let mut stack = vec![root];
+    while let Some(i) = stack.pop() {
+        if ids.insert(i) {
+            model.ops[i as usize].visit_args(|a| stack.push(a));
+        }
+    }
+    let mut g = Graph::default();
+    let mut new = HashMap::new();
+    let mut params = Vec::new();
+    for i in ids {
+        let r = |a: u32| new[&a];
+        let node = match model.ops[i as usize] {
+            Op::Const(c) => Node::Const(c.to_bits()),
+            Op::Var(j) => Node::Var(j),
+            Op::Param(j) => {
+                params.push(j as usize);
+                if params.len() > most {
+                    return None;
+                }
+                Node::Param(params.len() as u32 - 1)
+            }
+            Op::Un(u, a) => Node::Un(u, r(a)),
+            Op::Bin(o, a, b) => Node::Bin(o, r(a), r(b)),
+            Op::PowI(a, k) => Node::PowI(r(a), k),
+            Op::Select(a, b, c) => Node::Select(r(a), r(b), r(c)),
+        };
+        let id = g.add(node);
+        new.insert(i, id);
+    }
+    let mut out = new[&root];
+    if neg {
+        out = g.neg(out);
+    }
+    let mut outputs = vec![out];
+    for j in 0..params.len() as u32 {
+        let d = g.diff(out, j, &mut HashMap::new());
+        outputs.push(d);
+    }
+    Some(Term {
+        value: g.program(&outputs[..1]),
+        derivs: g.program(&outputs),
+        params,
+    })
+}
+
 // Imported here, after all production code, so that adding it moves no production line:
 // panic locations, and so the build hash, stay unchanged.
 use crate::constants::POWI_MAX;

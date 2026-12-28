@@ -36,7 +36,8 @@ BUDGETS = {
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
     # -74 (#330): the checks after a fit moved to finish.rs.
-    "src/fit.rs": 47,
+    # +3: large sparse models take their own solve.
+    "src/fit.rs": 50,
     # +34 with fit.rs (owner-approved, #330): what is checked after a fit, jumps included.
     # +2 (owner-approved, #351): then look for the place of a jump.
     # +41 (owner-approved, #331): a parameter that changes no prediction.
@@ -86,6 +87,11 @@ BUDGETS = {
     # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
     # gate failed every version that added a capped loop copy or runtime checks to it).
     "src/solvers/core.rs": 254,
+    # The sparse solve: terms evaluated where not zero, envelope Cholesky, LM.
+    "src/sparse/eval.rs": 104,
+    "src/sparse/mod.rs": 326,
+    "src/sparse/model.rs": 188,
+    "src/sparse/skyline.rs": 72,
     "src/solvers/varpro.rs": 220,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
     # +5: short runs try subspace iteration only when the data is smooth.
@@ -95,7 +101,8 @@ BUDGETS = {
     # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
     # +3 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +47 (#374): spotting the parameters that the linear ones absorb.
-    "src/expr.rs": 818,
+    # +102: a model's additive terms, for the sparse solve, and whether they can be zero.
+    "src/expr.rs": 920,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
