@@ -248,14 +248,20 @@ Not caught: an unrelated slowdown inside the same 1%. Review has to.
 
 ### 6.12 `Gate: memory`
 
-**Date:** 2026-12-28, owner: "I want another pr type which is memory". Waits for the owner:
-merging it is the approval.
+**Date:** 2026-12-28, owner: "I want another pr type which is memory", then "Follow the
+accuracy/speed gate formats". Waits for the owner: merging it is the approval.
 
-1. The LTC must show a memory scenario (`bench/gate/memory.py`) at least 10% and 5 MB below
-   the base, and none more than 5% and 5 MB above it. Identical code on hosted runners
-   differed by at most 3%.
-2. Everything else is as for `Gate: feature`: no case lost, and the overall and group lines.
-3. Under other modes memory is reported and blocks nothing.
-4. It never merges by itself. The measured build could tamper with its own reading, so the
-   owner reads the code.
+1. The claim, on the 8 memory scenarios of the LTC (`bench/gate/memory.py`): their mean at
+   least 1% down, or one of them at least 10% down with the mean up no more than 0.5%.
+2. No scenario up more than 5%, and no queue on several threads more than 25% slower: the
+   speed gate times only small queues, and fewer threads would save memory on large ones.
+3. Everything else is as for `Gate: speed`'s guards: no case lost, S not lower, the overall
+   and group lines. It merges automatically on the same terms as speed and accuracy.
+4. Under other modes memory is reported and blocks nothing.
 
+The lines come from noise on identical builds: over nine hosted runs the mean moved at most
+0.45% and one scenario at most 4.4%; over 12 local runs a queue's time moved at most 6.7%.
+Memory is measured on one runner, as the median of 5 workers, not pooled. The harness reads
+it from outside the build's process. The build could still tamper (reset the reading, or move
+work to another process), but that needs file or process access, which sends a PR to the
+owner; speed's timings are read inside that process.

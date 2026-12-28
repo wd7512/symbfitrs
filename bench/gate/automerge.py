@@ -32,10 +32,11 @@ from pathlib import Path
 
 # An allowlist, not a blocklist (owner, 2026-12-12): only modes in which the gate proves a
 # gain merge without the owner. speed: >=1% faster across runners; accuracy: more cases
-# solved; simplify: fewer production lines; each with no panel case lost. feature proves only
-# that nothing got worse, so it, and anything not listed, goes to the owner. (#214 changed
-# what a result reports as a feature PR and merged without review.)
-MODES = ("speed", "accuracy", "simplify")
+# solved; simplify: fewer production lines; memory: less peak memory (DECISIONS §6.12); each
+# with no panel case lost. feature proves only that nothing got worse, so it, and anything not
+# listed, goes to the owner. (#214 changed what a result reports as a feature PR and merged
+# without review.)
+MODES = ("speed", "accuracy", "simplify", "memory")
 ALLOWED = ("src/", "tests/", ".github/changes/")
 ALLOWED_FILES = ("CHANGELOG.md",)
 MAX_FAILED_BUILDS = 3

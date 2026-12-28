@@ -42,12 +42,16 @@ passes = 30
 [timing.ltc]
 passes = 10
 
-# `Gate: memory` (memory.claim): one scenario must use `fall` and `floor_mb` less peak memory,
-# none more than `rise` and `floor_mb` more. Hosted identical builds differ by up to 3%.
+# `Gate: memory` (memory.claim). Over nine hosted runs of identical builds the mean over the
+# scenarios moved at most 0.45% and one scenario at most 4.4%. The claim needs the mean down by
+# `mean_fall`, or one scenario down by `fall` with the mean up no more than `mean_rise`; no
+# scenario up by more than `rise`; no queue's fits slower by more than `slower`.
 [memory]
+mean_fall = 0.01
+mean_rise = 0.005
 fall = 0.10
 rise = 0.05
-floor_mb = 5
+slower = 0.25
 
 [prerelease]
 # Full-workload sign test (owner, 2026-12-09: DECISIONS_0_3_0.md §5.3): one-sided, overall

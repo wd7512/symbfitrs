@@ -2,11 +2,14 @@
 except under ``Gate: memory``, whose claim ``claim`` judges (DECISIONS_0_3_0.md §6.12).
 
 The number is the worker's peak resident size (``VmHWM``), read from outside once its fits
-are done, so it holds Python and numpy (about 33 MB) under what the fits add.
+are done, so it holds Python and numpy (about 33 MB) under what the fits add. The queues
+on several threads are timed too, from outside: the speed gate times only small ones, and
+fewer threads would save memory on large ones.
 """
 
 import statistics
 import tempfile
+import time
 from pathlib import Path
 
 from .policy import POLICY
@@ -38,15 +41,20 @@ def scenarios(cases: list[dict]) -> dict[str, tuple[list[dict], int, int]]:
     }
 
 
-def peak_mb(python, casefile: Path, threads: int, copies: int) -> float:
+def peak(python, casefile: Path, threads: int, copies: int) -> tuple[float, float]:
+    """One fresh worker's peak MB and the seconds its fits took."""
     with worker(python, casefile) as proc:
+        ask(proc, "ready")  # start-up and reading the cases are not part of the time
+        start = time.perf_counter()
         ask(proc, f"peak {threads} {copies}")
+        seconds = time.perf_counter() - start
         status = Path(f"/proc/{proc.pid}/status").read_text()
-    return int(status.split("VmHWM:")[1].split()[0]) / 1024
+    return int(status.split("VmHWM:")[1].split()[0]) / 1024, seconds
 
 
 def measure(base_python, cand_python, cases: list[dict]) -> dict[str, dict[str, float]]:
-    """``{scenario: {"base": MB, "cand": MB}}``, the median of ``REPEATS`` fresh workers."""
+    """``{scenario: {"base": MB, "cand": MB}}``, the median of ``REPEATS`` fresh workers.
+    Queues on several threads also get ``base_s`` and ``cand_s``."""
     out = {}
     with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
         for name, (rows, threads, copies) in scenarios(cases).items():
@@ -54,28 +62,38 @@ def measure(base_python, cand_python, cases: list[dict]) -> dict[str, dict[str, 
             seen = {"base": [], "cand": []}
             for _ in range(REPEATS):
                 for side, python in (("base", base_python), ("cand", cand_python)):
-                    seen[side].append(peak_mb(python, casefile, threads, copies))
-            out[name] = {side: statistics.median(v) for side, v in seen.items()}
+                    seen[side].append(peak(python, casefile, threads, copies))
+            out[name] = {}
+            for side, runs in seen.items():
+                mbs, times = zip(*runs, strict=True)
+                mb = statistics.median(mbs)
+                out[name][side] = mb
+                if threads > 1:
+                    out[name][f"{side}_s"] = min(times)  # the least disturbed run
     return out
 
 
 def claim(memory: dict) -> list[str]:
-    """Why a ``Gate: memory`` PR's claim fails: a scenario must fall beyond the runners'
-    noise, and none may rise beyond it ([memory] in policy.toml)."""
+    """Why a ``Gate: memory`` PR's claim fails ([memory] in policy.toml). It needs less
+    memory over all the scenarios, or much less in one with no rise over all of them; no
+    scenario clearly up; and no queue clearly slower."""
     limit = POLICY["memory"]
-    fell, rose = [], []
+    failures, ratios = [], []
     for name, m in memory.items():
-        saved = m["base"] - m["cand"]
-        if saved >= limit["floor_mb"] and saved >= limit["fall"] * m["base"]:
-            fell.append(name)
-        if -saved > limit["floor_mb"] and -saved > limit["rise"] * m["base"]:
-            rose.append(f"memory rose in {name}: {m['base']:.1f} -> {m['cand']:.1f} MB")
-    if not fell:
-        rose.append(
-            f"memory mode needs a scenario to use {limit['fall']:.0%} and "
-            f"{limit['floor_mb']} MB less"
+        ratios.append(m["cand"] / m["base"])
+        if ratios[-1] > 1 + limit["rise"]:
+            failures.append(f"memory rose in {name}: {m['base']:.1f} -> {m['cand']:.1f} MB")
+        if "base_s" in m and m["cand_s"] > m["base_s"] * (1 + limit["slower"]):
+            failures.append(f"{name} got slower: {m['base_s']:.2f} -> {m['cand_s']:.2f} s")
+    overall = statistics.geometric_mean(ratios)
+    in_one = min(ratios) <= 1 - limit["fall"] and overall <= 1 + limit["mean_rise"]
+    if not (overall <= 1 - limit["mean_fall"] or in_one):
+        failures.append(
+            f"memory mode needs {limit['mean_fall']:.0%} less memory over all scenarios, or "
+            f"{limit['fall']:.0%} less in one with no rise over all: the mean is "
+            f"{overall - 1:+.1%}, the best scenario {min(ratios) - 1:+.1%}"
         )
-    return rose
+    return failures
 
 
 def table(memory: dict) -> list[str]:

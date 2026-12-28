@@ -308,22 +308,38 @@ def test_memory_scenarios_find_their_cases_and_a_worker_reports_its_peak(tmp_pat
     assert all(cases for name, (cases, _, _) in scenarios.items() if name != "import")
     small = scenarios["small_queue8"][0][:2]
     casefile = write_cases(small, tmp_path / "cases.json")
-    assert memory.peak_mb(sys.executable, casefile, 8, 2) > 10
+    assert memory.peak(sys.executable, casefile, 8, 2)[0] > 10
+
+
+def test_memory_times_only_the_queues_on_several_threads(tmp_path, monkeypatch):
+    rows = areas.cases("ltc")
+    monkeypatch.setattr(memory, "REPEATS", 1)
+    monkeypatch.setattr(memory, "peak", lambda *_: (100.0, 2.0))
+    measured = memory.measure("base", "cand", rows)
+    assert {n for n, m in measured.items() if "base_s" in m} == {
+        n for n, (_, threads, _) in memory.scenarios(rows).items() if threads > 1
+    }
 
 
 @pytest.mark.parametrize(
     ("measured", "reasons"),
     [
         ({"a": (100, 100), "b": (100, 102)}, 1),  # identical code, within noise
-        ({"a": (200, 180)}, 0),
-        ({"a": (40, 35.5)}, 1),  # 11%, but under 5 MB
-        ({"a": (200, 181)}, 1),  # over 5 MB, but under 10%
+        ({"a": (100, 98), "b": (100, 100)}, 0),  # 1% down over all
+        ({"a": (200, 179)} | {f"b{i}": (100, 100) for i in range(7)}, 0),  # or 10% in one
+        ({"a": (200, 182)} | {f"b{i}": (100, 100) for i in range(14)}, 1),  # 9% in one
         ({"a": (200, 150), "b": (100, 106)}, 1),  # a saving does not pay for a rise
-        ({"a": (200, 150), "b": (40, 44)}, 0),  # 10% up, but under 5 MB
+        ({"a": (100, 89)} | {f"b{i}": (100, 103) for i in range(7)}, 1),  # mean up over 0.5%
     ],
 )
 def test_memory_mode_needs_a_saving_and_no_rise(measured, reasons):
     table = {name: {"base": b, "cand": c} for name, (b, c) in measured.items()}
+    assert len(memory.claim(table)) == reasons
+
+
+@pytest.mark.parametrize(("seconds", "reasons"), [(1.2, 0), (1.3, 1)])
+def test_memory_mode_fails_a_slower_queue(seconds, reasons):
+    table = {"q": {"base": 100, "cand": 50, "base_s": 1.0, "cand_s": seconds}}
     assert len(memory.claim(table)) == reasons
 
 
