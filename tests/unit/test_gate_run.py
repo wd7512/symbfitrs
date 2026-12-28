@@ -4,12 +4,10 @@ import json
 import math
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
-from bench.gate import allowance, ledger, pool, run, timing
-from bench.gate.policy import POLICY
+from bench.gate import ledger, pool, run, timing
 
 
 def _q(**extra):
@@ -209,50 +207,10 @@ def test_portable_pin_error_stops_timing(monkeypatch):
         run.stage_inputs("stc", run.Experiment())
 
 
-def test_fix_mode_lowers_the_line_and_only_that_mode():
-    runners = [_runner(0.992)] * 8
-    assert _combine(runners, "fix")["result"] == "pass"
-    assert _combine(runners, "accuracy")["result"] == "fail"
-    assert _combine([_runner(0.988)] * 8, "fix")["result"] == "fail"
-    assert _combine([_runner(0.99)] * 4, "fix")["result"] == "more"
-
-
-def test_fix_mode_times_a_different_base_than_quality_judges():
-    runners = [_runner(1.0) for _ in range(4)]
-    for runner in runners:
-        runner["quality"]["runtime_base"] = "9" * 64
-    assert _combine(runners, "fix")["result"] == "pass"
-    runners[0]["quality"]["runtime_base"] = "8" * 64
-    assert _combine(runners, "fix")["result"] == "fail"
-    runners[0]["quality"]["runtime_base"] = "9" * 64
-    assert _combine(runners, "feature")["result"] == "fail"
-
-
-def test_a_stalled_label_alone_is_no_gain_outside_fix_mode():
+def test_a_stalled_label_alone_is_no_gain():
     q = {"lost": [], "s_base": 5, "s_cand": 6, "gained": ["bug/331-stuck"]}
     assert run.quality_failures("accuracy", q, 0)
     assert not run.quality_failures("accuracy", q | {"s_cand": 7}, 0)
-
-
-def test_fix_mode_needs_a_bug_case_and_expires(monkeypatch):
-    monkeypatch.setattr(allowance, "dev_version", lambda: "0.4.1")
-    q = {"gained": ["bug/1"], "lost_frontier": []}
-    assert not allowance.failures(q)
-    assert allowance.failures(q | {"gained": ["mgh/x"]})
-    assert allowance.failures(q | {"lost_frontier": ["bug/2"]})
-    assert allowance.failures(q | {"lost_frontier": ["frontier/not-a-bug"]})
-    assert allowance.failures(q | {"unconverged": ["right"]})
-    monkeypatch.setattr(allowance, "dev_version", lambda: "0.5.0")
-    assert "ended" in allowance.failures(q)[0]
-
-
-def test_runners_time_the_anchor_under_fix(capsys):
-    allowance.main(["anchor", "fix"])
-    allowance.main(["anchor", "accuracy"])
-    assert capsys.readouterr().out == POLICY["allowance"]["anchor"] + "\n"
-    gate = Path(".github/workflows/gate-v2.yml").read_text()
-    timed = "matrix.run != 'quality' && needs.plan.outputs.anchor || needs.plan.outputs.base"
-    assert gate.count("BASE_SHA: ${{ " + timed + " }}") == 2  # the install and the run
 
 
 def _with_areas(overall, **areas):

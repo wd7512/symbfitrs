@@ -130,20 +130,19 @@ def test_sagefit_reuses_expected_clone(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("bash"), reason="requires runner shell")
 @pytest.mark.parametrize(
-    ("base", "built", "wheel"),
+    ("base", "wheel"),
     [
-        ("abc", "abc", "base/b.whl"),  # the base's own wheel, from its build job
-        ("old", "abc", "anchor/a.whl"),  # `Gate: fix`: the anchor is built on the runner
-        ("pypi:1.2.3", "pypi:1.2.3", "pypi:1.2.3"),
+        ("abc", "base/b.whl"),  # the base's own wheel, from its build job
+        ("pypi:1.2.3", "pypi:1.2.3"),
     ],
 )
-def test_gate_installs_the_base_it_reports(tmp_path, base, built, wheel):
+def test_gate_installs_the_base_it_reports(tmp_path, base, wheel):
     workflow = Path(".github/workflows/gate-v2.yml").read_text()
     step = workflow.split("name: Install paired builds")[1].split("run: |\n")[1]
     script = dedent(step.split("      - if:")[0])
     fake = """
     bash() {
-        if [[ $2 == build ]]; then mkdir "$6" && touch "$6/a.whl"; else echo "${@:2}" > installed; fi
+        echo "${@:2}" > installed
     }
     """
     for name in ("base/b.whl", "candidate/c.whl", "cases/cases.json"):
@@ -159,7 +158,6 @@ def test_gate_installs_the_base_it_reports(tmp_path, base, built, wheel):
             RUNNER_TEMP=str(tmp_path),
             GITHUB_ENV=str(tmp_path / "env"),
             BASE_SHA=base,
-            BUILT_SHA=built,
             BASE_HASH=digest("base/b.whl"),
             CAND_HASH=digest("candidate/c.whl"),
             CASES_HASH=digest("cases/cases.json"),

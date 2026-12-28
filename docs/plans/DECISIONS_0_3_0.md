@@ -228,6 +228,8 @@ are covered by ordinary tests.
 
 ### 6.11 `Gate: fix`: a correctness fix may cost up to 1% until 0.5.0
 
+**Removed 2026-12-28:** it ended with 0.5.0.
+
 **Date:** 2026-12-24, owner: "0.5.0 can accept slowdowns, then 0.5.XXX will be lots of speed
 improvements". The terms below are proposed; merging them is the approval.
 

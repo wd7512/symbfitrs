@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-MODES = ("speed", "accuracy", "feature", "simplify", "fix")
+MODES = ("speed", "accuracy", "feature", "simplify")
 MODE = re.compile(r"(?im)^Gate:[ \t]*([a-z_]*)")
 PERF = re.compile(r"(?im)^Perf: yes\s*$")
 

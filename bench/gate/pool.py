@@ -6,11 +6,12 @@ base and candidate on themselves, and this module combines their mean log-ratios
 
 * non-regression: pooled M >= ``early_pass_m`` passes and <= ``early_fail_m`` fails at once;
   in between the answer is ``more``, and with twice the runners M >= ``pass_m`` passes;
-* ``Gate: fix`` (allowance.py): the same test with its lower line;
+
 * gain (speed mode's LTC): pass when the pooled mean exceeds ``z(1 - alpha)`` standard errors,
   the larger of the model's and the one the runner means show;
 * areas (``area``), LTC only (STC has as few as one case in an area): each also needs
-  M >= ``area_m`` (below it, ``more`` runners first). A speed-up may instead show in one area,
+  M >= ``area_m`` (below it, ``more`` runners first), as does each panel family of
+  ``FAMILY_FLOOR`` cases. A speed-up may instead show in one area,
   as M >= ``area_gain_m`` at level alpha / areas, with overall M >= ``pass_m``.
 
 One more runner does the quality check alone. A decision needs its summary, and any runner
@@ -151,14 +152,12 @@ def judge_areas(
     return result
 
 
-def decide(test: str, mean: float, se: float, runners: int, mode: str = "feature") -> str:
+def decide(test: str, mean: float, se: float, runners: int) -> str:
     timing = POLICY["timing"]
-    # Under the fix allowance all three limits drop by the same amount.
-    slack = timing["pass_m"] - POLICY["allowance"]["pass_m"] if mode == "fix" else 0.0
     if test == "gainer":
         passed = gained(mean, se)
     else:
-        m = math.exp(mean) + slack
+        m = math.exp(mean)
         if runners == timing["machines"] and timing["early_fail_m"] < m < timing["early_pass_m"]:
             return "more"
         passed = m >= timing["early_pass_m" if runners == timing["machines"] else "pass_m"]
@@ -174,8 +173,7 @@ def combine(summaries: list[dict]) -> dict:
     out["runner"] = {"model": "pooled", "features": []}
     failures = list(dict.fromkeys(f for s in summaries for f in s.get("failures", [])))
     results = {s.get("result") for s in timed}
-    # The bases may differ: under `Gate: fix` runners time the anchor and quality judges dev.
-    bases = {s["quality"]["runtime_base"] for s in (timed if first["mode"] == "fix" else summaries)}
+    bases = {s["quality"]["runtime_base"] for s in summaries}
     candidates = {s["quality"]["runtime_cand"] for s in summaries}
     if len(checks) != 1:
         failures.append(f"{len(checks)} quality summaries, expected 1")
@@ -194,7 +192,7 @@ def combine(summaries: list[dict]) -> dict:
     areas = {name: pooled(cut)[1:] for name, cut in by_area(timed).items()}
     families = {name: pooled(cut)[1:] for name, cut in by_family(timed).items()}
     test = timing_test(first["mode"], first["quality"], first["stage"])
-    result = decide(test, mean, se, n, first["mode"])
+    result = decide(test, mean, se, n)
     if first["stage"] == "ltc":
         result = judge_areas(test, result, mean, n, areas, families)
     out["timing"] = {
