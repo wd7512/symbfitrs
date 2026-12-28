@@ -73,8 +73,8 @@ BUDGETS = {
     # +31: the blocked Cholesky.
     "src/blocked.rs": 159,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
-    # +45: a sine and cosine of one argument share a pass.
-    "src/tape.rs": 436,
+    # +55: a sine and cosine of one column share a pass.
+    "src/tape.rs": 446,
     # Sine and cosine in blocks.
     "src/trig.rs": 73,
     "src/solvers/mod.rs": 70,
