@@ -30,5 +30,6 @@ pub mod spectral;
 mod tanh_init;
 pub mod tape;
 pub mod tracker;
+mod trig;
 
 pub use driver::{compile, fit_many, CompiledModel as Model, Data, FitJob, FitOptions, FitResult};

@@ -91,7 +91,8 @@ pub struct Bound {
 /// One parameter-dependent op, pre-decoded at bind time.
 ///
 /// `tag` selects the operation: 0 Const, 1 Param, 2 PowI, 3..=21 Un and
-/// 22..=34 Bin, 35 Select, both in enum declaration order. `out` is the destination
+/// 22..=34 Bin, both in enum declaration order, 35 Select, 36 a sine and cosine
+/// together (`out` the sine's offset, `b` the cosine's). `out` is the destination
 /// buffer offset; `a`/`b` are operand locations ([`encode_loc`]), except
 /// that Param stores its theta index in `a` and PowI stores its exponent
 /// bits in `b`; `c` holds a Const value or the bits of the third Select location.
@@ -179,10 +180,33 @@ fn binary(
     }
 }
 
+/// For a sine and a cosine of the same argument, the other op of the two; they share one
+/// pass, at the earlier. `usize::MAX` for every other op.
+fn pairs(prog: &Program, dynamic: &[bool]) -> Vec<usize> {
+    let mut with = vec![usize::MAX; prog.ops.len()];
+    let mut first = vec![usize::MAX; prog.ops.len()];
+    for (i, op) in prog.ops.iter().enumerate() {
+        let Op::Un(Un::Sin | Un::Cos, x) = *op else {
+            continue;
+        };
+        if !dynamic[i] {
+            continue;
+        }
+        let j = first[x as usize];
+        if j == usize::MAX {
+            first[x as usize] = i;
+        } else if with[j] == usize::MAX && prog.ops[j] != *op {
+            (with[j], with[i]) = (i, j);
+        }
+    }
+    with
+}
+
 fn offsets(
     prog: &Program,
     width: &[usize],
     dynamic: &[bool],
+    with: &[usize],
     mut last: Vec<usize>,
 ) -> (Vec<usize>, usize) {
     for &r in prog.outputs.iter().flatten() {
@@ -196,7 +220,8 @@ fn offsets(
     let mut total = 0usize;
     for (i, op) in prog.ops.iter().enumerate() {
         let head = &mut free[pool(i)];
-        if dynamic[i] && *head != usize::MAX {
+        // The later of a pair is written early, so it can't take over a dead register.
+        if dynamic[i] && with[i] >= i && *head != usize::MAX {
             off.push(off[*head]);
             *head = last[*head];
         } else {
@@ -262,6 +287,22 @@ fn select(buf: &mut [f64], out: usize, [c, a, b]: [(usize, usize); 3]) {
     }
 }
 
+/// A sine (tag 7), a cosine (8) or both (36) of a column `w` wide.
+#[inline(always)]
+fn periodic(buf: &mut [f64], ins: Instr, w: usize) {
+    let [x, out, cos] = [ins.a, ins.out, ins.b].map(|loc| decode_loc(loc, 0).0);
+    let cos = if ins.tag == 36 { cos } else { out };
+    let column = |at: usize, wanted: bool| if wanted { at..at + w } else { 0..0 };
+    let [x, sin, cos] = buf
+        .get_disjoint_mut([
+            column(x, true),
+            column(out, ins.tag != 8),
+            column(cos, ins.tag != 7),
+        ])
+        .expect("distinct registers");
+    crate::trig::sin_cos(x, sin, cos);
+}
+
 /// Execute one pre-decoded instruction. Each arm applies exactly the
 /// operation, to exactly the inputs, in exactly the per-element order
 /// dev's `exec` did; only dispatch and operand resolution differ.
@@ -286,8 +327,7 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
         4 => unary(buf, out, a, wa, f64::sqrt),
         5 => unary(buf, out, a, wa, f64::exp),
         6 => unary(buf, out, a, wa, f64::ln),
-        7 => unary(buf, out, a, wa, f64::sin),
-        8 => unary(buf, out, a, wa, f64::cos),
+        7 | 8 | 36 => periodic(buf, ins, wa),
         9 => unary(buf, out, a, wa, f64::tan),
         10 => unary(buf, out, a, wa, f64::tanh),
         11 => unary(buf, out, a, wa, f64::sinh),
@@ -356,7 +396,8 @@ impl Bound {
                 }),
             }
         }
-        let (off, total) = offsets(&prog, &width, &is_dyn, last);
+        let with = pairs(&prog, &is_dyn);
+        let (off, total) = offsets(&prog, &width, &is_dyn, &with, last);
         // Operand offsets use 31 bits. Reject oversized layouts before narrowing or allocating.
         if total > MAX_SLOTS {
             return Err("expression tape exceeds the 31-bit buffer limit".into());
@@ -374,8 +415,7 @@ impl Bound {
             // Decode in the same traversal that evaluates static registers.
             let op = &bound.program.ops[i];
             if dynamic {
-                bound.instrs.push(decode(op, i, &bound.off, &bound.width));
-                bound.at.push(i);
+                bound.push(i, with[i]);
             } else {
                 match *op {
                     Op::Var(j) => {
@@ -391,6 +431,21 @@ impl Bound {
         }
         bound.validate_outputs()?;
         Ok(bound)
+    }
+
+    /// Decodes dynamic op `i`. A sine or cosine paired with op `j` computes both if it is
+    /// the earlier of the two, and needs no instruction if it is the later.
+    fn push(&mut self, i: usize, j: usize) {
+        if j < i {
+            return;
+        }
+        let mut ins = decode(&self.program.ops[i], i, &self.off, &self.width);
+        if j != usize::MAX {
+            let (sin, cos) = if ins.tag == 7 { (i, j) } else { (j, i) };
+            (ins.tag, ins.out, ins.b) = (36, self.off[sin] as u32, self.off[cos] as u32);
+        }
+        self.instrs.push(ins);
+        self.at.push(i);
     }
 
     fn validate_outputs(&self) -> Result<(), String> {
@@ -510,6 +565,39 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_sine_and_cosine_survive_the_head_and_reused_registers() {
+        // cos(a x) is computed with the sine in the head, while (a x)^2 reuses registers.
+        let program = Program {
+            ops: vec![
+                Op::Param(0),
+                Op::Var(0),
+                Op::Bin(Bin::Mul, 0, 1),
+                Op::Un(Un::Sin, 2),
+                Op::PowI(2, 2),
+                Op::PowI(4, 2),
+                Op::Un(Un::Cos, 2),
+                Op::Bin(Bin::Add, 5, 6),
+            ],
+            outputs: vec![vec![3], vec![7]],
+        };
+        let x: Vec<f64> = (0..21).map(f64::from).collect();
+        let mut tape = Bound::new(Arc::new(program), std::slice::from_ref(&x), 21, 1).unwrap();
+        assert_eq!(tape.n_dynamic_ops(), 6);
+        let (mut sin, mut tail) = (vec![0.0; 21], vec![0.0; 21]);
+        for a in [0.3, -2.0] {
+            tape.eval_head(4, &[a]);
+            tape.output_into(0, &mut sin);
+            tape.eval_tail(4, &[a]);
+            tape.output_into(1, &mut tail);
+            for (i, &v) in x.iter().enumerate() {
+                let u = a * v;
+                assert!((sin[i] - u.sin()).abs() < 1e-15);
+                assert!((tail[i] - (u.powi(4) + u.cos())).abs() <= 1e-15 * u.powi(4).max(1.0));
+            }
+        }
+    }
+
+    #[test]
     fn repeated_operand_releases_its_slot_only_once() {
         // After a*a the slot for a can hold b or c, never both.
         let program = Program {
@@ -557,8 +645,15 @@ mod tests {
             Un::Sqrt => x.sqrt(),
             Un::Exp => x.exp(),
             Un::Log => x.ln(),
-            Un::Sin => x.sin(),
-            Un::Cos => x.cos(),
+            Un::Sin | Un::Cos => {
+                let (mut s, mut c) = ([0.0], [0.0]);
+                crate::trig::sin_cos(&[x], &mut s, &mut c);
+                if u == Un::Sin {
+                    s[0]
+                } else {
+                    c[0]
+                }
+            }
             Un::Tan => x.tan(),
             Un::Tanh => x.tanh(),
             Un::Sinh => x.sinh(),

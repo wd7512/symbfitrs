@@ -72,7 +72,10 @@ BUDGETS = {
     # +31: the blocked Cholesky.
     "src/blocked.rs": 159,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
-    "src/tape.rs": 391,
+    # +45: a sine and cosine of one argument share a pass.
+    "src/tape.rs": 436,
+    # Sine and cosine in blocks.
+    "src/trig.rs": 73,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
