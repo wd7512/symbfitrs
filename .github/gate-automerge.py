@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bench.gate.automerge import (  # noqa: E402
     check_reasons,
     content_reasons,
+    history_reasons,
+    inline_test_reasons,
     mode_reasons,
     path_reasons,
 )
@@ -27,6 +29,16 @@ POLICY = tomllib.loads(Path("bench/gate/policy.toml").read_text())["automerge"]
 def api(path, *args):
     out = subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}", *args], text=True)
     return json.loads(out) if out.strip() else None
+
+
+def ledger():
+    """The gate's recorded decisions."""
+    out = subprocess.check_output(
+        ["gh", "api", "-H", "Accept: application/vnd.github.raw"]
+        + [f"repos/{REPO}/contents/ledger.jsonl?ref=gate-ledger"],
+        text=True,
+    )
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
 def pages(path):
@@ -57,6 +69,8 @@ def main():
     number, head = os.environ["PR_NUMBER"], os.environ["HEAD_SHA"]
     files = pages(f"pulls/{number}/files")
     reasons = mode_reasons(MODE) + path_reasons(files) + content_reasons(files)
+    reasons += inline_test_reasons(files, lambda name: Path(name).read_text())
+    reasons += history_reasons(ledger(), number)
     deadline = time.time() + 60 * POLICY["wait_minutes"]
     while True:
         checks = check_reasons(pages(f"commits/{head}/check-runs"), OWN_CHECKS)

@@ -287,9 +287,7 @@ def decide(args, log=print) -> dict:
         # The allowance is no second try: a build that failed in any mode cannot claim it.
         entries = ledger.read(args.ledger)
         modes = MODES if args.mode == allowance.MODE else (args.mode,)
-        found = (
-            ledger.failed(entries, q["runtime_cand"], m, args.stage, PANEL_SHA256) for m in modes
-        )
+        found = (ledger.failed(entries, q["runtime_cand"], m, args.stage) for m in modes)
         earlier = next(filter(None, found), None)
         if earlier:
             failures.append(
