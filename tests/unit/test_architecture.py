@@ -16,6 +16,7 @@ TOP_LEVEL = {
     "Cargo.lock",
     "Cargo.toml",
     "LICENSE",
+    "LICENSE-fdlibm",
     "README.md",
     "build.rs",
     "pyproject.toml",
@@ -72,7 +73,10 @@ BUDGETS = {
     # +31: the blocked Cholesky.
     "src/blocked.rs": 159,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
-    "src/tape.rs": 391,
+    # +55: a sine and cosine of one column share a pass.
+    "src/tape.rs": 446,
+    # Sine and cosine in blocks.
+    "src/trig.rs": 73,
     "src/solvers/mod.rs": 70,
     "src/solvers/full.rs": 90,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
@@ -155,4 +159,4 @@ def test_cargo_package_contents():
     files = output("cargo", "package", "--list", "--allow-dirty").splitlines()
     unexpected = [path for path in files if path.startswith(EXCLUDED)]
     assert not unexpected, f"Development files in Cargo package: {unexpected}"
-    assert {"Cargo.toml", "LICENSE", "src/lib.rs"} <= set(files)
+    assert {"Cargo.toml", "LICENSE", "LICENSE-fdlibm", "src/lib.rs"} <= set(files)

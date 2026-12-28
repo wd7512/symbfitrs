@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Fast nonlinear least-squares fitting on millisecond CPU budgets."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "LICENSE-fdlibm"]
 authors = [{ name = "William Dennis" }]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.23", "tqdm>=4.60"]

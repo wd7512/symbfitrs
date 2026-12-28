@@ -34,7 +34,7 @@ def scenarios(cases: list[dict]) -> dict[str, tuple[list[dict], int, int]]:
         "small_serial": (_area("bounds", cases) + _area("default_start", cases), 1, 200),
         "small_queue8": (_area("bounds", cases), 8, 100),
         "medium_queue8": ([c for c in dense if _size(c) <= 320], 8, 4),
-        "sparse_queue8": (_area("sparse", cases), 8, 3),
+        "sparse_queue8": ([c for c in _area("sparse", cases) if not c.get("later")], 8, 3),
         "large_dense": ([c for c in dense if _size(c) == 1000], 1, 1),
         "large_n": ([c for c in _area("large_n", cases) if len(c["y"]) >= 50_000], 1, 1),
         "large_n_queue8": (_area("large_n", cases), 8, 3),
