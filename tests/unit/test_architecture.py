@@ -16,6 +16,7 @@ TOP_LEVEL = {
     "Cargo.lock",
     "Cargo.toml",
     "LICENSE",
+    "LICENSE-fdlibm",
     "README.md",
     "build.rs",
     "pyproject.toml",
@@ -158,4 +159,4 @@ def test_cargo_package_contents():
     files = output("cargo", "package", "--list", "--allow-dirty").splitlines()
     unexpected = [path for path in files if path.startswith(EXCLUDED)]
     assert not unexpected, f"Development files in Cargo package: {unexpected}"
-    assert {"Cargo.toml", "LICENSE", "src/lib.rs"} <= set(files)
+    assert {"Cargo.toml", "LICENSE", "LICENSE-fdlibm", "src/lib.rs"} <= set(files)
