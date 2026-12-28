@@ -188,21 +188,21 @@
 <rect x="725.5" y="328" width="8" height="9" fill="#2166ac"><title>PyTorch Adam: advantage</title></rect>
 <rect x="734.5" y="328" width="8" height="9" fill="#8073ac"><title>varpro crate: unsupported</title></rect>
 <rect x="743.5" y="328" width="8" height="9" fill="#8073ac"><title>VarProPy: unsupported</title></rect>
-<rect x="764" y="266" width="150" height="80" rx="5" fill="#f3e3a3"/>
-<text x="839.0" y="285" text-anchor="middle" font-weight="bold" fill="#191919">≈ unsettled</text>
-<text x="839.0" y="303" text-anchor="middle" font-weight="normal" fill="#191919">Speed unclear vs:</text>
-<text x="839.0" y="319" text-anchor="middle" font-weight="normal" fill="#191919">L-BFGS-B</text>
+<rect x="764" y="266" width="150" height="80" rx="5" fill="#2166ac"/>
+<text x="839.0" y="285" text-anchor="middle" font-weight="bold" fill="#ffffff">▲ advantage</text>
+<text x="839.0" y="303" text-anchor="middle" font-weight="normal" fill="#ffffff">Next best:</text>
+<text x="839.0" y="319" text-anchor="middle" font-weight="normal" fill="#ffffff">L-BFGS-B</text>
 <rect x="820.0" y="327" width="38" height="11" fill="#ffffff"/>
-<rect x="821.0" y="328" width="8" height="9" fill="#f3e3a3" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): unsettled</title></rect>
+<rect x="821.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): advantage</title></rect>
 <rect x="830.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
 <rect x="839.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, tight tol. (strong): advantage</title></rect>
 <rect x="848.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>GSL LM (native) (strong): advantage</title></rect>
-<rect x="918" y="266" width="150" height="80" rx="5" fill="#d9d9d9"/>
-<text x="993.0" y="285" text-anchor="middle" font-weight="bold" fill="#191919">● parity</text>
-<text x="993.0" y="303" text-anchor="middle" font-weight="normal" fill="#191919">Parity with:</text>
-<text x="993.0" y="319" text-anchor="middle" font-weight="normal" fill="#191919">L-BFGS-B</text>
+<rect x="918" y="266" width="150" height="80" rx="5" fill="#2166ac"/>
+<text x="993.0" y="285" text-anchor="middle" font-weight="bold" fill="#ffffff">▲ advantage</text>
+<text x="993.0" y="303" text-anchor="middle" font-weight="normal" fill="#ffffff">Next best:</text>
+<text x="993.0" y="319" text-anchor="middle" font-weight="normal" fill="#ffffff">L-BFGS-B</text>
 <rect x="974.0" y="327" width="38" height="11" fill="#ffffff"/>
-<rect x="975.0" y="328" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): parity</title></rect>
+<rect x="975.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): advantage</title></rect>
 <rect x="984.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
 <rect x="993.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, tight tol. (strong): advantage</title></rect>
 <rect x="1002.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>GSL LM (native) (strong): advantage</title></rect>
@@ -215,12 +215,12 @@
 <rect x="1138.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
 <rect x="1147.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, tight tol. (strong): advantage</title></rect>
 <rect x="1156.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>GSL LM (native) (strong): advantage</title></rect>
-<rect x="1226" y="266" width="150" height="80" rx="5" fill="#b2182b"/>
-<text x="1301.0" y="285" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
-<text x="1301.0" y="303" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
-<text x="1301.0" y="319" text-anchor="middle" font-weight="normal" fill="#ffffff">L-BFGS-B</text>
+<rect x="1226" y="266" width="150" height="80" rx="5" fill="#d9d9d9"/>
+<text x="1301.0" y="285" text-anchor="middle" font-weight="bold" fill="#191919">● parity</text>
+<text x="1301.0" y="303" text-anchor="middle" font-weight="normal" fill="#191919">Parity with:</text>
+<text x="1301.0" y="319" text-anchor="middle" font-weight="normal" fill="#191919">L-BFGS-B</text>
 <rect x="1282.0" y="327" width="38" height="11" fill="#ffffff"/>
-<rect x="1283.0" y="328" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): disadvantage</title></rect>
+<rect x="1283.0" y="328" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): parity</title></rect>
 <rect x="1292.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, tight tol. (strong): advantage</title></rect>
 <rect x="1301.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>GSL LM (native) (strong): advantage</title></rect>
 <rect x="1310.0" y="328" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
@@ -348,12 +348,12 @@
 <rect x="721.0" y="560" width="8" height="9" fill="#2166ac"><title>SciPy trf: advantage</title></rect>
 <rect x="730.0" y="560" width="8" height="9" fill="#2166ac"><title>PyTorch Adam: advantage</title></rect>
 <rect x="739.0" y="560" width="8" height="9" fill="#2166ac"><title>VarProPy: advantage</title></rect>
-<rect x="764" y="498" width="150" height="80" rx="5" fill="#2166ac"/>
-<text x="839.0" y="517" text-anchor="middle" font-weight="bold" fill="#ffffff">▲ advantage</text>
-<text x="839.0" y="535" text-anchor="middle" font-weight="normal" fill="#ffffff">Next best:</text>
-<text x="839.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<rect x="764" y="498" width="150" height="80" rx="5" fill="#d9d9d9"/>
+<text x="839.0" y="517" text-anchor="middle" font-weight="bold" fill="#191919">● parity</text>
+<text x="839.0" y="535" text-anchor="middle" font-weight="normal" fill="#191919">Parity with:</text>
+<text x="839.0" y="551" text-anchor="middle" font-weight="normal" fill="#191919">our VarPro</text>
 <rect x="824.5" y="559" width="29" height="11" fill="#ffffff"/>
-<rect x="825.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): advantage</title></rect>
+<rect x="825.5" y="560" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): parity</title></rect>
 <rect x="834.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
 <rect x="843.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
 <rect x="918" y="498" width="150" height="80" rx="5" fill="#2166ac"/>
@@ -367,18 +367,18 @@
 <rect x="1072" y="498" width="150" height="80" rx="5" fill="#2166ac"/>
 <text x="1147.0" y="517" text-anchor="middle" font-weight="bold" fill="#ffffff">▲ advantage</text>
 <text x="1147.0" y="535" text-anchor="middle" font-weight="normal" fill="#ffffff">Next best:</text>
-<text x="1147.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
+<text x="1147.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">varpro crate</text>
 <rect x="1132.5" y="559" width="29" height="11" fill="#ffffff"/>
-<rect x="1133.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): advantage</title></rect>
-<rect x="1142.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
+<rect x="1133.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
+<rect x="1142.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): advantage</title></rect>
 <rect x="1151.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
 <rect x="1226" y="498" width="150" height="80" rx="5" fill="#2166ac"/>
 <text x="1301.0" y="517" text-anchor="middle" font-weight="bold" fill="#ffffff">▲ advantage</text>
 <text x="1301.0" y="535" text-anchor="middle" font-weight="normal" fill="#ffffff">Next best:</text>
-<text x="1301.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">varpro crate</text>
+<text x="1301.0" y="551" text-anchor="middle" font-weight="normal" fill="#ffffff">our VarPro</text>
 <rect x="1286.5" y="559" width="29" height="11" fill="#ffffff"/>
-<rect x="1287.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
-<rect x="1296.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): advantage</title></rect>
+<rect x="1287.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Variable projection over LAPACK (our own) (strong): advantage</title></rect>
+<rect x="1296.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>varpro crate (strong): advantage</title></rect>
 <rect x="1305.5" y="560" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
 <rect x="1380" y="498" width="150" height="80" rx="5" fill="#f3e3a3"/>
 <text x="1455.0" y="517" text-anchor="middle" font-weight="bold" fill="#191919">≈ unsettled</text>
@@ -617,8 +617,8 @@
 <rect x="661.5" y="1107" width="47" height="11" fill="#ffffff"/>
 <rect x="662.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy trf: advantage</title></rect>
 <rect x="671.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy lm: advantage</title></rect>
-<rect x="680.5" y="1108" width="8" height="9" fill="#2166ac"><title>Ceres via pyceres: advantage</title></rect>
-<rect x="689.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy L-BFGS-B: advantage</title></rect>
+<rect x="680.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy L-BFGS-B: advantage</title></rect>
+<rect x="689.5" y="1108" width="8" height="9" fill="#2166ac"><title>Ceres via pyceres: advantage</title></rect>
 <rect x="698.5" y="1108" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
 <rect x="764" y="1046" width="150" height="80" rx="5" fill="#fff7d6"/>
 <text x="839.0" y="1065" text-anchor="middle" font-weight="bold" fill="#191919">◌ no strong rival</text>
@@ -635,8 +635,8 @@
 <text x="993.0" y="1083" text-anchor="middle" font-weight="normal" fill="#191919">Only weaker</text>
 <text x="993.0" y="1099" text-anchor="middle" font-weight="normal" fill="#191919">solvers run</text>
 <rect x="969.5" y="1107" width="47" height="11" fill="#ffffff"/>
-<rect x="970.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy L-BFGS-B: advantage</title></rect>
-<rect x="979.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy trf: advantage</title></rect>
+<rect x="970.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy trf: advantage</title></rect>
+<rect x="979.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy L-BFGS-B: advantage</title></rect>
 <rect x="988.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy lm: advantage</title></rect>
 <rect x="997.5" y="1108" width="8" height="9" fill="#2166ac"><title>Ceres via pyceres: advantage</title></rect>
 <rect x="1006.5" y="1108" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
@@ -655,32 +655,32 @@
 <text x="1301.0" y="1083" text-anchor="middle" font-weight="normal" fill="#191919">Only weaker</text>
 <text x="1301.0" y="1099" text-anchor="middle" font-weight="normal" fill="#191919">solvers run</text>
 <rect x="1277.5" y="1107" width="47" height="11" fill="#ffffff"/>
-<rect x="1278.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy trf: advantage</title></rect>
-<rect x="1287.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy L-BFGS-B: advantage</title></rect>
-<rect x="1296.5" y="1108" width="8" height="9" fill="#2166ac"><title>Ceres via pyceres: advantage</title></rect>
-<rect x="1305.5" y="1108" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
-<rect x="1314.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy lm: advantage</title></rect>
+<rect x="1278.5" y="1108" width="8" height="9" fill="#2166ac"><title>Ceres via pyceres: advantage</title></rect>
+<rect x="1287.5" y="1108" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
+<rect x="1296.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy L-BFGS-B: advantage</title></rect>
+<rect x="1305.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy lm: advantage</title></rect>
+<rect x="1314.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy trf: advantage</title></rect>
 <rect x="1380" y="1046" width="150" height="80" rx="5" fill="#fff7d6"/>
 <text x="1455.0" y="1065" text-anchor="middle" font-weight="bold" fill="#191919">◌ no strong rival</text>
 <text x="1455.0" y="1083" text-anchor="middle" font-weight="normal" fill="#191919">Only weaker</text>
 <text x="1455.0" y="1099" text-anchor="middle" font-weight="normal" fill="#191919">solvers run</text>
 <rect x="1431.5" y="1107" width="47" height="11" fill="#ffffff"/>
-<rect x="1432.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>Ceres via pyceres: unsolved</title></rect>
-<rect x="1441.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>SARAH (NumPy): unsolved</title></rect>
-<rect x="1450.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>SciPy L-BFGS-B: unsolved</title></rect>
-<rect x="1459.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>SciPy lm: unsolved</title></rect>
-<rect x="1468.5" y="1108" width="8" height="9" fill="#4d4d4d"><title>SciPy trf: unsolved</title></rect>
+<rect x="1432.5" y="1108" width="8" height="9" fill="#2166ac"><title>Ceres via pyceres: advantage</title></rect>
+<rect x="1441.5" y="1108" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
+<rect x="1450.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy L-BFGS-B: advantage</title></rect>
+<rect x="1459.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy lm: advantage</title></rect>
+<rect x="1468.5" y="1108" width="8" height="9" fill="#2166ac"><title>SciPy trf: advantage</title></rect>
 <text x="14" y="1174.0" font-weight="bold" fill="#243449">Large dense nonlinear</text>
 <rect x="302" y="1130" width="150" height="80" rx="5" fill="#f2f2f2"/>
 <text x="377.0" y="1174" text-anchor="middle" font-weight="bold" fill="#999999">— n/a</text>
 <rect x="456" y="1130" width="150" height="80" rx="5" fill="#f2f2f2"/>
 <text x="531.0" y="1174" text-anchor="middle" font-weight="bold" fill="#999999">— n/a</text>
-<rect x="610" y="1130" width="150" height="80" rx="5" fill="#d9d9d9"/>
-<text x="685.0" y="1149" text-anchor="middle" font-weight="bold" fill="#191919">● parity</text>
-<text x="685.0" y="1167" text-anchor="middle" font-weight="normal" fill="#191919">Parity with:</text>
-<text x="685.0" y="1183" text-anchor="middle" font-weight="normal" fill="#191919">L-BFGS-B</text>
+<rect x="610" y="1130" width="150" height="80" rx="5" fill="#2166ac"/>
+<text x="685.0" y="1149" text-anchor="middle" font-weight="bold" fill="#ffffff">▲ advantage</text>
+<text x="685.0" y="1167" text-anchor="middle" font-weight="normal" fill="#ffffff">Next best:</text>
+<text x="685.0" y="1183" text-anchor="middle" font-weight="normal" fill="#ffffff">L-BFGS-B</text>
 <rect x="661.5" y="1191" width="47" height="11" fill="#ffffff"/>
-<rect x="662.5" y="1192" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): parity</title></rect>
+<rect x="662.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): advantage</title></rect>
 <rect x="671.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): advantage</title></rect>
 <rect x="680.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
 <rect x="689.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
@@ -692,8 +692,8 @@
 <rect x="815.5" y="1191" width="47" height="11" fill="#ffffff"/>
 <rect x="816.5" y="1192" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): disadvantage</title></rect>
 <rect x="825.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): advantage</title></rect>
-<rect x="834.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
-<rect x="843.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
+<rect x="834.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
+<rect x="843.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
 <rect x="852.5" y="1192" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
 <rect x="918" y="1130" width="150" height="80" rx="5" fill="#b2182b"/>
 <text x="993.0" y="1149" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
@@ -701,30 +701,30 @@
 <text x="993.0" y="1183" text-anchor="middle" font-weight="normal" fill="#ffffff">L-BFGS-B</text>
 <rect x="969.5" y="1191" width="47" height="11" fill="#ffffff"/>
 <rect x="970.5" y="1192" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): disadvantage</title></rect>
-<rect x="979.5" y="1192" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): parity</title></rect>
+<rect x="979.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): advantage</title></rect>
 <rect x="988.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
 <rect x="997.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
-<rect x="1006.5" y="1192" width="8" height="9" fill="#d9d9d9"><title>SARAH (NumPy): parity</title></rect>
+<rect x="1006.5" y="1192" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
 <rect x="1072" y="1130" width="150" height="80" rx="5" fill="#b2182b"/>
 <text x="1147.0" y="1149" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
 <text x="1147.0" y="1167" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
 <text x="1147.0" y="1183" text-anchor="middle" font-weight="normal" fill="#ffffff">L-BFGS-B</text>
 <rect x="1123.5" y="1191" width="47" height="11" fill="#ffffff"/>
 <rect x="1124.5" y="1192" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): disadvantage</title></rect>
-<rect x="1133.5" y="1192" width="8" height="9" fill="#b2182b"><title>SARAH (NumPy): disadvantage</title></rect>
-<rect x="1142.5" y="1192" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): parity</title></rect>
-<rect x="1151.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
-<rect x="1160.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
+<rect x="1133.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): advantage</title></rect>
+<rect x="1142.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
+<rect x="1151.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
+<rect x="1160.5" y="1192" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
 <rect x="1226" y="1130" width="150" height="80" rx="5" fill="#b2182b"/>
 <text x="1301.0" y="1149" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
 <text x="1301.0" y="1167" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
 <text x="1301.0" y="1183" text-anchor="middle" font-weight="normal" fill="#ffffff">L-BFGS-B</text>
 <rect x="1277.5" y="1191" width="47" height="11" fill="#ffffff"/>
 <rect x="1278.5" y="1192" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): disadvantage</title></rect>
-<rect x="1287.5" y="1192" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): disadvantage</title></rect>
-<rect x="1296.5" y="1192" width="8" height="9" fill="#f4a582"><title>SARAH (NumPy): mixed</title></rect>
-<rect x="1305.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
-<rect x="1314.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
+<rect x="1287.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): advantage</title></rect>
+<rect x="1296.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
+<rect x="1305.5" y="1192" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
+<rect x="1314.5" y="1192" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
 <rect x="1380" y="1130" width="150" height="80" rx="5" fill="#b2182b"/>
 <text x="1455.0" y="1149" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
 <text x="1455.0" y="1167" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
@@ -765,7 +765,7 @@
 <rect x="974.0" y="1275" width="38" height="11" fill="#ffffff"/>
 <rect x="975.0" y="1276" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy trf with LSMR and Jacobian sparsity (strong): disadvantage</title></rect>
 <rect x="984.0" y="1276" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres, sparse normal Cholesky (strong): disadvantage</title></rect>
-<rect x="993.0" y="1276" width="8" height="9" fill="#b2182b"><title>Ceres via pyceres: disadvantage</title></rect>
+<rect x="993.0" y="1276" width="8" height="9" fill="#d9d9d9"><title>Ceres via pyceres: parity</title></rect>
 <rect x="1002.0" y="1276" width="8" height="9" fill="#2166ac"><title>SciPy lm: advantage</title></rect>
 <rect x="1072" y="1214" width="150" height="80" rx="5" fill="#b2182b"/>
 <text x="1147.0" y="1233" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
@@ -774,16 +774,17 @@
 <rect x="1128.0" y="1275" width="38" height="11" fill="#ffffff"/>
 <rect x="1129.0" y="1276" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres, sparse normal Cholesky (strong): disadvantage</title></rect>
 <rect x="1138.0" y="1276" width="8" height="9" fill="#b2182b"><title>Ceres via pyceres: disadvantage</title></rect>
-<rect x="1147.0" y="1276" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy trf with LSMR and Jacobian sparsity (strong): disadvantage</title></rect>
-<rect x="1156.0" y="1276" width="8" height="9" fill="#d9d9d9"><title>SciPy lm: parity</title></rect>
+<rect x="1147.0" y="1276" width="8" height="9" fill="#f4a582" stroke="#191919" stroke-width="1.5"><title>SciPy trf with LSMR and Jacobian sparsity (strong): mixed</title></rect>
+<rect x="1156.0" y="1276" width="8" height="9" fill="#2166ac"><title>SciPy lm: advantage</title></rect>
 <rect x="1226" y="1214" width="150" height="80" rx="5" fill="#b2182b"/>
 <text x="1301.0" y="1233" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
 <text x="1301.0" y="1251" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
 <text x="1301.0" y="1267" text-anchor="middle" font-weight="normal" fill="#ffffff">pyceres sparse</text>
-<rect x="1286.5" y="1275" width="29" height="11" fill="#ffffff"/>
-<rect x="1287.5" y="1276" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres, sparse normal Cholesky (strong): disadvantage</title></rect>
-<rect x="1296.5" y="1276" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy trf with LSMR and Jacobian sparsity (strong): disadvantage</title></rect>
-<rect x="1305.5" y="1276" width="8" height="9" fill="#b2182b"><title>Ceres via pyceres: disadvantage</title></rect>
+<rect x="1282.0" y="1275" width="38" height="11" fill="#ffffff"/>
+<rect x="1283.0" y="1276" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres, sparse normal Cholesky (strong): disadvantage</title></rect>
+<rect x="1292.0" y="1276" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>SciPy trf with LSMR and Jacobian sparsity (strong): disadvantage</title></rect>
+<rect x="1301.0" y="1276" width="8" height="9" fill="#b2182b"><title>Ceres via pyceres: disadvantage</title></rect>
+<rect x="1310.0" y="1276" width="8" height="9" fill="#2166ac"><title>SciPy lm: advantage</title></rect>
 <rect x="1380" y="1214" width="150" height="80" rx="5" fill="#b2182b"/>
 <text x="1455.0" y="1233" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
 <text x="1455.0" y="1251" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
@@ -795,15 +796,15 @@
 <rect x="1464.0" y="1276" width="8" height="9" fill="#4d4d4d"><title>SciPy lm: unsolved</title></rect>
 <text x="14" y="1333.5" font-weight="bold" fill="#243449">Large observation counts (n</text>
 <text x="14" y="1350.5" font-weight="bold" fill="#243449">independent of p)</text>
-<rect x="302" y="1298" width="150" height="80" rx="5" fill="#b2182b"/>
-<text x="377.0" y="1317" text-anchor="middle" font-weight="bold" fill="#ffffff">▼ disadvantage</text>
-<text x="377.0" y="1335" text-anchor="middle" font-weight="normal" fill="#ffffff">Beaten by:</text>
-<text x="377.0" y="1351" text-anchor="middle" font-weight="normal" fill="#ffffff">MINPACK</text>
+<rect x="302" y="1298" width="150" height="80" rx="5" fill="#d9d9d9"/>
+<text x="377.0" y="1317" text-anchor="middle" font-weight="bold" fill="#191919">● parity</text>
+<text x="377.0" y="1335" text-anchor="middle" font-weight="normal" fill="#191919">Parity with:</text>
+<text x="377.0" y="1351" text-anchor="middle" font-weight="normal" fill="#191919">MINPACK</text>
 <rect x="335.5" y="1359" width="83" height="11" fill="#ffffff"/>
-<rect x="336.5" y="1360" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): disadvantage</title></rect>
-<rect x="345.5" y="1360" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, Cholesky (strong): disadvantage</title></rect>
-<rect x="354.5" y="1360" width="8" height="9" fill="#b2182b" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, tight tol. (strong): disadvantage</title></rect>
-<rect x="363.5" y="1360" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): parity</title></rect>
+<rect x="336.5" y="1360" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): parity</title></rect>
+<rect x="345.5" y="1360" width="8" height="9" fill="#d9d9d9" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, Cholesky (strong): parity</title></rect>
+<rect x="354.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, tight tol. (strong): advantage</title></rect>
+<rect x="363.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): advantage</title></rect>
 <rect x="372.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
 <rect x="381.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
 <rect x="390.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): advantage</title></rect>
@@ -816,13 +817,13 @@
 <rect x="489.5" y="1359" width="83" height="11" fill="#ffffff"/>
 <rect x="490.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy L-BFGS-B (strong): advantage</title></rect>
 <rect x="499.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, Cholesky (strong): advantage</title></rect>
-<rect x="508.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
-<rect x="517.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
-<rect x="526.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="508.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy lm (strong): advantage</title></rect>
+<rect x="517.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>SciPy trf (strong): advantage</title></rect>
+<rect x="526.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): advantage</title></rect>
 <rect x="535.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres C++ autodiff, tight tol. (strong): advantage</title></rect>
-<rect x="544.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>Ceres via pyceres (strong): advantage</title></rect>
-<rect x="553.5" y="1360" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
-<rect x="562.5" y="1360" width="8" height="9" fill="#2166ac"><title>PyTorch Adam: advantage</title></rect>
+<rect x="544.5" y="1360" width="8" height="9" fill="#2166ac" stroke="#191919" stroke-width="1.5"><title>MINPACK (Rust) (strong): advantage</title></rect>
+<rect x="553.5" y="1360" width="8" height="9" fill="#2166ac"><title>PyTorch Adam: advantage</title></rect>
+<rect x="562.5" y="1360" width="8" height="9" fill="#2166ac"><title>SARAH (NumPy): advantage</title></rect>
 <rect x="610" y="1298" width="150" height="80" rx="5" fill="#f2f2f2"/>
 <text x="685.0" y="1342" text-anchor="middle" font-weight="bold" fill="#999999">— n/a</text>
 <rect x="764" y="1298" width="150" height="80" rx="5" fill="#f2f2f2"/>
