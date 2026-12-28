@@ -240,6 +240,7 @@ caveat = "R1 dense families (tanh_sin, rational, exp_mixture, coupled_tanh), noi
 
 [[source]]
 id = "r1n-0.4.0"
+superseded_by = "r1n-051"
 kind = "sweep"
 # symbfitrs' times here include work after convergence; structured-0.4.0 re-measured these.
 retimed = { structured = 32 }
@@ -253,7 +254,22 @@ hardware = "GitHub ubuntu-24.04, 4 vCPU"
 caveat = "R1 rerun with each competitor given hand-written NumPy residuals and Jacobians instead of the compiled symbfitrs model, so competitor time and memory exclude symbfitrs' tape; same cases, cap and process isolation as r1-0.4.0, plus seeds 5-9 at p 1,000 and 2,000 (run 50397989848); symbfitrs fits from its own compiled model"
 
 [[source]]
+id = "r1n-051"
+kind = "sweep"
+# symbfitrs' times here include work after convergence; structured-0.4.0 re-measured these.
+retimed = { structured = 32 }
+cases = "evidence/v0.5.1/r1n.csv.gz"
+cap_ms = 60000
+interface = "Python, closed-form NumPy derivatives"
+url = "https://github.com/wd7512/symbfitrs/blob/dev/docs/competitive/evidence/v0.5.1/report.md"
+date = "2026-12-28"
+symbfitrs = "0.5.1"
+hardware = "cloud container, Intel Xeon 2.80 GHz, 4 vCPU, up to three fits at a time"
+caveat = "R1 rerun with each competitor given hand-written NumPy residuals and Jacobians instead of the compiled symbfitrs model, so competitor time and memory exclude symbfitrs' tape; same cases, cap and process isolation as r1-0.4.0, plus seeds 5-9 at p 1,000 and 2,000 (run 50397989848); symbfitrs fits from its own compiled model. Re-run on the cases of r1n-0.4.0 with symbfitrs and every rival on the same machine, two or three fits at a time, one per CPU; not a GitHub runner"
+
+[[source]]
 id = "r3-0.4.0"
+superseded_by = "r3-051"
 kind = "sweep"
 cases = "evidence/r3-0.4.0/cases.csv.gz"
 cap_ms = 30000
@@ -265,7 +281,20 @@ hardware = "GitHub ubuntu-24.04, 4 vCPU"
 caveat = "R3 exp_mixture and coupled_tanh at p = 4 and 32, n from 50 to 10^7, 3 seeds, absolute MSE targets 1e-8/1e-12, 30 s cap, one fit per fresh process, whole-process peak RSS"
 
 [[source]]
+id = "r3-051"
+kind = "sweep"
+cases = "evidence/v0.5.1/r3.csv.gz"
+cap_ms = 30000
+interface = { "*" = "Python, derivatives from the compiled symbfitrs model", torch_adam = "Python, autograd" }
+url = "https://github.com/wd7512/symbfitrs/blob/dev/docs/competitive/evidence/v0.5.1/report.md"
+date = "2026-12-28"
+symbfitrs = "0.5.1"
+hardware = "cloud container, Intel Xeon 2.80 GHz, 4 vCPU, up to three fits at a time"
+caveat = "R3 exp_mixture and coupled_tanh at p = 4 and 32, n from 50 to 10^7, 3 seeds, absolute MSE targets 1e-8/1e-12, 30 s cap, one fit per fresh process, whole-process peak RSS. Re-run on the cases of r3-0.4.0 with symbfitrs and every rival on the same machine, two or three fits at a time, one per CPU; not a GitHub runner"
+
+[[source]]
 id = "r4-0.4.0"
+superseded_by = "r4-051"
 kind = "sweep"
 cases = "evidence/r4-0.4.0/cases.csv.gz"
 cap_ms = 60000
@@ -275,6 +304,18 @@ date = "2026-12-18"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, 4 vCPU"
 caveat = "R4 local_peaks and spline sparse-Jacobian problems, p from 50 to 10,000, n:p from 2 to 128, 3 seeds, absolute MSE targets 1e-8/1e-12, 60 s cap, one fit per fresh process under a 12 GiB address-space limit; symbfitrs fits the full expression densely; local_peaks full ran in run 50319432225, spline full and gaps in run 50340086534"
+
+[[source]]
+id = "r4-051"
+kind = "sweep"
+cases = "evidence/v0.5.1/r4.csv.gz"
+cap_ms = 60000
+interface = "Python, exact analytic derivatives"
+url = "https://github.com/wd7512/symbfitrs/blob/dev/docs/competitive/evidence/v0.5.1/report.md"
+date = "2026-12-28"
+symbfitrs = "0.5.1"
+hardware = "cloud container, Intel Xeon 2.80 GHz, 4 vCPU, up to three fits at a time"
+caveat = "R4 local_peaks and spline sparse-Jacobian problems, p from 50 to 10,000, n:p from 2 to 128, 3 seeds, absolute MSE targets 1e-8/1e-12, 60 s cap, one fit per fresh process under a 12 GiB address-space limit; symbfitrs fits the full expression densely; local_peaks full ran in run 50319432225, spline full and gaps in run 50340086534. Re-run on the cases of r4-0.4.0 with symbfitrs and every rival on the same machine, two or three fits at a time, one per CPU; not a GitHub runner"
 
 [[source]]
 id = "r10-native-0.4.0"
@@ -292,6 +333,7 @@ caveat = "The R6 queue (500 fits, 25 models) and its 512-point gap fits against 
 
 [[source]]
 id = "r3-native-0.4.0"
+superseded_by = "r3-native-051"
 kind = "sweep"
 cases = "evidence/r3-native-0.4.0/cases.csv.gz"
 cap_ms = 30000
@@ -302,6 +344,19 @@ date = "2026-12-21"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "GitHub ubuntu-24.04, 4 vCPU"
 caveat = "R3 rerun with every rival given SymPy and gcc derivatives that owe nothing to symbfitrs, plus native Ceres and MINPACK; same cases, targets and 30 s cap; PyTorch Adam not rerun"
+
+[[source]]
+id = "r3-native-051"
+kind = "sweep"
+cases = "evidence/v0.5.1/r3-native.csv.gz"
+cap_ms = 30000
+deriv = "native"
+interface = { "*" = "Python, exact derivatives", ceres_rs_tight = "native, exact derivatives", ceres_rs_chol = "native, exact derivatives", minpack_rs = "native, exact derivatives" }
+url = "https://github.com/wd7512/symbfitrs/blob/dev/docs/competitive/evidence/v0.5.1/report.md"
+date = "2026-12-28"
+symbfitrs = "0.5.1"
+hardware = "cloud container, Intel Xeon 2.80 GHz, 4 vCPU, up to three fits at a time"
+caveat = "R3 rerun with every rival given SymPy and gcc derivatives that owe nothing to symbfitrs, plus native Ceres and MINPACK; same cases, targets and 30 s cap; PyTorch Adam not rerun. Re-run on the cases of r3-native-0.4.0 with symbfitrs and every rival on the same machine, two or three fits at a time, one per CPU; not a GitHub runner"
 
 [[source]]
 id = "small-mid-0.4.0"
@@ -317,6 +372,7 @@ caveat = "Small models at p 9-32: R1 tanh_sin and rational, noise-free (recovery
 
 [[source]]
 id = "r10-mixtures-324"
+superseded_by = "r10-mixtures-051"
 kind = "sweep"
 # At 5,200 symbfitrs can still overrun the 60 s cap (71 s on one seed), so only the grace records it.
 unsettled = { p = [">5,000"] }
@@ -331,7 +387,23 @@ hardware = "cloud container, Intel Xeon 2.80 GHz, 4 vCPU, four fits at a time, o
 caveat = "Noise-free mixtures: R1's exp_mixture cases at p > 100 (scored on loss) and well separated sine and Lorentzian lines up to p = 5,200 (scored on parameter recovery). vp_lapack is our own variable projection over OpenBLAS, not a published library. symbfitrs hits are timed on the solver's clock. One fit per fresh process, 60 s cap, setup excluded. Rivals re-timed with symbfitrs on the same machine; not a GitHub runner. At p = 5,200 an exponential fit can take 71 s and counts only because of the harness's 30 s grace"
 
 [[source]]
+id = "r10-mixtures-051"
+kind = "sweep"
+# At 5,200 symbfitrs can still overrun the 60 s cap (71 s on one seed), so only the grace records it.
+unsettled = { p = [">5,000"] }
+cases = "evidence/v0.5.1/r10-mixtures.csv.gz"
+memory = false  # a Python process against bare Rust programs: not like for like
+cap_ms = 60000
+interface = { "*" = "native, exact derivatives" }
+url = "https://github.com/wd7512/symbfitrs/blob/dev/docs/competitive/evidence/v0.5.1/report.md"
+date = "2026-12-28"
+symbfitrs = "0.5.1"
+hardware = "cloud container, Intel Xeon 2.80 GHz, 4 vCPU, up to three fits at a time"
+caveat = "Noise-free mixtures: R1's exp_mixture cases at p > 100 (scored on loss) and well separated sine and Lorentzian lines up to p = 5,200 (scored on parameter recovery). vp_lapack is our own variable projection over OpenBLAS, not a published library. symbfitrs hits are timed on the solver's clock. One fit per fresh process, 60 s cap, setup excluded. At p = 5,200 an exponential fit can take 71 s and counts only because of the harness's 30 s grace. Re-run on the cases of r10-mixtures-324 with symbfitrs and every rival on the same machine, two or three fits at a time, one per CPU; not a GitHub runner"
+
+[[source]]
 id = "structured-0.4.0"
+superseded_by = "structured-051"
 replay = false
 kind = "sweep"
 cases = "evidence/structured-0.4.0/cases.csv.gz"
@@ -341,3 +413,15 @@ date = "2026-12-22"
 symbfitrs = "0.4.0 (PyPI)"
 hardware = "cloud container, Intel Xeon 2.80 GHz, 4 vCPU, one fit at a time"
 caveat = "R1 coupled tanh problems above 32 parameters, one family, whole-call time, 60 s cap; native rivals use symbfitrs' derivative tape; not a GitHub runner; see evidence report.md"
+
+[[source]]
+id = "structured-051"
+replay = false
+kind = "sweep"
+cases = "evidence/v0.5.1/structured.csv.gz"
+cap_ms = 60000
+url = "https://github.com/wd7512/symbfitrs/blob/dev/docs/competitive/evidence/v0.5.1/report.md"
+date = "2026-12-28"
+symbfitrs = "0.5.1"
+hardware = "cloud container, Intel Xeon 2.80 GHz, 4 vCPU, up to three fits at a time"
+caveat = "R1 coupled tanh problems above 32 parameters, one family, whole-call time, 60 s cap; native rivals use symbfitrs' derivative tape. Re-run on the cases of structured-0.4.0 with symbfitrs and every rival on the same machine, two or three fits at a time, one per CPU; not a GitHub runner"
