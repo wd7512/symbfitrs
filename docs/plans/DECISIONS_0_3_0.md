@@ -256,11 +256,16 @@ accuracy/speed gate formats". Waits for the owner: merging it is the approval.
 2. No scenario up more than 5%, and no queue on several threads more than 10% slower: the
    speed gate times only small queues, and fewer threads would save memory on large ones.
 3. Everything else is as for `Gate: speed`'s guards: no case lost, S not lower, the overall
-   and group lines.
+   and group lines. It merges automatically on the same terms as speed and accuracy.
 4. Under other modes memory is reported and blocks nothing.
-5. It never merges by itself. Runners have 4 CPUs, so a change that caps the threads of
-   `fit_many` saves memory here, costs throughput on larger machines, and no check sees it.
 
 The lines come from noise on identical builds: over nine hosted runs the mean moved at most
 0.45% and one scenario at most 4.4%; over 12 local runs a queue's time moved at most 6.7%.
-Memory is measured on one runner, as the median of 5 workers, not pooled.
+Memory is measured on one runner, as the median of 5 workers, not pooled. The harness reads
+it from outside the build's process. The build could still tamper (reset the reading, or move
+work to another process), but that needs file or process access, which sends a PR to the
+owner; speed's timings are read inside that process.
+
+Known gap, chosen by the owner knowing it (2026-12-28): runners have 4 CPUs, so a change that
+caps the threads of `fit_many` saves memory here, costs throughput on larger machines, and no
+check sees it.
