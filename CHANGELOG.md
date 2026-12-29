@@ -3,6 +3,50 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.5.4 (2026-12-29)
+
+Speed for sums of 32 or more parameters, mostly sums of peaks. The Python and Rust APIs are
+unchanged, and peak memory is level.
+
+Faster:
+
+- Sums of narrow peaks with 33 to about 300 parameters: about 1.5 times as fast, and about 2
+  times where the height sits inside the exponential.
+- Sums of `erfc` edges with a few hundred parameters: about 1.2 to 1.3 times as fast.
+- Overlapping peaks of fixed position and width, 36 to 64 heights: about 1.3 times as fast.
+- Other fits that solve for 36 or more parameters at once: level to 1.3 times as fast.
+
+Narrow peaks with 350 parameters or more, which use the sparse solve, are level.
+
+Fits with fewer than 32 parameters do the same work as before.
+
+**Some results change**, from 32 parameters. Compare them with a tolerance, not digit by digit.
+
+- Jacobian values too small to matter are now zero, and JᵀJ is formed by matrix multiply, so an
+  answer can differ by rounding.
+- A fit started far from the answer can take another path and end elsewhere, as often better as
+  worse. Measured one change at a time: of 5,667 such starts on peaks, the first lost 81 that used
+  to end right and gained 85. Of 3,200 random starts, the second ended 150 at a worse loss and 144
+  at a better one. If such a fit gets worse, start closer or try several starts.
+- Between 0.5.3 and 0.5.4, on 4,224 other starts, some of them far off, no solved fit was lost.
+
+What gets slower:
+
+- No kind of fit clearly. Two small fits of an amplitude-modulated sine read 2 to 5% slower on one
+  machine, although neither change touches fits that small.
+
+Known problems, also in 0.5.3:
+
+- A fit whose first step leaps far away can stop there and still say `converged` (#314, #331). Try
+  other starts, or `step_limit=10`.
+- A start far from the data, such as `c` at 50 in `a*exp(-b*(x-c))+d`, can still say `converged` at
+  a wrong answer (#379).
+- The reported loss can still be wrong (#368) if the model has no linear term or no finite value,
+  and somewhat too low for data around 1e-12 in size.
+- Large fits can run past `budget_ms` (#349), from about 100 parameters.
+- Formulas nested thousands of levels deep crash the whole process (#332), in Python and in Rust,
+  soonest in a `Pool`.
+
 ## 0.5.3 (2026-12-29)
 
 Mostly for large models and for formulas fitted once. The Python and Rust APIs are unchanged.
