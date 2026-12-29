@@ -269,3 +269,15 @@ owner; speed's timings are read inside that process.
 Known gap, chosen by the owner knowing it (2026-12-28): runners have 4 CPUs, so a change that
 caps the threads of `fit_many` saves memory here, costs throughput on larger machines, and no
 check sees it.
+
+### 6.13 One-off fits, timed with their compile
+
+**Date:** 2026-12-28. Until now every timed fit used a model compiled beforehand, so no run
+saw compile time.
+
+1. A new area, `one_off`: 13 formulas people fit, 2 to 27 parameters (`areas.FORMULAS`). A case
+   marked `compile` is compiled and fitted inside the timed call. Other cases are timed as
+   before, and their data is unchanged.
+2. It has the lines of every area: M >= 0.99 in the LTC, and a speed-up may show there
+   (M >= 1.01). Over 40 runs of identical local builds it read 0.989 to 1.010, and
+   0.995 to 1.005 pooled in fours.

@@ -60,14 +60,19 @@ class Cases:
         return self.models[i]
 
     def call(self, i, budget_ms):
-        """The case's fit, ready to run. Area cases add ``bounds``, ``default_start`` (no p0)
-        and ``queue`` (that many fits of the model through ``fit_many`` on ``threads``)."""
+        """The case's fit, ready to run. Area cases add ``bounds``, ``default_start`` (no p0),
+        ``compile`` (the formula is compiled inside the call) and ``queue`` (that many fits of
+        the model through ``fit_many`` on ``threads``)."""
         row, (x, y) = self.rows[i], self.data[i]
         model = self.model(i)
         start = None if row.get("default_start") else row["p0"]
         options = {"weights": row["weights"], "budget_ms": budget_ms}
         if row.get("bounds"):
             options["bounds"] = row["bounds"]
+        if row.get("compile"):
+            return lambda: symbfitrs.compile(row["expr"], row["variables"], row["names"]).fit(
+                x, y, p0=start, **options
+            )
         if not row.get("queue"):
             return lambda: model.fit(x, y, p0=start, **options)
         pool = symbfitrs.Pool(threads=row.get("threads", 1))

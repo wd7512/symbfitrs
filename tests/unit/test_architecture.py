@@ -86,7 +86,8 @@ BUDGETS = {
     # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
     # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
     # gate failed every version that added a capped loop copy or runtime checks to it).
-    "src/solvers/core.rs": 254,
+    # +5: a converged fit stops before a trial that predicts nothing.
+    "src/solvers/core.rs": 259,
     # The sparse solve: terms evaluated where not zero, envelope Cholesky, LM.
     "src/sparse/eval.rs": 104,
     "src/sparse/mod.rs": 328,

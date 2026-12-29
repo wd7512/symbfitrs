@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from bench.gate import areas, ledger, memory, pool, run, timing
+from bench.gate import areas, ledger, memory, pool, run, timing, worker
 from bench.gate.workers import write_cases
 
 
@@ -347,3 +347,17 @@ def test_memory_mode_needs_a_changed_build():
     q = _q(runtime_base="a", runtime_cand="a")
     assert run.quality_failures("memory", q, 0)
     assert not run.quality_failures("memory", _q(runtime_base="a", runtime_cand="b"), 0)
+
+
+def test_only_one_off_cases_compile_inside_the_timed_call(monkeypatch):
+    rows = areas.cases("ltc")
+    one_off = [r for r in rows if r.get("compile")]
+    assert {pool.area(r["id"]) for r in one_off} == {"one_off"} and len(one_off) == 13
+    cases = worker.Cases([one_off[0], next(r for r in rows if not r.get("compile"))])
+    compiled, real = [], worker.symbfitrs.compile
+    monkeypatch.setattr(worker.symbfitrs, "compile", lambda *a: compiled.append(a) or real(*a))
+    for i, inside in ((0, 2), (1, 0)):
+        run_fit = cases.call(i, 1000.0)
+        compiled.clear()
+        run_fit(), run_fit()
+        assert len(compiled) == inside
