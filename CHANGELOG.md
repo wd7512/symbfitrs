@@ -3,6 +3,41 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.5.2 (2026-12-29)
+
+Speed and memory, mostly for models with sines or cosines, large models and long queues of fits. The
+Python and Rust APIs are unchanged.
+
+Faster, or less memory:
+
+- Models with a sine or cosine: 1.15 to 1.35 times as fast from 100 points, and a few percent
+  faster at 20.
+- Large dense models: most of those tried with 1,000 to 2,000 parameters are 1.15 to 1.4 times as
+  fast, and ratios of sums about level. Below 192 parameters nothing changes here.
+- Sums of exponentials or sines on fewer than 72 points: a cheaper start estimate. Clean data takes
+  about 10% less time, and 30 to 40% less near 70 points. Noisy data takes the same.
+- `Pool.fit_many` copies a job's data when the job starts, not all of it up front. Queues used 6 to
+  27% less memory at their peak.
+
+Models with a sine or cosine, sums of exponentials or sines on few points, and models with 192 or
+more parameters can give results that differ in the last digits. Rarely, a fit then takes
+other steps and ends at a slightly different answer. Compare results with a tolerance, not digit by
+digit.
+
+The sine and cosine come from fdlibm, whose notice ships as `LICENSE-fdlibm`.
+
+Known problems, also in 0.5.1:
+
+- A fit whose first step leaps far away can stop there and still say `converged` (#314, #331). Try
+  other starts, or `step_limit=10`.
+- A start far from the data, such as `c` at 50 in `a*exp(-b*(x-c))+d`, can still say `converged` at
+  a wrong answer (#379).
+- The reported loss can still be wrong (#368) if the model has no linear term or no finite value,
+  and somewhat too low for data around 1e-12 in size.
+- Large fits can run past `budget_ms` (#349), from about 100 parameters.
+- Formulas nested thousands of levels deep crash the whole process (#332), in Python and in Rust,
+  soonest in a `Pool`.
+
 ## 0.5.1 (2026-12-28)
 
 Mostly speed: across the benchmark, fits run about 1.3 times as fast as in 0.5.0. The Python and
