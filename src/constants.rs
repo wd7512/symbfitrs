@@ -64,6 +64,10 @@ pub const JACOBI_ORTHO_EPS: f64 = 8.0;
 pub const FAST_PATH_PIVOT_RATIO: f64 = 1e-2;
 /// Columns from which a factorisation uses the large-matrix kernels (`blocked`).
 pub const LARGE_COLUMNS: usize = 64;
+/// Columns from which the matrix multiply forms JᵀJ faster than a dot product per pair.
+pub const GEMM_COLUMNS: usize = 36;
+/// Rows copied out at a time for that multiply below [`LARGE_COLUMNS`], to hold no second J.
+pub const GEMM_ROWS: usize = 256;
 /// Parameters from which Jacobian tails that would underflow are zeroed: below, looking costs
 /// more than it saves.
 pub const ZERO_TAILS_PARAMS: usize = 32;
