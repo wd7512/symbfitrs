@@ -80,10 +80,12 @@ def peak(python, casefile: Path, threads: int, copies: int) -> tuple[float, floa
 
 
 def worse(base: list, cand: list) -> int:
-    """How many of the fits ended worse: a saving must not come from fitting less."""
+    """How many of the fits ended worse: a saving must not come from fitting less. The data is
+    noisy, and a fit of a tenth of a million points raises the loss on all of them by only a few
+    hundred-thousandths, so the tolerance is a millionth."""
     return sum(
         (b == "converged" and c != "converged")
-        or (bl is not None and (cl is None or cl > bl * 1.001))
+        or (bl is not None and (cl is None or cl > bl * (1 + 1e-6)))
         for (b, bl), (c, cl) in zip(base, cand, strict=True)
     )
 

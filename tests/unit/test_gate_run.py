@@ -363,7 +363,7 @@ def test_each_large_memory_fit_builds_its_data_and_solves(monkeypatch):
     ("cand", "count"),
     [
         (["converged", 1.0], 0),
-        (["converged", 1.002], 1),
+        (["converged", 1.00001], 1),
         (["max_nfev", 1.0], 1),
         (["converged", None], 1),
     ],

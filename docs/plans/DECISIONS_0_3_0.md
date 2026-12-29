@@ -256,7 +256,7 @@ accuracy/speed gate formats". Waits for the owner: merging it is the approval.
 2. No scenario up more than 5%, and no queue on several threads or million-point fit more than
    10% slower: the speed gate times neither large queues nor fits that large, and both could
    trade time for memory. Every memory fit must also end as well as the base's (converged
-   where it did, loss at most 0.1% higher): fitting less would save memory.
+   where it did, loss at most a millionth higher): fitting less would save memory.
 3. Everything else is as for `Gate: speed`'s guards: no case lost, S not lower, the overall
    and group lines. It merges automatically on the same terms as speed and accuracy.
 4. Under other modes memory is reported and blocks nothing.
