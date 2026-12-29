@@ -62,7 +62,7 @@ const FIT: [(u32, &str); 52] = [
 
 /// The sparse solve and the sum-of-terms reader, laid after `.text` so that their code does not
 /// land among the functions there. It does not freeze their places: the compiler may still merge
-/// or reorder a shared helper.
+/// or reorder a shared helper. `.text_parts` is named so that it stays ahead of them.
 const APART: [&str; 5] = [
     "6sparse",
     "4expr5terms",
@@ -86,11 +86,11 @@ fn main() {
         format!(". = ALIGN({block}) + {at}; *(.text.*{name}*)\n")
     };
     let functions: String = FIT.map(place).concat();
-    // The whole group starts at one place in its page too: the code before it grows.
     let apart: String = APART.map(|name| format!("*(.text.*{name}*)\n")).concat();
+    // The whole group starts at one place in its page too: the code before it grows.
     let script = format!(
         "SECTIONS {{ .text.fit ALIGN(4096) + 576 : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;\n\
-         SECTIONS {{ .text.apart : {{\n{apart}}} }} INSERT AFTER .text;"
+         SECTIONS {{ .text_parts : {{ *(.text_parts) }}\n.text.apart : {{\n{apart}}} }} INSERT AFTER .text;"
     );
     let path = var("OUT_DIR") + "/fit.ld";
     std::fs::write(&path, script).expect("write the linker script");

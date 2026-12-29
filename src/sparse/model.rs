@@ -11,11 +11,9 @@ use crate::problem::Problem;
 const BLOCK_P: usize = 256;
 
 /// The terms and the parameters that act on one block, the latter as sorted positions.
-#[derive(Clone, Default)]
-struct Block {
-    terms: Vec<usize>,
-    params: Vec<usize>,
-}
+/// An array and not a struct of two vectors: dropping such a struct is the same code as dropping a
+/// pair of vectors elsewhere, so the compiler merges the two and moves the functions after it.
+type Block = [Vec<usize>; 2];
 
 /// One variable's range in each block of rows.
 struct Ranges(Vec<Range>);
@@ -130,16 +128,14 @@ impl Model {
         let mut blocks: Vec<Block> = vec![Block::default(); self.blocks()];
         for (t, on) in active.iter().enumerate() {
             for &b in on {
-                let block = &mut blocks[b];
-                block.terms.push(t);
-                block
-                    .params
-                    .extend(self.terms[t].params.iter().map(|&j| position[j]));
+                let [ts, ps] = &mut blocks[b];
+                ts.push(t);
+                ps.extend(self.terms[t].params.iter().map(|&j| position[j]));
             }
         }
-        for block in &mut blocks {
-            block.params.sort_unstable_by_key(|&i| i);
-            block.params.dedup();
+        for [_, ps] in &mut blocks {
+            ps.sort_unstable_by_key(|&i| i);
+            ps.dedup();
         }
         blocks
     }
@@ -167,14 +163,14 @@ impl Model {
         let size: usize = (envelope(&blocks, p).iter().enumerate())
             .map(|(i, f)| i - f + 1)
             .sum();
-        let narrow = blocks.iter().all(|b| b.params.len() <= BLOCK_P);
+        let narrow = blocks.iter().all(|[_, ps]| ps.len() <= BLOCK_P);
         (narrow && size <= p * p / 4).then_some(position)
     }
 
     /// The weighted Jacobian on one block, one column per position that acts there.
     fn jacobian(&mut self, theta: &[f64], b: usize, block: &Block, at: &[usize]) -> DMatrix<f64> {
         let (from, n) = self.rows(b);
-        let (ts, ps) = (&block.terms, &block.params);
+        let [ts, ps] = block;
         let mut regs = std::mem::take(&mut self.regs);
         let mut j = DMatrix::<f64>::zeros(n, ps.len());
         for &t in ts {
@@ -204,7 +200,7 @@ impl Model {
             let (from, n) = self.rows(b);
             let jtj = j.tr_mul(&j);
             let jtr = j.tr_mul(&DVector::from_column_slice(&point.r[from..from + n]));
-            let ps = &block.params;
+            let ps = &block[1];
             for (c, &i) in ps.iter().enumerate() {
                 g[i] += jtr[c];
                 for (e, &k) in ps[..=c].iter().enumerate() {
@@ -219,9 +215,9 @@ impl Model {
 /// The first column of each row of J'J.
 fn envelope(blocks: &[Block], p: usize) -> Vec<usize> {
     let mut first: Vec<usize> = (0..p).collect();
-    for Block { params, .. } in blocks {
-        for &i in params {
-            first[i] = first[i].min(params[0]);
+    for [_, ps] in blocks {
+        for &i in ps {
+            first[i] = first[i].min(ps[0]);
         }
     }
     first
