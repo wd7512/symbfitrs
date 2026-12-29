@@ -19,6 +19,12 @@ Faster, or less memory:
 - `Pool.fit_many` copies a job's data when the job starts, not all of it up front. Queues used 6 to
   27% less memory at their peak.
 
+What gets slower:
+
+- Some clean sums of four exponentials at 64 points: 5 to 11%, or about 5 us. The cheaper estimate
+  fails when terms are hard to tell apart. Most such sums are faster, by about a quarter on average.
+- One model with 200 parameters: about 20%, or 7 to 9 ms, because it needs a few more steps.
+
 Models with a sine or cosine, sums of exponentials or sines on few points, and models with 192 or
 more parameters can give results that differ in the last digits. Rarely, a fit then takes
 other steps and ends at a slightly different answer. Compare results with a tolerance, not digit by
