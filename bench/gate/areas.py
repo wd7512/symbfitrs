@@ -16,7 +16,7 @@ from .workload import Case, canonical
 SEED = 20261222
 NOISE = 1e-3  # added to y, so a fit ends at a noise floor and not at rounding error
 BUDGET_MS = 10_000.0
-SHA256 = "8f27ecb58c5235fd4e05a8328772e4b8987ac739d12a9b35266ba29e2eefae65"
+SHA256 = "6a54906732e4978db31b02c37385b6a42e0dd2732f99e65d82fe3db11f7c5916"
 
 
 def _sum(terms):
@@ -139,6 +139,39 @@ def _net(kind, p, n, rng):
     y = a @ np.tanh(w @ x + b[:, None]) + 0.5
     start = truth * rng.uniform(0.95, 1.05, len(truth))
     return _sum(terms) + " + c", tuple(f"v{j}" for j in range(d)), x, [*names, "c"], truth, start, y
+
+
+def _composed(kind, p, n, rng):
+    """The map's two large dense shapes: a saturating and a rational function of weighted
+    sums of the inputs."""
+    d = p if kind == "tanh_sin" else p // 2
+    x = rng.standard_normal((d, n)) / np.sqrt(d)
+    truth = rng.standard_normal(p)
+    if kind == "tanh_sin":
+        z = _sum([f"w{i}*v{i}" for i in range(d)])
+        u = truth @ x
+        text, y, start = f"tanh({z}) + 0.1*sin({z})", np.tanh(u) + 0.1 * np.sin(u), 0.0 * truth
+    else:
+        top = _sum([f"w{i}*v{i}" for i in range(d)])
+        bottom = _sum([f"w{d + i}*v{i}" for i in range(d)])
+        text = f"{top}/(1 + {bottom}^2)"
+        y = (truth[:d] @ x) / (1 + (truth[d:] @ x) ** 2)
+        start = truth + 0.3 * rng.standard_normal(p)
+    names = [f"w{i}" for i in range(p)]
+    return text, tuple(f"v{i}" for i in range(d)), x, names, truth, start, y
+
+
+def _lines(p, n, rng):
+    """A mixture of p/3 spectral lines: two amplitudes and a frequency each."""
+    k = p // 3
+    x = np.linspace(0.0, 20.0, n)
+    a, b = rng.uniform(0.5, 1.5, (2, k))
+    w = 0.6 * (np.arange(k) + 1) + rng.uniform(-0.1, 0.1, k)
+    terms = [f"a{i}*cos(w{i}*x) + b{i}*sin(w{i}*x)" for i in range(k)]
+    y = a @ np.cos(np.outer(w, x)) + b @ np.sin(np.outer(w, x))
+    names = [f"{c}{i}" for c in "abw" for i in range(k)]
+    start = np.r_[a * 0.8, b * 0.8, w + rng.uniform(-0.02, 0.02, k)]
+    return _sum(terms), ("x",), x[None], names, np.r_[a, b, w], start, y
 
 
 # Small models for the queue, bounds and default-start areas: expression, names, truth.
@@ -311,6 +344,26 @@ def _table():
     for i, (kind, (_, base, _)) in enumerate(FORMULAS.items()):
         n = max((30, 100, 300)[i % 3], 10 * len(base))
         add("one_off", _formula, kind, len(base), n, 150, compile=True)
+    # 32 to 63 parameters, between the panel's small models and the large areas above.
+    for build, kind, p, n, r in (
+        (_peaks, "broad", 32, 96, 48),
+        (_peaks, "broad", 48, 960, 4),
+        (_peaks, "narrow", 40, 200, 16),
+        (_peaks, "narrow", 60, 1500, 4),
+        (_shared, "gauss", 33, 400, 8),
+        (_shared, "lorentz", 49, 150, 16),
+        (_lines, None, 36, 100, 40),
+        (_lines, None, 60, 600, 4),
+        (_composed, "tanh_sin", 32, 640, 12),
+        (_composed, "tanh_sin", 56, 170, 16),
+        (_composed, "rational", 40, 120, 32),
+        (_composed, "rational", 62, 1000, 4),
+        (_net, 4, 37, 500, 12),
+        (_net, 8, 51, 160, 16),
+        (_baseline, None, 43, 300, 12),
+        (_steps, None, 52, 210, 4),
+    ):
+        add("mid_size", build, kind, p, n, r, later=True)
     return rows
 
 
