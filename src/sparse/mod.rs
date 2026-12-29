@@ -21,8 +21,9 @@ use skyline::Skyline;
 #[derive(Clone, Default)]
 struct Products(Vec<(usize, f64)>);
 
-/// Parameters from which the route is tried, and the most one term may have.
-const MIN_P: usize = 200;
+/// Parameters from which the route is tried, and the most one term may have. Below this it did
+/// not clearly beat the dense solve on AMD processors.
+pub(crate) const MIN_P: usize = 300;
 const TERM_P: usize = 12;
 /// Added to the unit diagonal of exactly solved parameters; a failed factorisation raises it.
 const RIDGE: f64 = 1e-15;
@@ -61,7 +62,7 @@ pub(crate) fn fit(
     // with a step limit; such fits keep the dense path, so their labels are unchanged.
     let finished_dense =
         prob.checks.0 || prob.checks.1 || prob.y_eff.iter().all(|y| y.abs() < SMALL_Y);
-    if prob.p < MIN_P || constrained || finished_dense || prob.x.is_empty() {
+    if constrained || finished_dense || prob.x.is_empty() {
         return None;
     }
     let mut model = Model::new(prob, terms(&prob.f.0, TERM_P)?);

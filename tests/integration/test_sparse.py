@@ -15,7 +15,7 @@ def _sum(terms):
 
 
 def _peaks(shared_width):
-    k = 110
+    k = 160
     rng = np.random.default_rng(1)
     x = rng.permutation(np.linspace(0.0, k, 8 * k))
     height, centre = rng.uniform(0.6, 1.8, k), np.arange(k) + 0.5
@@ -29,7 +29,7 @@ def _peaks(shared_width):
 
 
 def _hats():
-    k = 220
+    k = 320
     x = np.linspace(0.0, 1.0, 8 * k)
     knots = np.linspace(0.0, 1.0, k)
     terms = [f"a{i}*max(1 - abs(x - {t!r})*{k - 1}, 0)" for i, t in enumerate(knots.tolist())]
@@ -66,12 +66,12 @@ def test_nearly_empty_peak_does_not_end_the_fit():
     huge height; every later step then looked small and the fit stopped as converged."""
     expr, names, x, truth, start = _peaks(False)
     off = start.copy()
-    off[110], off[220 - 1] = -0.6, 111.0
+    off[160], off[320 - 1] = -0.6, 161.0
     width = expr.replace("/0.25)^2", "/0.05)^2")
     narrow = symbfitrs.compile(width, params=names)
     fit = narrow.fit(x, narrow.predict(x, truth), p0=off, max_iterations=3, budget_ms=60000)
     assert fit.status == "max_iterations"
-    assert np.abs(np.asarray(fit.params)[:110]).max() < 1e6
+    assert np.abs(np.asarray(fit.params)[:160]).max() < 1e6
 
 
 def test_fit_out_of_time_still_returns_its_start():
@@ -81,4 +81,4 @@ def test_fit_out_of_time_still_returns_its_start():
     assert fit.status == "deadline"
     assert np.isfinite(fit.loss)
     # The heights are linear, so the start already has them solved.
-    np.testing.assert_array_equal(fit.params[110:], start[110:])
+    np.testing.assert_array_equal(fit.params[160:], start[160:])

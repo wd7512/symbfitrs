@@ -53,8 +53,11 @@ pub(crate) fn fit_with(
     let Some((theta0, opts_z)) = z_space(opts, theta0) else {
         return Status::Failure("start outside a transformed parameter's domain".into());
     };
-    if let Some(status) = crate::sparse::fit(prob, &theta0, tr, &opts_z) {
-        return status;
+    // The size test comes first: a smaller fit runs none of the sparse code.
+    if prob.p >= crate::sparse::MIN_P {
+        if let Some(status) = crate::sparse::fit(prob, &theta0, tr, &opts_z) {
+            return status;
+        }
     }
     match route(prob, linear_constrained) {
         Route::Linear => solve_linear(prob, tr),
