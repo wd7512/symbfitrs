@@ -108,7 +108,8 @@ BUDGETS = {
     # +3 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +47 (#374): spotting the parameters that the linear ones absorb.
     # +104: a model's additive terms, for the sparse solve, and whether they can be zero.
-    "src/expr.rs": 922,
+    # +14: compiling walks only what a parameter reaches.
+    "src/expr.rs": 936,
     # +22 (coordinator-approved): a fixed multiply-rotate hasher for the expression memo tables,
     # replacing SipHash, which was 40% of compile time. Its own file keeps expr.rs at its budget.
     "src/hash.rs": 22,
