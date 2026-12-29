@@ -131,3 +131,17 @@ def test_a_right_fit_with_a_huge_parameter_keeps_its_status():
     u, _, w, y = np.random.default_rng(0).standard_normal((4, 30))
     model = sf.compile("(w/(1+u^2)-a/(1+u^2))*(c+exp(a))", variables=["u", "w"])
     assert model.fit(np.array([u, w]), (y + 100) * 1e-6).status == "converged"
+
+
+def test_loose_ftol_still_tries_the_step():
+    """A prediction below a loose `ftol` alone ended this fit 100 times worse."""
+    model = symbfitrs.compile(
+        "a*exp(-((x-b)/c)^2)+d*exp(-((x-e)/f)^2)", variables=["x"], params=list("abcdef")
+    )
+    rng = np.random.default_rng(112)
+    x = np.linspace(0, 10, 20)
+    true = [2, 3, 1, 1.5, 7, 1]
+    y = model.predict(x, true) + 0.05 * rng.standard_normal(20)
+    start = np.array(true) * rng.uniform(0.5, 1.6, 6)
+    bounds = dict.fromkeys("abcdef", (0.05, 20))
+    assert model.fit(x, y, p0=start, bounds=bounds, ftol=0.1).loss < 0.01

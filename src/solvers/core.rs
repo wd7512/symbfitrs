@@ -188,9 +188,15 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
             // At a minimum the next step promises nothing, so don't pay to try it. `growth`
-            // and `lambda` say that no rejected trial is what made the step small.
+            // and `lambda` say that no rejected trial is what made the step small. A looser `ftol`
+            // still needs the trial: the prediction alone ends far fits early.
             let undamped = damping.growth == 2.0 && damping.lambda <= o.tau * scale * scale;
-            if progressed && !clipped && undamped && fac.conditioned() && pred <= o.ftol * sse {
+            if progressed
+                && !clipped
+                && undamped
+                && fac.conditioned()
+                && pred <= o.ftol.min(FTOL) * sse
+            {
                 return Ok(f.tracker().converged("ftol"));
             }
             if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
