@@ -60,8 +60,9 @@ const FIT: [(u32, &str); 52] = [
     (0, "7Instant7elapsed"),
 ];
 
-/// The sparse solve and the sum-of-terms reader, laid after `.text` so that adding them moves
-/// nothing there: a fit that uses neither runs the same code at the same places.
+/// The sparse solve and the sum-of-terms reader, laid after `.text` so that their code does not
+/// land among the functions there. It does not freeze their places: the compiler may still merge
+/// or reorder a shared helper.
 const APART: [&str; 5] = [
     "6sparse",
     "4expr5terms",
