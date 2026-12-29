@@ -30,11 +30,22 @@ fn tr_mul(a: &DMatrix<f64>, b: &DMatrix<f64>) -> DMatrix<f64> {
     }
 }
 
-/// AᵀA, kept out of line so that small fits keep their code.
+/// AᵀA, kept out of line so that small fits keep their code. Each strip of columns is
+/// multiplied only down to its own diagonal block, and the rest mirrored.
 #[cold]
 #[inline(never)]
 pub(crate) fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
-    tr_mul(a, a)
+    let n = a.ncols();
+    let t = a.transpose();
+    let width = if n < 384 { 32 } else { 64 };
+    let mut g = DMatrix::zeros(n, n);
+    for j in (0..n).step_by(width) {
+        let w = width.min(n - j);
+        g.view_mut((0, j), (j + w, w))
+            .gemm(1.0, &t.rows(0, j + w), &a.columns(j, w), 0.0);
+    }
+    g.fill_lower_triangle_with_upper_triangle();
+    g
 }
 
 /// Cholesky by blocks: nalgebra's works a column at a time, so only the small diagonal blocks
@@ -168,7 +179,7 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Large
     // rejected without forming all of AᵀA.
     let lead = a.columns(0, LARGE_COLUMNS / 2).into_owned();
     checked_cholesky(tr_mul(&lead, &lead), NORMAL_PIVOT_RATIO)?;
-    let l = checked_cholesky(tr_mul(a, a), NORMAL_PIVOT_RATIO)?.unpack();
+    let l = checked_cholesky(gram(a), NORMAL_PIVOT_RATIO)?.unpack();
     let g = DMatrix::from_column_slice(a.ncols(), 1, a.tr_mul(b).as_slice());
     let mut x = solve(&l, g.clone());
     // One refinement step against the original (unsquared) system.
