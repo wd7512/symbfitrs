@@ -1,1 +1,1 @@
-- Faster compile of formulas with many parameters: each derivative now walks only the part of the formula its parameter reaches (at 1,000 parameters, about 9 times faster). Answers are unchanged.
+- Faster compile of formulas with many parameters: each derivative now walks only the part of the formula its parameter reaches (at 1,000 parameters, about 9 times faster). Answers are unchanged, except for formulas with an infinite or NaN constant or a division by a constant zero, where unrelated parameters now get a derivative of 0 instead of NaN.
