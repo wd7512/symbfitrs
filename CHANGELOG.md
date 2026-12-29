@@ -3,6 +3,46 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.5.3 (2026-12-29)
+
+Mostly for large models and for formulas fitted once. The Python and Rust APIs are unchanged.
+
+Faster, or less memory:
+
+- Sums of 350 or more parameters whose terms are each zero away from their own data, such as hundreds
+  of narrow peaks or a spline plus a peak: a sparse solve. At about 2,000 parameters, narrow peaks
+  took 1.0 s instead of 38 s, and 1 MiB instead of 930 MiB. At 350 to 500 parameters, such sums took
+  a tenth to a half of the time. These are Intel figures. On AMD the gain is smaller. Fits with
+  bounds, transforms or `step_limit` don't use it.
+- `compile`: about 25% less time for short formulas, and half or less for sums of 20 terms or more.
+- Many fits stop one evaluation sooner, when the next step promises no improvement. That takes about
+  8% off fits of large datasets and queues of small fits.
+- Most other models with 100 or more parameters: about 1.05 to 1.3 times as fast.
+
+**Some results change.** Compare them with a tolerance, not digit by digit.
+
+- Any fit can stop one evaluation earlier, so its answer can differ by less than its tolerance.
+- The sparse solve takes another path, so a large fit from a poor start can end at another minimum and
+  still say `converged`. Of 240 such starts, 95 ended right against 92 before, but 11 that were right
+  no longer are. If a large fit gets worse, start closer or try several starts.
+
+What gets slower:
+
+- Some large fits from poor starts run on, up to `budget_ms`, where they used to stop early at a wrong
+  answer.
+
+Known problems, also in 0.5.2:
+
+- A fit whose first step leaps far away can stop there and still say `converged` (#314, #331). Try
+  other starts, or `step_limit=10`.
+- A start far from the data, such as `c` at 50 in `a*exp(-b*(x-c))+d`, can still say `converged` at
+  a wrong answer (#379).
+- The reported loss can still be wrong (#368) if the model has no linear term or no finite value,
+  and somewhat too low for data around 1e-12 in size.
+- Large fits can run past `budget_ms` (#349), from about 100 parameters.
+- Formulas nested thousands of levels deep crash the whole process (#332), in Python and in Rust,
+  soonest in a `Pool`.
+
 ## 0.5.2 (2026-12-29)
 
 Speed and memory, mostly for models with sines or cosines, large models and long queues of fits. The
