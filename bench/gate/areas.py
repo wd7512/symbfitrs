@@ -16,7 +16,7 @@ from .workload import Case, canonical
 SEED = 20261222
 NOISE = 1e-3  # added to y, so a fit ends at a noise floor and not at rounding error
 BUDGET_MS = 10_000.0
-SHA256 = "0f54654ae6007d135c5239910b32f4683786f895eca6ee9a1b6d2e59ddb274f8"
+SHA256 = "8f27ecb58c5235fd4e05a8328772e4b8987ac739d12a9b35266ba29e2eefae65"
 
 
 def _sum(terms):
@@ -310,7 +310,7 @@ def _table():
     add("sparse", _baseline, None, 203, 1000, later=True)
     for i, (kind, (_, base, _)) in enumerate(FORMULAS.items()):
         n = max((30, 100, 300)[i % 3], 10 * len(base))
-        add("one_off", _formula, kind, len(base), n, 300, compile=True)
+        add("one_off", _formula, kind, len(base), n, 150, compile=True)
     return rows
 
 
