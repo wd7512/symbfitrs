@@ -39,8 +39,9 @@ pub(crate) fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     let t = a.transpose();
     let width = if n < 384 { 32 } else { 64 };
     let mut g = DMatrix::zeros(n, n);
-    for j in (0..n).step_by(width) {
-        let w = width.min(n - j);
+    // `gemm` sums in another order under 6 columns, so a short last strip joins its neighbour.
+    for j in (0..n - 5).step_by(width) {
+        let w = if j + width < n - 5 { width } else { n - j };
         g.view_mut((0, j), (j + w, w))
             .gemm(1.0, &t.rows(0, j + w), &a.columns(j, w), 0.0);
     }
@@ -223,6 +224,14 @@ fn low_rank_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Lar
 #[cfg(test)]
 mod cholesky_tests {
     use super::*;
+
+    #[test]
+    fn gram_is_the_full_product_whatever_the_last_strip() {
+        for n in [66, 69, 70, 389] {
+            let a = DMatrix::from_fn(n + 40, n, |i, j| ((i * 31 + j * 17 + i * j) as f64).sin());
+            assert_eq!(gram(&a), a.transpose() * &a, "{n} columns");
+        }
+    }
 
     #[test]
     fn matches_nalgebra_and_rejects_an_indefinite_matrix() {
