@@ -75,6 +75,8 @@ strong = ["scipy_l_bfgs", "ceres_rs_tight", "ceres_rs_chol", "minpack_rs", "cere
 p_range = [33, 0]
 fills = { runtime = { "*" = "R1", ">5,000" = "" }, np = { "*" = "R1", "n:p > 64" = "" }, memory = { "*" = "R5", ">5,000" = "" } }
 label = "Large dense nonlinear"
+# Shown as one row with the small one where both have evidence; each box keeps its own rivals.
+joins = { row = "dense_small", label = "Dense nonlinear curve fitting" }
 competitors = "L-BFGS(-B), Ceres dense/iterative, SciPy LM/TRF, Optimistix, SARAH, Adam"
 match = [{ suite = "r1_dense", models = ["tanh_sin", "rational"] }]
 

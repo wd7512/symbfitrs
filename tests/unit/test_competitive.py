@@ -8,6 +8,7 @@ import pytest
 
 from bench.competitive import __main__ as cli
 from bench.competitive import register, render
+from bench.competitive.build import join
 
 
 def test_map_is_up_to_date():
@@ -232,3 +233,19 @@ def test_checkpoint_cases_take_the_final_cap_and_its_elapsed_time(tmp_path):
     }  # fmt: skip
     with pytest.raises(ValueError, match="no suite"):
         checkpoints.cases(tmp_path / "checkpoints.csv", {})
+
+
+def test_joined_rows_keep_each_box_and_its_rerun_row():
+    tax = {"competitors": {"x": {"short": "X", "label": "X"}}}
+    small = {"id": "small", "label": "Small"}
+    large = {"id": "large", "label": "Large", "joins": {"row": "small", "label": "Dense"}}
+    won, lost = (("advantage", "x", [("x", "advantage", True, True)]),
+                 ("disadvantage", "x", [("x", "disadvantage", True, True)]))  # fmt: skip
+    na = ("n/a", "", [])
+    grid = join([["1–8", "33–100"], [small, won, na], [large, na, lost]])
+    assert [line[1:] for line in grid[1:]] == [[won, lost]]
+    assert grid[1][0]["label"] == "Dense"
+    table = render.md_matrix(tax, grid)
+    assert "run small 1-8" in table and "run large 33-100" in table
+    alone = [["1–8", "33–100"], [large, na, lost]]
+    assert join(alone) == alone
