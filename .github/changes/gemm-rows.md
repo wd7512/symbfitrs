@@ -1,0 +1,1 @@
+- Faster fits that solve for 36 to 63 parameters at once, and of narrow peaks with more: JᵀJ is formed by matrix multiply, in row blocks so memory stays level, and the tiny values that projecting out linear terms makes are zeroed. Answers can differ by rounding: of 3,200 fits from random starts, 150 ended at a worse loss and 144 at a better one.

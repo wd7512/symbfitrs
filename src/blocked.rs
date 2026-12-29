@@ -2,7 +2,7 @@
 
 use nalgebra::{Cholesky, DMatrix, DVector, Dyn};
 
-use crate::constants::{COMPRESS_RTOL, LARGE_COLUMNS, NORMAL_PIVOT_RATIO, RANK_RTOL};
+use crate::constants::{COMPRESS_RTOL, GEMM_ROWS, LARGE_COLUMNS, NORMAL_PIVOT_RATIO, RANK_RTOL};
 use crate::linalg::{checked_cholesky, factor_with};
 use crate::tracker::Tracker;
 
@@ -31,19 +31,26 @@ fn tr_mul(a: &DMatrix<f64>, b: &DMatrix<f64>) -> DMatrix<f64> {
 }
 
 /// AᵀA, kept out of line so that small fits keep their code. Each strip of columns is
-/// multiplied only down to its own diagonal block, and the rest mirrored.
+/// multiplied only down to its own diagonal block, and the rest mirrored. Below
+/// [`LARGE_COLUMNS`] the rows go in blocks, so that the copy of Aᵀ stays small.
 #[cold]
 #[inline(never)]
 pub(crate) fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
-    let n = a.ncols();
-    let t = a.transpose();
+    let (m, n) = a.shape();
+    let rows = if n < LARGE_COLUMNS { GEMM_ROWS } else { m };
     let width = if n < 384 { 32 } else { 64 };
     let mut g = DMatrix::zeros(n, n);
-    // `gemm` sums in another order under 6 columns, so a short last strip joins its neighbour.
-    for j in (0..n - 5).step_by(width) {
-        let w = if j + width < n - 5 { width } else { n - j };
-        g.view_mut((0, j), (j + w, w))
-            .gemm(1.0, &t.rows(0, j + w), &a.columns(j, w), 0.0);
+    for top in (0..m).step_by(rows) {
+        let block = a.rows(top, rows.min(m - top));
+        let t = block.transpose();
+        let beta = if top == 0 { 0.0 } else { 1.0 };
+        // `gemm` sums in another order under 6 columns, so a short last strip joins its
+        // neighbour.
+        for j in (0..n - 5).step_by(width) {
+            let w = if j + width < n - 5 { width } else { n - j };
+            g.view_mut((0, j), (j + w, w))
+                .gemm(1.0, &t.rows(0, j + w), &block.columns(j, w), beta);
+        }
     }
     g.fill_lower_triangle_with_upper_triangle();
     g
@@ -230,6 +237,22 @@ mod cholesky_tests {
         for n in [66, 69, 70, 389] {
             let a = DMatrix::from_fn(n + 40, n, |i, j| ((i * 31 + j * 17 + i * j) as f64).sin());
             assert_eq!(gram(&a), a.transpose() * &a, "{n} columns");
+        }
+    }
+
+    #[test]
+    fn gram_by_row_blocks_counts_every_row_once() {
+        for (m, n) in [
+            (GEMM_ROWS, 36),
+            (GEMM_ROWS + 1, 40),
+            (3 * GEMM_ROWS - 1, 63),
+        ] {
+            let a = DMatrix::from_fn(m, n, |i, j| ((i * 31 + j * 17 + i * j) as f64).sin());
+            let want = a.transpose() * &a;
+            assert!(
+                (gram(&a) - &want).norm() <= 1e-13 * want.norm(),
+                "{m} x {n}"
+            );
         }
     }
 

@@ -10,8 +10,9 @@ use nalgebra::{DMatrix, DVector};
 use super::core::Opts;
 use super::full::{solve_maybe, FullLsq};
 use super::{Lsq, Status};
+use crate::constants::GEMM_COLUMNS;
 use crate::linalg::{linear_fit, projected_fit, Projection};
-use crate::problem::Problem;
+use crate::problem::{zero_tails, Problem};
 use crate::tracker::{Res, Stop, Tracker};
 
 /// The algorithm a problem needs, decided once before any solver runs.
@@ -239,6 +240,11 @@ impl Lsq for VarPro<'_> {
         // Only rounding is left of these, which the column scaling would blow up.
         for &i in &prob.absorbed {
             j.column_mut(i).fill(0.0);
+        }
+        // Projecting makes new tails, on which the matrix multiply is slow.
+        if j.ncols() >= GEMM_COLUMNS {
+            let m = j.nrows();
+            zero_tails(j.as_mut_slice(), m);
         }
         Ok(true)
     }

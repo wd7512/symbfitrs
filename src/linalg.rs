@@ -231,7 +231,7 @@ impl LmFactor {
         // Tall, well-conditioned systems take the same normal-equations fast path as the
         // released fitter; square and ill-conditioned systems keep the SVD step.
         if a.nrows() > a.ncols() && a.ncols() > 0 {
-            let mut ata = if a.ncols() >= LARGE_COLUMNS {
+            let mut ata = if a.ncols() >= GEMM_COLUMNS {
                 blocked::gram(a)
             } else {
                 gram(a)
@@ -440,8 +440,8 @@ fn normal_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Chole
 // panic locations, and so the build hash, stay unchanged.
 use crate::constants::LARGE_COLUMNS;
 use crate::constants::{
-    FAST_PATH_PIVOT_RATIO, JACOBI_MAX_SWEEPS, JACOBI_ORTHO_EPS, NORMAL_PIVOT_RATIO, RANK_RTOL,
-    SCALE_GAIN, SCALE_GAP, SCALE_NOISE, SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
+    FAST_PATH_PIVOT_RATIO, GEMM_COLUMNS, JACOBI_MAX_SWEEPS, JACOBI_ORTHO_EPS, NORMAL_PIVOT_RATIO,
+    RANK_RTOL, SCALE_GAIN, SCALE_GAP, SCALE_NOISE, SVD_CHECK_EPS, SVD_EPS, SVD_MAX_ITERS,
 };
 
 #[cfg(test)]

@@ -388,7 +388,7 @@ impl Problem {
 /// The tails of a peak are so small that products with them underflow, and each of those costs a
 /// hundred cycles. Zero what is also below rounding next to its column, so tiny data stays.
 /// Only a few rows of a column are looked at: missing a tail costs nothing but that time.
-fn zero_tails(columns: &mut [f64], m: usize) {
+pub(crate) fn zero_tails(columns: &mut [f64], m: usize) {
     // sqrt(f64::MIN_POSITIVE): the square of anything smaller underflows.
     const TINY: f64 = 1.4916681462400413e-154;
     for column in columns.chunks_mut(m) {
