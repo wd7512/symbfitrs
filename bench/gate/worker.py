@@ -205,10 +205,14 @@ def peak(cases, threads, copies):
         for i, row in enumerate(cases.rows)
     ] * copies
     if threads > 1:
-        fits = symbfitrs.Pool(threads=threads).fit_many(jobs, budget_ms=60_000, progress=False)
-    else:
-        fits = [model.fit(x, y, p0=p0, budget_ms=60_000) for model, x, y, p0 in jobs]
-    return [[fit.status, _finite(float(fit.loss))] for fit in fits]
+        pool = symbfitrs.Pool(threads=threads)
+        return [_end(f) for f in pool.fit_many(jobs, budget_ms=60_000, progress=False)]
+    # One result at a time: holding them all would add to the peak.
+    return [_end(model.fit(x, y, p0=p0, budget_ms=60_000)) for model, x, y, p0 in jobs]
+
+
+def _end(fit):
+    return [fit.status, _finite(float(fit.loss))]
 
 
 def respond(cases, command):
