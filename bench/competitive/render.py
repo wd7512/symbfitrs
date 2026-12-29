@@ -95,14 +95,15 @@ def md_matrix(tax: dict, grid: list[list], flags="", replay: bool = True) -> str
     body = ""
     for row, *boxes in grid[1:]:
         cells = []
-        for label, (s, c, per) in zip(grid[0], boxes, strict=True):
+        ids = row.get("ids", [row["id"]] * len(boxes))
+        for label, rid, (s, c, per) in zip(grid[0], ids, boxes, strict=True):
             cell = f"{SYMBOL[s]} {WORD.get(s, s)}"
             if per:
                 if text := caption(comps, s, per):
                     cell += "<br>" + " ".join(text)
                 cell += f"<br>{tally(per)}"
                 if replay:
-                    args = f"{row['id']} {box_id(label)}{flags}"
+                    args = f"{rid} {box_id(label)}{flags}"
                     cell += f'<br>[Run](#rerun-a-box "uv run python -m bench.competitive run {args}") `{args}`'
             elif c:
                 cell += f"<br>→ {c}"
