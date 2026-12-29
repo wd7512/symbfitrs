@@ -255,7 +255,8 @@ accuracy/speed gate formats". Waits for the owner: merging it is the approval.
    least 1% down, or one of them at least 10% down with the mean up no more than 0.5%.
 2. No scenario up more than 5%, and no queue on several threads or million-point fit more than
    10% slower: the speed gate times neither large queues nor fits that large, and both could
-   trade time for memory.
+   trade time for memory. Every memory fit must also end as well as the base's (converged
+   where it did, loss at most 0.1% higher): fitting less would save memory.
 3. Everything else is as for `Gate: speed`'s guards: no case lost, S not lower, the overall
    and group lines. It merges automatically on the same terms as speed and accuracy.
 4. Under other modes memory is reported and blocks nothing.
@@ -270,7 +271,9 @@ owner; speed's timings are read inside that process.
 Four scenarios are one fit of a million points each, on models people fit to instrument and
 image data (two exponentials, a 2D Gaussian, a sinusoid, a logistic with no linear term),
 because the other eight hold too little data for a saving on a large fit to show. Over 8 local
-runs of identical builds their memory moved at most 0.3% and their time at most 4.4%.
+runs of identical builds their memory moved at most 0.3% and their time at most 4.4%. They
+were designed after the first change they would pass existed. Not measured: fits between 120,000
+points and a million, or above, so a slower low-memory path there would go unseen.
 
 Known gap, chosen by the owner knowing it (2026-12-28): runners have 4 CPUs, so a change that
 caps the threads of `fit_many` saves memory here, costs throughput on larger machines, and no

@@ -44,13 +44,20 @@ def _finite(value):
     return value if value is not None and math.isfinite(value) else None
 
 
-# Large single fits for the memory scenarios: parameter values and the data's x for n points.
-# The data is built here, so no large file is read into the peak that is measured.
+# Large single fits for the memory scenarios: the data's x for n points and its clean signal.
+# Both are built here with numpy alone: no large file is read into the peak that is measured,
+# and the build under test has no hand in its own data.
 LARGE = {
-    "decay": ([2.0, 0.9, 1.0, 4.0, 0.2], lambda n: np.linspace(0.0, 5.0, n)),
-    "image": ([2.0, 0.3, -0.4, 0.8, 0.1], lambda n: _pixels(math.isqrt(n))),
-    "sine": ([1.5, 6.0, 0.6, 0.2], lambda n: np.linspace(0.0, 10.0, n)),
-    "dose": ([1.7, 2.0], lambda n: np.linspace(-2.0, 6.0, n)),
+    "decay": (
+        lambda n: np.linspace(0.0, 5.0, n),
+        lambda t: 2.0 * np.exp(-0.9 * t) + 1.0 * np.exp(-4.0 * t) + 0.2,
+    ),
+    "image": (
+        lambda n: _pixels(math.isqrt(n)),
+        lambda x: 2.0 * np.exp(-((x[0] - 0.3) ** 2 + (x[1] + 0.4) ** 2) / (2 * 0.8**2)) + 0.1,
+    ),
+    "sine": (lambda n: np.linspace(0.0, 10.0, n), lambda t: 1.5 * np.sin(6.0 * t + 0.6) + 0.2),
+    "dose": (lambda n: np.linspace(-2.0, 6.0, n), lambda x: 1 / (1 + np.exp(-1.7 * (x - 2.0)))),
 }
 
 
@@ -62,9 +69,9 @@ def _pixels(side):
 def _data(row):
     if "make" not in row:
         return np.array(row["x"]), np.array(row["y"])
-    truth, grid = LARGE[row["make"]]
+    grid, signal = LARGE[row["make"]]
     x = grid(row["n"])
-    clean = symbfitrs.compile(row["expr"], row["variables"], row["names"]).predict(x, truth)
+    clean = signal(x)
     return x, clean + 1e-3 * np.random.default_rng(0).standard_normal(clean.shape)
 
 
@@ -189,7 +196,8 @@ def batch_ms(cases, repeats):
 
 
 def peak(cases, threads, copies):
-    """Every case ``copies`` times, through ``fit_many`` when ``threads`` > 1 (memory.py)."""
+    """Every case ``copies`` times, through ``fit_many`` when ``threads`` > 1 (memory.py).
+    Returns each fit's status and loss."""
     if threads > 1 and hasattr(os, "sched_setaffinity"):
         os.sched_setaffinity(0, ALL_CPUS[:4])
     jobs = [
@@ -197,10 +205,10 @@ def peak(cases, threads, copies):
         for i, row in enumerate(cases.rows)
     ] * copies
     if threads > 1:
-        symbfitrs.Pool(threads=threads).fit_many(jobs, budget_ms=60_000, progress=False)
+        fits = symbfitrs.Pool(threads=threads).fit_many(jobs, budget_ms=60_000, progress=False)
     else:
-        for model, x, y, p0 in jobs:
-            model.fit(x, y, p0=p0, budget_ms=60_000)
+        fits = [model.fit(x, y, p0=p0, budget_ms=60_000) for model, x, y, p0 in jobs]
+    return [[fit.status, _finite(float(fit.loss))] for fit in fits]
 
 
 def respond(cases, command):
@@ -224,8 +232,7 @@ def respond(cases, command):
     if name == "ready":
         return {}
     if name == "peak":
-        peak(cases, int(args[0]), int(args[1]))
-        return {}
+        return {"fits": peak(cases, int(args[0]), int(args[1]))}
     if name == "batch":
         return {"ms": batch_ms(cases, int(args[0]))}
     if name == "time":

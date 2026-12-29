@@ -68,20 +68,30 @@ def scenarios(cases: list[dict]) -> dict[str, tuple[list[dict], int, int]]:
     } | {f"million_{row[0]}": ([_large(*row)], 1, 1) for row in LARGE}
 
 
-def peak(python, casefile: Path, threads: int, copies: int) -> tuple[float, float]:
-    """One fresh worker's peak MB and the seconds its fits took."""
+def peak(python, casefile: Path, threads: int, copies: int) -> tuple[float, float, list]:
+    """One fresh worker's peak MB, the seconds its fits took and their status and loss."""
     with worker(python, casefile) as proc:
         ask(proc, "ready")  # start-up and reading the cases are not part of the time
         start = time.perf_counter()
-        ask(proc, f"peak {threads} {copies}")
+        fits = ask(proc, f"peak {threads} {copies}")["fits"]
         seconds = time.perf_counter() - start
         status = Path(f"/proc/{proc.pid}/status").read_text()
-    return int(status.split("VmHWM:")[1].split()[0]) / 1024, seconds
+    return int(status.split("VmHWM:")[1].split()[0]) / 1024, seconds, fits
+
+
+def worse(base: list, cand: list) -> int:
+    """How many of the fits ended worse: a saving must not come from fitting less."""
+    return sum(
+        (b == "converged" and c != "converged")
+        or (bl is not None and (cl is None or cl > bl * 1.001))
+        for (b, bl), (c, cl) in zip(base, cand, strict=True)
+    )
 
 
 def measure(base_python, cand_python, cases: list[dict]) -> dict[str, dict[str, float]]:
     """``{scenario: {"base": MB, "cand": MB}}``, the median of ``REPEATS`` fresh workers.
-    Queues on several threads also get ``base_s`` and ``cand_s``."""
+    Queues on several threads and million-point fits also get ``base_s`` and ``cand_s``;
+    ``worse`` counts fits that ended worse than the base's."""
     out = {}
     with tempfile.TemporaryDirectory(prefix="symbfitrs-gate-") as tmp:
         for name, (rows, threads, copies) in scenarios(cases).items():
@@ -91,8 +101,10 @@ def measure(base_python, cand_python, cases: list[dict]) -> dict[str, dict[str, 
                 for side, python in (("base", base_python), ("cand", cand_python)):
                     seen[side].append(peak(python, casefile, threads, copies))
             out[name] = {}
+            pairs = zip(seen["base"], seen["cand"], strict=True)
+            out[name]["worse"] = max(worse(b[2], c[2]) for b, c in pairs)
             for side, runs in seen.items():
-                mbs, times = zip(*runs, strict=True)
+                mbs, times, _ = zip(*runs, strict=True)
                 mb = statistics.median(mbs)
                 out[name][side] = mb
                 if threads > 1 or name.startswith("million_"):
@@ -107,6 +119,8 @@ def claim(memory: dict) -> list[str]:
     limit = POLICY["memory"]
     failures, ratios = [], []
     for name, m in memory.items():
+        if m.get("worse"):
+            failures.append(f"{m['worse']} fits in {name} ended worse than the base's")
         ratios.append(m["cand"] / m["base"])
         if ratios[-1] > 1 + limit["rise"]:
             failures.append(f"memory rose in {name}: {m['base']:.1f} -> {m['cand']:.1f} MB")
