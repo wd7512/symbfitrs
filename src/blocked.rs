@@ -39,18 +39,17 @@ pub(crate) fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     let (m, n) = a.shape();
     let rows = if n < LARGE_COLUMNS { GEMM_ROWS } else { m };
     let width = if n < 384 { 32 } else { 64 };
-    let mut t = DMatrix::zeros(n, rows.min(m));
     let mut g = DMatrix::zeros(n, n);
     for top in (0..m).step_by(rows) {
         let block = a.rows(top, rows.min(m - top));
-        let mut t = t.columns_mut(0, block.nrows());
-        block.transpose_to(&mut t);
+        let t = block.transpose();
+        let beta = if top == 0 { 0.0 } else { 1.0 };
         // `gemm` sums in another order under 6 columns, so a short last strip joins its
         // neighbour.
         for j in (0..n - 5).step_by(width) {
             let w = if j + width < n - 5 { width } else { n - j };
             g.view_mut((0, j), (j + w, w))
-                .gemm(1.0, &t.rows(0, j + w), &block.columns(j, w), 1.0);
+                .gemm(1.0, &t.rows(0, j + w), &block.columns(j, w), beta);
         }
     }
     g.fill_lower_triangle_with_upper_triangle();
