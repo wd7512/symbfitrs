@@ -374,6 +374,19 @@ impl Problem {
         sse * self.inv_scale
     }
 
+    /// Variable projection needs the whole model's tape only for checks after the solve, so a
+    /// large fit frees the one the estimators bound. It is bound again if asked for.
+    pub(crate) fn drop_start_tape(&mut self) {
+        if self.sep.is_some() && self.m >= 100_000 {
+            self.f.1 = None;
+        }
+    }
+
+    /// The targets before weighting.
+    pub(crate) fn targets(&self) -> &[f64] {
+        self.raw_y.as_deref().unwrap_or(&self.y_eff)
+    }
+
     /// First data column (for single-variable start estimators).
     pub(crate) fn column0(&self) -> Option<&[f64]> {
         self.x.first().map(Vec::as_slice)

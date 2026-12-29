@@ -61,7 +61,8 @@ BUDGETS = {
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     # +37 (owner-approved, #351): the arguments of steps, and rows with one parameter set per data point.
     # +33 (coordinator-approved): the split tape, so derivatives reuse the values.
-    "src/problem.rs": 371,
+    # +8 (coordinator-approved): targets() and drop_start_tape, which cut copies of large data.
+    "src/problem.rs": 379,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.

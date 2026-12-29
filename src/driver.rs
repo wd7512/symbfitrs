@@ -187,19 +187,18 @@ fn fit_deadline(t0: Instant, budget_ms: f64) -> Option<Instant> {
         .and_then(|d| t0.checked_add(d))
 }
 
-type TanhGate = Option<(f64, Vec<f64>, Option<Vec<f64>>)>;
-
 // Tanh start for structurally `s * tanh(affine)` models, guarded by the
 // actual-model loss before it can replace the caller's start.
 fn try_tanh_start(
     prob: &mut Problem,
     theta0: &mut Vec<f64>,
     opts: &Option<Opts>,
-    gate: &TanhGate,
+    gate: Option<f64>,
     dl: Option<Instant>,
 ) {
-    let Some((sign, y, w)) = gate else { return };
-    let Some(mut cand) = crate::tanh_init::start(prob, y, w.as_deref(), *sign, dl) else {
+    let Some(sign) = gate else { return };
+    let (y, w) = (prob.targets().to_vec(), prob.w.clone());
+    let Some(mut cand) = crate::tanh_init::start(prob, &y, w.as_deref(), sign, dl) else {
         return;
     };
     clamp_start(&mut cand, opts.as_ref());
@@ -236,8 +235,9 @@ struct StartCtx<'a> {
     c: &'a CompiledModel,
     options: &'a FitOptions,
     opts: &'a Option<Opts>,
-    spec: &'a Option<(Vec<f64>, Vec<f64>)>,
-    tanh: &'a TanhGate,
+    /// Whether the spectral estimator applies.
+    spec: bool,
+    tanh: Option<f64>,
     /// Estimator deadline of a work-limited fit: already expired, so staging gives up
     /// without spending any of the counted work.
     expired: Option<Instant>,
@@ -251,7 +251,9 @@ impl StartCtx<'_> {
     fn run(&self, prob: &mut Problem, theta0: Vec<f64>, deadline: Option<Instant>) -> FitResult {
         let mut theta0 = theta0;
         if self.physical {
-            if let (Some((sx, sy)), Some(det)) = (self.spec.as_ref(), &self.c.spectral) {
+            if let Some(det) = self.c.spectral.as_ref().filter(|_| self.spec) {
+                // Copies, as the estimator also borrows `prob`; freed before the solver runs.
+                let (sx, sy) = (prob.x[0].clone(), prob.targets().to_vec());
                 let start = crate::spectral::Start {
                     opts: self.opts,
                     det,
@@ -269,6 +271,7 @@ impl StartCtx<'_> {
                 self.expired.or(deadline),
             );
         }
+        prob.drop_start_tape();
         let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
         let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
             Some(opts) => fit_true(prob, &theta0, &mut tr, opts),
@@ -350,25 +353,21 @@ fn fit_one(c: &CompiledModel, data: Data, options: &FitOptions) -> Result<FitRes
     // and the staged deadline is already expired. Deadline-only fits keep them.
     let budgeted = options.max_iterations.is_some() || options.max_nfev.is_some();
     let expired = budgeted.then_some(t0);
-    // Spectral start data (detected mixtures only, small models):
-    // cloned before the problem consumes them; estimator time comes
-    // out of the same budget via the tracker deadline below.
-    let spec_data =
-        ((2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some() && !budgeted)
-            .then(|| (data.x[0].clone(), data.y.clone()));
+    // Spectral start (detected mixtures only, small models); estimator time comes out of the
+    // same budget via the tracker deadline below.
+    let spec = (2..=10).contains(&p) && data.x.len() == 1 && c.spectral.is_some() && !budgeted;
     // Tanh start gate: enough parameters, not purely linear, and the output
-    // structurally `±tanh(affine)` before any clone or probe happens.
+    // structurally `±tanh(affine)` before any probe happens.
     let tanh_gate = (p >= crate::tanh_init::MIN_P && c.linear.len() < p && !budgeted)
         .then(|| crate::tanh_init::root_sign(&c.f))
-        .flatten()
-        .map(|sign| (sign, data.y.clone(), data.w.clone()));
+        .flatten();
     let mut prob = Problem::new(c, data.x, data.y, data.w)?;
     let ctx = StartCtx {
         c,
         options,
         opts: &opts,
-        spec: &spec_data,
-        tanh: &tanh_gate,
+        spec,
+        tanh: tanh_gate,
         expired,
         physical: !has_xf,
     };
