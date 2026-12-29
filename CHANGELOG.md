@@ -3,22 +3,28 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## 0.5.4 (2026-12-29)
+## 0.5.4 (2026-12-30)
 
-Speed for sums of 32 or more parameters, mostly sums of peaks. The Python and Rust APIs are
-unchanged, and peak memory is level.
+Overall speed is level with 0.5.3. The gain is on large sparse-type and mid-size fits, sums of
+32 or more parameters, mostly on Intel processors. The Python and Rust APIs are unchanged, and
+peak memory is level.
 
-Faster:
+Faster, on Intel:
 
-- Sums of narrow peaks with 33 to about 300 parameters: about 1.5 times as fast, and about 2
-  times where the height sits inside the exponential.
-- Sums of `erfc` edges with a few hundred parameters: about 1.2 to 1.3 times as fast.
-- Overlapping peaks of fixed position and width, 36 to 64 heights: about 1.3 times as fast.
-- Other fits that solve for 36 or more parameters at once: level to 1.3 times as fast.
+- In the hosted speed checks on Intel, measured one change at a time: large sparse-type fits 1.16
+  and 1.25 times as fast, mid-size fits 1.09 and 1.02 times.
+- Measured locally, on one Intel machine: sums of narrow peaks with 33 to about 300 parameters
+  about 1.5 times as fast (about 2 times with the height inside the exponential), `erfc` edges with
+  a few hundred parameters and overlapping fixed peaks of 36 to 64 heights about 1.2 to 1.3 times.
 
-Narrow peaks with 350 parameters or more, which use the sparse solve, are level.
+On AMD the gain is small. In the release run, on one hosted machine whose processor was not
+recorded, some fits with 40 to 120 parameters were 1.1 to 1.2 times as fast, and most others
+level. Fits with fewer than 32 parameters do the same work as before.
 
-Fits with fewer than 32 parameters do the same work as before.
+What gets slower:
+
+- On AMD, some sparse-type fits with about 140 to 320 parameters read 1 to 4% slower.
+- One fit with 401 parameters was 9% slower in the release run.
 
 **Some results change**, from 32 parameters. Compare them with a tolerance, not digit by digit.
 
@@ -29,11 +35,6 @@ Fits with fewer than 32 parameters do the same work as before.
   to end right and gained 85. Of 3,200 random starts, the second ended 150 at a worse loss and 144
   at a better one. If such a fit gets worse, start closer or try several starts.
 - Between 0.5.3 and 0.5.4, on 4,224 other starts, some of them far off, no solved fit was lost.
-
-What gets slower:
-
-- No kind of fit clearly. Two small fits of an amplitude-modulated sine read 2 to 5% slower on one
-  machine, although neither change touches fits that small.
 
 Known problems, also in 0.5.3:
 
