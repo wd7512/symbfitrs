@@ -122,6 +122,26 @@ def panels(tax: dict, cells: pd.DataFrame, view: str, kind: str, target: str | N
                 for j, box in enumerate(extra.get(line[0]["id"], [])[1:], 1):
                     if line[j][0] == "unverified" and box[0] != "unverified":
                         line[j] = box
+        if kind == "p":  # p ranges don't overlap; observations-per-parameter bins would
+            grid = join(grid)
         if len(grid) > 1:
             out.append((obj, grid))
     return out
+
+
+def join(grid: list[list]) -> list[list]:
+    """Fold each row with ``joins`` into its host's line, box by box where the host is n/a.
+    ``ids`` keeps the taxonomy row behind each box, for its rerun command."""
+    lines = {line[0]["id"]: line for line in grid[1:]}
+    for row, *boxes in grid[1:]:
+        host = lines.get(row.get("joins", {}).get("row"))
+        if not host:
+            continue
+        mine = [box[0] == "n/a" for box in host[1:]]
+        ids = [row["id"] if take else host[0]["id"] for take in mine]
+        host[0] = host[0] | {"label": row["joins"]["label"], "ids": ids}
+        host[1:] = [
+            new if take else old for old, new, take in zip(host[1:], boxes, mine, strict=True)
+        ]
+        del lines[row["id"]]
+    return [grid[0], *lines.values()]
