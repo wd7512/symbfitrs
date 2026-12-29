@@ -1,0 +1,1 @@
+- Faster fits of many peaks (32 parameters or more): Jacobian values too small to matter, whose products underflow, are zeroed. Answers can differ by rounding, and a fit started far from its peaks can end elsewhere, as often better as worse.
