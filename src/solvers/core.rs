@@ -268,8 +268,8 @@ fn scale_and_max_cosine(
     Some(max_cosine)
 }
 
-struct Damping {
-    lambda: f64,
+pub(crate) struct Damping {
+    pub(crate) lambda: f64,
     growth: f64,
 }
 
@@ -283,18 +283,18 @@ impl Default for Damping {
 }
 
 impl Damping {
-    fn initialize(&mut self, tau: f64, smax: f64) {
+    pub(crate) fn initialize(&mut self, tau: f64, smax: f64) {
         if self.lambda < 0.0 {
             self.lambda = tau * smax * smax;
         }
     }
 
-    fn accept(&mut self, rho: f64) {
+    pub(crate) fn accept(&mut self, rho: f64) {
         self.lambda *= f64::max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0).powi(3));
         self.growth = 2.0;
     }
 
-    fn exhausted(&mut self, smax: f64) -> bool {
+    pub(crate) fn exhausted(&mut self, smax: f64) -> bool {
         self.lambda *= self.growth;
         self.growth *= 2.0;
         !self.lambda.is_finite() || self.lambda > LAMBDA_CEIL * smax * smax

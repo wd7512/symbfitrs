@@ -36,7 +36,8 @@ BUDGETS = {
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
     # -74 (#330): the checks after a fit moved to finish.rs.
-    "src/fit.rs": 47,
+    # +3: large sparse models take their own solve.
+    "src/fit.rs": 52,
     # +34 with fit.rs (owner-approved, #330): what is checked after a fit, jumps included.
     # +2 (owner-approved, #351): then look for the place of a jump.
     # +41 (owner-approved, #331): a parameter that changes no prediction.
@@ -88,6 +89,11 @@ BUDGETS = {
     # gate failed every version that added a capped loop copy or runtime checks to it).
     # +5: a converged fit stops before a trial that predicts nothing.
     "src/solvers/core.rs": 259,
+    # The sparse solve: terms evaluated where not zero, envelope Cholesky, LM.
+    "src/sparse/eval.rs": 104,
+    "src/sparse/mod.rs": 328,
+    "src/sparse/model.rs": 195,
+    "src/sparse/skyline.rs": 72,
     "src/solvers/varpro.rs": 220,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
     # +5: short runs try subspace iteration only when the data is smooth.
@@ -97,7 +103,8 @@ BUDGETS = {
     # +18 (owner-approved, #275): mod(x, period) parser, tape op, derivatives and separability.
     # +3 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +47 (#374): spotting the parameters that the linear ones absorb.
-    "src/expr.rs": 818,
+    # +104: a model's additive terms, for the sparse solve, and whether they can be zero.
+    "src/expr.rs": 922,
     # +22 (coordinator-approved): a fixed multiply-rotate hasher for the expression memo tables,
     # replacing SipHash, which was 40% of compile time. Its own file keeps expr.rs at its budget.
     "src/hash.rs": 22,

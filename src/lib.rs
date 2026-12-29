@@ -26,6 +26,7 @@ pub mod problem;
 mod python;
 pub(crate) mod shape_start;
 pub mod solvers;
+mod sparse;
 pub mod special;
 pub mod spectral;
 mod tanh_init;
