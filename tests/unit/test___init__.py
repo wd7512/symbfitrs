@@ -145,3 +145,27 @@ def test_loose_ftol_still_tries_the_step():
     start = np.array(true) * rng.uniform(0.5, 1.6, 6)
     bounds = dict.fromkeys("abcdef", (0.05, 20))
     assert model.fit(x, y, p0=start, bounds=bounds, ftol=0.1).loss < 0.01
+
+
+@pytest.mark.parametrize("height, width", [(1.0, 1.0), (1e-100, 1.0), (1.0, 1e8), (1e-100, 1e8)])
+def test_zeroed_peak_tails_keep_tiny_and_badly_scaled_answers(height, width):
+    """36 parameters, so tails that underflow are zeroed; tiny y and wide x must not be."""
+    x = np.linspace(0, 10 * width, 400)
+    terms = [f"a{i}*exp(-((x - c{i})/w{i})^2)" for i in range(12)]
+    while len(terms) > 1:
+        terms = [f"({a} + {b})" for a, b in zip(terms[::2], terms[1::2])] + terms[len(terms) & ~1 :]
+    names = [f"{kind}{i}" for i in range(12) for kind in "acw"]
+    model = sf.compile(terms[0], variables=["x"], params=names)
+    truth, start = (
+        np.array(
+            [
+                v
+                for i in range(12)
+                for v in (scale * height, (i + 0.5 + shift) * width / 1.2, wide * width)
+            ]
+        )
+        for scale, shift, wide in ((2.0, 0.0, 0.12), (1.5, 0.03, 0.15))
+    )
+    result = model.fit(x, model.predict(x, truth), p0=start)
+    assert result.success
+    np.testing.assert_allclose(result.params, truth, rtol=1e-6)

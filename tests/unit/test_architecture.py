@@ -32,7 +32,8 @@ TOP_LEVEL = {
 BUDGETS = {
     "src/lib.rs": 40,
     # +4 (#368): limits for fits whose parts cancel.
-    "src/constants.rs": 34,
+    # +2: where Jacobian tails that underflow are zeroed.
+    "src/constants.rs": 36,
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
     # -74 (#330): the checks after a fit moved to finish.rs.
@@ -62,7 +63,8 @@ BUDGETS = {
     # +49 (owner-approved, #276): Transform maths and the transformed residual/Jacobian path.
     # +37 (owner-approved, #351): the arguments of steps, and rows with one parameter set per data point.
     # +33 (coordinator-approved): the split tape, so derivatives reuse the values.
-    "src/problem.rs": 371,
+    # +20: zeroing Jacobian tails that underflow.
+    "src/problem.rs": 391,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.

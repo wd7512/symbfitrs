@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use nalgebra::DMatrix;
 
+use crate::constants::{ZERO_TAILS_PARAMS, ZERO_TAILS_SAMPLES};
 use crate::driver::Data;
 use crate::expr::{bin_f, un_f, Compiled};
 use crate::tape::{Bound, Op, Program, Un};
@@ -271,7 +272,7 @@ impl Problem {
         for (column, &k) in jac.chunks_exact_mut(self.m).zip(columns) {
             fj.output_into(1 + k, column);
         }
-        self.weight_columns(jac);
+        self.finish_columns(jac);
         fj.output_into(0, residual);
         self.weighted_sse(residual);
         Some(rows)
@@ -283,13 +284,17 @@ impl Problem {
         self.loss(self.weighted_sse(&mut pred))
     }
 
-    fn weight_columns(&self, s: &mut [f64]) {
+    /// Weight derivative or basis columns, then drop what underflows.
+    fn finish_columns(&self, s: &mut [f64]) {
         if let Some(w) = &self.w {
             for chunk in s.chunks_mut(self.m) {
                 for (v, wi) in chunk.iter_mut().zip(w) {
                     *v *= wi;
                 }
             }
+        }
+        if self.p >= ZERO_TAILS_PARAMS {
+            zero_tails(s, self.m);
         }
     }
 
@@ -313,7 +318,7 @@ impl Problem {
             let col = &mut s[j * m..(j + 1) * m];
             fj.output_into(1 + j, col);
         }
-        self.weight_columns(s);
+        self.finish_columns(s);
     }
 
     /// Weighted nonlinear-parameter columns of the Jacobian at θ, m × (p − k).
@@ -334,7 +339,7 @@ impl Problem {
         for c in 0..self.nonlin.len() {
             tape.output_into(1 + self.lin.len() + c, &mut s[c * m..(c + 1) * m]);
         }
-        self.weight_columns(s);
+        self.finish_columns(s);
     }
 
     /// Weighted target `w (y − c)` and basis `w Φ` at θ (α ignored).
@@ -362,12 +367,12 @@ impl Problem {
             for ((v, yi), wi) in target.iter_mut().zip(y).zip(w) {
                 *v = weighted_difference(*yi, *v, *wi);
             }
-            self.weight_columns(s);
         } else {
             for (v, y) in target.iter_mut().zip(&self.y_eff) {
                 *v = y - *v;
             }
         }
+        self.finish_columns(s);
     }
 
     pub fn loss(&self, sse: f64) -> f64 {
@@ -377,6 +382,27 @@ impl Problem {
     /// First data column (for single-variable start estimators).
     pub(crate) fn column0(&self) -> Option<&[f64]> {
         self.x.first().map(Vec::as_slice)
+    }
+}
+
+/// The tails of a peak are so small that products with them underflow, and each of those costs a
+/// hundred cycles. Zero what is also below rounding next to its column, so tiny data stays.
+/// Only a few rows of a column are looked at: missing a tail costs nothing but that time.
+fn zero_tails(columns: &mut [f64], m: usize) {
+    // sqrt(f64::MIN_POSITIVE): the square of anything smaller underflows.
+    const TINY: f64 = 1.4916681462400413e-154;
+    for column in columns.chunks_mut(m) {
+        let mut sample = column.iter().step_by((m / ZERO_TAILS_SAMPLES).max(1));
+        if !sample.any(|v| v.abs() < TINY && *v != 0.0) {
+            continue;
+        }
+        let largest = column.iter().fold(0.0_f64, |big, v| big.max(v.abs()));
+        let cut = TINY.min(f64::EPSILON * largest);
+        for v in column {
+            if v.abs() < cut {
+                *v = 0.0;
+            }
+        }
     }
 }
 
@@ -531,6 +557,17 @@ mod tests {
                 assert_eq!(bits(&jac), bits(&want), "{expr} separable");
             }
         }
+    }
+
+    #[test]
+    fn zeroes_only_what_underflows_and_is_below_rounding() {
+        // A column of ordinary size, then one of tiny data, where the same values count.
+        let mut columns = [1.0, 1e-200, -1e-200, 1e-100, 1e-170, 1e-180, 0.0, -1e-185];
+        zero_tails(&mut columns, 4);
+        assert_eq!(
+            columns,
+            [1.0, 0.0, 0.0, 1e-100, 1e-170, 1e-180, 0.0, -1e-185]
+        );
     }
 
     #[test]

@@ -64,6 +64,11 @@ pub const JACOBI_ORTHO_EPS: f64 = 8.0;
 pub const FAST_PATH_PIVOT_RATIO: f64 = 1e-2;
 /// Columns from which a factorisation uses the large-matrix kernels (`blocked`).
 pub const LARGE_COLUMNS: usize = 64;
+/// Parameters from which Jacobian tails that would underflow are zeroed: below, looking costs
+/// more than it saves.
+pub const ZERO_TAILS_PARAMS: usize = 32;
+/// Rows of a column looked at for such a tail.
+pub const ZERO_TAILS_SAMPLES: usize = 16;
 /// Rank compression stops once every remaining column is this small next to the largest.
 /// Near machine precision, so the rank cut-off of the SVD that follows still decides.
 pub const COMPRESS_RTOL: f64 = 8.0 * f64::EPSILON;
