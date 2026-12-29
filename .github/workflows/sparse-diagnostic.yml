@@ -1,0 +1,73 @@
+# Non-deciding diagnostic for PR 393. Lives only on claude/sparse-diagnostic; writes no ledger.
+name: Sparse diagnostic
+
+on:
+  push:
+    branches: [claude/sparse-diagnostic]
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    env:
+      DEV: 6c9d80788df438ab2f519f73ac87937aa789c2b6
+      NEW: 0fa3044235d6076d707d044cf0ad71ef719afd4d
+    steps:
+      - name: Need an AMD runner
+        run: |
+          lscpu | grep -E "Vendor|Model name"
+          grep -q AuthenticAMD /proc/cpuinfo || { echo "::error::not an AMD runner; run again"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - run: uv sync --locked --no-install-project
+      - name: Make the long test's cases, as the gate does
+        run: |
+          uv run --no-sync -m bench.prepare
+          uv run --no-sync python -m bench.fetch_pstr
+          uv run --no-sync python -m bench.gate cases --stage ltc --out "$RUNNER_TEMP/cases.json"
+      - name: Build dev, the sparse head, and the head with sparse never called
+        run: |
+          root="$RUNNER_TEMP/builds"
+          git worktree add --detach "$root/patch" "$NEW"
+          git -C "$root/patch" apply "$PWD/.github/sparse-diagnostic/idle.patch"
+          git -C "$root/patch" -c user.name=diagnostic -c user.email=diagnostic@invalid commit -qam idle
+          idle=$(git -C "$root/patch" rev-parse HEAD)
+          for pair in "base $DEV" "new $NEW" "idle $idle"; do
+            read -r name rev <<<"$pair"
+            bash .github/paired-builds.sh build "$rev" "$name" "$root" "$root/wheel-$name"
+          done
+          cp -r "$root/wheel-base" "$root/wheel-same"
+          for pair in "base same" "idle new"; do
+            read -r a b <<<"$pair"
+            bash .github/paired-builds.sh install "$root/$a$b" "$root/wheel-$a"/*.whl "$root/wheel-$b"/*.whl
+          done
+          mkdir -p "$root/envs"
+          mv "$root/basesame/base-env" "$root/envs/base-env"
+          mv "$root/basesame/candidate-env" "$root/envs/same-env"
+          mv "$root/idlenew/base-env" "$root/envs/idle-env"
+          mv "$root/idlenew/candidate-env" "$root/envs/new-env"
+      - name: Time the pairs
+        run: uv run --no-sync python .github/sparse-diagnostic/run.py "$RUNNER_TEMP/builds/envs" "$RUNNER_TEMP/cases.json" report.json
+      - name: Hardware counters, if the runner allows them
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" >/dev/null || true
+          for name in base idle new; do
+            echo "== $name"
+            sudo perf stat -e cycles,instructions,branch-misses,L1-icache-load-misses,iTLB-load-misses \
+              -- uv run --no-sync python .github/sparse-diagnostic/counters.py "$RUNNER_TEMP/builds/envs/$name-env/bin/python" "$RUNNER_TEMP/cases.json"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: sparse-diagnostic
+          path: report.json
