@@ -65,8 +65,6 @@ def test_nearly_empty_peak_does_not_end_the_fit():
     """A peak that starts just off the data has a tiny column, whose exact linear solve is a
     huge height; every later step then looked small and the fit stopped as converged."""
     expr, names, x, truth, start = _peaks(False)
-    model = symbfitrs.compile(expr, params=names)
-    y = model.predict(x, truth)
     off = start.copy()
     off[110], off[220 - 1] = -0.6, 111.0
     width = expr.replace("/0.25)^2", "/0.05)^2")
