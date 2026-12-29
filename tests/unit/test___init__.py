@@ -135,7 +135,7 @@ def test_a_right_fit_with_a_huge_parameter_keeps_its_status():
 
 def test_loose_ftol_still_tries_the_step():
     """A prediction below a loose `ftol` alone ended this fit 100 times worse."""
-    model = symbfitrs.compile(
+    model = sf.compile(
         "a*exp(-((x-b)/c)^2)+d*exp(-((x-e)/f)^2)", variables=["x"], params=list("abcdef")
     )
     rng = np.random.default_rng(112)
