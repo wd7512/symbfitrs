@@ -1,15 +1,17 @@
 //! Python bindings (`symbfitrs._core`). Arrays cross as native-endian float64 bytes, so the
 //! module needs only the stable ABI; `python/symbfitrs` wraps it in the public API.
 
+use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedBytes;
 
 use crate::problem::Transform;
-use crate::{driver, tape, Data, FitJob, FitOptions, FitResult, Model as RustModel};
+use crate::{driver, tape, Data, FitOptions, FitResult, Model as RustModel};
 
 fn f64s(b: &[u8]) -> PyResult<Vec<f64>> {
     match b.as_chunks::<8>() {
@@ -26,7 +28,7 @@ enum Starts {
 }
 
 /// x columns, y, weights (float64 bytes) and the starts (none: all ones).
-type RawData = (Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Option<Starts>);
+type RawData<B = Vec<u8>> = (Vec<B>, B, Option<B>, Option<Starts>);
 type RawBounds = (Vec<f64>, Vec<f64>);
 type RawOptions = (
     Option<f64>,
@@ -43,11 +45,11 @@ type RawJob = (
     Option<Py<Model>>,
     String,
     Vec<String>,
-    RawData,
+    RawData<PyBackedBytes>, // borrowed: a queued job's data is copied when it starts
     Option<RawBounds>,
 );
 
-fn data((x, y, w, starts): RawData) -> PyResult<Data> {
+fn data<B: Deref<Target = [u8]>>((x, y, w, starts): RawData<B>) -> PyResult<Data> {
     let (p0, starts) = match starts {
         None => (None, Vec::new()),
         Some(Starts::One(v)) => (Some(v), Vec::new()),
@@ -232,14 +234,13 @@ fn raw_jobs(
         step_limit,
         trace,
     ): RawOptions,
-) -> PyResult<Vec<FitJob>> {
+) -> Vec<driver::Queued<RawData<PyBackedBytes>>> {
     jobs.into_iter()
         .map(|(model, expr, variables, raw, bounds)| {
             let model = match model {
                 Some(m) => driver::FitModel::Compiled(m.get().0.clone()),
                 None => driver::FitModel::Expression(expr, variables),
             };
-            let data = data(raw)?;
             let (lower, upper) =
                 bounds.map_or((None, None), |(lower, upper)| (Some(lower), Some(upper)));
             let mut options = FitOptions::new(budget_ms.unwrap_or(f64::INFINITY), record_history);
@@ -248,11 +249,7 @@ fn raw_jobs(
             (options.ftol, options.xtol, options.gtol) = (ftol, xtol, gtol);
             options.step_limit = step_limit;
             options.trace = trace;
-            Ok(FitJob {
-                model,
-                data,
-                options,
-            })
+            (model, raw, options)
         })
         .collect()
 }
@@ -270,14 +267,15 @@ fn fit_many(
     progress: Option<Py<PyAny>>,
 ) -> PyResult<Vec<(Option<PyOutcome>, String)>> {
     let n = jobs.len();
-    let jobs = raw_jobs(jobs, options)?;
+    let jobs = raw_jobs(jobs, options);
     let (done, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
     let (completed, wake) = (Mutex::new(false), Condvar::new());
     let mut interrupt: Option<PyErr> = None;
     let results = py.detach(|| {
         std::thread::scope(|s| {
             let worker = s.spawn(|| {
-                let results = driver::fit_many(jobs, threads, &done, &cancel);
+                let load = |raw| data(raw).map_err(|e| e.to_string());
+                let results = driver::fit_queue(jobs, load, threads, &done, &cancel);
                 *completed.lock().unwrap() = true;
                 wake.notify_one();
                 results

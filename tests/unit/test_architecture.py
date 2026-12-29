@@ -65,7 +65,8 @@ BUDGETS = {
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
-    "src/driver.rs": 400,
+    # +9 (coordinator-approved): fit_queue, which loads each job's data when it starts.
+    "src/driver.rs": 409,
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
     # +23 (#291): routes large fits to the kernels in blocked.rs.
     # +7: large normal equations are factorised by blocks.

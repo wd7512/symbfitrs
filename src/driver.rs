@@ -445,15 +445,29 @@ pub fn fit_many(
     done: &AtomicUsize,
     cancel: &AtomicBool,
 ) -> Vec<Result<FitResult, String>> {
+    let jobs = jobs
+        .into_iter()
+        .map(|j| (j.model, j.data, j.options))
+        .collect();
+    fit_queue(jobs, Ok, threads, done, cancel)
+}
+
+/// A job whose data is still in the caller's form.
+pub(crate) type Queued<D> = (FitModel, D, FitOptions);
+
+/// [`fit_many`], with each job's data loaded by the thread that fits it, so the queue never holds
+/// more converted data than the fits in progress.
+pub(crate) fn fit_queue<D: Send>(
+    jobs: Vec<Queued<D>>,
+    load: impl Fn(D) -> Result<Data, String> + Sync,
+    threads: usize,
+    done: &AtomicUsize,
+    cancel: &AtomicBool,
+) -> Vec<Result<FitResult, String>> {
     let mut models = HashMap::new();
     let slots: Vec<_> = jobs
         .into_iter()
-        .map(|job| {
-            let FitJob {
-                model,
-                data,
-                options,
-            } = job;
+        .map(|(model, data, options)| {
             let model = match model {
                 FitModel::Expression(e, v) => models
                     .entry((e, v))
@@ -478,7 +492,7 @@ pub fn fit_many(
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(slot) = slots.get(i) else { return };
                 let (model, data, options) = slot.lock().unwrap().take().expect("job picked once");
-                let r = model.and_then(|c| c.fit(data, &options));
+                let r = model.and_then(|c| c.fit(load(data)?, &options));
                 *results[i].lock().unwrap() = r;
                 done.fetch_add(1, Ordering::Relaxed);
             });
