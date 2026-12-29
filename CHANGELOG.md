@@ -10,11 +10,13 @@ unchanged, and peak memory is level.
 
 Faster:
 
-- Sums of narrow peaks with 33 to 200 parameters: about 1.5 times as fast, and about 2 times where
-  the height sits inside the exponential.
-- Peaks with fixed widths, and sums of `erfc` edges with a few hundred parameters: about 1.2 to 1.3
-  times as fast.
+- Sums of narrow peaks with 33 to about 300 parameters: about 1.5 times as fast, and about 2
+  times where the height sits inside the exponential.
+- Sums of `erfc` edges with a few hundred parameters: about 1.2 to 1.3 times as fast.
+- Overlapping peaks of fixed position and width, 36 to 64 heights: about 1.3 times as fast.
 - Other fits that solve for 36 or more parameters at once: level to 1.3 times as fast.
+
+Narrow peaks with 350 parameters or more, which use the sparse solve, are level.
 
 Fits with fewer than 32 parameters do the same work as before.
 
