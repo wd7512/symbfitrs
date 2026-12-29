@@ -16,7 +16,7 @@ from .workload import Case, canonical
 SEED = 20261222
 NOISE = 1e-3  # added to y, so a fit ends at a noise floor and not at rounding error
 BUDGET_MS = 10_000.0
-SHA256 = "6a54906732e4978db31b02c37385b6a42e0dd2732f99e65d82fe3db11f7c5916"
+SHA256 = "de3bc6f84028d23e0791735b0dc37894c0afea79e6165230d7c9e29478218047"
 
 
 def _sum(terms):
@@ -172,6 +172,22 @@ def _lines(p, n, rng):
     names = [f"{c}{i}" for c in "abw" for i in range(k)]
     start = np.r_[a * 0.8, b * 0.8, w + rng.uniform(-0.02, 0.02, k)]
     return _sum(terms), ("x",), x[None], names, np.r_[a, b, w], start, y
+
+
+def _many(p, n, rng):
+    """(p - 1)/3 peaks of their own heights and widths on a level: a formula long enough that
+    compiling it is a share of its first fit."""
+    k = (p - 1) // 3
+    x = np.linspace(0.0, 10.0, n)
+    height = rng.uniform(0.7, 1.3, k)
+    centre = (np.arange(k) + 0.5) * 10.0 / k
+    width = np.full(k, 4.0 / k)
+    terms = [f"a{i}*exp(-((x - c{i})/w{i})^2)" for i in range(k)]
+    y = height @ np.exp(-(((x - centre[:, None]) / width[:, None]) ** 2)) + 0.2
+    names = [f"{c}{i}" for i in range(k) for c in "acw"]
+    truth = np.r_[np.c_[height, centre, width].ravel(), 0.2]
+    start = np.r_[np.c_[height * 1.1, centre, width * 1.1].ravel(), 0.2]
+    return _sum(terms) + " + b", ("x",), x[None], [*names, "b"], truth, start, y
 
 
 # Small models for the queue, bounds and default-start areas: expression, names, truth.
@@ -364,6 +380,9 @@ def _table():
         (_steps, None, 52, 210, 4),
     ):
         add("mid_size", build, kind, p, n, r, later=True)
+    # One-off fits of long formulas, where the compile grows faster than the formula.
+    for p in (100, 301):
+        add("one_off", _many, None, p, 2 * (p - 1), compile=True)
     return rows
 
 

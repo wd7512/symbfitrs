@@ -304,3 +304,11 @@ be judged either way.
    (M >= 1.01). Over 16 runs of identical local builds it read 0.993 to 1.010 (SD 0.004 per
    run); 10 passes took 14 s.
 
+### 6.15 One-off fits of long formulas
+
+**Date:** 2026-12-29. The compile timed in §6.13 stopped at 27 parameters, and compiling grows
+faster than the formula.
+
+1. `one_off` gains two cases: 33 and 100 peaks on a level (100 and 301 parameters), each
+   compiled and fitted inside the timed call. The list was chosen from the size range.
+
