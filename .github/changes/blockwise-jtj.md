@@ -1,0 +1,1 @@
+- Faster large dense fits (64 parameters or more): J'J is formed only on and above its diagonal blocks. Answers are unchanged.
