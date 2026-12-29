@@ -1,0 +1,1 @@
+- Faster fits: a converged fit no longer evaluates the model once more just to confirm it. Answers can differ by less than the convergence tolerance.

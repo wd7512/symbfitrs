@@ -86,7 +86,8 @@ BUDGETS = {
     # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
     # run inside the bounded loop so the default unbounded loop is unchanged (the CI timing
     # gate failed every version that added a capped loop copy or runtime checks to it).
-    "src/solvers/core.rs": 254,
+    # +5: a converged fit stops before a trial that predicts nothing.
+    "src/solvers/core.rs": 259,
     "src/solvers/varpro.rs": 220,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
     # +5: short runs try subspace iteration only when the data is smooth.
