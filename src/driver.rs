@@ -165,6 +165,15 @@ impl FitResult {
     pub fn converged(&self) -> bool {
         self.status == "converged"
     }
+
+    /// True when the fit converged and the loss is finite, as in SciPy.
+    ///
+    /// This does not promise the best answer: a converged fit may still be a
+    /// local minimum, and a non-success result can still carry the best
+    /// parameters found in `params`.
+    pub fn success(&self) -> bool {
+        self.converged() && self.loss.is_finite()
+    }
 }
 
 impl CompiledModel {
@@ -394,11 +403,8 @@ fn best_of(
     t0: Instant,
 ) -> FitResult {
     let k = starts.len();
-    let (mut best, mut start_losses, mut start_params) = (
-        None::<FitResult>,
-        Vec::with_capacity(k),
-        Vec::with_capacity(k),
-    );
+    let mut best = None::<FitResult>;
+    let (mut start_losses, mut start_params) = (Vec::with_capacity(k), Vec::with_capacity(k));
     let (mut nfev, mut n_nonfinite) = (0, 0);
     for (i, theta0) in starts.into_iter().enumerate() {
         let now = Instant::now();
