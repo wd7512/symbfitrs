@@ -17,13 +17,13 @@ Faster, on Intel:
   about 1.5 times as fast (about 2 times with the height inside the exponential), `erfc` edges with
   a few hundred parameters and overlapping fixed peaks of 36 to 64 heights about 1.2 to 1.3 times.
 
-On AMD the gain is small: in the release run, some fits with 40 to 120 parameters were 1.1 to 1.2
-times as fast, and most others level. Fits with fewer than 32 parameters do the same work as
-before.
+On AMD the gain is small. In the release run, on one hosted machine whose processor was not
+recorded, some fits with 40 to 120 parameters were 1.1 to 1.2 times as fast, and most others
+level. Fits with fewer than 32 parameters do the same work as before.
 
 What gets slower:
 
-- On AMD, fits with about 140 to 320 parameters read 1 to 4% slower.
+- On AMD, some sparse-type fits with about 140 to 320 parameters read 1 to 4% slower.
 - One fit with 401 parameters was 9% slower in the release run.
 
 **Some results change**, from 32 parameters. Compare them with a tolerance, not digit by digit.
