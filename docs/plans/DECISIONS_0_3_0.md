@@ -279,5 +279,5 @@ saw compile time.
    marked `compile` is compiled and fitted inside the timed call. Other cases are timed as
    before, and their data is unchanged.
 2. It has the lines of every area: M >= 0.99 in the LTC, and a speed-up may show there
-   (M >= 1.01). Identical local builds read 0.989 to 1.010 in one run and 0.995 to 1.005
-   over four (40 runs).
+   (M >= 1.01). Over 40 runs of identical local builds it read 0.989 to 1.010, and
+   0.995 to 1.005 pooled in fours.
