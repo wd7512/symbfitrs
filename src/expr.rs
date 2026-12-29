@@ -15,7 +15,7 @@
 //! variable when listed as one and a parameter otherwise, in order of first appearance unless
 //! the order is given.
 
-use std::collections::HashMap;
+use crate::hash::Memo;
 use std::sync::Arc;
 
 use crate::special::{expwerfc, modulo, sign, step, wrap, FUNCS};
@@ -99,7 +99,7 @@ pub(crate) fn bin_f(op: Bin, a: f64, b: f64) -> f64 {
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
     nodes: Vec<Node>,
-    memo: HashMap<Node, Id>,
+    memo: Memo<Node, Id>,
 }
 
 impl Graph {
@@ -203,7 +203,7 @@ impl Graph {
     }
 
     /// ∂(node)/∂(param j), memoised per call.
-    fn diff(&mut self, id: Id, j: u32, memo: &mut HashMap<Id, Id>) -> Id {
+    fn diff(&mut self, id: Id, j: u32, memo: &mut Memo<Id, Id>) -> Id {
         if let Some(&d) = memo.get(&id) {
             return d;
         }
@@ -382,7 +382,7 @@ impl Graph {
     }
 
     /// Rebuild `id` with parameters in `zero` replaced by 0.
-    fn zeroed(&mut self, id: Id, zero: &[bool], memo: &mut HashMap<Id, Id>) -> Id {
+    fn zeroed(&mut self, id: Id, zero: &[bool], memo: &mut Memo<Id, Id>) -> Id {
         if let Some(&r) = memo.get(&id) {
             return r;
         }
@@ -823,7 +823,7 @@ fn separable_program(
     for &k in linear {
         zero[k] = true;
     }
-    let c = g.zeroed(f, &zero, &mut HashMap::new());
+    let c = g.zeroed(f, &zero, &mut Memo::default());
     let mut outs = vec![c];
     outs.extend(linear.iter().map(|&k| grads[k]));
     Some((g.program(&outs), outs))
@@ -888,7 +888,7 @@ pub fn compile(
     }
 
     let grads: Vec<Id> = (0..n as u32)
-        .map(|j| g.diff(f, j, &mut HashMap::new()))
+        .map(|j| g.diff(f, j, &mut Memo::default()))
         .collect();
 
     let linear = g.linear_params(f, &grads);

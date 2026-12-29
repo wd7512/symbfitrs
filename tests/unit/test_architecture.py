@@ -98,6 +98,9 @@ BUDGETS = {
     # +3 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +47 (#374): spotting the parameters that the linear ones absorb.
     "src/expr.rs": 818,
+    # +22 (coordinator-approved): a fixed multiply-rotate hasher for the expression memo tables,
+    # replacing SipHash, which was 40% of compile time. Its own file keeps expr.rs at its budget.
+    "src/hash.rs": 22,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
