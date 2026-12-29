@@ -44,10 +44,34 @@ def _finite(value):
     return value if value is not None and math.isfinite(value) else None
 
 
+# Large single fits for the memory scenarios: parameter values and the data's x for n points.
+# The data is built here, so no large file is read into the peak that is measured.
+LARGE = {
+    "decay": ([2.0, 0.9, 1.0, 4.0, 0.2], lambda n: np.linspace(0.0, 5.0, n)),
+    "image": ([2.0, 0.3, -0.4, 0.8, 0.1], lambda n: _pixels(math.isqrt(n))),
+    "sine": ([1.5, 6.0, 0.6, 0.2], lambda n: np.linspace(0.0, 10.0, n)),
+    "dose": ([1.7, 2.0], lambda n: np.linspace(-2.0, 6.0, n)),
+}
+
+
+def _pixels(side):
+    axis = np.linspace(-3.0, 3.0, side)
+    return np.stack([np.tile(axis, side), np.repeat(axis, side)])
+
+
+def _data(row):
+    if "make" not in row:
+        return np.array(row["x"]), np.array(row["y"])
+    truth, grid = LARGE[row["make"]]
+    x = grid(row["n"])
+    clean = symbfitrs.compile(row["expr"], row["variables"], row["names"]).predict(x, truth)
+    return x, clean + 1e-3 * np.random.default_rng(0).standard_normal(clean.shape)
+
+
 class Cases:
     def __init__(self, rows):
         self.rows = rows
-        self.data = [(np.array(r["x"]), np.array(r["y"])) for r in rows]
+        self.data = [_data(r) for r in rows]
         self.models = [None] * len(rows)
 
     def model(self, i):

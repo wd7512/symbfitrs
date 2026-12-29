@@ -3,8 +3,8 @@ except under ``Gate: memory``, whose claim ``claim`` judges (DECISIONS_0_3_0.md 
 
 The number is the worker's peak resident size (``VmHWM``), read from outside once its fits
 are done, so it holds Python and numpy (about 33 MB) under what the fits add. The queues
-on several threads are timed too, from outside: the speed gate times only small ones, and
-fewer threads would save memory on large ones.
+on several threads and the million-point fits are timed too, from outside: the speed gate
+times neither, and both could trade time for memory.
 """
 
 import statistics
@@ -26,6 +26,33 @@ def _area(name, cases):
     return [case for case in cases if case["id"].startswith(f"area/{name}/")]
 
 
+# Single fits of a million points, on models people fit to instrument and image data:
+# name, expression, variables, parameters, start.
+LARGE = (
+    ("decay", "a*exp(-b*t) + c*exp(-d*t) + e", ("t",), "abcde", [1.6, 0.7, 1.3, 3.0, 0.1]),
+    (
+        "image",
+        "a*exp(-((u - m)^2 + (v - n)^2)/(2*s^2)) + c",
+        ("u", "v"),
+        "amnsc",
+        [1.5, 0.0, 0.0, 1.0, 0.0],
+    ),
+    ("sine", "a*sin(w*t + p) + c", ("t",), "awpc", [1.2, 6.05, 0.4, 0.0]),
+    ("dose", "1/(1 + exp(-k*(x - m)))", ("x",), "km", [1.0, 1.5]),
+)
+POINTS = 1_000_000
+
+
+def _large(name, expr, variables, names, p0):
+    row = {"id": f"memory/{name}", "make": name, "n": POINTS, "expr": expr, "p0": p0}
+    return row | {
+        "variables": list(variables),
+        "names": list(names),
+        "weights": None,
+        "budget_ms": 60_000,
+    }
+
+
 def scenarios(cases: list[dict]) -> dict[str, tuple[list[dict], int, int]]:
     """From a stage's timed cases: (cases, threads, copies of each) by name."""
     dense = _area("large_dense", cases)
@@ -38,7 +65,7 @@ def scenarios(cases: list[dict]) -> dict[str, tuple[list[dict], int, int]]:
         "large_dense": ([c for c in dense if _size(c) == 1000], 1, 1),
         "large_n": ([c for c in _area("large_n", cases) if len(c["y"]) >= 50_000], 1, 1),
         "large_n_queue8": (_area("large_n", cases), 8, 3),
-    }
+    } | {f"million_{row[0]}": ([_large(*row)], 1, 1) for row in LARGE}
 
 
 def peak(python, casefile: Path, threads: int, copies: int) -> tuple[float, float]:
@@ -68,7 +95,7 @@ def measure(base_python, cand_python, cases: list[dict]) -> dict[str, dict[str, 
                 mbs, times = zip(*runs, strict=True)
                 mb = statistics.median(mbs)
                 out[name][side] = mb
-                if threads > 1:
+                if threads > 1 or name.startswith("million_"):
                     out[name][f"{side}_s"] = min(times)  # the least disturbed run
     return out
 

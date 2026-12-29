@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from bench.gate import areas, ledger, memory, pool, run, timing
+from bench.gate import areas, ledger, memory, pool, run, timing, worker
 from bench.gate.workers import write_cases
 
 
@@ -311,13 +311,15 @@ def test_memory_scenarios_find_their_cases_and_a_worker_reports_its_peak(tmp_pat
     assert memory.peak(sys.executable, casefile, 8, 2)[0] > 10
 
 
-def test_memory_times_only_the_queues_on_several_threads(tmp_path, monkeypatch):
+def test_memory_times_the_threaded_queues_and_the_large_fits(tmp_path, monkeypatch):
     rows = areas.cases("ltc")
     monkeypatch.setattr(memory, "REPEATS", 1)
     monkeypatch.setattr(memory, "peak", lambda *_: (100.0, 2.0))
     measured = memory.measure("base", "cand", rows)
     assert {n for n, m in measured.items() if "base_s" in m} == {
-        n for n, (_, threads, _) in memory.scenarios(rows).items() if threads > 1
+        n
+        for n, (_, threads, _) in memory.scenarios(rows).items()
+        if threads > 1 or n.startswith("million_")
     }
 
 
@@ -347,3 +349,11 @@ def test_memory_mode_needs_a_changed_build():
     q = _q(runtime_base="a", runtime_cand="a")
     assert run.quality_failures("memory", q, 0)
     assert not run.quality_failures("memory", _q(runtime_base="a", runtime_cand="b"), 0)
+
+
+def test_each_large_memory_fit_builds_its_data_and_solves(monkeypatch):
+    monkeypatch.setattr(memory, "POINTS", 10_000)
+    for spec in memory.LARGE:
+        cases = worker.Cases([memory._large(*spec)])
+        assert len(cases.data[0][1]) == 10_000
+        assert cases.fit(0, 60_000).loss < 2e-6, spec[0]
