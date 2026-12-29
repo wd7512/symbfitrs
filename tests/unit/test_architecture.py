@@ -72,7 +72,8 @@ BUDGETS = {
     # +7: large normal equations are factorised by blocks.
     "src/linalg.rs": 374,
     # +31: the blocked Cholesky.
-    "src/blocked.rs": 159,
+    # +10: the large J'J is formed only on and above its diagonal blocks.
+    "src/blocked.rs": 169,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +55: a sine and cosine of one column share a pass.
     "src/tape.rs": 446,
