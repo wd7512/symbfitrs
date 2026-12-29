@@ -45,6 +45,7 @@ impl<C> Op<C> {
     }
 }
 
+#[inline(always)] // As it is with one caller: the sparse solve must not change `Graph::un`.
 pub(crate) fn un_f(op: Un, x: f64) -> f64 {
     match op {
         Un::Neg => -x,
@@ -947,24 +948,26 @@ pub(crate) fn terms(model: &Program, most: usize) -> Option<Vec<Term>> {
         }
         moves.push(on);
     }
-    let mut stack = vec![(model.outputs[0][0], false)];
+    // Each entry is an op, doubled, plus one where it is subtracted.
+    let mut stack = vec![2 * model.outputs[0][0]];
     let mut roots = Vec::new();
-    while let Some((id, neg)) = stack.pop() {
+    while let Some(entry) = stack.pop() {
+        let (id, neg) = (entry / 2, entry % 2);
         match model.ops[id as usize] {
-            Op::Bin(Bin::Add, a, b) => stack.extend([(a, neg), (b, neg)]),
-            Op::Bin(Bin::Sub, a, b) => stack.extend([(a, neg), (b, !neg)]),
-            Op::Un(Un::Neg, a) => stack.push((a, !neg)),
-            _ => roots.push((id, neg)),
+            Op::Bin(Bin::Add, a, b) => stack.extend([2 * a + neg, 2 * b + neg]),
+            Op::Bin(Bin::Sub, a, b) => stack.extend([2 * a + neg, 2 * b + 1 - neg]),
+            Op::Un(Un::Neg, a) => stack.push(2 * a + 1 - neg),
+            _ => roots.push(entry),
         }
     }
     // From the formula alone, so that a model which stays dense pays no more than this.
     let vanishing = can_vanish(model);
-    if 2 * roots.iter().filter(|r| vanishing[r.0 as usize]).count() <= roots.len() {
+    if 2 * roots.iter().filter(|&&r| vanishing[r as usize / 2]).count() <= roots.len() {
         return None;
     }
     roots
         .into_iter()
-        .map(|(id, neg)| term(model, id, neg, most))
+        .map(|r| term(model, r / 2, r % 2 == 1, most))
         .collect()
 }
 
@@ -989,17 +992,18 @@ fn can_vanish(model: &Program) -> Vec<bool> {
 }
 
 fn term(model: &Program, root: u32, neg: bool, most: usize) -> Option<Term> {
-    let mut ids = std::collections::BTreeSet::new();
-    let mut stack = vec![root];
-    while let Some(i) = stack.pop() {
-        if ids.insert(i) {
-            model.ops[i as usize].visit_args(|a| stack.push(a));
+    // Ops come after their arguments, so one pass back from the root finds all it uses.
+    let mut used = vec![false; root as usize + 1];
+    used[root as usize] = true;
+    for i in (0..=root as usize).rev() {
+        if used[i] {
+            model.ops[i].visit_args(|a| used[a as usize] = true);
         }
     }
     let mut g = Graph::default();
     let mut new = HashMap::new();
     let mut params = Vec::new();
-    for i in ids {
+    for i in (0..=root).filter(|&i| used[i as usize]) {
         let r = |a: u32| new[&a];
         let node = match model.ops[i as usize] {
             Op::Const(c) => Node::Const(c.to_bits()),

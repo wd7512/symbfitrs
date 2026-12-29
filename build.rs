@@ -60,6 +60,16 @@ const FIT: [(u32, &str); 52] = [
     (0, "7Instant7elapsed"),
 ];
 
+/// The sparse solve and the sum-of-terms reader, laid after `.text` so that adding them moves
+/// nothing there: a fit that uses neither runs the same code at the same places.
+const APART: [&str; 5] = [
+    "6sparse",
+    "4expr5terms",
+    "4expr4term",
+    "9drop_glue*4expr4Term",
+    "9drop_glueNtNtCs*4tape7Program",
+];
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let var = |name| std::env::var(name).unwrap_or_default();
@@ -76,8 +86,11 @@ fn main() {
     };
     let functions: String = FIT.map(place).concat();
     // The whole group starts at one place in its page too: the code before it grows.
-    let script =
-        format!("SECTIONS {{ .text.fit ALIGN(4096) + 576 : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;");
+    let apart: String = APART.map(|name| format!("*(.text.*{name}*)\n")).concat();
+    let script = format!(
+        "SECTIONS {{ .text.fit ALIGN(4096) + 576 : ALIGN(64) {{\n{functions}}} }} INSERT BEFORE .text;\n\
+         SECTIONS {{ .text.apart : {{\n{apart}}} }} INSERT AFTER .text;"
+    );
     let path = var("OUT_DIR") + "/fit.ld";
     std::fs::write(&path, script).expect("write the linker script");
     println!("cargo:rustc-link-arg-cdylib=-T{path}");

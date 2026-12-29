@@ -17,6 +17,10 @@ use crate::tracker::{Stop, Tracker};
 use model::{Model, Point};
 use skyline::Skyline;
 
+/// One column's products with the linear columns, by row.
+#[derive(Clone, Default)]
+struct Products(Vec<(usize, f64)>);
+
 /// Parameters from which the route is tried, and the most one term may have.
 const MIN_P: usize = 200;
 const TERM_P: usize = 12;
@@ -187,22 +191,22 @@ impl Lm {
             return norms;
         }
         // Each nonlinear column's products with the linear ones.
-        let mut with: Vec<Vec<(usize, f64)>> = vec![Vec::new(); p];
+        let mut with = vec![Products::default(); p];
         for i in 0..p {
             for k in a.first[i]..i {
                 if held[i] != held[k] && !empty[i] && !empty[k] {
                     let (column, row) = if held[i] { (i, k) } else { (k, i) };
-                    with[column].push((row, *a.at(i, k)));
+                    with[column].0.push((row, *a.at(i, k)));
                 }
             }
         }
         let mut b = vec![0.0; p];
-        for (norm, products) in norms.iter_mut().zip(with) {
+        for (norm, Products(products)) in norms.iter_mut().zip(&with) {
             let Some(from) = products.iter().map(|&(i, _)| i).min() else {
                 continue;
             };
             b.fill(0.0);
-            for (i, v) in products {
+            for &(i, v) in products {
                 b[i] = v;
             }
             // A column that the linear ones absorb almost whole must not be scaled to nothing.

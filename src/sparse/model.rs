@@ -11,7 +11,14 @@ use crate::problem::Problem;
 const BLOCK_P: usize = 256;
 
 /// The terms and the parameters that act on one block, the latter as sorted positions.
-type Block = (Vec<usize>, Vec<usize>);
+#[derive(Clone, Default)]
+struct Block {
+    terms: Vec<usize>,
+    params: Vec<usize>,
+}
+
+/// One variable's range in each block of rows.
+struct Ranges(Vec<Range>);
 
 /// Parameters, their weighted residuals and the blocks on which each term is not zero.
 pub(super) struct Point {
@@ -28,7 +35,7 @@ pub(super) struct Model {
     pub(super) y: Vec<f64>,
     w: Option<Vec<f64>>,
     /// The range of each variable in each block.
-    ranges: Vec<Vec<Range>>,
+    ranges: Vec<Ranges>,
     regs: Vec<f64>,
 }
 
@@ -39,7 +46,7 @@ impl Model {
         let sorted = |v: &[f64]| order.iter().map(|&i| v[i]).collect::<Vec<f64>>();
         let x: Vec<Vec<f64>> = prob.x.iter().map(|c| sorted(c)).collect();
         let ranges = (x.iter())
-            .map(|c| c.chunks(BLOCK).map(|b| hull(b.iter().copied())).collect())
+            .map(|c| Ranges(c.chunks(BLOCK).map(|b| hull(b.iter().copied())).collect()))
             .collect();
         Model {
             terms,
@@ -71,7 +78,7 @@ impl Model {
     /// Blocks in `lo..hi` on which term `t` or a derivative may not be zero, by bisection.
     fn active(&self, t: usize, theta: &[f64], (lo, hi): (usize, usize), out: &mut Vec<usize>) {
         let x: Vec<Range> = (self.ranges.iter())
-            .map(|v| hull(v[lo..hi].iter().flat_map(|r| [r.0, r.1])))
+            .map(|v| hull(v.0[lo..hi].iter().flat_map(|r| [r.0, r.1])))
             .collect();
         if is_zero(&self.terms[t].derivs, &x, theta) {
             return;
@@ -123,14 +130,16 @@ impl Model {
         let mut blocks: Vec<Block> = vec![Block::default(); self.blocks()];
         for (t, on) in active.iter().enumerate() {
             for &b in on {
-                let (ts, ps) = &mut blocks[b];
-                ts.push(t);
-                ps.extend(self.terms[t].params.iter().map(|&j| position[j]));
+                let block = &mut blocks[b];
+                block.terms.push(t);
+                block
+                    .params
+                    .extend(self.terms[t].params.iter().map(|&j| position[j]));
             }
         }
-        for (_, ps) in &mut blocks {
-            ps.sort_unstable();
-            ps.dedup();
+        for block in &mut blocks {
+            block.params.sort_unstable_by_key(|&i| i);
+            block.params.dedup();
         }
         blocks
     }
@@ -158,14 +167,14 @@ impl Model {
         let size: usize = (envelope(&blocks, p).iter().enumerate())
             .map(|(i, f)| i - f + 1)
             .sum();
-        let narrow = blocks.iter().all(|(_, ps)| ps.len() <= BLOCK_P);
+        let narrow = blocks.iter().all(|b| b.params.len() <= BLOCK_P);
         (narrow && size <= p * p / 4).then_some(position)
     }
 
     /// The weighted Jacobian on one block, one column per position that acts there.
     fn jacobian(&mut self, theta: &[f64], b: usize, block: &Block, at: &[usize]) -> DMatrix<f64> {
         let (from, n) = self.rows(b);
-        let (ts, ps) = block;
+        let (ts, ps) = (&block.terms, &block.params);
         let mut regs = std::mem::take(&mut self.regs);
         let mut j = DMatrix::<f64>::zeros(n, ps.len());
         for &t in ts {
@@ -195,7 +204,7 @@ impl Model {
             let (from, n) = self.rows(b);
             let jtj = j.tr_mul(&j);
             let jtr = j.tr_mul(&DVector::from_column_slice(&point.r[from..from + n]));
-            let ps = &block.1;
+            let ps = &block.params;
             for (c, &i) in ps.iter().enumerate() {
                 g[i] += jtr[c];
                 for (e, &k) in ps[..=c].iter().enumerate() {
@@ -210,9 +219,9 @@ impl Model {
 /// The first column of each row of J'J.
 fn envelope(blocks: &[Block], p: usize) -> Vec<usize> {
     let mut first: Vec<usize> = (0..p).collect();
-    for (_, ps) in blocks {
-        for &i in ps {
-            first[i] = first[i].min(ps[0]);
+    for Block { params, .. } in blocks {
+        for &i in params {
+            first[i] = first[i].min(params[0]);
         }
     }
     first

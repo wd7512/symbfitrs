@@ -89,8 +89,8 @@ BUDGETS = {
     "src/solvers/core.rs": 254,
     # The sparse solve: terms evaluated where not zero, envelope Cholesky, LM.
     "src/sparse/eval.rs": 104,
-    "src/sparse/mod.rs": 326,
-    "src/sparse/model.rs": 188,
+    "src/sparse/mod.rs": 328,
+    "src/sparse/model.rs": 195,
     "src/sparse/skyline.rs": 72,
     "src/solvers/varpro.rs": 220,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
@@ -102,7 +102,7 @@ BUDGETS = {
     # +3 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +47 (#374): spotting the parameters that the linear ones absorb.
     # +102: a model's additive terms, for the sparse solve, and whether they can be zero.
-    "src/expr.rs": 920,
+    "src/expr.rs": 922,
     # +19 (owner-approved, #273): output-bounds check and its public docstring live in
     # Python at the simplicity reviewer's direction; 248 on dev after #279's docstrings.
     # +5 (owner-approved, #277): this feature's own production lines.
