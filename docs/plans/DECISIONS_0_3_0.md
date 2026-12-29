@@ -290,3 +290,17 @@ saw compile time.
 2. It has the lines of every area: M >= 0.99 in the LTC, and a speed-up may show there
    (M >= 1.01). Over 40 runs of identical local builds it read 0.989 to 1.010, and
    0.995 to 1.005 pooled in fours.
+
+### 6.14 32 to 63 parameters
+
+**Date:** 2026-12-29. Hardly any timed fit had 32 to 63 parameters, so a change there could not
+be judged either way.
+
+1. A new area, `mid_size`: 16 fits of shapes the suite already uses at other sizes (broad and
+   narrow peaks, peaks sharing a width, spectral lines, tanh plus sine, rational, one hidden
+   layer, a peak on a baseline, steps), 96 to 1,500 points, some with under 3 points per
+   parameter. The list was chosen from the size range, not from any pending change.
+2. It has the lines of every area: M >= 0.99 in the LTC, and a speed-up may show there
+   (M >= 1.01). Over 16 runs of identical local builds it read 0.993 to 1.010 (SD 0.004 per
+   run); 10 passes took 14 s.
+
