@@ -187,6 +187,14 @@ fn run<F: Lsq, const BOUNDED: bool>(
                 let jd = &js * &step;
                 pred = -2.0 * r.dot(&jd) - jd.norm_squared();
             }
+            // At a minimum the next step promises nothing, so don't pay to try it. `growth`
+            // and `lambda` say that no rejected trial is what made the step small. A looser
+            // `ftol` still needs the trial: the prediction alone ends far fits early.
+            let undamped = damping.growth == 2.0 && damping.lambda <= o.tau * scale * scale;
+            let settled = progressed && !clipped && undamped && fac.conditioned();
+            if settled && pred <= o.ftol.min(FTOL) * sse {
+                return Ok(f.tracker().converged("ftol"));
+            }
             if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
                 return Ok(Status::Limit("max_nfev"));
             }

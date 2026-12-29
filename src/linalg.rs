@@ -260,6 +260,12 @@ impl LmFactor {
             .map(|f| (f.smax, Self::Svd(f)))
     }
 
+    /// Whether the columns were far enough from dependent for a small predicted reduction to
+    /// mean a minimum: at a saddle where two terms coincide they are not.
+    pub(crate) fn conditioned(&self) -> bool {
+        matches!(self, Self::Normal { cheap: false, .. })
+    }
+
     pub(crate) fn step(&self, lambda: f64, out: &mut DVector<f64>) -> f64 {
         match self {
             Self::Svd(factor) => factor.step(lambda, out),
