@@ -33,7 +33,8 @@ BUDGETS = {
     "src/lib.rs": 40,
     # +4 (#368): limits for fits whose parts cancel.
     # +2: where Jacobian tails that underflow are zeroed.
-    "src/constants.rs": 36,
+    # +2: the columns from which gemm forms JᵀJ, and its row blocks.
+    "src/constants.rs": 38,
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
     "src/special.rs": 81,
     # -74 (#330): the checks after a fit moved to finish.rs.
@@ -76,7 +77,8 @@ BUDGETS = {
     "src/linalg.rs": 374,
     # +31: the blocked Cholesky.
     # +10: the large J'J is formed only on and above its diagonal blocks.
-    "src/blocked.rs": 169,
+    # +6: JᵀJ in row blocks, so gemm holds no second Jacobian.
+    "src/blocked.rs": 175,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +55: a sine and cosine of one column share a pass.
     "src/tape.rs": 446,
