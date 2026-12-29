@@ -5,26 +5,25 @@ not listed here.
 
 ## 0.5.4 (2026-12-30)
 
-Speed for sums of 32 or more parameters, mostly sums of peaks, mainly on Intel. On AMD the gain
-is small. The Python and Rust APIs are unchanged, and peak memory is level.
+Overall speed is level with 0.5.3. The gain is on large sparse-type and mid-size fits, sums of
+32 or more parameters, mostly on Intel processors. The Python and Rust APIs are unchanged, and
+peak memory is level.
 
 Faster, on Intel:
 
-- Sums of narrow peaks with 33 to about 300 parameters: about 1.5 times as fast, and about 2
-  times where the height sits inside the exponential.
-- Sums of `erfc` edges with a few hundred parameters: about 1.2 to 1.3 times as fast.
-- Overlapping peaks of fixed position and width, 36 to 64 heights: about 1.3 times as fast.
-- Other fits that solve for 36 or more parameters at once: level to 1.3 times as fast.
+- In the hosted speed checks on Intel, measured one change at a time: large sparse-type fits 1.16
+  and 1.25 times as fast, mid-size fits 1.09 and 1.02 times.
+- Measured locally, on one Intel machine: sums of narrow peaks with 33 to about 300 parameters
+  about 1.5 times as fast (about 2 times with the height inside the exponential), `erfc` edges with
+  a few hundred parameters and overlapping fixed peaks of 36 to 64 heights about 1.2 to 1.3 times.
 
-On AMD, some sums of peaks with 40 to 120 parameters are about 1.1 to 1.2 times as fast, and most
-other fits are level. Narrow peaks with 350 parameters or more, which use the sparse solve, are
-level on Intel.
-
-Fits with fewer than 32 parameters do the same work as before.
+On AMD the gain is small: in the release run, some fits with 40 to 120 parameters were 1.1 to 1.2
+times as fast, and most others level. Fits with fewer than 32 parameters do the same work as
+before.
 
 What gets slower:
 
-- On AMD, sums of peaks with 140 to 320 parameters can be a few percent slower.
+- On AMD, fits with about 140 to 320 parameters read 1 to 4% slower.
 - One fit with 401 parameters was 9% slower in the release run.
 
 **Some results change**, from 32 parameters. Compare them with a tolerance, not digit by digit.
