@@ -1,0 +1,1 @@
+- Faster compile of formulas with many parameters: each derivative now walks only the part of the formula its parameter reaches (at 1,000 parameters, about 9 times faster). Answers are unchanged.

@@ -203,8 +203,12 @@ impl Graph {
         }
     }
 
-    /// ∂(node)/∂(param j), memoised per call.
-    fn diff(&mut self, id: Id, j: u32, memo: &mut Memo<Id, Id>) -> Id {
+    /// ∂(node)/∂(param j), memoised per call. `deps` is [`depends`](Self::depends) of the
+    /// formula: what does not reach θ_j is not walked, or a large model takes p passes over it.
+    fn diff(&mut self, id: Id, j: u32, deps: &[Vec<u64>], memo: &mut Memo<Id, Id>) -> Id {
+        if !reached(deps, id, j as usize) {
+            return self.c(0.0);
+        }
         if let Some(&d) = memo.get(&id) {
             return d;
         }
@@ -212,14 +216,14 @@ impl Graph {
             Node::Const(_) | Node::Var(_) => self.c(0.0),
             Node::Param(k) => self.c(if k == j { 1.0 } else { 0.0 }),
             Node::PowI(a, n) => {
-                let da = self.diff(a, j, memo);
+                let da = self.diff(a, j, deps, memo);
                 let p = self.powi(a, n - 1);
                 let k = self.c(n as f64);
                 let kp = self.bin(Bin::Mul, k, p);
                 self.bin(Bin::Mul, kp, da)
             }
             Node::Un(op, a) => {
-                let da = self.diff(a, j, memo);
+                let da = self.diff(a, j, deps, memo);
                 if self.konst(da) == Some(0.0) {
                     da
                 } else {
@@ -230,8 +234,8 @@ impl Graph {
                 }
             }
             Node::Select(c, a, b) => {
-                let da = self.diff(a, j, memo);
-                let db = self.diff(b, j, memo);
+                let da = self.diff(a, j, deps, memo);
+                let db = self.diff(b, j, deps, memo);
                 // Keep unrelated derivatives structurally zero for linear detection.
                 if da == db {
                     da
@@ -240,8 +244,8 @@ impl Graph {
                 }
             }
             Node::Bin(op, a, b) => {
-                let da = self.diff(a, j, memo);
-                let db = self.diff(b, j, memo);
+                let da = self.diff(a, j, deps, memo);
+                let db = self.diff(b, j, deps, memo);
                 self.bin_deriv(op, [a, b], [da, db], id)
             }
         };
@@ -433,8 +437,7 @@ impl Graph {
         }
         let mut linear: Vec<usize> = Vec::new();
         for j in 0..n {
-            let d = &deps[grads[j] as usize];
-            let hits = |k: usize| d[k / 64] >> (k % 64) & 1 == 1;
+            let hits = |k: usize| reached(&deps, grads[j], k);
             let switch = switches[j / 64] & (1 << (j % 64)) != 0;
             if !switch && !hits(j) && !linear.iter().any(|&k| hits(k)) {
                 linear.push(j);
@@ -446,13 +449,21 @@ impl Graph {
     /// The positions in `nonlinear` of the parameters that the linear ones absorb: each basis
     /// function is a factor free of the data times one free of the parameter, as `c` in
     /// `a*exp(-b*(x-c))`. After projection nothing of their column is left but rounding.
-    fn absorbed(&self, offset: Id, bases: &[Id], nonlinear: &[usize]) -> Vec<usize> {
+    fn absorbed(
+        &self,
+        offset: Id,
+        bases: &[Id],
+        nonlinear: &[usize],
+        n_params: usize,
+    ) -> Vec<usize> {
         let data = self.reaches(|node| matches!(node, Node::Var(_)));
+        // One table for all parameters: a walk of the graph for each is slow on a large model.
+        let deps = self.depends(n_params);
         let absorbed = |i: &usize| {
-            let q = nonlinear[*i] as u32;
-            let used = self.reaches(|node| matches!(node, Node::Param(p) if *p == q));
-            !used[offset as usize]
-                && bases.iter().any(|&b| used[b as usize])
+            let q = nonlinear[*i];
+            let used = |id: Id| reached(&deps, id, q);
+            !used(offset)
+                && bases.iter().any(|&b| used(b))
                 && bases.iter().all(|&b| self.splits(b, &used, &data, false))
         };
         (0..nonlinear.len()).filter(absorbed).collect()
@@ -471,10 +482,10 @@ impl Graph {
 
     /// Whether `id` is a part free of the data times (under an exponential, `sum`: plus) a part
     /// free of the parameter that `used` marks.
-    fn splits(&self, id: Id, used: &[bool], data: &[bool], sum: bool) -> bool {
+    fn splits(&self, id: Id, used: &dyn Fn(Id) -> bool, data: &[bool], sum: bool) -> bool {
         let go = |id, sum| self.splits(id, used, data, sum);
-        let free = |id: Id| !used[id as usize] && !data[id as usize];
-        if !used[id as usize] || !data[id as usize] {
+        let free = |id: Id| !used(id) && !data[id as usize];
+        if !used(id) || !data[id as usize] {
             return true;
         }
         match self.nodes[id as usize] {
@@ -558,6 +569,11 @@ impl Graph {
         let outputs = outputs.iter().map(|&o| vec![reg[o as usize]]).collect();
         (Program { ops, outputs }, split)
     }
+}
+
+/// Whether node `id` is computed from parameter `j`, in the table of [`Graph::depends`].
+fn reached(deps: &[Vec<u64>], id: Id, j: usize) -> bool {
+    deps[id as usize][j / 64] >> (j % 64) & 1 == 1
 }
 
 // ---- parsing -----------------------------------------------------------------------------
@@ -888,8 +904,9 @@ pub fn compile(
         return Err("the expression has no parameters".into());
     }
 
+    let deps = g.depends(n);
     let grads: Vec<Id> = (0..n as u32)
-        .map(|j| g.diff(f, j, &mut Memo::default()))
+        .map(|j| g.diff(f, j, &deps, &mut Memo::default()))
         .collect();
 
     let linear = g.linear_params(f, &grads);
@@ -900,7 +917,7 @@ pub fn compile(
     let head = outs.len();
     let nonlinear: Vec<usize> = (0..n).filter(|j| !linear.contains(j)).collect();
     let absorbed = sep.as_ref().map_or_else(Vec::new, |(_, values)| {
-        g.absorbed(values[0], &values[1..], &nonlinear)
+        g.absorbed(values[0], &values[1..], &nonlinear, n)
     });
     outs.extend((0..n).filter(|j| !linear.contains(j)).map(|j| grads[j]));
     let (split, split_at) = g.split_program(&outs, head);
@@ -1028,8 +1045,9 @@ fn term(model: &Program, root: u32, neg: bool, most: usize) -> Option<Term> {
         out = g.neg(out);
     }
     let mut outputs = vec![out];
+    let deps = g.depends(params.len());
     for j in 0..params.len() as u32 {
-        let d = g.diff(out, j, &mut Memo::default());
+        let d = g.diff(out, j, &deps, &mut Memo::default());
         outputs.push(d);
     }
     Some(Term {
