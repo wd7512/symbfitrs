@@ -17,6 +17,7 @@ pub mod driver;
 pub mod expr;
 mod finish;
 pub mod fit;
+mod hash;
 mod jumps;
 pub mod linalg;
 mod parts;
