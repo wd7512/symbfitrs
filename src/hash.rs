@@ -18,7 +18,7 @@ impl Hasher for Fx {
         self.write_u64(x as u64);
     }
     fn write_u64(&mut self, x: u64) {
-        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+        self.0 = (self.0.rotate_left(5) ^ x ^ (x >> 32)).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
     }
     fn finish(&self) -> u64 {
         self.0.rotate_left(26)
@@ -26,3 +26,38 @@ impl Hasher for Fx {
 }
 
 pub(crate) type Memo<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
+
+#[cfg(test)]
+mod tests {
+    use super::Fx;
+    use std::hash::Hasher;
+
+    #[test]
+    fn keys_differing_only_in_high_bits_spread_over_buckets() {
+        // Small integers and powers of two as f64 bit patterns differ only in their high bits.
+        let buckets: std::collections::HashSet<u64> = (0..4096u64)
+            .map(|k| {
+                let mut h = Fx::default();
+                h.write_u64((k as f64 + 1.0).to_bits());
+                h.finish() & 4095
+            })
+            .collect();
+        assert!(
+            buckets.len() > 2000,
+            "only {} of 4096 buckets used",
+            buckets.len()
+        );
+        let powers: std::collections::HashSet<u64> = (0..64)
+            .map(|k| {
+                let mut h = Fx::default();
+                h.write_u64((2f64).powi(k).to_bits());
+                h.finish() & 63
+            })
+            .collect();
+        assert!(
+            powers.len() > 30,
+            "only {} of 64 buckets used",
+            powers.len()
+        );
+    }
+}
