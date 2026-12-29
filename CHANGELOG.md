@@ -3,12 +3,12 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## 0.5.4 (2026-12-29)
+## 0.5.4 (2026-12-30)
 
-Speed for sums of 32 or more parameters, mostly sums of peaks. The Python and Rust APIs are
-unchanged, and peak memory is level.
+Speed for sums of 32 or more parameters, mostly sums of peaks, mainly on Intel. On AMD the gain
+is small. The Python and Rust APIs are unchanged, and peak memory is level.
 
-Faster:
+Faster, on Intel:
 
 - Sums of narrow peaks with 33 to about 300 parameters: about 1.5 times as fast, and about 2
   times where the height sits inside the exponential.
@@ -16,9 +16,16 @@ Faster:
 - Overlapping peaks of fixed position and width, 36 to 64 heights: about 1.3 times as fast.
 - Other fits that solve for 36 or more parameters at once: level to 1.3 times as fast.
 
-Narrow peaks with 350 parameters or more, which use the sparse solve, are level.
+On AMD, some sums of peaks with 40 to 120 parameters are about 1.1 to 1.2 times as fast, and most
+other fits are level. Narrow peaks with 350 parameters or more, which use the sparse solve, are
+level on Intel.
 
 Fits with fewer than 32 parameters do the same work as before.
+
+What gets slower:
+
+- On AMD, sums of peaks with 140 to 320 parameters can be a few percent slower.
+- One fit with 401 parameters was 9% slower in the release run.
 
 **Some results change**, from 32 parameters. Compare them with a tolerance, not digit by digit.
 
@@ -29,11 +36,6 @@ Fits with fewer than 32 parameters do the same work as before.
   to end right and gained 85. Of 3,200 random starts, the second ended 150 at a worse loss and 144
   at a better one. If such a fit gets worse, start closer or try several starts.
 - Between 0.5.3 and 0.5.4, on 4,224 other starts, some of them far off, no solved fit was lost.
-
-What gets slower:
-
-- No kind of fit clearly. Two small fits of an amplitude-modulated sine read 2 to 5% slower on one
-  machine, although neither change touches fits that small.
 
 Known problems, also in 0.5.3:
 
