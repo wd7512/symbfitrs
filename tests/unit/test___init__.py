@@ -151,11 +151,9 @@ def test_loose_ftol_still_tries_the_step():
 def test_zeroed_peak_tails_keep_tiny_and_badly_scaled_answers(height, width):
     """36 parameters, so tails that underflow are zeroed; tiny y and wide x must not be."""
     x = np.linspace(0, 10 * width, 400)
-    terms = [f"a{i}*exp(-((x - c{i})/w{i})^2)" for i in range(12)]
-    while len(terms) > 1:
-        terms = [f"({a} + {b})" for a, b in zip(terms[::2], terms[1::2])] + terms[len(terms) & ~1 :]
+    peaks = " + ".join(f"a{i}*exp(-((x - c{i})/w{i})^2)" for i in range(12))
     names = [f"{kind}{i}" for i in range(12) for kind in "acw"]
-    model = sf.compile(terms[0], variables=["x"], params=names)
+    model = sf.compile(peaks, variables=["x"], params=names)
     truth, start = (
         np.array(
             [
