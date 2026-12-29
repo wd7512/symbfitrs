@@ -23,7 +23,7 @@ struct Products(Vec<(usize, f64)>);
 
 /// Parameters from which the route is tried, and the most one term may have. Below this it did
 /// not clearly beat the dense solve on AMD processors.
-pub(crate) const MIN_P: usize = 300;
+pub(crate) const MIN_P: usize = 350;
 const TERM_P: usize = 12;
 /// Added to the unit diagonal of exactly solved parameters; a failed factorisation raises it.
 const RIDGE: f64 = 1e-15;
