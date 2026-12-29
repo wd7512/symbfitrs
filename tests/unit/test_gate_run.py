@@ -377,7 +377,7 @@ def test_memory_counts_fits_that_ended_worse(cand, count):
 def test_only_one_off_cases_compile_inside_the_timed_call(monkeypatch):
     rows = areas.cases("ltc")
     one_off = [r for r in rows if r.get("compile")]
-    assert {pool.area(r["id"]) for r in one_off} == {"one_off"} and len(one_off) == 13
+    assert {pool.area(r["id"]) for r in one_off} == {"one_off"} and len(one_off) == 15
     cases = worker.Cases([one_off[0], next(r for r in rows if not r.get("compile"))])
     compiled, real = [], worker.symbfitrs.compile
     monkeypatch.setattr(worker.symbfitrs, "compile", lambda *a: compiled.append(a) or real(*a))
