@@ -49,8 +49,8 @@ pub struct VarPro<'a> {
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
-    /// Φ⁺ D of the last Jacobian.
-    xtd: Option<DMatrix<f64>>,
+    /// What the last Jacobian solved for: Φ⁺ D, or Uᵀ D after an SVD.
+    solved: Option<DMatrix<f64>>,
 }
 
 impl<'a> VarPro<'a> {
@@ -62,7 +62,7 @@ impl<'a> VarPro<'a> {
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
             current: None,
-            xtd: None,
+            solved: None,
             prob,
             tr,
         }
@@ -201,24 +201,33 @@ impl Lsq for VarPro<'_> {
             self.current = self.trial.take();
         }
     }
-    /// The linear parameters follow to first order, by the solve the last Jacobian made.
+    /// The linear parameters follow to first order, by the last Jacobian's projection.
     fn keep(&mut self, beta: &DVector<f64>, sse: f64) -> bool {
-        let (Some(xtd), Some(cur)) = (&self.xtd, &self.current) else {
+        let (Some(by), Some(cur)) = (&self.solved, &self.current) else {
             return false;
         };
-        let mut theta = self.theta.clone();
-        let nonlin = &self.prob.nonlin;
-        let delta = beta - DVector::from_fn(beta.len(), |i, _| theta[nonlin[i]]);
-        let alpha = &cur.alpha - xtd * delta;
-        let kept = beta.iter().chain(alpha.iter());
-        for (&i, &v) in nonlin.iter().chain(&self.prob.lin).zip(kept) {
-            theta[i] = v;
+        let (theta, lin) = (&mut self.theta, &self.prob.lin);
+        for (i, &j) in self.prob.nonlin.iter().enumerate() {
+            let delta = beta[i] - theta[j];
+            theta[j] = beta[i];
+            if let Projection::Svd(fac, kept) = &cur.projection {
+                for (row, &c) in kept.iter().enumerate() {
+                    let along = by[(row, i)] * delta / fac.s[c];
+                    for (a, &l) in lin.iter().enumerate() {
+                        theta[l] -= fac.v[(a, c)] * along;
+                    }
+                }
+            } else {
+                for (a, &l) in lin.iter().enumerate() {
+                    theta[l] -= by[(a, i)] * delta;
+                }
+            }
         }
-        self.tr.record(&theta, sse);
+        self.tr.record(theta, sse);
         true
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
-        self.xtd = None;
+        self.solved = None;
         self.tr.sampled_check()?;
         // The normal path reads the stored Φ, so the accepted trial must be the last residual.
         debug_assert!(self.trial.is_none(), "residual evaluated after accept");
@@ -237,12 +246,12 @@ impl Lsq for VarPro<'_> {
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
-            Projection::Large(large) => self.xtd = large.project(&self.phi, &self.dnl, j),
+            Projection::Large(large) => self.solved = large.project(&self.phi, &self.dnl, j),
             Projection::Normal(chol) => {
                 let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &self.phi, &xtd, 1.0);
-                self.xtd = Some(xtd);
+                self.solved = Some(xtd);
             }
             Projection::Svd(fac, keep) => {
                 let Some(u) = fac.u() else {
@@ -253,13 +262,10 @@ impl Lsq for VarPro<'_> {
                 } else {
                     u.select_columns(keep)
                 };
-                let mut utd = u.tr_mul(&self.dnl);
+                let utd = u.tr_mul(&self.dnl);
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &u, &utd, 1.0);
-                for (mut row, &i) in utd.row_iter_mut().zip(keep) {
-                    row.unscale_mut(fac.s[i]);
-                }
-                self.xtd = Some(fac.v.select_columns(keep) * utd);
+                self.solved = Some(utd);
             }
         }
         // Only rounding is left of these, which the column scaling would blow up.
