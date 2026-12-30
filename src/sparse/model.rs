@@ -90,25 +90,52 @@ impl Model {
         }
     }
 
+    /// Whether too many parameters act on the first block alone: such a model is dense, and
+    /// this costs one look at each term.
+    pub(super) fn crowded(&self, theta: &[f64]) -> bool {
+        let x: Vec<Range> = self.ranges.iter().map(|v| v.0[0]).collect();
+        let mut acts = vec![false; theta.len()];
+        for (t, term) in self.terms.iter().enumerate() {
+            if !is_zero(&term.derivs, &x, &self.local(t, theta)) {
+                term.params.iter().for_each(|&j| acts[j] = true);
+            }
+        }
+        acts.into_iter().filter(|&on| on).count() > BLOCK_P
+    }
+
+    /// The blocks on which each term may not be zero at `theta`, from the data's ranges alone:
+    /// no row is evaluated, so a model that turns out dense costs little here.
+    pub(super) fn support(&self, theta: &[f64]) -> Vec<Vec<usize>> {
+        let all = (0, self.blocks());
+        let on = |t| {
+            let mut on = Vec::new();
+            self.active(t, &self.local(t, theta), all, &mut on);
+            on
+        };
+        (0..self.terms.len()).map(on).collect()
+    }
+
     /// The model evaluated at `theta`, each term only where it is not zero.
     pub(super) fn point(&mut self, theta: Vec<f64>) -> Point {
+        let active = self.support(&theta);
+        self.evaluate(theta, active)
+    }
+
+    /// `point`, with the `support` of `theta` already found.
+    pub(super) fn evaluate(&mut self, theta: Vec<f64>, active: Vec<Vec<usize>>) -> Point {
         let mut r = vec![0.0; self.y.len()];
         let mut regs = std::mem::take(&mut self.regs);
-        let mut active = Vec::with_capacity(self.terms.len());
-        for t in 0..self.terms.len() {
+        for (t, blocks) in active.iter().enumerate() {
             let local = self.local(t, &theta);
-            let mut blocks = Vec::new();
-            self.active(t, &local, (0, self.blocks()), &mut blocks);
             let program = &self.terms[t].value;
             let out = program.outputs[0][0] as usize * BLOCK;
-            for &b in &blocks {
+            for &b in blocks {
                 let (from, n) = self.rows(b);
                 eval(program, &self.x, (from, n), &local, &mut regs);
                 for (r, v) in r[from..from + n].iter_mut().zip(&regs[out..]) {
                     *r += v;
                 }
             }
-            active.push(blocks);
         }
         self.regs = regs;
         let mut sse = 0.0;
@@ -142,10 +169,9 @@ impl Model {
 
     /// Each parameter's place: in order of the data it acts on, those that act widely last.
     /// None if J'J would not be mostly zero.
-    pub(super) fn layout(&self, point: &Point) -> Option<Vec<usize>> {
-        let p = point.theta.len();
+    pub(super) fn layout(&self, p: usize, active: &[Vec<usize>]) -> Option<Vec<usize>> {
         let (mut count, mut sum) = (vec![0usize; p], vec![0usize; p]);
-        for (term, on) in self.terms.iter().zip(&point.active) {
+        for (term, on) in self.terms.iter().zip(active) {
             for &j in &term.params {
                 count[j] += on.len();
                 sum[j] += on.iter().sum::<usize>();
@@ -159,7 +185,7 @@ impl Model {
         for (i, &j) in order.iter().enumerate() {
             position[j] = i;
         }
-        let blocks = self.coupled(&point.active, &position);
+        let blocks = self.coupled(active, &position);
         let size: usize = (envelope(&blocks, p).iter().enumerate())
             .map(|(i, f)| i - f + 1)
             .sum();

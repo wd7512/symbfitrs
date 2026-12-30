@@ -59,7 +59,7 @@ pub(crate) fn fit_with(
             return status;
         }
     }
-    match route(prob, linear_constrained) {
+    let status = match route(prob, linear_constrained) {
         Route::Linear => solve_linear(prob, tr),
         Route::Separable => solve_separable(prob, &theta0, tr, &opts_z),
         Route::Full => solve_maybe(
@@ -67,7 +67,15 @@ pub(crate) fn fit_with(
             &DVector::from_column_slice(&theta0),
             &opts_z,
         ),
+    };
+    // A large fit that ran out of time before any result still reports its start's loss. It
+    // costs one evaluation, and only such a fit pays it.
+    let none = tr.best_theta.is_none() && status == Status::Deadline;
+    if none && xf.is_none() && prob.p >= crate::sparse::MIN_P {
+        let sse = prob.residual(&theta0, &mut vec![0.0; prob.m]);
+        tr.record(&theta0, sse);
     }
+    status
 }
 
 /// A bounded fit starts inside the box: the solvers begin here and an unrecorded fit

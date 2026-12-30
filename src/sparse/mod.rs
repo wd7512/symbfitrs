@@ -66,12 +66,12 @@ pub(crate) fn fit(
         return None;
     }
     let mut model = Model::new(prob, terms(&prob.f.0, TERM_P)?);
-    let start = model.point(theta0.to_vec());
-    let Some(at) = model.layout(&start) else {
-        // Building this may use up the budget before the dense fit evaluates anything.
-        tr.record(&start.theta, start.sse);
+    if model.crowded(theta0) {
         return None;
-    };
+    }
+    let support = model.support(theta0);
+    let at = model.layout(prob.p, &support)?;
+    let start = model.evaluate(theta0.to_vec(), support);
     if tr.max_nfev == Some(0) {
         return Some(Status::Limit("max_nfev"));
     }
