@@ -329,14 +329,3 @@ off the optimum, and no case saw it: the noisy cases allow 1e-4 (issue 414).
    1.5e-6 relative. 0.5.2 solves all seven, to 5e-7 or better; 0.5.4 solves none, off by 2.7e-6
    or more. Cauchy noise is left out, as in the gated noise cases.
 2. Like the other bug cases they are judged on quality only and stay outside `PANEL_SHA256`.
-
-### 6.18 One-off exception for PR 420
-
-**Date:** 2026-12-30, owner. PR 420 returns noisy fits to their optimum (issue 414). Its long gate
-failed on one line: the `stringer2019` family read 0.9879 (M 1.0017 over 8 runners, quality
-passed), a real 1.2% on 22 double-Gaussian fits whose cause is not established.
-
-1. For that build only, the family's line is 0.985 instead of 0.99.
-2. Its one recorded failure (ledger entry of 2026-12-30T12:45:47Z) does not stop one more run. A
-   failure of that run stands.
-3. Nothing else changes, and nothing carries to another build. The entry goes once PR 420 merges.

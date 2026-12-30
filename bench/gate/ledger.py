@@ -17,19 +17,11 @@ import sys
 import time
 from pathlib import Path
 
-from .policy import POLICY
-
 
 def read(path: Path) -> list[dict]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-
-
-def excused(entry: dict) -> bool:
-    """The one recorded failure that policy.toml's exception sets aside."""
-    one_off = POLICY["exception"]
-    return (entry.get("runtime"), entry.get("time")) == (one_off["runtime"], one_off["failed_at"])
 
 
 def failed(entries: list[dict], runtime: str, mode: str, stage: str) -> dict | None:
@@ -42,7 +34,6 @@ def failed(entries: list[dict], runtime: str, mode: str, stage: str) -> dict | N
             and (e["mode"] == mode or e.get("test") == "non_regression")
             and e["stage"] == stage
             and e["result"] == "fail"
-            and not excused(e)
         ),
         None,
     )
