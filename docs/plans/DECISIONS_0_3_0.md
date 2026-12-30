@@ -315,7 +315,7 @@ faster than the formula.
 
 ### 6.16 Noisy fits scored on parameters
 
-**Date:** 2026-12-30. The early stop of 0.5.3 ended noisy fits a step short, up to 2e-5 relative
+**Date:** 2026-12-30. The early stop of 0.5.3 ended noisy fits a step short, up to 3e-5 relative
 off the optimum, and no case saw it: the noisy cases allow 1e-4 (issue 414).
 
 1. Seven `bug/414-` cases: noise-audit samples, scored against their least-squares optimum to
