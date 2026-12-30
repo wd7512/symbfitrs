@@ -34,13 +34,18 @@ impl Lsq for FullLsq<'_> {
         prob.jacobian(x.as_slice(), j);
         Ok(true)
     }
-    fn keep(&mut self, x: &DVector<f64>, sse: f64) -> bool {
+    fn keep(&mut self, from: &DVector<f64>, x: &DVector<f64>, sse: f64) -> bool {
         if self.prob.checks.3 {
-            return false;
+            return negligible(from.as_slice(), x.as_slice());
         }
         self.tr.record(x.as_slice(), sse);
         true
     }
+}
+
+/// Whether a step moves no parameter by as much as the strict accuracy target.
+pub(crate) fn negligible(from: &[f64], to: &[f64]) -> bool {
+    std::iter::zip(from, to).all(|(a, b)| (a - b).abs() <= (1e-6 * a.abs()).max(1e-12))
 }
 
 /// Run `inner` in optimised space, with `cols[c]` the transform of solver
@@ -82,9 +87,11 @@ impl Lsq for Transformed<'_> {
     fn accept(&mut self) {
         self.inner.accept();
     }
-    fn keep(&mut self, x: &DVector<f64>, sse: f64) -> bool {
+    fn keep(&mut self, from: &DVector<f64>, x: &DVector<f64>, sse: f64) -> bool {
         let theta = phys(self.cols, x);
-        crate::tracker::valid_trial(self.cols, theta.as_slice()) && self.inner.keep(&theta, sse)
+        let from = phys(self.cols, from);
+        crate::tracker::valid_trial(self.cols, theta.as_slice())
+            && self.inner.keep(&from, &theta, sse)
     }
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         let ok = self.inner.jacobian(&phys(self.cols, x), j)?;

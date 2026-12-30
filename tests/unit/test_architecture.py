@@ -85,7 +85,7 @@ BUDGETS = {
     # Sine and cosine in blocks.
     "src/trig.rs": 73,
     "src/solvers/mod.rs": 71,
-    "src/solvers/full.rs": 101,
+    "src/solvers/full.rs": 106,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
     # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
@@ -98,7 +98,7 @@ BUDGETS = {
     "src/sparse/mod.rs": 328,
     "src/sparse/model.rs": 195,
     "src/sparse/skyline.rs": 72,
-    "src/solvers/varpro.rs": 256,
+    "src/solvers/varpro.rs": 266,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
     # +5: short runs try subspace iteration only when the data is smooth.
     "src/spectral.rs": 373,

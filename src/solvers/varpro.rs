@@ -210,14 +210,15 @@ impl Lsq for VarPro<'_> {
         }
     }
     /// The linear parameters follow to first order, by the last Jacobian's projection.
-    fn keep(&mut self, beta: &DVector<f64>, sse: f64) -> bool {
-        let (Some(cur), false) = (&self.current, self.prob.checks.3) else {
+    fn keep(&mut self, _from: &DVector<f64>, beta: &DVector<f64>, sse: f64) -> bool {
+        let Some(cur) = &self.current else {
             return false;
         };
         if self.held == 0 {
             return false;
         }
         let by = &self.solved;
+        let from = self.prob.checks.3.then(|| self.theta.clone());
         let (theta, lin) = (&mut self.theta, &self.prob.lin);
         for (i, &j) in self.prob.nonlin.iter().enumerate() {
             let delta = beta[i] - theta[j];
@@ -234,6 +235,11 @@ impl Lsq for VarPro<'_> {
                     theta[l] -= by[(a, i)] * delta;
                 }
             }
+        }
+        if let Some(from) = from {
+            let small = super::full::negligible(&from, theta);
+            theta.copy_from_slice(&from);
+            return small;
         }
         self.tr.record(theta, sse);
         true

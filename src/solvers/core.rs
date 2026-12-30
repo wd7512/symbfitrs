@@ -193,7 +193,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
             // `ftol` still needs the trial: the prediction alone ends far fits early.
             let undamped = damping.growth == 2.0 && damping.lambda <= o.tau * scale * scale;
             let settled = progressed && !clipped && undamped && fac.conditioned();
-            if settled && pred <= o.ftol.min(FTOL) * sse && f.keep(&xt, sse - pred) {
+            if settled && pred <= o.ftol.min(FTOL) * sse && f.keep(&x, &xt, sse - pred) {
                 return Ok(f.tracker().converged("ftol"));
             }
             if max_nfev.is_some_and(|m| f.tracker().nfev >= m) {
@@ -357,7 +357,7 @@ mod tests {
             self.accepted.push(self.last.clone());
         }
 
-        fn keep(&mut self, _x: &DVector<f64>, _sse: f64) -> bool {
+        fn keep(&mut self, _: &DVector<f64>, _: &DVector<f64>, _: f64) -> bool {
             false
         }
 
