@@ -16,7 +16,7 @@ from .workload import Case, canonical
 SEED = 20261222
 NOISE = 1e-3  # added to y, so a fit ends at a noise floor and not at rounding error
 BUDGET_MS = 10_000.0
-SHA256 = "de3bc6f84028d23e0791735b0dc37894c0afea79e6165230d7c9e29478218047"
+SHA256 = "0f0b1c01845f9d25b346545ef62c47602a876a04b641c435d24f0c553dc6365c"
 
 
 def _sum(terms):
@@ -297,6 +297,18 @@ def _small(kind, p, n, rng):
     return expr, ("x",), x[None], list(names), truth, start, _value(kind, x, truth)
 
 
+def _waves(p, n, rng):
+    """p/2 periodic terms of known frequency, each acting on every point (large dense models).
+    Unlike sines they could be exactly zero somewhere as far as the sparse solve can tell."""
+    k = p // 2
+    x = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+    height, pace = rng.uniform(0.5, 1.5, k), np.arange(1.0, k + 1.0)
+    names = [f"a{i}" for i in range(k)] + [f"b{i}" for i in range(k)]
+    y = height @ np.exp(np.sin(pace[:, None] * x))
+    text = _sum([f"a{i}*exp(sin(b{i}*x))" for i in range(k)])
+    return text, ("x",), x[None], names, np.r_[height, pace], np.r_[np.ones(k), pace], y
+
+
 # (area, builder, its first argument, p, n, fits per timing measurement, extra case keys)
 # Sizes are spread evenly; fits per measurement aim at about 4 ms.
 def _table():
@@ -383,6 +395,9 @@ def _table():
     # One-off fits of long formulas, where the compile grows faster than the formula.
     for p in (100, 301):
         add("one_off", _many, None, p, 2 * (p - 1), compile=True)
+    # Dense sums large enough for the sparse solve to look at them: what that look costs.
+    for p, n in ((360, 720), (400, 800), (500, 1000)):
+        add("large_dense", _waves, None, p, n, later=True)
     return rows
 
 

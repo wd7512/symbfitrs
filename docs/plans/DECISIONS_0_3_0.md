@@ -312,8 +312,15 @@ faster than the formula.
 1. `one_off` gains two cases: 33 and 100 peaks on a level (100 and 301 parameters), each
    compiled and fitted inside the timed call. The list was chosen from the size range.
 
+### 6.16 What the sparse solve's first look costs
 
-### 6.16 Noisy fits scored on parameters
+**Date:** 2026-12-30. From 350 parameters the sparse solve reads every fit before the dense one,
+and no timed case showed what that costs a dense model.
+
+1. `large_dense` gains three cases: sums of `a*exp(sin(b*x))` with 360, 400 and 500 parameters.
+   Frequencies are known and the data are periodic, so a fit ends in three evaluations.
+
+### 6.17 Noisy fits scored on parameters
 
 **Date:** 2026-12-30. The early stop of 0.5.3 ended noisy fits a step short, up to 3e-5 relative
 off the optimum, and no case saw it: the noisy cases allow 1e-4 (issue 414).
