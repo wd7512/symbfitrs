@@ -1,4 +1,4 @@
-"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330, 351, 314, 368 and 374) or
+"""Gate cases for solver bugs: a wrong or unfinished fit (issues 327-330, 351, 314, 368, 374 and 414) or
 a wrong status (331). The guards check that a right start still ends right, and for 331 and 314
 that a right answer still says converged.
 
@@ -14,9 +14,9 @@ from dataclasses import asdict
 
 import numpy as np
 
-from .workload import Case, canonical
+from .workload import Case, _suite, canonical
 
-SHA256 = "f005f4bf9855de5511dcb961f8995f8299375de29055334af180e8951d8c7007"
+SHA256 = "33b40804821444bc4b8936abe1f4096b40c1d02f1cc5ac951e55a1457bd592ac"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -171,8 +171,61 @@ def _cancels() -> list[dict]:
     ]
 
 
+# Issue 414: each noisy sample's least-squares optimum, which a fit that stops early misses.
+NOISY_TOL = 1.5e-6
+NOISY = {
+    "multi/gaussian/0.1/n512": [
+        1.2933607696005027,
+        0.9126110939305507,
+        0.6879294348191014,
+        0.3432672258808495,
+    ],
+    "sigmoid/uniform/0.1/n512": [
+        0.878007441115458,
+        1.2353806528735076,
+        1.3759676395241454,
+        1.2778408333296931,
+    ],
+    "logarithmic/multiplicative/0.1/n128": [
+        0.5326499768856268,
+        2.0089599717787077,
+        0.8242987909379181,
+    ],
+    "multi/laplace/0.1/n512": [
+        1.2966017599650321,
+        0.9229863147312918,
+        1.5471167132720918,
+        0.14699517831428074,
+    ],
+    "biexponential/gaussian/0.1/n512": [
+        1.1809826013622255,
+        1.6859830729477174,
+        1.8093674483534592,
+        0.38097883612791056,
+    ],
+    "damped/gaussian/0.01/n128": [
+        1.492340696537787,
+        0.9740661255679378,
+        0.4650086680990768,
+        1.0029651731181817,
+    ],
+    "power/uniform/0.1/n512": [1.13064118027501, 0.5492560269591449, 1.2260416154185347],
+}
+
+
+def _noisy() -> list[dict]:
+    """Issue 414: fits of noisy data that end a step short of the optimum."""
+    audit = {case.id: case for case in _suite("noise_audit", BUDGET_MS)}
+    found = []
+    for name, optimum in NOISY.items():
+        case = asdict(audit[f"noise_audit/{name}/0/near"])
+        case.update(id=f"bug/414-{name}", truth=optimum, param_tol=NOISY_TOL)
+        found.append(case)
+    return found
+
+
 def cases() -> list[dict]:
-    """The bug cases, noise-free, checked against ``SHA256``."""
+    """The bug cases, noise-free but for 414's, checked against ``SHA256``."""
     t = np.linspace(0.0, 10.0, 50)
     seconds = 1.7e9 + 60.0 * np.arange(100)
     angle = np.linspace(-4.0, 4.0, 81)
@@ -328,6 +381,7 @@ def cases() -> list[dict]:
     rows += _leaps()
     rows += _cancels()
     rows += _absorbed()
+    rows += _noisy()
     if canonical(rows) != SHA256:
         raise ValueError("the bug cases changed: re-pin SHA256")
     return rows
