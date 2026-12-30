@@ -98,7 +98,7 @@ BUDGETS = {
     "src/sparse/mod.rs": 328,
     "src/sparse/model.rs": 195,
     "src/sparse/skyline.rs": 72,
-    "src/solvers/varpro.rs": 246,
+    "src/solvers/varpro.rs": 256,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
     # +5: short runs try subspace iteration only when the data is smooth.
     "src/spectral.rs": 373,

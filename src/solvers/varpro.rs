@@ -49,8 +49,6 @@ pub struct VarPro<'a> {
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
-    /// What the last Jacobian solved for: Φ⁺ D, or Uᵀ D after an SVD.
-    solved: Option<DMatrix<f64>>,
 }
 
 impl<'a> VarPro<'a> {
@@ -62,7 +60,6 @@ impl<'a> VarPro<'a> {
             dnl: DMatrix::zeros(m, p - k),
             trial: None,
             current: None,
-            solved: None,
             prob,
             tr,
         }
@@ -201,9 +198,19 @@ impl Lsq for VarPro<'_> {
             self.current = self.trial.take();
         }
     }
-    /// The linear parameters follow to first order, by the last Jacobian's projection.
+    /// The linear parameters follow to first order: by −Φ⁺ D Δβ, with the Jacobian's D. Φ is
+    /// still the accepted one if no trial was evaluated since.
     fn keep(&mut self, beta: &DVector<f64>, sse: f64) -> bool {
-        let (Some(by), Some(cur), false) = (&self.solved, &self.current, self.prob.checks.3) else {
+        let (Some(cur), None, false) = (&self.current, &self.trial, self.prob.checks.3) else {
+            return false;
+        };
+        // Φ⁺ D, or Uᵀ D after an SVD.
+        let by = match &cur.projection {
+            Projection::Large(large) => large.coefficients(&self.phi, &self.dnl),
+            Projection::Normal(chol) => Some(chol.solve(&self.phi.tr_mul(&self.dnl))),
+            Projection::Svd(fac, kept) => fac.u().map(|u| u.select_columns(kept).tr_mul(&self.dnl)),
+        };
+        let Some(by) = by else {
             return false;
         };
         let (theta, lin) = (&mut self.theta, &self.prob.lin);
@@ -227,7 +234,6 @@ impl Lsq for VarPro<'_> {
         true
     }
     fn jacobian(&mut self, beta: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
-        self.solved = None;
         self.tr.sampled_check()?;
         // The normal path reads the stored Φ, so the accepted trial must be the last residual.
         debug_assert!(self.trial.is_none(), "residual evaluated after accept");
@@ -246,12 +252,11 @@ impl Lsq for VarPro<'_> {
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
-            Projection::Large(large) => self.solved = large.project(&self.phi, &self.dnl, j),
+            Projection::Large(large) => large.project(&self.phi, &self.dnl, j),
             Projection::Normal(chol) => {
                 let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &self.phi, &xtd, 1.0);
-                self.solved = Some(xtd);
             }
             Projection::Svd(fac, keep) => {
                 let Some(u) = fac.u() else {
@@ -265,7 +270,6 @@ impl Lsq for VarPro<'_> {
                 let utd = u.tr_mul(&self.dnl);
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &u, &utd, 1.0);
-                self.solved = Some(utd);
             }
         }
         // Only rounding is left of these, which the column scaling would blow up.
