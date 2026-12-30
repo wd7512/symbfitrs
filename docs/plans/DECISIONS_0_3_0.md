@@ -312,3 +312,13 @@ faster than the formula.
 1. `one_off` gains two cases: 33 and 100 peaks on a level (100 and 301 parameters), each
    compiled and fitted inside the timed call. The list was chosen from the size range.
 
+
+### 6.16 Noisy fits scored on parameters
+
+**Date:** 2026-12-30. The early stop of 0.5.3 ended noisy fits a step short, up to 2e-5 relative
+off the optimum, and no case saw it: the noisy cases allow 1e-4 (issue 414).
+
+1. Seven `bug/414-` cases: noise-audit samples, scored against their least-squares optimum to
+   1.5e-6 relative. 0.5.2 solves all seven, to 5e-7 or better; 0.5.4 solves none, off by 2.7e-6
+   or more. Cauchy noise is left out, as in the gated noise cases.
+2. Like the other bug cases they are judged on quality only and stay outside `PANEL_SHA256`.
