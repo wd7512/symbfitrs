@@ -39,7 +39,8 @@ BUDGETS = {
     "src/special.rs": 81,
     # -74 (#330): the checks after a fit moved to finish.rs.
     # +3: large sparse models take their own solve.
-    "src/fit.rs": 52,
+    # +6: a large fit out of time before any result still reports its start.
+    "src/fit.rs": 58,
     # +34 with fit.rs (owner-approved, #330): what is checked after a fit, jumps included.
     # +2 (owner-approved, #351): then look for the place of a jump.
     # +41 (owner-approved, #331): a parameter that changes no prediction.

@@ -94,3 +94,6 @@ def test_large_dense_model_goes_straight_to_the_dense_solve():
     start = np.r_[np.ones(k), truth[k:]]
     fit = model.fit_with_history(x, y, p0=start, budget_ms=60000)
     assert fit.history_loss[0] <= 1e-18
+    out_of_time = model.fit(x, y, p0=start, budget_ms=1e-3)
+    assert out_of_time.status == "deadline"
+    assert np.isfinite(out_of_time.loss)
