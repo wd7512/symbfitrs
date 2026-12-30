@@ -49,7 +49,7 @@ pub struct VarPro<'a> {
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
-    /// (ΦᵀΦ)⁻¹Φᵀ D of the last Jacobian, on the normal paths.
+    /// Φ⁺ D of the last Jacobian.
     xtd: Option<DMatrix<f64>>,
 }
 
@@ -253,9 +253,13 @@ impl Lsq for VarPro<'_> {
                 } else {
                     u.select_columns(keep)
                 };
-                let utd = u.tr_mul(&self.dnl);
+                let mut utd = u.tr_mul(&self.dnl);
                 j.copy_from(&self.dnl);
                 j.gemm(-1.0, &u, &utd, 1.0);
+                for (mut row, &i) in utd.row_iter_mut().zip(keep) {
+                    row.unscale_mut(fac.s[i]);
+                }
+                self.xtd = Some(fac.v.select_columns(keep) * utd);
             }
         }
         // Only rounding is left of these, which the column scaling would blow up.
