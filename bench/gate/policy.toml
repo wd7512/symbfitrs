@@ -36,6 +36,15 @@ sigma_runner = 0.0025
 sigma_floor = 0.0048
 
 # Fixed passes per runner.
+# One-off (owner, 2026-12-30: DECISIONS_0_3_0.md §6.18). PR 420's build, the fix for noisy fits
+# (issue 414), may read this one family 1.5% slower, and its recorded failure does not stop one
+# more run. Every other line holds. Delete once PR 420 has merged.
+[exception]
+runtime = "b68113631cbb68fcd2fe31de32282cb0a21587b6680a96a0027ec46126676b66"
+failed_head = "15224d88369cdb2346f6bcef5caf8449f1a8685b"
+family = "family/stringer2019"
+area_m = 0.985
+
 [timing.stc]
 passes = 30
 

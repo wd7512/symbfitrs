@@ -386,3 +386,24 @@ def test_only_one_off_cases_compile_inside_the_timed_call(monkeypatch):
         compiled.clear()
         run_fit(), run_fit()
         assert len(compiled) == inside
+
+
+def test_the_exception_covers_one_build_one_family_and_one_recorded_failure():
+    one_off = pool.POLICY["exception"]
+    build, family = one_off["runtime"], one_off["family"]
+    own = pool.lines(build)
+    assert own == {family: 0.985} and pool.lines("another") == {}
+
+    def judged(name, m):
+        slow = {name: (math.log(m), 0.001)}
+        return pool.judge_areas("non_regression", "pass", 0.0, 8, {}, slow, own)
+
+    assert judged(family, 0.987) == "pass"
+    assert judged(family, 0.984) == "fail"
+    assert judged("family/nist", 0.987) == "fail"
+
+    entry = {"runtime": build, "head_sha": one_off["failed_head"], "mode": "accuracy"}
+    entry |= {"stage": "ltc", "result": "fail", "test": "non_regression"}
+    assert ledger.failed([entry], build, "accuracy", "ltc") is None
+    again = entry | {"head_sha": "a later head"}
+    assert ledger.failed([entry, again], build, "accuracy", "ltc") == again

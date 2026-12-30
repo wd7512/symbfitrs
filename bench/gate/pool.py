@@ -134,8 +134,20 @@ def gained(mean: float, se: float, tests: int = 1) -> bool:
     return mean > statistics.NormalDist().inv_cdf(1 - POLICY["timing"]["alpha"] / tests) * se
 
 
+def lines(runtime: str | None) -> dict[str, float]:
+    """The families with a line of their own, for the one build the exception names."""
+    one_off = POLICY["exception"]
+    return {one_off["family"]: one_off["area_m"]} if runtime == one_off["runtime"] else {}
+
+
 def judge_areas(
-    test: str, result: str, mean: float, runners: int, areas: dict, families: dict | None = None
+    test: str,
+    result: str,
+    mean: float,
+    runners: int,
+    areas: dict,
+    families: dict | None = None,
+    own: dict | None = None,
 ) -> str:
     """``result`` with each area's (mean, se) taken into account. A family has the same line,
     but a speed-up cannot show in a family alone."""
@@ -147,7 +159,8 @@ def judge_areas(
     if test == "gainer" and in_one and math.exp(mean) >= timing["pass_m"]:
         result = "pass"
     if result != "fail" and any(
-        math.exp(m) < timing["area_m"] for m, _ in (areas | (families or {})).values()
+        math.exp(m) < (own or {}).get(name, timing["area_m"])
+        for name, (m, _) in (areas | (families or {})).items()
     ):
         return "more" if test != "gainer" and runners == timing["machines"] else "fail"
     return result
@@ -196,8 +209,9 @@ def combine(summaries: list[dict]) -> dict:
     families = {name: pooled(cut)[1:] for name, cut in by_family(timed).items()}
     test = timing_test(first["mode"], first["quality"], first["stage"])
     result = decide(test, mean, se, n)
+    own = lines(first["quality"].get("runtime_cand"))
     if first["stage"] == "ltc":
-        result = judge_areas(test, result, mean, n, areas, families)
+        result = judge_areas(test, result, mean, n, areas, families, own)
     out["timing"] = {
         "test": test,
         "outcome": result,
@@ -212,7 +226,7 @@ def combine(summaries: list[dict]) -> dict:
         "areas": {name: math.exp(m) for name, (m, _) in (areas | families).items()},
     }
     judged = out["timing"]["areas"] if first["stage"] == "ltc" else {}
-    low = [f"{k} {v:.4f}" for k, v in judged.items() if v < timing["area_m"]]
+    low = [f"{k} {v:.4f}" for k, v in judged.items() if v < own.get(k, timing["area_m"])]
     # A failed speed claim may be tried again under another mode; a measured slowdown may not
     # (ledger.failed), so it is recorded as the test it broke.
     if result == "fail" and (low or math.exp(mean) < timing["pass_m"]):
