@@ -80,3 +80,17 @@ def test_fit_out_of_time_still_returns_its_start():
     assert np.isfinite(fit.loss)
     # The heights are linear, so the start already has them solved.
     np.testing.assert_array_equal(fit.params[180:], start[180:])
+
+
+def test_large_dense_model_goes_straight_to_the_dense_solve():
+    """Every term acts on every point, so the sparse solve leaves it before evaluating it: the
+    first result is already the dense solve's, with the heights solved."""
+    k = 180
+    x = np.linspace(0.0, 2.0 * np.pi, 2 * k + 40, endpoint=False)
+    names = [f"a{i}" for i in range(k)] + [f"b{i}" for i in range(k)]
+    model = symbfitrs.compile(_sum([f"a{i}*exp(sin(b{i}*x))" for i in range(k)]), params=names)
+    truth = np.r_[np.linspace(0.5, 1.5, k), np.arange(1.0, k + 1.0)]
+    y = model.predict(x, truth)
+    start = np.r_[np.ones(k), truth[k:]]
+    fit = model.fit_with_history(x, y, p0=start, budget_ms=60000)
+    assert fit.history_loss[0] <= 1e-18

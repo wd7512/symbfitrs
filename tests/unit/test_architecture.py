@@ -96,8 +96,9 @@ BUDGETS = {
     "src/solvers/core.rs": 259,
     # The sparse solve: terms evaluated where not zero, envelope Cholesky, LM.
     "src/sparse/eval.rs": 104,
-    "src/sparse/mod.rs": 328,
-    "src/sparse/model.rs": 195,
+    "src/sparse/mod.rs": 329,
+    # +12: a dense model is turned away before any row is evaluated (mod.rs +1).
+    "src/sparse/model.rs": 207,
     "src/sparse/skyline.rs": 72,
     "src/solvers/varpro.rs": 220,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
