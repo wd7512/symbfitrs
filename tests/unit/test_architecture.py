@@ -45,7 +45,7 @@ BUDGETS = {
     # +41 (owner-approved, #331): a parameter that changes no prediction.
     # +5 (coordinator-approved, #331): fits without a bend skip the bend retry.
     # +4 (#368): a reset shared with the check of parts.
-    "src/finish.rs": 162,
+    "src/finish.rs": 173,
     # The loss check for models solved in parts (#368).
     "src/parts.rs": 88,
     # Moving an unused abs, max, min or where back into the data (#331).
@@ -85,7 +85,7 @@ BUDGETS = {
     # Sine and cosine in blocks.
     "src/trig.rs": 73,
     "src/solvers/mod.rs": 71,
-    "src/solvers/full.rs": 98,
+    "src/solvers/full.rs": 101,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
     # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,

@@ -179,3 +179,16 @@ def test_a_noisy_fit_keeps_its_last_step():
     assert result.params == pytest.approx(
         [1.0178643299310663, 0.7958156411054675, 0.8354861052128043], rel=5e-7
     )
+
+
+def test_a_last_step_is_not_taken_past_the_edge_of_a_root():
+    x = np.linspace(0.1, 2, 30)
+    model = sf.compile("sqrt(c)*cos(x) + a*exp(-d*x)", ["x"], ["c", "a", "d"])
+    basis = np.linalg.qr(np.stack([np.cos(x), np.exp(-x), x * np.exp(-x)], axis=1))[0]
+    random = np.random.default_rng(2716)
+    edge = random.choice([0, 1, -1]) * 10.0 ** random.uniform(-9, -3)
+    a = random.uniform(0.3, 1.5)
+    noise = 10.0 ** random.uniform(-2, 0) * random.standard_normal(len(x))
+    y = edge * np.cos(x) + a * np.exp(-x) + noise - basis @ (basis.T @ noise)
+    fit = model.fit(x, y, p0=[2.0319914611110152e-07, 0.2854798982363398, 0.9783830261465573])
+    assert np.isfinite(model.predict(x, fit.params)).all()

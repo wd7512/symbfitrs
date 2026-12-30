@@ -35,6 +35,9 @@ impl Lsq for FullLsq<'_> {
         Ok(true)
     }
     fn keep(&mut self, x: &DVector<f64>, sse: f64) -> bool {
+        if self.prob.checks.3 {
+            return false;
+        }
         self.tr.record(x.as_slice(), sse);
         true
     }

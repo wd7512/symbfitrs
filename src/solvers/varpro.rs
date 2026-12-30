@@ -203,7 +203,7 @@ impl Lsq for VarPro<'_> {
     }
     /// The linear parameters follow to first order, by the last Jacobian's projection.
     fn keep(&mut self, beta: &DVector<f64>, sse: f64) -> bool {
-        let (Some(by), Some(cur)) = (&self.solved, &self.current) else {
+        let (Some(by), Some(cur), false) = (&self.solved, &self.current, self.prob.checks.3) else {
             return false;
         };
         let (theta, lin) = (&mut self.theta, &self.prob.lin);

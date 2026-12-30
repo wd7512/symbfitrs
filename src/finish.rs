@@ -14,28 +14,41 @@ use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
 use crate::tape::Bin::{self, Le, Lt, Max, Min};
-use crate::tape::{Op, Program, Un};
+use crate::tape::{Bin::Pow, Op, Program, Un};
 use crate::tracker::Tracker;
 
 /// Whether any of `params` is inside an operation that `jump` picks out.
-fn inside(model: &Program, params: &[usize], jump: fn(&Op) -> bool) -> bool {
+fn inside(model: &Program, params: &[usize], is: fn(&Op, &[bool]) -> bool) -> bool {
     let mut depends = Vec::with_capacity(model.ops.len());
     model.ops.iter().any(|op| {
         let mut on = matches!(*op, Op::Param(j) if params.contains(&(j as usize)));
         op.visit_args(|r| on |= depends[r as usize]);
         depends.push(on);
-        on && jump(op)
+        on && is(op, &depends)
     })
 }
 
-/// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
-/// whether there is a square root, and whether there is a bend.
-pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, bool, bool) {
+/// What a fit of `model` with `n` parameters must know: whether a `linear` parameter is inside a
+/// jump, whether there is a square root, whether there is a bend, and whether a parameter is inside
+/// an operation that has no value for some arguments, so that no point may be taken on trust.
+pub(crate) fn checks(model: &Program, linear: &[usize], n: usize) -> (bool, bool, bool, bool) {
     let root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
-    let jump = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
+    let jump = |op: &Op, _: &[bool]| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
     let bend = |op: &Op| matches!(op, Op::Un(Un::Abs, _) | Op::Bin(Max | Min | Lt | Le, ..));
+    // A power has no value only for some bases.
+    let edge = |op: &Op, depends: &[bool]| match *op {
+        Op::Un(Un::Sqrt | Un::Log | Un::Asin | Un::Acos, _) => true,
+        Op::Bin(Pow, base, _) => depends[base as usize],
+        _ => false,
+    };
     let any = |is: fn(&Op) -> bool| model.ops.iter().any(is);
-    (inside(model, linear, jump), any(root), any(bend))
+    let all: Vec<usize> = (0..n).collect();
+    (
+        inside(model, linear, jump),
+        any(root),
+        any(bend),
+        inside(model, &all, edge),
+    )
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
@@ -95,7 +108,7 @@ pub(crate) fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
     prob.jacobian(best, &mut slopes);
     let small = 1e-6 * (sse / prob.m as f64).sqrt();
     // A parameter inside a step or a condition need not change one: it can move between two points.
-    let step = |op: &Op| {
+    let step = |op: &Op, _: &[bool]| {
         let compares = matches!(op, Op::Bin(Bin::Lt | Bin::Le, ..));
         compares || matches!(op, Op::Un(Un::Step | Un::Sign, _))
     };

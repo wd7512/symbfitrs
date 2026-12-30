@@ -851,7 +851,7 @@ pub struct Compiled {
     /// Recognised single-variable shape for structural starts; None otherwise.
     pub(crate) shape: Option<crate::shape_start::Shape>,
     /// Which checks fits of this model need after solving: see `finish::checks`.
-    pub(crate) checks: (bool, bool, bool),
+    pub(crate) checks: (bool, bool, bool, bool),
     /// Positions among the nonlinear parameters of those that the linear ones absorb.
     pub(crate) absorbed: Vec<usize>,
 }
@@ -910,7 +910,7 @@ pub fn compile(
     let spectral = crate::spectral::detect(&model, n);
     let shape = crate::shape_start::detect(&model, variables.len(), n);
     Ok(Compiled {
-        checks: crate::finish::checks(&model, &linear),
+        checks: crate::finish::checks(&model, &linear, n),
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),
