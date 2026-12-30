@@ -3,11 +3,31 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
-## Unreleased
+## 0.5.5 (2026-12-30)
 
-- Fits of noisy data return the least-squares optimum again. 0.5.3 and 0.5.4 stopped one step
-  short, so parameters were off by up to 3e-5 relative (issue 414). One Cauchy-noise fit of the
-  362 in the noise suite still misses the strict 1e-6 target that 0.5.2 met.
+Fixes an accuracy loss in 0.5.3 and 0.5.4. If you fit noisy data with either, upgrade. The Python
+and Rust APIs are unchanged.
+
+**The loss.** From 0.5.3 a fit could stop one step short of the least-squares optimum on noisy
+data, still saying `converged`. Losses barely moved, but parameters were off by up to 3e-5
+relative. Of the 362 fits in the noise suite, 306 reached the parameters to 1e-6 in 0.5.2 and only
+249 in 0.5.3 and 0.5.4.
+
+**The fix** (issue 414). The last step is taken again, and 305 of the 362 reach 1e-6. The one short
+of 0.5.2 has Cauchy noise. Noisy fits therefore differ from 0.5.4 in their last digits.
+
+What gets slower, against 0.5.4:
+
+- Some noisy fits of models with a power, logarithm, square root, arcsine or arccosine, which now
+  evaluate the last step: in local timing three such fits were 6 to 14% slower, and held-out
+  noisy power-law fits 2.5%.
+- Double-Gaussian fits of about 1,700 points (`stringer2019`): about 1%. Two hosted runs read
+  1.2% and 0.7% slower, and the cause is not established.
+
+Also: large sparse fits no longer reserve memory for a full Jacobian before fitting. A
+2,000-parameter spline on 128,000 points drops from 13.6 GB to under 100 MB.
+
+Known problems are those listed under 0.5.4.
 
 ## 0.5.4 (2026-12-30)
 
