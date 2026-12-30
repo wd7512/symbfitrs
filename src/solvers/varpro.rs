@@ -270,10 +270,12 @@ impl Lsq for VarPro<'_> {
                 }
             }
             Projection::Normal(chol) => {
-                let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
+                // Solved where `keep` reads it, so the common path neither allocates nor copies.
+                self.phi.tr_mul_to(&self.dnl, &mut self.solved);
+                chol.solve_mut(&mut self.solved);
                 j.copy_from(&self.dnl);
-                j.gemm(-1.0, &self.phi, &xtd, 1.0);
-                hold(&mut self.solved, &mut self.held, &xtd);
+                j.gemm(-1.0, &self.phi, &self.solved, 1.0);
+                self.held = self.solved.nrows();
             }
             Projection::Svd(fac, keep) => {
                 let Some(u) = fac.u() else {
