@@ -5,12 +5,11 @@
 /// 64-byte block; from 64, the place in its 4096-byte page, which also undoes the growth of the
 /// functions before it. A name that matches nothing leaves that function unpinned, which
 /// `tests/unit/test_rust_gate.py` rejects.
-const FIT: [(u32, &str); 52] = [
+const FIT: [(u32, &str); 51] = [
     (48, "7problem*7Problem3new"),
     (32, "26extract_arguments_fastcall*9NoVarargs*Cs*_9symbfitrs"),
-    (48, "39ad_solve_lower_triangular_unchecked_mut"),
-    (48, "43solve_lower_triangular_vector_unchecked_mut"),
-    (48, "8Cholesky*5solve"),
+    (48, "39ad_solve_lower_triangular_unchecked_mutB1b_B1b_"),
+    (48, "39ad_solve_lower_triangular_unchecked_mut*5ConstKj1_"),
     (48, "6tr_mulB11_B11_"),
     (32, "6tr_mulB11_INtB13_5ConstKj1_"),
     (48, "9drop_glueNtNtCs*_9symbfitrs4tape5Bound"),

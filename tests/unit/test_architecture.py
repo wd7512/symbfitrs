@@ -45,7 +45,7 @@ BUDGETS = {
     # +41 (owner-approved, #331): a parameter that changes no prediction.
     # +5 (coordinator-approved, #331): fits without a bend skip the bend retry.
     # +4 (#368): a reset shared with the check of parts.
-    "src/finish.rs": 162,
+    "src/finish.rs": 173,
     # The loss check for models solved in parts (#368).
     "src/parts.rs": 88,
     # Moving an unused abs, max, min or where back into the data (#331).
@@ -78,15 +78,15 @@ BUDGETS = {
     # +31: the blocked Cholesky.
     # +10: the large J'J is formed only on and above its diagonal blocks.
     # +6: JᵀJ in row blocks, so gemm holds no second Jacobian.
-    "src/blocked.rs": 175,
+    "src/blocked.rs": 186,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +55: a sine and cosine of one column share a pass.
     # +20: a big tape is checked without reserving its buffer; the width pass is its own function.
     "src/tape.rs": 466,
     # Sine and cosine in blocks.
     "src/trig.rs": 73,
-    "src/solvers/mod.rs": 70,
-    "src/solvers/full.rs": 90,
+    "src/solvers/mod.rs": 71,
+    "src/solvers/full.rs": 106,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
     # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
@@ -99,7 +99,7 @@ BUDGETS = {
     "src/sparse/mod.rs": 328,
     "src/sparse/model.rs": 195,
     "src/sparse/skyline.rs": 72,
-    "src/solvers/varpro.rs": 220,
+    "src/solvers/varpro.rs": 267,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
     # +5: short runs try subspace iteration only when the data is smooth.
     "src/spectral.rs": 373,

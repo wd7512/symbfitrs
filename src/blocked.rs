@@ -163,11 +163,23 @@ impl Large {
     /// J = D − P D, with P the projector onto range(Φ).
     #[cold]
     #[inline(never)]
-    pub(crate) fn project(&self, phi: &DMatrix<f64>, d: &DMatrix<f64>, j: &mut DMatrix<f64>) {
+    pub(crate) fn project(
+        &self,
+        phi: &DMatrix<f64>,
+        d: &DMatrix<f64>,
+        j: &mut DMatrix<f64>,
+    ) -> Option<DMatrix<f64>> {
         j.copy_from(d);
         match self {
-            Large::Normal(l) => j.gemm(-1.0, phi, &solve(l, tr_mul(phi, d)), 1.0),
-            Large::LowRank(u) => j.gemm(-1.0, u, &tr_mul(u, d), 1.0),
+            Large::Normal(l) => {
+                let xtd = solve(l, tr_mul(phi, d));
+                j.gemm(-1.0, phi, &xtd, 1.0);
+                Some(xtd)
+            }
+            Large::LowRank(u) => {
+                j.gemm(-1.0, u, &tr_mul(u, d), 1.0);
+                None
+            }
         }
     }
 }

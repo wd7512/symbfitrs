@@ -167,3 +167,47 @@ def test_zeroed_peak_tails_keep_tiny_and_badly_scaled_answers(height, width):
     result = model.fit(x, model.predict(x, truth), p0=start)
     assert result.success
     np.testing.assert_allclose(result.params, truth, rtol=1e-6)
+
+
+def test_a_noisy_fit_keeps_its_last_step():
+    """Issue 414: stopping without the step that promises nothing left the parameters off."""
+    x = np.linspace(0.0, 5.0, 40)
+    y = 1.3 * (x + 1) ** 0.7 + 0.5 + 0.2 * np.sin(7.3 * np.arange(40) ** 2 + 1.0)
+    model = sf.compile("a*(x+1)^b + c", ["x"], ["a", "b", "c"])
+    result = model.fit(x, np.round(y, 6), p0=[1.625, 0.525, 0.625], budget_ms=1000)
+    # The least-squares optimum, from SciPy.
+    assert result.params == pytest.approx(
+        [1.0178643299310663, 0.7958156411054675, 0.8354861052128043], rel=5e-7
+    )
+
+
+def test_a_last_step_is_not_taken_past_the_edge_of_a_root():
+    x = np.linspace(0.1, 2, 30)
+    model = sf.compile("sqrt(c)*cos(x) + a*exp(-d*x)", ["x"], ["c", "a", "d"])
+    basis = np.linalg.qr(np.stack([np.cos(x), np.exp(-x), x * np.exp(-x)], axis=1))[0]
+    random = np.random.default_rng(2716)
+    edge = random.choice([0, 1, -1]) * 10.0 ** random.uniform(-9, -3)
+    a = random.uniform(0.3, 1.5)
+    noise = 10.0 ** random.uniform(-2, 0) * random.standard_normal(len(x))
+    y = edge * np.cos(x) + a * np.exp(-x) + noise - basis @ (basis.T @ noise)
+    fit = model.fit(x, y, p0=[2.0319914611110152e-07, 0.2854798982363398, 0.9783830261465573])
+    assert np.isfinite(model.predict(x, fit.params)).all()
+
+
+def test_a_last_step_does_not_give_zero_a_negative_power():
+    x = np.r_[0.0, np.linspace(0.1, 2, 29)]
+    positive = (x > 0).astype(float)
+    log_x = np.log(np.where(x > 0, x, 1.0))
+    model = sf.compile("a*x^b", ["x"], ["a", "b"])
+    random = np.random.default_rng(10)
+    flat = random.choice([0, 1, -1]) * 10.0 ** random.uniform(-9, -3)
+    a = random.uniform(0.3, 1.5)
+    random.uniform(-1, 1)
+    noise = 10.0 ** random.uniform(-2, 0) * random.standard_normal(len(x))
+    basis = np.linalg.qr(np.stack([positive, log_x * positive], axis=1))[0]
+    y = a * positive * (1 + flat * log_x) + noise - basis @ (basis.T @ noise)
+    start = [a * random.uniform(0.8, 1.2)]
+    random.uniform(0.8, 1.2)
+    start.append(10.0 ** random.uniform(-8, 0))
+    fit = model.fit(x, y, p0=start)
+    assert np.isfinite(model.predict(x, fit.params)).all()

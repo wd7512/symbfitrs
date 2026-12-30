@@ -3,6 +3,12 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## Unreleased
+
+- Fits of noisy data return the least-squares optimum again. 0.5.3 and 0.5.4 stopped one step
+  short, so parameters were off by up to 3e-5 relative (issue 414). One Cauchy-noise fit of the
+  362 in the noise suite still misses the strict 1e-6 target that 0.5.2 met.
+
 ## 0.5.4 (2026-12-30)
 
 Overall speed is level with 0.5.3. The gain is on large sparse-type and mid-size fits, sums of

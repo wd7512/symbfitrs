@@ -140,7 +140,7 @@ pub struct Problem {
     /// Not so when `sep`'s values read a linear parameter, which they are given as 0.
     reuse: bool,
     pub sep: Option<Tape>,
-    pub(crate) checks: (bool, bool, bool),
+    pub(crate) checks: (bool, bool, bool, bool),
 }
 
 impl Problem {

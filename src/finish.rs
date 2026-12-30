@@ -14,7 +14,7 @@ use crate::problem::Problem;
 use crate::solvers::core::Opts;
 use crate::solvers::Status;
 use crate::tape::Bin::{self, Le, Lt, Max, Min};
-use crate::tape::{Op, Program, Un};
+use crate::tape::{Bin::Pow, Op, Program, Un};
 use crate::tracker::Tracker;
 
 /// Whether any of `params` is inside an operation that `jump` picks out.
@@ -28,14 +28,21 @@ fn inside(model: &Program, params: &[usize], jump: fn(&Op) -> bool) -> bool {
     })
 }
 
-/// What `fit_checked` must know about `model`: whether a `linear` parameter is inside a jump,
-/// whether there is a square root, and whether there is a bend.
-pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, bool, bool) {
+/// What a fit of `model` must know: whether a `linear` parameter is inside a jump, whether there
+/// is a square root, whether there is a bend, and whether some operation has no value for some
+/// arguments, so that no point may be returned without evaluating it.
+pub(crate) fn checks(model: &Program, linear: &[usize]) -> (bool, bool, bool, bool) {
     let root = |op: &Op| matches!(op, Op::Un(Un::Sqrt, _));
     let jump = |op: &Op| matches!(op, Op::Un(Un::Step | Un::Sign | Un::Wrap, _));
     let bend = |op: &Op| matches!(op, Op::Un(Un::Abs, _) | Op::Bin(Max | Min | Lt | Le, ..));
+    let edge = |op: &Op| {
+        matches!(
+            op,
+            Op::Un(Un::Sqrt | Un::Log | Un::Asin | Un::Acos, _) | Op::Bin(Pow, ..)
+        )
+    };
     let any = |is: fn(&Op) -> bool| model.ops.iter().any(is);
-    (inside(model, linear, jump), any(root), any(bend))
+    (inside(model, linear, jump), any(root), any(bend), any(edge))
 }
 
 /// `fit_with`, then on with a fit that stopped too soon: at a wrong answer for a jump, or on
