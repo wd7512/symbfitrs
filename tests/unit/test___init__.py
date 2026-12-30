@@ -192,3 +192,22 @@ def test_a_last_step_is_not_taken_past_the_edge_of_a_root():
     y = edge * np.cos(x) + a * np.exp(-x) + noise - basis @ (basis.T @ noise)
     fit = model.fit(x, y, p0=[2.0319914611110152e-07, 0.2854798982363398, 0.9783830261465573])
     assert np.isfinite(model.predict(x, fit.params)).all()
+
+
+def test_a_last_step_does_not_give_zero_a_negative_power():
+    x = np.r_[0.0, np.linspace(0.1, 2, 29)]
+    positive = (x > 0).astype(float)
+    log_x = np.log(np.where(x > 0, x, 1.0))
+    model = sf.compile("a*x^b", ["x"], ["a", "b"])
+    random = np.random.default_rng(10)
+    flat = random.choice([0, 1, -1]) * 10.0 ** random.uniform(-9, -3)
+    a = random.uniform(0.3, 1.5)
+    random.uniform(-1, 1)
+    noise = 10.0 ** random.uniform(-2, 0) * random.standard_normal(len(x))
+    basis = np.linalg.qr(np.stack([positive, log_x * positive], axis=1))[0]
+    y = a * positive * (1 + flat * log_x) + noise - basis @ (basis.T @ noise)
+    start = [a * random.uniform(0.8, 1.2)]
+    random.uniform(0.8, 1.2)
+    start.append(10.0 ** random.uniform(-8, 0))
+    fit = model.fit(x, y, p0=start)
+    assert np.isfinite(model.predict(x, fit.params)).all()

@@ -910,7 +910,7 @@ pub fn compile(
     let spectral = crate::spectral::detect(&model, n);
     let shape = crate::shape_start::detect(&model, variables.len(), n);
     Ok(Compiled {
-        checks: crate::finish::checks(&model, &linear, n),
+        checks: crate::finish::checks(&model, &linear),
         f: model,
         shape,
         fj: Arc::new(g.program(&fj_out)),
