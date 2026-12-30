@@ -34,6 +34,10 @@ impl Lsq for FullLsq<'_> {
         prob.jacobian(x.as_slice(), j);
         Ok(true)
     }
+    fn keep(&mut self, x: &DVector<f64>, sse: f64) -> bool {
+        self.tr.record(x.as_slice(), sse);
+        true
+    }
 }
 
 /// Run `inner` in optimised space, with `cols[c]` the transform of solver
@@ -74,6 +78,10 @@ impl Lsq for Transformed<'_> {
     }
     fn accept(&mut self) {
         self.inner.accept();
+    }
+    fn keep(&mut self, x: &DVector<f64>, sse: f64) -> bool {
+        let theta = phys(self.cols, x);
+        crate::tracker::valid_trial(self.cols, theta.as_slice()) && self.inner.keep(&theta, sse)
     }
     fn jacobian(&mut self, x: &DVector<f64>, j: &mut DMatrix<f64>) -> Res<bool> {
         let ok = self.inner.jacobian(&phys(self.cols, x), j)?;
