@@ -47,6 +47,7 @@ def _finite(value):
 # Large single fits for the memory scenarios: the data's x for n points and its clean signal.
 # Both are built here with numpy alone: no large file is read into the peak that is measured,
 # and the build under test has no hand in its own data.
+PEAKS = 400
 LARGE = {
     "decay": (
         lambda n: np.linspace(0.0, 5.0, n),
@@ -58,7 +59,18 @@ LARGE = {
     ),
     "sine": (lambda n: np.linspace(0.0, 10.0, n), lambda t: 1.5 * np.sin(6.0 * t + 0.6) + 0.2),
     "dose": (lambda n: np.linspace(-2.0, 6.0, n), lambda x: 1 / (1 + np.exp(-1.7 * (x - 2.0)))),
+    "peaks": (lambda n: np.linspace(0.0, PEAKS, n), lambda x: _peaks(x)),
 }
+
+
+def _peaks(x):
+    """PEAKS narrow Gaussians of known centres one apart, each summed only near its own."""
+    y = np.zeros_like(x)
+    for i in range(PEAKS):
+        near = slice(*np.searchsorted(x, (i - 1, i + 2)))
+        height, width = 0.5 + 1.5 * (i * 0.618 % 1), 0.04 + 0.03 * (i * 0.414 % 1)
+        y[near] += height * np.exp(-(((x[near] - i - 0.5) / width) ** 2))
+    return y
 
 
 def _pixels(side):

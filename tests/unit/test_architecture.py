@@ -81,7 +81,8 @@ BUDGETS = {
     "src/blocked.rs": 186,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +55: a sine and cosine of one column share a pass.
-    "src/tape.rs": 446,
+    # +20: a big tape is checked without reserving its buffer; the width pass is its own function.
+    "src/tape.rs": 466,
     # Sine and cosine in blocks.
     "src/trig.rs": 73,
     "src/solvers/mod.rs": 71,
