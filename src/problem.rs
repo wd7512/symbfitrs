@@ -26,15 +26,14 @@ fn weighted_difference(a: f64, b: f64, w: f64) -> f64 {
 pub struct Tape(pub(crate) Arc<Program>, Option<Bound>);
 
 impl Tape {
-    // Lazy binding cannot return a layout error to the caller. Bind eagerly only
-    // when the worst case (every op holds a full column) could exceed the limit.
+    // Binding is lazy: its buffer can be many gigabytes, and a sparse fit never needs it. It
+    // cannot return a layout error to the caller, so check here when the worst case (every op
+    // holds a full column) could exceed the limit.
     fn new(prog: &Arc<Program>, x: &[Vec<f64>], m: usize, p: usize) -> Result<Self, String> {
-        let bound = if prog.ops.len().saturating_mul(m) > crate::tape::MAX_SLOTS {
-            Some(Bound::new(prog.clone(), x, m, p)?)
-        } else {
-            None
-        };
-        Ok(Self(prog.clone(), bound))
+        if prog.ops.len().saturating_mul(m) > crate::tape::MAX_SLOTS {
+            Bound::checked(prog.clone(), x, m, p, false)?;
+        }
+        Ok(Self(prog.clone(), None))
     }
 
     fn get(&mut self, x: &[Vec<f64>], m: usize, p: usize) -> &mut Bound {
@@ -488,6 +487,18 @@ mod tests {
 
     /// Derivatives taken from the values the split tape already holds equal a fresh full pass
     /// of the unsplit tape, bit for bit, whatever was evaluated in between.
+    #[test]
+    fn a_big_tape_is_checked_but_not_bound_until_used() {
+        // 5,000 ops on 500,000 points could pass the buffer limit if each held a column.
+        let terms: Vec<String> = (0..1000).map(|i| format!("exp(-a*(x - {i}))")).collect();
+        let c = crate::expr::compile(&terms.join(" + "), &["x".into()], None).unwrap();
+        let problem = |m: usize| Problem::new(&c, vec![vec![1.0; m]], vec![1.0; m], None);
+        let prob = problem(500_000).unwrap();
+        assert!(prob.f.1.is_none() && prob.fj.1.is_none());
+        // Layouts over the limit are still refused at once.
+        assert!(problem(4_000_000).err().unwrap().contains("31-bit"));
+    }
+
     #[test]
     #[allow(clippy::too_many_lines)]
     fn split_tape_derivatives_match_the_whole_tape() {

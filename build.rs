@@ -17,7 +17,7 @@ const FIT: [(u32, &str); 52] = [
     (48, "9drop_glueNtNtCs*_9symbfitrs7problem7Problem"),
     (0, "7solvers4core5solve*6varpro6VarPro"),
     (1248, "5Bound11output_into"),
-    (32, "5Bound3new"),
+    (32, "5Bound7checked"),
     (48, "5Bound3run"),
     (48, "7tracker*7Tracker6record"),
     (16, "7Problem16separable_target"),

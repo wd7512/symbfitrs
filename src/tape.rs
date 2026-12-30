@@ -375,6 +375,38 @@ fn run_one(buf: &mut [f64], ins: Instr, theta: &[f64], m: usize) {
     }
 }
 
+type Shapes = (Vec<usize>, Vec<bool>, Vec<usize>);
+
+/// Each register's width, whether it depends on a parameter, and the last op to read it.
+fn shapes(prog: &Program, columns: usize, m: usize, n_params: usize) -> Result<Shapes, String> {
+    let n = prog.ops.len();
+    let mut width = vec![1usize; n];
+    let mut is_dyn = vec![false; n];
+    let mut last = vec![usize::MAX; n];
+    for (i, op) in prog.ops.iter().enumerate() {
+        match *op {
+            Op::Var(j) => {
+                if j as usize >= columns {
+                    return Err(format!("var {j} but only {columns} data columns"));
+                }
+                width[i] = m;
+            }
+            Op::Param(j) => {
+                if j as usize >= n_params {
+                    return Err(format!("param {j} out of range (p = {n_params})"));
+                }
+                is_dyn[i] = true;
+            }
+            _ => op.visit_args(|r| {
+                last[r as usize] = i;
+                width[i] = width[i].max(width[r as usize]);
+                is_dyn[i] |= is_dyn[r as usize];
+            }),
+        }
+    }
+    Ok((width, is_dyn, last))
+}
+
 impl Bound {
     /// Bind `prog` to data columns (each of length `m`); `n_params` checks parameter indices.
     pub fn new(
@@ -383,36 +415,38 @@ impl Bound {
         m: usize,
         n_params: usize,
     ) -> Result<Bound, String> {
+        let bound = Self::checked(prog, vars, m, n_params, true)?;
+        Ok(bound.expect("asked to bind"))
+    }
+
+    /// Make every check of [`Bound::new`], then bind only if asked: the buffer can be
+    /// gigabytes.
+    pub(crate) fn checked(
+        prog: Arc<Program>,
+        vars: &[Vec<f64>],
+        m: usize,
+        n_params: usize,
+        bind: bool,
+    ) -> Result<Option<Bound>, String> {
         let n = prog.ops.len();
-        let mut width = vec![1usize; n];
-        let mut is_dyn = vec![false; n];
-        let mut last = vec![usize::MAX; n];
-        for (i, op) in prog.ops.iter().enumerate() {
-            match *op {
-                Op::Var(j) => {
-                    if j as usize >= vars.len() {
-                        return Err(format!("var {j} but only {} data columns", vars.len()));
-                    }
-                    width[i] = m;
-                }
-                Op::Param(j) => {
-                    if j as usize >= n_params {
-                        return Err(format!("param {j} out of range (p = {n_params})"));
-                    }
-                    is_dyn[i] = true;
-                }
-                _ => op.visit_args(|r| {
-                    last[r as usize] = i;
-                    width[i] = width[i].max(width[r as usize]);
-                    is_dyn[i] |= is_dyn[r as usize];
-                }),
-            }
-        }
+        let (width, is_dyn, last) = shapes(&prog, vars.len(), m, n_params)?;
         let with = pairs(&prog, &width, &is_dyn);
         let (off, total) = offsets(&prog, &width, &is_dyn, &with, last);
         // Operand offsets use 31 bits. Reject oversized layouts before narrowing or allocating.
         if total > MAX_SLOTS {
             return Err("expression tape exceeds the 31-bit buffer limit".into());
+        }
+        for o in &prog.outputs {
+            let n = o.len();
+            if n != 1 && n != m {
+                return Err(format!("output has {n} registers, expected 1 or {m}"));
+            }
+            if n > 1 && o.iter().any(|&r| width[r as usize] != 1) {
+                return Err("row-wise outputs must be scalar registers".into());
+            }
+        }
+        if !bind {
+            return Ok(None);
         }
         let mut bound = Bound {
             program: prog,
@@ -441,8 +475,7 @@ impl Bound {
                 }
             }
         }
-        bound.validate_outputs()?;
-        Ok(bound)
+        Ok(Some(bound))
     }
 
     /// Decodes dynamic op `i`. A sine or cosine paired with op `j` computes both if it is
@@ -458,19 +491,6 @@ impl Bound {
         }
         self.instrs.push(ins);
         self.at.push(i);
-    }
-
-    fn validate_outputs(&self) -> Result<(), String> {
-        for o in &self.program.outputs {
-            let (n, m) = (o.len(), self.m);
-            if n != 1 && n != m {
-                return Err(format!("output has {n} registers, expected 1 or {m}"));
-            }
-            if o.len() > 1 && o.iter().any(|&r| self.width[r as usize] != 1) {
-                return Err("row-wise outputs must be scalar registers".into());
-            }
-        }
-        Ok(())
     }
 
     pub fn n_dynamic_ops(&self) -> usize {
