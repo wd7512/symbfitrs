@@ -402,8 +402,8 @@ def test_the_exception_covers_one_build_one_family_and_one_recorded_failure():
     assert judged(family, 0.984) == "fail"
     assert judged("family/nist", 0.987) == "fail"
 
-    entry = {"runtime": build, "head_sha": one_off["failed_head"], "mode": "accuracy"}
+    entry = {"runtime": build, "time": one_off["failed_at"], "mode": "accuracy"}
     entry |= {"stage": "ltc", "result": "fail", "test": "non_regression"}
     assert ledger.failed([entry], build, "accuracy", "ltc") is None
-    again = entry | {"head_sha": "a later head"}
+    again = entry | {"time": "2099-01-01T00:00:00Z"}  # the same head failing once more
     assert ledger.failed([entry, again], build, "accuracy", "ltc") == again

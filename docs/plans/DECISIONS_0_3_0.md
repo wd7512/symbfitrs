@@ -337,5 +337,6 @@ failed on one line: the `stringer2019` family read 0.9879 (M 1.0017 over 8 runne
 passed), a real 1.2% on 22 double-Gaussian fits whose cause is not established.
 
 1. For that build only, the family's line is 0.985 instead of 0.99.
-2. Its recorded failure does not stop one more run. A failure of that run stands.
+2. Its one recorded failure (ledger entry of 2026-12-30T12:45:47Z) does not stop one more run. A
+   failure of that run stands.
 3. Nothing else changes, and nothing carries to another build. The entry goes once PR 420 merges.

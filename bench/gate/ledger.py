@@ -29,10 +29,7 @@ def read(path: Path) -> list[dict]:
 def excused(entry: dict) -> bool:
     """The one recorded failure that policy.toml's exception sets aside."""
     one_off = POLICY["exception"]
-    return (entry.get("runtime"), entry.get("head_sha")) == (
-        one_off["runtime"],
-        one_off["failed_head"],
-    )
+    return (entry.get("runtime"), entry.get("time")) == (one_off["runtime"], one_off["failed_at"])
 
 
 def failed(entries: list[dict], runtime: str, mode: str, stage: str) -> dict | None:
