@@ -44,44 +44,44 @@ index 81151a8b..7253218f 100644
                      )
                  controller.cleanup()
 diff --git a/fitbenchmarking/parsing/mantiddev_parser.py b/fitbenchmarking/parsing/mantiddev_parser.py
-index 508bb500..84befbb2 100644
+index 508bb500..ffc08f83 100644
 --- a/fitbenchmarking/parsing/mantiddev_parser.py
 +++ b/fitbenchmarking/parsing/mantiddev_parser.py
 @@ -40,6 +40,9 @@ class MantidDevParser(FitbenchmarkParser):
          Sets any additional info for a fitting problem.
          """
          super()._set_additional_info()
-+        self.fitting_problem.additional_info["mantid_equation"] = (
++        self.fitting_problem.additional_info["function_string"] = (
 +            self._entries["function"]
 +        )
  
      def _dense_jacobian(self) -> Callable | None:
          """
 diff --git a/fitbenchmarking/utils/options.py b/fitbenchmarking/utils/options.py
-index f616ef07..67ad22a7 100644
+index f616ef07..48f7468b 100644
 --- a/fitbenchmarking/utils/options.py
 +++ b/fitbenchmarking/utils/options.py
-@@ -196,6 +196,7 @@ class Options:
+@@ -195,6 +195,7 @@ class Options:
+         "scipy_ls": ["lm-scipy", "trf", "dogbox"],
          "scipy_leastsq": ["lm-leastsq"],
          "scipy_go": ["differential_evolution", "shgo", "dual_annealing"],
-         "theseus": ["Levenberg_Marquardt", "Gauss-Newton"],
 +        "symbfitrs": ["symbfitrs-default", "symbfitrs-converge"],
+         "theseus": ["Levenberg_Marquardt", "Gauss-Newton"],
      }
      VALID_FITTING = {
-         "algorithm_type": [
-@@ -239,6 +240,7 @@ class Options:
+@@ -238,6 +239,7 @@ class Options:
+             "scipy_ls",
              "scipy_leastsq",
              "scipy_go",
-             "theseus",
 +            "symbfitrs",
+             "theseus",
          ],
          "jac_method": [
-             "best_available",
-@@ -338,6 +340,7 @@ class Options:
-     }
- 
-     DEFAULT_MINIMIZERS = {
+@@ -458,6 +460,7 @@ class Options:
+         "scipy_ls": ["lm-scipy", "trf", "dogbox"],
+         "scipy_leastsq": ["lm-leastsq"],
+         "scipy_go": ["differential_evolution", "dual_annealing"],
 +        "symbfitrs": ["symbfitrs-default", "symbfitrs-converge"],
-         "aoclda": [
-             "gn",
-             "gn_reg",
+         "theseus": ["Levenberg_Marquardt", "Gauss-Newton"],
+     }
+     DEFAULT_FITTING = {
