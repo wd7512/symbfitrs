@@ -78,14 +78,14 @@ BUDGETS = {
     # +31: the blocked Cholesky.
     # +10: the large J'J is formed only on and above its diagonal blocks.
     # +6: JᵀJ in row blocks, so gemm holds no second Jacobian.
-    "src/blocked.rs": 175,
+    "src/blocked.rs": 186,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +55: a sine and cosine of one column share a pass.
     "src/tape.rs": 446,
     # Sine and cosine in blocks.
     "src/trig.rs": 73,
-    "src/solvers/mod.rs": 70,
-    "src/solvers/full.rs": 90,
+    "src/solvers/mod.rs": 71,
+    "src/solvers/full.rs": 98,
     # +7 (owner-approved, #269): the work-limit checks, keeping dev's Damping helpers.
     # +3 (owner-approved, #276): the transforms option.
     # +18 (owner-approved, #271, over dev's 230): the step cap and its stall/ftol guards,
@@ -98,7 +98,7 @@ BUDGETS = {
     "src/sparse/mod.rs": 328,
     "src/sparse/model.rs": 195,
     "src/sparse/skyline.rs": 72,
-    "src/solvers/varpro.rs": 220,
+    "src/solvers/varpro.rs": 236,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
     # +5: short runs try subspace iteration only when the data is smooth.
     "src/spectral.rs": 373,

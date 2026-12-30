@@ -49,7 +49,7 @@ pub struct VarPro<'a> {
     dnl: DMatrix<f64>,
     trial: Option<Proj>,
     current: Option<Proj>,
-    /// (ΦᵀΦ)⁻¹Φᵀ D of the last Jacobian, on the normal path.
+    /// (ΦᵀΦ)⁻¹Φᵀ D of the last Jacobian, on the normal paths.
     xtd: Option<DMatrix<f64>>,
 }
 
@@ -206,15 +206,13 @@ impl Lsq for VarPro<'_> {
         let (Some(xtd), Some(cur)) = (&self.xtd, &self.current) else {
             return false;
         };
-        let nonlin = &self.prob.nonlin;
-        let delta = DVector::from_fn(beta.len(), |i, _| beta[i] - self.theta[nonlin[i]]);
-        let alpha = &cur.alpha - xtd * delta;
         let mut theta = self.theta.clone();
-        for (&i, &b) in nonlin.iter().zip(beta.iter()) {
-            theta[i] = b;
-        }
-        for (&i, &a) in self.prob.lin.iter().zip(alpha.iter()) {
-            theta[i] = a;
+        let nonlin = &self.prob.nonlin;
+        let delta = beta - DVector::from_fn(beta.len(), |i, _| theta[nonlin[i]]);
+        let alpha = &cur.alpha - xtd * delta;
+        let kept = beta.iter().chain(alpha.iter());
+        for (&i, &v) in nonlin.iter().chain(&self.prob.lin).zip(kept) {
+            theta[i] = v;
         }
         self.tr.record(&theta, sse);
         true
@@ -239,7 +237,7 @@ impl Lsq for VarPro<'_> {
         prob.jacobian_nonlinear(theta, &mut self.dnl);
         // J = D − Φ (ΦᵀΦ)⁻¹Φᵀ D on the normal path, D − U (UᵀD) on the SVD path.
         match &cur.projection {
-            Projection::Large(large) => large.project(&self.phi, &self.dnl, j),
+            Projection::Large(large) => self.xtd = large.project(&self.phi, &self.dnl, j),
             Projection::Normal(chol) => {
                 let xtd = chol.solve(&self.phi.tr_mul(&self.dnl));
                 j.copy_from(&self.dnl);

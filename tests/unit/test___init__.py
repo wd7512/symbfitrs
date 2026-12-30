@@ -173,7 +173,9 @@ def test_a_noisy_fit_keeps_its_last_step():
     """Issue 414: stopping without the step that promises nothing left the parameters off."""
     x = np.linspace(0.0, 5.0, 40)
     y = 1.3 * (x + 1) ** 0.7 + 0.5 + 0.2 * np.sin(7.3 * np.arange(40) ** 2 + 1.0)
-    model = symbfitrs.compile("a*(x+1)^b + c", ["x"], ["a", "b", "c"])
+    model = sf.compile("a*(x+1)^b + c", ["x"], ["a", "b", "c"])
     result = model.fit(x, np.round(y, 6), p0=[1.625, 0.525, 0.625], budget_ms=1000)
     # The least-squares optimum, from SciPy.
-    assert result.params == pytest.approx([1.0178643299310663, 0.7958156411054675, 0.8354861052128043], rel=5e-7)
+    assert result.params == pytest.approx(
+        [1.0178643299310663, 0.7958156411054675, 0.8354861052128043], rel=5e-7
+    )
