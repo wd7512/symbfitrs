@@ -395,14 +395,42 @@ pub(crate) fn zero_tails(columns: &mut [f64], m: usize) {
         if !sample.any(|v| v.abs() < TINY && *v != 0.0) {
             continue;
         }
-        let largest = column.iter().fold(0.0_f64, |big, v| big.max(v.abs()));
-        let cut = TINY.min(f64::EPSILON * largest);
-        for v in column {
-            if v.abs() < cut {
-                *v = 0.0;
+        // From a value of TINY / EPSILON on, the cut is TINY whatever else the column holds.
+        let mut largest = 0.0;
+        for block in column.chunks(64) {
+            largest = larger(largest, largest_of(block));
+            if largest >= TINY / f64::EPSILON {
+                break;
             }
         }
+        let cut = TINY.min(f64::EPSILON * largest);
+        for v in column {
+            *v = if v.abs() < cut { 0.0 } else { *v };
+        }
     }
+}
+
+/// A comparison, not `f64::max`: one instruction, and a NaN is skipped all the same.
+fn larger(big: f64, v: f64) -> f64 {
+    if v > big {
+        v
+    } else {
+        big
+    }
+}
+
+/// The largest magnitude, four at a time and without branches, so that it uses vector
+/// instructions.
+fn largest_of(values: &[f64]) -> f64 {
+    let mut largest = [0.0_f64; 4];
+    let (fours, rest) = values.as_chunks::<4>();
+    for four in fours {
+        for (big, v) in largest.iter_mut().zip(four) {
+            *big = larger(*big, v.abs());
+        }
+    }
+    let rest = rest.iter().fold(0.0, |big, v| larger(big, v.abs()));
+    largest.into_iter().fold(rest, larger)
 }
 
 /// Evaluate output 0 of `prog` with every register in float32, returned promoted to float64. Data,
@@ -579,6 +607,17 @@ mod tests {
             columns,
             [1.0, 0.0, 0.0, 1e-100, 1e-170, 1e-180, 0.0, -1e-185]
         );
+    }
+
+    #[test]
+    fn a_large_value_late_in_a_long_column_still_sets_the_cut() {
+        // 1e-170 is below rounding next to 1, but not next to 1e-160 alone.
+        for (last, want) in [(1.0, 0.0), (1e-160, 1e-170)] {
+            let mut column = [1e-170; 201];
+            column[200] = last;
+            zero_tails(&mut column, 201);
+            assert_eq!((column[0], column[200]), (want, last));
+        }
     }
 
     #[test]
