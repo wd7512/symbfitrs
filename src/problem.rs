@@ -395,42 +395,23 @@ pub(crate) fn zero_tails(columns: &mut [f64], m: usize) {
         if !sample.any(|v| v.abs() < TINY && *v != 0.0) {
             continue;
         }
-        // From a value of TINY / EPSILON on, the cut is TINY whatever else the column holds.
-        let mut largest = 0.0;
-        for block in column.chunks(64) {
-            largest = larger(largest, largest_of(block));
-            if largest >= TINY / f64::EPSILON {
+        // A vector maximum that stops at TINY / EPSILON, from where on the cut is TINY.
+        let larger = |big: f64, v: &f64| if v.abs() > big { v.abs() } else { big };
+        let (fours, rest) = column.as_chunks::<4>();
+        let mut largest = [rest.iter().fold(0.0, larger); 4];
+        for block in fours.chunks(16) {
+            for four in block {
+                largest = std::array::from_fn(|i| larger(largest[i], &four[i]));
+            }
+            if largest.iter().any(|&big| big >= TINY / f64::EPSILON) {
                 break;
             }
         }
-        let cut = TINY.min(f64::EPSILON * largest);
+        let cut = TINY.min(f64::EPSILON * largest.into_iter().fold(0.0, f64::max));
         for v in column {
             *v = if v.abs() < cut { 0.0 } else { *v };
         }
     }
-}
-
-/// A comparison, not `f64::max`: one instruction, and a NaN is skipped all the same.
-fn larger(big: f64, v: f64) -> f64 {
-    if v > big {
-        v
-    } else {
-        big
-    }
-}
-
-/// The largest magnitude, four at a time and without branches, so that it uses vector
-/// instructions.
-fn largest_of(values: &[f64]) -> f64 {
-    let mut largest = [0.0_f64; 4];
-    let (fours, rest) = values.as_chunks::<4>();
-    for four in fours {
-        for (big, v) in largest.iter_mut().zip(four) {
-            *big = larger(*big, v.abs());
-        }
-    }
-    let rest = rest.iter().fold(0.0, |big, v| larger(big, v.abs()));
-    largest.into_iter().fold(rest, larger)
 }
 
 /// Evaluate output 0 of `prog` with every register in float32, returned promoted to float64. Data,
