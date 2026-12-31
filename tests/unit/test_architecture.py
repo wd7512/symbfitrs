@@ -78,8 +78,8 @@ BUDGETS = {
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
     # +23 (#291): routes large fits to the kernels in blocked.rs.
     # +7: large normal equations are factorised by blocks.
-    # +4: the basis and its QR are asked for before they are made (#427).
-    "src/linalg.rs": 378,
+    # +8: the basis and its QR are asked for before they are made, the QR out of line (#427).
+    "src/linalg.rs": 382,
     # +31: the blocked Cholesky.
     # +10: the large J'J is formed only on and above its diagonal blocks.
     # +6: JᵀJ in row blocks, so gemm holds no second Jacobian.

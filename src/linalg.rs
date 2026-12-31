@@ -44,8 +44,7 @@ pub(crate) fn factor_with(
         return None;
     }
     let (s, v, g, basis) = if m > n {
-        crate::room::require(a.len());
-        let qr = a.clone().qr();
+        let qr = tall_qr(a);
         let r = qr.r();
         // Values too large to square overflow the QR, and an SVD of what is left never
         // converges. Small fits lose no time there, so only large ones look.
@@ -84,6 +83,13 @@ pub(crate) fn factor_with(
         smax,
         tol,
     })
+}
+
+/// Kept out of line: beside the factorisation, the memory check slowed all of `factor_with`.
+#[inline(never)]
+fn tall_qr(a: &DMatrix<f64>) -> QR<f64, Dyn, Dyn> {
+    crate::room::require(a.len());
+    a.clone().qr()
 }
 
 fn plain_svd(a: &DMatrix<f64>) -> Option<ThinSvd> {
