@@ -247,9 +247,8 @@ struct StartCtx<'a> {
 }
 
 impl StartCtx<'_> {
-    /// Fit one start under `deadline`: structural estimators first, then the solver.
-    fn run(&self, prob: &mut Problem, theta0: Vec<f64>, deadline: Option<Instant>) -> FitResult {
-        let mut theta0 = theta0;
+    /// Improve `theta0` with the structural estimators.
+    fn estimate(&self, prob: &mut Problem, theta0: &mut Vec<f64>, deadline: Option<Instant>) {
         if self.physical {
             if let (Some((sx, sy)), Some(det)) = (self.spec.as_ref(), &self.c.spectral) {
                 let start = crate::spectral::Start {
@@ -258,23 +257,35 @@ impl StartCtx<'_> {
                     xy: (sx.as_slice(), sy.as_slice()),
                     deadline,
                 };
-                crate::spectral::apply(prob, &mut theta0, start);
+                crate::spectral::apply(prob, theta0, start);
             }
-            try_tanh_start(prob, &mut theta0, self.opts, self.tanh, deadline);
+            try_tanh_start(prob, theta0, self.opts, self.tanh, deadline);
             crate::shape_start::staged_start(
                 self.c,
                 prob,
-                &mut theta0,
+                theta0,
                 self.opts,
                 self.expired.or(deadline),
             );
         }
+    }
+
+    /// Fit one start under `deadline`: structural estimators first, then the solver.
+    fn run(&self, prob: &mut Problem, theta0: Vec<f64>, deadline: Option<Instant>) -> FitResult {
+        let mut theta0 = theta0;
+        // The estimators allocate too, so their failures end this fit like the solver's.
+        let estimated = catch_unwind(AssertUnwindSafe(|| {
+            self.estimate(prob, &mut theta0, deadline)
+        }));
         let mut tr = new_tracker(self.options, deadline, prob.inv_scale);
-        let status = catch_unwind(AssertUnwindSafe(|| match self.opts {
-            Some(opts) => fit_true(prob, &theta0, &mut tr, opts),
-            None => fit(prob, &theta0, &mut tr),
-        }))
-        .unwrap_or_else(crate::room::failed);
+        let status = estimated
+            .and_then(|()| {
+                catch_unwind(AssertUnwindSafe(|| match self.opts {
+                    Some(opts) => fit_true(prob, &theta0, &mut tr, opts),
+                    None => fit(prob, &theta0, &mut tr),
+                }))
+            })
+            .unwrap_or_else(crate::room::failed);
         let (message, reason) = match &status {
             Status::Failure(m) => (m.clone(), ""),
             Status::Converged => (String::new(), tr.reason),

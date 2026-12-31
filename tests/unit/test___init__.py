@@ -1,6 +1,8 @@
 """Each stopping criterion can be driven and reported on its own."""
 
 import dataclasses
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -241,3 +243,33 @@ def test_a_dense_fit_runs_when_memory_allows_and_says_so_when_not():
     assert short.status == "failure"
     assert short.message.startswith("not enough memory")
     assert enough.status == "max_nfev"
+
+
+TANH_OUT_OF_MEMORY = """
+import resource
+import numpy as np
+import symbfitrs as sf
+
+names = [f"w{i}" for i in range(59)] + ["s"]
+inputs = [f"x{i}" for i in range(59)]
+expr = "s*tanh(" + " + ".join(f"w{i}*x{i}" for i in range(59)) + ")"
+model = sf.compile(expr, variables=inputs, params=names)
+x = list(np.ones((59, 300_000)))
+with open("/proc/self/status") as status:
+    used = int(status.read().split("VmSize:")[1].split()[0]) * 1024
+resource.setrlimit(resource.RLIMIT_AS, (used + (600 << 20), resource.RLIM_INFINITY))
+result = model.fit(x, x[0], budget_ms=60_000, max_nfev=2)
+print(result.status, result.message)
+"""
+
+
+def test_an_estimator_out_of_memory_fails_the_fit_not_the_process():
+    """Issue 427: the tanh start runs before the solver and reports the same way. It needs a
+    fresh process, where the memory left is what the limit says."""
+    pytest.importorskip("resource")
+    if not Path("/proc/self/status").exists():
+        pytest.skip("needs /proc to set the limit")
+    run = subprocess.run(
+        [sys.executable, "-c", TANH_OUT_OF_MEMORY], capture_output=True, text=True, timeout=300
+    )
+    assert run.stdout.startswith("failure not enough memory"), run.stderr

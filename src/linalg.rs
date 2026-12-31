@@ -178,8 +178,16 @@ impl Factor {
     /// The left singular vectors U, formed only when a projected Jacobian needs them.
     pub fn u(&self) -> Option<DMatrix<f64>> {
         match self.basis.as_ref()? {
-            Basis::Tall(qr, ur) => Some(qr.q() * ur),
-            Basis::Wide(u) => Some(u.clone()),
+            Basis::Tall(qr, ur) => {
+                crate::room::require(qr.qr_internal().len());
+                let q = qr.q();
+                crate::room::require(q.nrows() * ur.ncols());
+                Some(q * ur)
+            }
+            Basis::Wide(u) => {
+                crate::room::require(u.len());
+                Some(u.clone())
+            }
         }
     }
 

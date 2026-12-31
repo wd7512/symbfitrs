@@ -284,6 +284,7 @@ impl Lsq for VarPro<'_> {
                 let u = if keep.len() == u.ncols() {
                     u
                 } else {
+                    crate::room::require(u.nrows() * keep.len());
                     u.select_columns(keep)
                 };
                 let utd = u.tr_mul(&self.dnl);

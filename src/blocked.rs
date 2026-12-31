@@ -26,6 +26,7 @@ fn tr_mul(a: &DMatrix<f64>, b: &DMatrix<f64>) -> DMatrix<f64> {
     if b.ncols() < PROBE {
         a.tr_mul(b)
     } else {
+        crate::room::require(a.len());
         a.transpose() * b
     }
 }
@@ -97,6 +98,7 @@ pub(crate) fn compress(
     cap: usize,
 ) -> Option<(DMatrix<f64>, DMatrix<f64>)> {
     let (m, n) = a.shape();
+    crate::room::require(a.len());
     let mut rest = a.clone();
     let mut q = crate::room::zeros(m, cap);
     let mut b = DMatrix::zeros(cap, n);
@@ -110,6 +112,7 @@ pub(crate) fn compress(
             }
         }
         if norm <= tol || rank == n {
+            crate::room::require(m * rank);
             return Some((
                 q.columns(0, rank).into_owned(),
                 b.rows(0, rank).into_owned(),
@@ -237,7 +240,9 @@ fn low_rank_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<(DVector<f64>, Lar
     let mut z = DVector::zeros(q.ncols());
     fac.solve_with_g(&mut z);
     let keep: Vec<_> = (0..fac.s.len()).filter(|&i| fac.s[i] > fac.tol).collect();
-    let u = q * fac.wide_basis()?.select_columns(&keep);
+    let small = fac.wide_basis()?.select_columns(&keep);
+    crate::room::require(q.nrows() * small.ncols());
+    let u = q * small;
     Some((p * z, Large::LowRank(u)))
 }
 

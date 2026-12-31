@@ -73,16 +73,18 @@ BUDGETS = {
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
     # +2 (owner-approved, #294): transforms only when present; transformed starts checked first.
     # +9 (coordinator-approved): fit_queue, which loads each job's data when it starts.
-    "src/driver.rs": 409,
+    # +1: the estimators report an allocation that fails too (#427).
+    "src/driver.rs": 410,
     # +2 (#350): Jacobi works on the few rows of a pivoted QR that count.
     # +23 (#291): routes large fits to the kernels in blocked.rs.
     # +7: large normal equations are factorised by blocks.
-    "src/linalg.rs": 374,
+    # +4: the basis and its QR are asked for before they are made (#427).
+    "src/linalg.rs": 378,
     # +31: the blocked Cholesky.
     # +10: the large J'J is formed only on and above its diagonal blocks.
     # +6: JᵀJ in row blocks, so gemm holds no second Jacobian.
-    # +1: asking for J's transpose before making it (#427).
-    "src/blocked.rs": 187,
+    # +6: large copies are asked for before they are made (#427).
+    "src/blocked.rs": 192,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +55: a sine and cosine of one column share a pass.
     # +20: a big tape is checked without reserving its buffer; the width pass is its own function.
@@ -103,7 +105,8 @@ BUDGETS = {
     "src/sparse/mod.rs": 328,
     "src/sparse/model.rs": 195,
     "src/sparse/skyline.rs": 72,
-    "src/solvers/varpro.rs": 267,
+    # +1: the basis of a rank-deficient Φ, asked for first (#427).
+    "src/solvers/varpro.rs": 268,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
     # +5: short runs try subspace iteration only when the data is smooth.
     "src/spectral.rs": 373,
