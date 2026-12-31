@@ -395,12 +395,21 @@ pub(crate) fn zero_tails(columns: &mut [f64], m: usize) {
         if !sample.any(|v| v.abs() < TINY && *v != 0.0) {
             continue;
         }
-        let largest = column.iter().fold(0.0_f64, |big, v| big.max(v.abs()));
-        let cut = TINY.min(f64::EPSILON * largest);
-        for v in column {
-            if v.abs() < cut {
-                *v = 0.0;
+        // A vector maximum that stops at TINY / EPSILON, from where on the cut is TINY.
+        let larger = |big: f64, v: &f64| if v.abs() > big { v.abs() } else { big };
+        let (fours, rest) = column.as_chunks::<4>();
+        let mut largest = [rest.iter().fold(0.0, larger); 4];
+        for block in fours.chunks(16) {
+            for four in block {
+                largest = std::array::from_fn(|i| larger(largest[i], &four[i]));
             }
+            if largest.iter().any(|&big| big >= TINY / f64::EPSILON) {
+                break;
+            }
+        }
+        let cut = TINY.min(f64::EPSILON * largest.into_iter().fold(0.0, f64::max));
+        for v in column {
+            *v = if v.abs() < cut { 0.0 } else { *v };
         }
     }
 }
@@ -579,6 +588,17 @@ mod tests {
             columns,
             [1.0, 0.0, 0.0, 1e-100, 1e-170, 1e-180, 0.0, -1e-185]
         );
+    }
+
+    #[test]
+    fn a_large_value_late_in_a_long_column_still_sets_the_cut() {
+        // 1e-170 is below rounding next to 1, but not next to 1e-160 alone.
+        for (last, want) in [(1.0, 0.0), (1e-160, 1e-170)] {
+            let mut column = [1e-170; 201];
+            column[200] = last;
+            zero_tails(&mut column, 201);
+            assert_eq!((column[0], column[200]), (want, last));
+        }
     }
 
     #[test]
