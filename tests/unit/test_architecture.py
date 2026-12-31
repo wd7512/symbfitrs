@@ -65,6 +65,7 @@ BUDGETS = {
     # +37 (owner-approved, #351): the arguments of steps, and rows with one parameter set per data point.
     # +33 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +20: zeroing Jacobian tails that underflow.
+    # +6: clearing them with fewer instructions, which AMD runners did not repay.
     "src/problem.rs": 397,
     # +4 (owner-approved, #271): step_limit validation and plumbing.
     # +102 (owner-approved, #183): multi-start starts, StartCtx and per-start budgets.
