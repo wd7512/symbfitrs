@@ -97,9 +97,11 @@ BUDGETS = {
     "src/solvers/core.rs": 259,
     # The sparse solve: terms evaluated where not zero, envelope Cholesky, LM.
     "src/sparse/eval.rs": 104,
-    "src/sparse/mod.rs": 328,
+    # #427: bounds and a step limit, in limits.rs and +51 in the solve.
+    "src/sparse/limits.rs": 32,
+    "src/sparse/mod.rs": 379,
     "src/sparse/model.rs": 195,
-    "src/sparse/skyline.rs": 72,
+    "src/sparse/skyline.rs": 81,
     "src/solvers/varpro.rs": 267,
     # +28: subspace iteration ahead of the SVD for the spectral start estimate.
     # +5: short runs try subspace iteration only when the data is smooth.

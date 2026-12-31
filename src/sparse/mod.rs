@@ -3,6 +3,7 @@
 //! parameters are solved exactly at every trial (variable projection).
 
 mod eval;
+mod limits;
 mod model;
 mod skyline;
 
@@ -14,6 +15,7 @@ use crate::problem::Problem;
 use crate::solvers::core::{Damping, Opts};
 use crate::solvers::Status;
 use crate::tracker::{Stop, Tracker};
+use limits::Limits;
 use model::{Model, Point};
 use skyline::Skyline;
 
@@ -48,7 +50,7 @@ fn isolate(a: &mut Skyline, held: &[bool]) {
 }
 
 /// Fit `prob` here if its model is a large enough sum of local terms, else None. Only fits
-/// without bounds, transforms or a step limit.
+/// without transforms.
 #[inline(never)]
 pub(crate) fn fit(
     prob: &mut Problem,
@@ -56,13 +58,11 @@ pub(crate) fn fit(
     tr: &mut Tracker,
     o: &Opts,
 ) -> Option<Status> {
-    let constrained =
-        o.lower.is_some() || o.upper.is_some() || o.step_limit.is_some() || o.transforms.is_some();
     // The finishing steps for jumps, square roots and tiny data build the full Jacobian or refit
     // with a step limit; such fits keep the dense path, so their labels are unchanged.
     let finished_dense =
         prob.checks.0 || prob.checks.1 || prob.y_eff.iter().all(|y| y.abs() < SMALL_Y);
-    if constrained || finished_dense || prob.x.is_empty() {
+    if o.transforms.is_some() || finished_dense || prob.x.is_empty() {
         return None;
     }
     let mut model = Model::new(prob, terms(&prob.f.0, TERM_P)?);
@@ -75,14 +75,21 @@ pub(crate) fn fit(
     if tr.max_nfev == Some(0) {
         return Some(Status::Limit("max_nfev"));
     }
+    let limits = Limits::new(o, prob.p);
     let mut linear = vec![false; prob.p];
-    for &j in &prob.lin {
+    // As in the dense solve, a step limit or a bound on a linear parameter turns their exact
+    // solution off, so that limits apply to every parameter.
+    let projects = limits
+        .as_ref()
+        .is_none_or(|l| l.cap.is_none() && !prob.lin.iter().any(|&j| l.bounds(j)));
+    for &j in prob.lin.iter().filter(|_| projects) {
         linear[j] = true;
     }
     let mut lm = Lm {
         model,
         at,
         linear,
+        limits,
         d: vec![0.0; prob.p],
         damping: Damping::default(),
         ridge: RIDGE,
@@ -100,6 +107,7 @@ struct Lm {
     /// Each parameter's row in the equations.
     at: Vec<usize>,
     linear: Vec<bool>,
+    limits: Option<Limits>,
     /// MINPACK column scaling, by parameter.
     d: Vec<f64>,
     damping: Damping,
@@ -224,6 +232,7 @@ impl Lm {
         let mut cosine = 0.0_f64;
         let mut d = vec![0.0; p];
         let norms = self.column_norms(&mut a);
+        let mut held = vec![false; p];
         for (j, scale) in self.d.iter_mut().enumerate() {
             let i = self.at[j];
             let norm = norms[i].sqrt();
@@ -232,9 +241,16 @@ impl Lm {
             }
             *scale = (*scale).max(if norm > 0.0 { norm } else { 1.0 });
             d[i] = *scale;
-            if norm > 0.0 {
+            let limits = self.limits.as_ref();
+            held[i] = limits.is_some_and(|l| l.holds(j, point.theta[j], g[i]));
+            if held[i] {
+                g[i] = 0.0;
+            } else if norm > 0.0 {
                 cosine = cosine.max(g[i].abs() / (norm * point.sse.sqrt()));
             }
+        }
+        if held.contains(&true) {
+            isolate(&mut a, &held);
         }
         let mut sums = vec![0.0_f64; p];
         for i in 0..p {
@@ -289,6 +305,31 @@ impl Lm {
         -eq.g.dot(step) + self.damping.lambda * damped
     }
 
+    /// Keep `theta`, a step from `point`, inside the limits; whether it had to be moved.
+    fn clip(&self, point: &Point, theta: &mut [f64]) -> bool {
+        let Some(limits) = &self.limits else {
+            return false;
+        };
+        let mut moved = false;
+        for (j, to) in theta.iter_mut().enumerate() {
+            if !self.linear[j] {
+                let inside = limits.clip(j, point.theta[j], *to);
+                moved |= inside != *to;
+                *to = inside;
+            }
+        }
+        moved
+    }
+
+    /// The decrease of Σ r² that the equations predict for the step actually taken.
+    fn predicted_clipped(&self, eq: &Equations, point: &Point, theta: &[f64]) -> f64 {
+        let mut step = DVector::zeros(theta.len());
+        for (j, &i) in self.at.iter().enumerate() {
+            step[i] = (theta[j] - point.theta[j]) * self.d[j];
+        }
+        -2.0 * eq.g.dot(&step) - eq.a.quadratic(step.as_slice())
+    }
+
     fn nonlinear_step_is_small(&self, point: &Point, step: &DVector<f64>, xtol: f64) -> bool {
         let moved = (self.linear.iter().enumerate()).filter(|(_, &linear)| !linear);
         let (mut step2, mut x2, mut any) = (0.0, 0.0, false);
@@ -307,7 +348,7 @@ impl Lm {
         eq: &Equations,
         tr: &mut Tracker,
         o: &Opts,
-    ) -> Result<Result<(Point, f64), Status>, Stop> {
+    ) -> Result<Result<(Point, f64, bool), Status>, Stop> {
         let p = point.theta.len();
         let xs_norm = (0..p)
             .map(|j| (point.theta[j] * self.d[j]).powi(2))
@@ -316,10 +357,16 @@ impl Lm {
         // Once a step has been rejected, judge the size on the nonlinear parameters alone, as
         // the dense projection does: the linear ones follow from them, down to rounding.
         let mut rejected = false;
+        let mut retried = false;
+        let capped = self.limits.as_ref().is_some_and(|l| l.cap.is_some());
         loop {
             if let Some(step) = self.step(eq) {
                 let small = step.norm() <= o.xtol * (o.xtol + xs_norm);
                 if small || rejected && self.nonlinear_step_is_small(point, &step, o.xtol) {
+                    // After rejected capped trials a tiny step is damping at work.
+                    if retried && capped {
+                        return Ok(Err(Status::Stalled));
+                    }
                     return Ok(Err(tr.converged("xtol")));
                 }
                 if tr.max_iterations.is_some_and(|m| tr.steps >= m) {
@@ -328,20 +375,30 @@ impl Lm {
                 if tr.max_nfev.is_some_and(|m| tr.nfev >= m) {
                     return Ok(Err(Status::Limit("max_nfev")));
                 }
-                let pred = self.predicted(eq, &step);
-                let theta = (0..p)
+                let mut pred = self.predicted(eq, &step);
+                let mut theta: Vec<f64> = (0..p)
                     .map(|j| point.theta[j] + step[self.at[j]] / self.d[j])
                     .collect();
+                let clipped = self.clip(point, &mut theta);
+                if clipped {
+                    pred = self.predicted_clipped(eq, point, &theta);
+                }
                 let trial = tr.timed(|| {
                     let found = self.model.point(theta);
                     self.project(found)
                 })?;
                 tr.record(&trial.theta, trial.sse);
                 if trial.sse.is_finite() && trial.sse < point.sse {
-                    self.damping.accept((point.sse - trial.sse) / pred);
-                    return Ok(Ok((trial, pred)));
+                    let rho = if clipped && pred <= 0.0 {
+                        0.0
+                    } else {
+                        (point.sse - trial.sse) / pred
+                    };
+                    self.damping.accept(rho);
+                    return Ok(Ok((trial, pred, clipped && capped)));
                 }
                 rejected = true;
+                retried |= clipped;
             }
             if self.damping.exhausted(eq.scale) {
                 return Ok(Err(Status::Stalled));
@@ -370,11 +427,13 @@ impl Lm {
                 return Ok(tr.converged("gtol"));
             }
             self.damping.initialize(o.tau, eq.scale);
-            let (next, pred) = match self.advance(&point, &eq, tr, o)? {
+            let (next, pred, cut) = match self.advance(&point, &eq, tr, o)? {
                 Ok(next) => next,
                 Err(status) => return Ok(status),
             };
-            let small = point.sse - next.sse <= o.ftol * point.sse && pred <= o.ftol * point.sse;
+            // A step the cap cut short gains little because of the cap.
+            let gain = point.sse - next.sse;
+            let small = !cut && gain <= o.ftol * point.sse && pred <= o.ftol * point.sse;
             point = next;
             tr.steps += 1;
             progressed = true;
