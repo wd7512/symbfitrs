@@ -43,12 +43,20 @@ LARGE = (
 POINTS = 1_000_000
 
 
-def _peaks():
-    """A sum of 400 narrow peaks at known centres: 800 parameters on 500,000 points, which
-    the sparse solve fits in little memory if nothing reserves a dense Jacobian."""
-    expr = " + ".join(f"h{i}*exp(-((x - {i}.5)/w{i})^2)" for i in range(400))
-    names = [f"{kind}{i}" for i in range(400) for kind in "hw"]
-    return _large("peaks", expr, ("x",), names, [1.0, 0.055] * 400, 500_000)
+def _peaks(make="peaks", count=400, points=500_000):
+    """A sum of ``count`` narrow peaks at known centres, two parameters each, which the sparse
+    solve fits in little memory if nothing reserves a dense Jacobian."""
+    expr = " + ".join(f"h{i}*exp(-((x - {i}.5)/w{i})^2)" for i in range(count))
+    names = [f"{kind}{i}" for i in range(count) for kind in "hw"]
+    return _large(make, expr, ("x",), names, [1.0, 0.055] * count, points)
+
+
+def _bounded_peaks():
+    """The same kind of sum with bounds on every parameter, which takes the dense solve
+    (issue 427)."""
+    row = _peaks("few_peaks", 200, 20_000)
+    bounds = {name: [0.0, 3.0] if name[0] == "h" else [0.01, 0.5] for name in row["names"]}
+    return row | {"id": "memory/bounded_peaks", "options": {"bounds": bounds}}
 
 
 def _large(name, expr, variables, names, p0, points=None):
@@ -74,6 +82,7 @@ def scenarios(cases: list[dict]) -> dict[str, tuple[list[dict], int, int]]:
         "large_n": ([c for c in _area("large_n", cases) if len(c["y"]) >= 50_000], 1, 1),
         "large_n_queue8": (_area("large_n", cases), 8, 3),
         "large_sparse": ([_peaks()], 1, 1),
+        "bounded_sparse": ([_bounded_peaks()], 1, 1),
     } | {f"million_{row[0]}": ([_large(*row)], 1, 1) for row in LARGE}
 
 

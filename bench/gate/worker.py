@@ -59,14 +59,15 @@ LARGE = {
     ),
     "sine": (lambda n: np.linspace(0.0, 10.0, n), lambda t: 1.5 * np.sin(6.0 * t + 0.6) + 0.2),
     "dose": (lambda n: np.linspace(-2.0, 6.0, n), lambda x: 1 / (1 + np.exp(-1.7 * (x - 2.0)))),
-    "peaks": (lambda n: np.linspace(0.0, PEAKS, n), lambda x: _peaks(x)),
+    "peaks": (lambda n: np.linspace(0.0, PEAKS, n), lambda x: _peaks(x, PEAKS)),
+    "few_peaks": (lambda n: np.linspace(0.0, 200.0, n), lambda x: _peaks(x, 200)),
 }
 
 
-def _peaks(x):
-    """PEAKS narrow Gaussians of known centres one apart, each summed only near its own."""
+def _peaks(x, count):
+    """``count`` narrow Gaussians of known centres one apart, each summed only near its own."""
     y = np.zeros_like(x)
-    for i in range(PEAKS):
+    for i in range(count):
         near = slice(*np.searchsorted(x, (i - 1, i + 2)))
         height, width = 0.5 + 1.5 * (i * 0.618 % 1), 0.04 + 0.03 * (i * 0.414 % 1)
         y[near] += height * np.exp(-(((x[near] - i - 0.5) / width) ** 2))
@@ -221,11 +222,16 @@ def peak(cases, threads, copies):
         (cases.model(i), *cases.data[i], None if row.get("default_start") else row["p0"])
         for i, row in enumerate(cases.rows)
     ] * copies
+    # Single fits that name ``options`` (issue 427's bounds) are fitted with them.
+    options = [row.get("options", {}) for row in cases.rows] * copies
     if threads > 1:
         pool = symbfitrs.Pool(threads=threads)
         return [_end(f) for f in pool.fit_many(jobs, budget_ms=60_000, progress=False)]
     # One result at a time: holding them all would add to the peak.
-    return [_end(model.fit(x, y, p0=p0, budget_ms=60_000)) for model, x, y, p0 in jobs]
+    return [
+        _end(model.fit(x, y, p0=p0, budget_ms=60_000, **more))
+        for (model, x, y, p0), more in zip(jobs, options, strict=True)
+    ]
 
 
 def _end(fit):
