@@ -274,14 +274,7 @@ impl StartCtx<'_> {
             Some(opts) => fit_true(prob, &theta0, &mut tr, opts),
             None => fit(prob, &theta0, &mut tr),
         }))
-        .unwrap_or_else(|e| {
-            let msg = e
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| e.downcast_ref::<&str>().copied())
-                .unwrap_or_default();
-            Status::Failure(format!("panicked: {msg}"))
-        });
+        .unwrap_or_else(crate::room::failed);
         let (message, reason) = match &status {
             Status::Failure(m) => (m.clone(), ""),
             Status::Converged => (String::new(), tr.reason),

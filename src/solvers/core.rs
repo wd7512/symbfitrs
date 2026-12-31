@@ -90,7 +90,7 @@ fn run<F: Lsq, const BOUNDED: bool>(
     }
     f.accept();
     let floor = o.loss_floor / f.tracker().inv_scale;
-    let mut js = DMatrix::zeros(m, n);
+    let mut js = crate::room::zeros(m, n);
     let mut d: DVector<f64> = DVector::from_element(n, 0.0);
     let mut cnorm = DVector::zeros(n);
     let mut grad = DVector::zeros(n);

@@ -1,6 +1,7 @@
 """Each stopping criterion can be driven and reported on its own."""
 
 import dataclasses
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -211,3 +212,32 @@ def test_a_last_step_does_not_give_zero_a_negative_power():
     start.append(10.0 ** random.uniform(-8, 0))
     fit = model.fit(x, y, p0=start)
     assert np.isfinite(model.predict(x, fit.params)).all()
+
+
+def test_a_dense_fit_runs_when_memory_allows_and_says_so_when_not():
+    """Issue 427: 200 parameters on 100,000 points, which a step limit keeps from the sparse
+    solve. Under a limit on the process's memory the fit either runs or says why, and no longer
+    ends the process."""
+    resource = pytest.importorskip("resource")
+    status = Path("/proc/self/status")
+    if not status.exists():
+        pytest.skip("needs /proc to set the limit")
+    expr = " + ".join(f"h{i}*exp(-((x - {i}.5)/w{i})^2)" for i in range(100))
+    names = [f"{kind}{i}" for i in range(100) for kind in "hw"]
+    model = sf.compile(expr, variables=["x"], params=names)
+    x = np.linspace(0.0, 100.0, 100_000)
+    before = resource.getrlimit(resource.RLIMIT_AS)
+    results = []
+    try:
+        for spare in (100 << 20, 2 << 30):
+            used = int(status.read_text().split("VmSize:")[1].split()[0]) * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (used + spare, before[1]))
+            results.append(
+                model.fit(x, np.ones_like(x), step_limit=1.0, budget_ms=60_000, max_nfev=2)
+            )
+    finally:
+        resource.setrlimit(resource.RLIMIT_AS, before)
+    short, enough = results
+    assert short.status == "failure"
+    assert short.message.startswith("not enough memory")
+    assert enough.status == "max_nfev"

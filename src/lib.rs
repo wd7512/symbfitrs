@@ -24,6 +24,7 @@ mod parts;
 pub mod problem;
 #[cfg(feature = "python")]
 mod python;
+mod room;
 pub(crate) mod shape_start;
 pub mod solvers;
 mod sparse;

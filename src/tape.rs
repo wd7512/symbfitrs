@@ -454,7 +454,10 @@ impl Bound {
             width,
             instrs: Vec::with_capacity(n),
             at: Vec::with_capacity(n),
-            buf: vec![0.0; total],
+            buf: {
+                crate::room::require(total);
+                vec![0.0; total]
+            },
             m,
         };
         for (i, &dynamic) in is_dyn.iter().enumerate() {

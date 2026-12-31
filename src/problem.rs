@@ -266,7 +266,7 @@ impl Problem {
         }
         let mut fj = Bound::new(Arc::new(program), &x, self.m, self.p).ok()?;
         fj.eval(theta);
-        let mut rows = DMatrix::zeros(self.m, columns.len() + 1);
+        let mut rows = crate::room::zeros(self.m, columns.len() + 1);
         let (jac, residual) = rows.as_mut_slice().split_at_mut(self.m * columns.len());
         for (column, &k) in jac.chunks_exact_mut(self.m).zip(columns) {
             fj.output_into(1 + k, column);

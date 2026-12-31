@@ -4,8 +4,6 @@
 
 use std::borrow::Cow;
 
-use nalgebra::DMatrix;
-
 use crate::bends::use_bends;
 use crate::constants::{GOOD_FIT, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
 use crate::fit::fit_with;
@@ -98,7 +96,7 @@ pub(crate) fn flat(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> bool {
         (opts.lower.as_ref().zip(opts.upper.as_ref())).is_some_and(|(l, u)| l[i] == u[i])
     };
     // Only a parameter whose slope is next to nothing can be one.
-    let mut slopes = DMatrix::zeros(prob.m, prob.p);
+    let mut slopes = crate::room::zeros(prob.m, prob.p);
     prob.jacobian(best, &mut slopes);
     let small = 1e-6 * (sse / prob.m as f64).sqrt();
     // A parameter inside a step or a condition need not change one: it can move between two points.

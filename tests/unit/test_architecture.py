@@ -31,6 +31,8 @@ TOP_LEVEL = {
 }
 BUDGETS = {
     "src/lib.rs": 40,
+    # #427: the dense solve's large allocations, checked first.
+    "src/room.rs": 37,
     # +4 (#368): limits for fits whose parts cancel.
     # +2: where Jacobian tails that underflow are zeroed.
     # +2: the columns from which gemm forms JᵀJ, and its row blocks.
@@ -79,7 +81,8 @@ BUDGETS = {
     # +31: the blocked Cholesky.
     # +10: the large J'J is formed only on and above its diagonal blocks.
     # +6: JᵀJ in row blocks, so gemm holds no second Jacobian.
-    "src/blocked.rs": 186,
+    # +1: asking for J's transpose before making it (#427).
+    "src/blocked.rs": 187,
     # +11 (coordinator-approved): the split tape, so derivatives reuse the values.
     # +55: a sine and cosine of one column share a pass.
     # +20: a big tape is checked without reserving its buffer; the width pass is its own function.

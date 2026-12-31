@@ -96,7 +96,7 @@ fn best_place(prob: &mut Problem, tr: &Tracker, opts: &Opts) -> Res<Option<Vec<f
         return Ok(None);
     };
     theta[j] = place;
-    let (mut jac, mut r) = (DMatrix::zeros(m, prob.p), DVector::zeros(m));
+    let (mut jac, mut r) = (crate::room::zeros(m, prob.p), DVector::zeros(m));
     prob.residual(&theta, r.as_mut_slice());
     prob.jacobian(&theta, &mut jac);
     let step = linear_fit(&jac.select_columns(&linear), &r, &mut DVector::zeros(m));

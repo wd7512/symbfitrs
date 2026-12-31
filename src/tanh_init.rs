@@ -155,7 +155,7 @@ fn design(prob: &mut Problem, shape: &Shape) -> Option<(DMatrix<f64>, Vec<f64>)>
         .collect();
     // The Jacobian buffer becomes the design in place (one m*p allocation):
     // dead rows are overwritten with zeros, exactly as a fresh matrix held.
-    let mut a = DMatrix::zeros(m, p);
+    let mut a = crate::room::zeros(m, p);
     prob.jacobian(&zero, &mut a);
     let mut energy = 0.0f64;
     for i in 0..m {

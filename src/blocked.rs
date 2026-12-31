@@ -42,6 +42,7 @@ pub(crate) fn gram(a: &DMatrix<f64>) -> DMatrix<f64> {
     let mut g = DMatrix::zeros(n, n);
     for top in (0..m).step_by(rows) {
         let block = a.rows(top, rows.min(m - top));
+        crate::room::require(block.len());
         let t = block.transpose();
         let beta = if top == 0 { 0.0 } else { 1.0 };
         // `gemm` sums in another order under 6 columns, so a short last strip joins its
@@ -97,7 +98,7 @@ pub(crate) fn compress(
 ) -> Option<(DMatrix<f64>, DMatrix<f64>)> {
     let (m, n) = a.shape();
     let mut rest = a.clone();
-    let mut q = DMatrix::zeros(m, cap);
+    let mut q = crate::room::zeros(m, cap);
     let mut b = DMatrix::zeros(cap, n);
     let (mut rank, mut first) = (0, 0.0);
     loop {

@@ -44,6 +44,7 @@ pub(crate) fn factor_with(
         return None;
     }
     let (s, v, g, basis) = if m > n {
+        crate::room::require(a.len());
         let qr = a.clone().qr();
         let r = qr.r();
         // Values too large to square overflow the QR, and an SVD of what is left never
@@ -370,6 +371,7 @@ fn svd_fit(a: &DMatrix<f64>, b: &DVector<f64>) -> Option<DVector<f64>> {
     let norm = |j| Some(a.column(j).norm()).filter(|s| *s > 0.0);
     let size = DVector::from_fn(a.ncols(), |j, _| norm(j).unwrap_or(f64::INFINITY));
     if size.min() < SCALE_GAP * factor.smax {
+        crate::room::require(a.len());
         let unit = DMatrix::from_fn(a.nrows(), a.ncols(), |i, j| a[(i, j)] / size[j]);
         let miss = |x: &DVector<f64>| (a * x - b).norm();
         let enough = SCALE_GAIN * miss(&x) - SCALE_NOISE * b.norm();
