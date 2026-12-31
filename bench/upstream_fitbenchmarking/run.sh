@@ -36,7 +36,7 @@ if [ ! -f ready ]; then
     touch ready
 fi
 
-pip install -q --only-binary=:all: "symbfitrs==${SYMBFITRS:-0.5.1}"
+pip install -q --only-binary=:all: "symbfitrs==${SYMBFITRS:-0.5.5}"
 python -c 'import symbfitrs; print("symbfitrs", symbfitrs.__version__)'
 cp "$here/symbfitrs_controller.py" fb/fitbenchmarking/controllers/
 cp "$here/opts.ini" .
