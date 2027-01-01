@@ -102,9 +102,11 @@ pub(crate) fn fit_checked(
 /// as a step, so a trace keeps one row per step.
 #[cold]
 fn beside_zero(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> bool {
-    let best = tr.best_theta.clone().unwrap_or_default();
+    let Some(best) = tr.best_theta.clone() else {
+        return false;
+    };
     let zero: Vec<usize> = (prob.nonlin.iter().copied())
-        .filter(|&i| best.get(i).is_some_and(|b| b.abs() < NUDGE * NUDGE))
+        .filter(|&i| best[i].abs() < NUDGE * NUDGE)
         .collect();
     if zero.is_empty() || tr.max_iterations.is_some_and(|m| tr.steps >= m) {
         return false;
@@ -116,12 +118,9 @@ fn beside_zero(prob: &mut Problem, tr: &mut Tracker, opts: &Opts) -> bool {
             let mut near = best.clone();
             near[i] += (best[i].abs() + 0.1) * step;
             clamp_start(&mut near, Some(opts));
-            // A bound can put the move back on the answer.
-            if near != best {
-                // One evaluation, within the caller's limit.
-                tr.max_nfev = Some(limit.map_or(tr.nfev + 1, |l| l.min(tr.nfev + 1)));
-                fit_with(prob, &near, tr, opts);
-            }
+            // One evaluation, within the caller's limit.
+            tr.max_nfev = Some(limit.map_or(tr.nfev + 1, |l| l.min(tr.nfev + 1)));
+            fit_with(prob, &near, tr, opts);
         }
     }
     (tr.max_nfev, tr.trace) = (limit, trace);
