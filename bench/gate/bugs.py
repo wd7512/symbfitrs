@@ -16,7 +16,7 @@ import numpy as np
 
 from .workload import Case, _suite, canonical
 
-SHA256 = "235884ceb444dbb5b9d2fdc3be41f148a44a1364feca5f87b0ab9eaae651f51d"
+SHA256 = "39c6ca8f6ac485b070b2bf7255b2f29923a43c0f6bbd55f503884b716eb6d2c6"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -226,6 +226,44 @@ def _at_zero() -> list[dict]:
             target=0.000254,  # the minimum is 0.00025366
             converges=True,
             names=["a", "w", "b"],
+        ),
+    ]
+
+
+def _bends() -> list[dict]:
+    """Issue 331: a fit of a square root model stops where a bend meets the data, with a lower
+    loss right beside it, and ends "converged" at a wrong answer."""
+    x = np.linspace(0.0, 5.0, 51)
+    wide = np.linspace(-4.0, 6.0, 73)
+    model = "a*sqrt(max(x - c, 0)) + b"
+
+    def onset(name, a, c, b, p0):
+        y = a * np.sqrt(np.maximum(x - c, 0.0)) + b
+        return _case(name, model, x, y, p0, None, names=["a", "c", "b"])
+
+    def cusps(name, p0):
+        y = 1.5 * np.sqrt(np.abs(wide + 1.3)) + 2.0 * np.sqrt(np.abs(wide - 2.4)) + 0.2
+        expr = "a*sqrt(abs(x-u))+b*sqrt(abs(x-v))+c"
+        return _case(name, expr, wide, y, p0, None, names=["a", "u", "b", "v", "c"])
+
+    ripple = 3.0 * np.sqrt(np.maximum(x - 2.05, 0.0)) + 0.7 + 0.02 * np.sin(37.0 * x)
+    return [
+        onset("331-onset", 3.0, 2.05, 0.7, [4.43, 0.68, 0.91]),
+        onset("331-onset-low", 3.0, 2.05, 0.7, [3.9, 0.24, 0.82]),
+        onset("331-onset-late", 2.0, 3.27, 0.4, [0.85, 0.86, 0.2]),
+        cusps("331-cusps", [2.67, -1.24, 2.68, 2.24, 0.16]),
+        cusps("331-cusps-low", [1.27, -1.65, 3.04, 2.15, 0.12]),
+        # A right fit of noisy data, which must still say converged.
+        _case(
+            "331-onset-right",
+            model,
+            x,
+            ripple,
+            [3.0, 1.83, 0.7],
+            None,
+            target=0.000197,  # the minimum is 0.00019682
+            converges=True,
+            names=["a", "c", "b"],
         ),
     ]
 
@@ -441,6 +479,7 @@ def cases() -> list[dict]:
     rows += _cancels()
     rows += _absorbed()
     rows += _at_zero()
+    rows += _bends()
     rows += _noisy()
     if canonical(rows) != SHA256:
         raise ValueError("the bug cases changed: re-pin SHA256")
