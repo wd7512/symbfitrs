@@ -1,0 +1,1 @@
+Square root fits that stopped with a parameter at 0, where the loss is lower just to either side, now carry on from there (#331). In `a*x/sqrt(1+(x/f)^2)+c`, for example, a start at 0 reaches the answer.
