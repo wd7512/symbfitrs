@@ -3,6 +3,26 @@
 Changes to the installed `symbfitrs` package. The benchmark in `bench/` is not shipped and is
 not listed here.
 
+## 0.5.6 (2027-01-01)
+
+Large sums of peaks or other local terms with `bounds` or `step_limit` need far less memory and
+time. The Python and Rust APIs are unchanged.
+
+- **Bounds and step limits take the sparse solve** (issue 427), from 350 parameters, where they
+  used to build the full Jacobian and could crash the process. Measured locally on one Intel
+  machine: 600 bounded parameters on 20,000 points went from 2.9 s and 326 MB to 0.3 s and 41 MB,
+  and 2,001 on 128,000 points from 126 s and 6.1 GB to 2.6 s and 53 MB, at the same loss. Such fits
+  can differ from 0.5.5 by rounding, or take another path and end elsewhere, so compare them with
+  a tolerance.
+- **AMD.** Most of 0.5.4's slowdown on some sparse-type fits with about 140 to 320 parameters is
+  gone; about 1% remains against 0.5.3.
+
+**Still open:** other dense fits too big for memory can still crash the process (issue 427). That
+includes fits with transforms, models with jumps or square roots, and large models that are not
+sums of local terms.
+
+Known problems are otherwise those listed under 0.5.4.
+
 ## 0.5.5 (2026-12-30)
 
 Fixes an accuracy loss in 0.5.3 and 0.5.4. If you fit noisy data with either, upgrade. The Python
