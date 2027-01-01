@@ -31,6 +31,17 @@ impl Skyline {
         &mut self.v[self.start[i] + j - self.first[i]]
     }
 
+    /// xᵀ A x for the matrix `self` holds.
+    pub(super) fn quadratic(&self, x: &[f64]) -> f64 {
+        (0..x.len())
+            .map(|i| {
+                let (f, row) = (self.first[i], self.row(i));
+                let below: f64 = row[..i - f].iter().zip(&x[f..i]).map(|(a, b)| a * b).sum();
+                x[i] * (row[i - f] * x[i] + 2.0 * below)
+            })
+            .sum()
+    }
+
     /// Overwrite with the Cholesky factor L; false if not positive definite.
     pub(super) fn factorise(&mut self) -> bool {
         for i in 0..self.first.len() {

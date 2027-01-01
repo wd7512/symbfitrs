@@ -1,6 +1,9 @@
 """Each stopping criterion can be driven and reported on its own."""
 
 import dataclasses
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -211,3 +214,57 @@ def test_a_last_step_does_not_give_zero_a_negative_power():
     start.append(10.0 ** random.uniform(-8, 0))
     fit = model.fit(x, y, p0=start)
     assert np.isfinite(model.predict(x, fit.params)).all()
+
+
+BOUNDED_SPLINE = """
+import resource
+import numpy as np
+import symbfitrs as sf
+
+k = 135
+expr = " + ".join(f"h{i}*exp(-((x - c{i})/w{i})^2)" for i in range(k))
+names = [f"{kind}{i}" for i in range(k) for kind in "hcw"]
+model = sf.compile(expr, variables=["x"], params=names)
+x = np.linspace(0.0, k, 100_000)
+y = sum(np.exp(-(((x - i - 0.5) / 0.27) ** 2)) for i in range(k))
+p0 = np.tile([0.8, 0.0, 0.3], k)
+p0[1::3] = np.arange(k) + 0.45
+with open("/proc/self/status") as status:
+    used = int(status.read().split("VmSize:")[1].split()[0]) * 1024
+resource.setrlimit(resource.RLIMIT_AS, (used + (200 << 20), resource.RLIM_INFINITY))
+for limits in ({"bounds": {f"h{i}": (0.0, 0.9) for i in range(k)}}, {"step_limit": 0.1}):
+    result = model.fit(x, y, p0=p0, budget_ms=60_000, **limits)
+    print(result.status, result.params[0])
+"""
+
+
+def test_bounds_and_a_step_limit_keep_the_sparse_solve():
+    """Issue 427: 405 parameters on 100,000 points, whose dense Jacobians would not fit in the
+    memory left. The height bound holds at its end."""
+    pytest.importorskip("resource")
+    if not Path("/proc/self/status").exists():
+        pytest.skip("needs /proc to set the limit")
+    run = subprocess.run(
+        [sys.executable, "-c", BOUNDED_SPLINE], capture_output=True, text=True, timeout=300
+    )
+    bounded, capped = (line.split() for line in run.stdout.splitlines())
+    assert bounded == ["converged", "0.9"], run.stderr
+    assert capped[0] == "converged"
+    assert float(capped[1]) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_a_bound_holding_a_parameter_of_small_data_does_not_end_the_sparse_solve():
+    """Issue 427: heights near 1e-7 give the height columns a far smaller scale than the held
+    centre, which starts on its bound. The held row must not set the first damping."""
+    k = 135
+    expr = " + ".join(f"h{i}*exp(-((x - c{i})/w{i})^2)" for i in range(k))
+    names = [f"{kind}{i}" for i in range(k) for kind in "hcw"]
+    model = sf.compile(expr, variables=["x"], params=names)
+    x = np.linspace(0.0, k, 8 * 3 * k)
+    y = sum(1e-7 * np.exp(-(((x - i - 0.5) / 0.27) ** 2)) for i in range(k))
+    p0 = np.tile([8e-8, 0.0, 0.3], k)
+    p0[1::3] = np.arange(k) + 0.45
+    bounds = {f"h{i}": (0.0, 2e-7) for i in range(k)} | {"c0": (0.4, 0.45)}
+    result = model.fit(x, y, p0=p0, bounds=bounds, budget_ms=60_000)
+    assert result.status == "converged"
+    assert result.loss < 1e-3 * np.var(y)
