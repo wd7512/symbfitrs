@@ -62,7 +62,9 @@ pub(crate) fn fit(
     // with a step limit; such fits keep the dense path, so their labels are unchanged.
     let finished_dense =
         prob.checks.0 || prob.checks.1 || prob.y_eff.iter().all(|y| y.abs() < SMALL_Y);
-    if o.transforms.is_some() || finished_dense || prob.x.is_empty() {
+    // The finishing steps refit with an infinite step limit, which no user can pass.
+    let refit = o.step_limit.is_some_and(f64::is_infinite);
+    if o.transforms.is_some() || refit || finished_dense || prob.x.is_empty() {
         return None;
     }
     let mut model = Model::new(prob, terms(&prob.f.0, TERM_P)?);
@@ -251,6 +253,10 @@ impl Lm {
         }
         if held.contains(&true) {
             isolate(&mut a, &held);
+            // Scaled below like any other row, so it stays 1 and does not set the damping.
+            for i in (0..p).filter(|&i| held[i]) {
+                *a.at(i, i) = d[i] * d[i];
+            }
         }
         let mut sums = vec![0.0_f64; p];
         for i in 0..p {

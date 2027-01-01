@@ -251,3 +251,20 @@ def test_bounds_and_a_step_limit_keep_the_sparse_solve():
     assert bounded == ["converged", "0.9"], run.stderr
     assert capped[0] == "converged"
     assert float(capped[1]) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_a_bound_holding_a_parameter_of_small_data_does_not_end_the_sparse_solve():
+    """Issue 427: heights near 1e-7 give the height columns a far smaller scale than the held
+    centre, which starts on its bound. The held row must not set the first damping."""
+    k = 135
+    expr = " + ".join(f"h{i}*exp(-((x - c{i})/w{i})^2)" for i in range(k))
+    names = [f"{kind}{i}" for i in range(k) for kind in "hcw"]
+    model = sf.compile(expr, variables=["x"], params=names)
+    x = np.linspace(0.0, k, 8 * 3 * k)
+    y = sum(1e-7 * np.exp(-(((x - i - 0.5) / 0.27) ** 2)) for i in range(k))
+    p0 = np.tile([8e-8, 0.0, 0.3], k)
+    p0[1::3] = np.arange(k) + 0.45
+    bounds = {f"h{i}": (0.0, 2e-7) for i in range(k)} | {"c0": (0.4, 0.45)}
+    result = model.fit(x, y, p0=p0, bounds=bounds, budget_ms=60_000)
+    assert result.status == "converged"
+    assert result.loss < 1e-3 * np.var(y)

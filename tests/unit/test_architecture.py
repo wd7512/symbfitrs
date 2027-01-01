@@ -97,9 +97,9 @@ BUDGETS = {
     "src/solvers/core.rs": 259,
     # The sparse solve: terms evaluated where not zero, envelope Cholesky, LM.
     "src/sparse/eval.rs": 104,
-    # #427: bounds and a step limit, in limits.rs and +51 in the solve.
+    # #427: bounds and a step limit, in limits.rs and +55 in the solve.
     "src/sparse/limits.rs": 32,
-    "src/sparse/mod.rs": 379,
+    "src/sparse/mod.rs": 383,
     "src/sparse/model.rs": 195,
     "src/sparse/skyline.rs": 81,
     "src/solvers/varpro.rs": 267,
