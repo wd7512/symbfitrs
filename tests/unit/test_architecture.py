@@ -36,7 +36,8 @@ BUDGETS = {
     # +2: the columns from which gemm forms JᵀJ, and its row blocks.
     "src/constants.rs": 38,
     # +11 (owner-approved, #275): Euclidean mod(x, period) with exact remainder checks.
-    "src/special.rs": 81,
+    # +2: the rounding `wrap` needs, written out so that no call is made at every point.
+    "src/special.rs": 83,
     # -74 (#330): the checks after a fit moved to finish.rs.
     # +3: large sparse models take their own solve.
     "src/fit.rs": 52,

@@ -72,7 +72,11 @@ pub(crate) fn step(x: f64) -> f64 {
 
 pub(crate) fn wrap(x: f64) -> f64 {
     use std::f64::consts::{PI, TAU};
-    let y = x - TAU * ((x + PI) / TAU).floor();
+    // `floor` without its call, which x86-64 has no instruction for and which ran at every data
+    // point. Exact wherever `y` is kept, as `turns` is small there.
+    let turns = (x + PI) / TAU;
+    let whole = turns as i64 as f64;
+    let y = x - TAU * (whole - f64::from(u8::from(whole > turns)));
     // Large quotients lose the phase. At the cut, rounding can also put y outside the interval.
     if x.abs() <= 1e6 && (-PI..PI).contains(&y) {
         y
@@ -114,6 +118,43 @@ mod tests {
         assert!((erfcx(1e6) * 1e6 * SQRT_PI - 1.0).abs() < 1e-11);
         assert!((expwerfc(0.5, 0.3) - 0.5f64.exp() * libm::erfc(0.3)).abs() < 1e-15);
     }
+    #[test]
+    fn wrap_is_bit_for_bit_what_floor_gave() {
+        use std::f64::consts::{PI, TAU};
+        let with_floor = |x: f64| {
+            let y = x - TAU * ((x + PI) / TAU).floor();
+            if x.abs() <= 1e6 && (-PI..PI).contains(&y) {
+                y
+            } else {
+                x.sin().atan2(x.cos())
+            }
+        };
+        let mut xs = vec![
+            0.0,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            1e6,
+            1.5e6,
+            1e18,
+            1e300,
+        ];
+        xs.extend([f64::MAX, f64::INFINITY, f64::NAN]);
+        // Every cut near zero and at the far end, and its neighbours.
+        for k in (-2001_i32..=2001).chain(318_000..318_320) {
+            let cut = f64::from(k) * PI;
+            xs.extend([cut, cut.next_up(), cut.next_down(), cut / 7.0]);
+        }
+        let mut seed = 1_u64;
+        for _ in 0..200_000 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            xs.push(f64::from_bits(seed));
+            xs.push((seed >> 11) as f64 / 4e9 - 1e6);
+        }
+        for x in xs.iter().flat_map(|&x| [x, -x]) {
+            assert_eq!(wrap(x).to_bits(), with_floor(x).to_bits(), "{x:e}");
+        }
+    }
+
     #[test]
     fn wrap_matches_the_trigonometric_definition() {
         use std::f64::consts::PI;
