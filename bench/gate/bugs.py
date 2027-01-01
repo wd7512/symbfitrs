@@ -16,7 +16,7 @@ import numpy as np
 
 from .workload import Case, _suite, canonical
 
-SHA256 = "33b40804821444bc4b8936abe1f4096b40c1d02f1cc5ac951e55a1457bd592ac"
+SHA256 = "235884ceb444dbb5b9d2fdc3be41f148a44a1364feca5f87b0ab9eaae651f51d"
 BUDGET_MS = 25.0
 # The jump sits midway between two points, not at the median of x as in issue 351, where a
 # restart from the median would solve it. The loss pins the gap; this relative tolerance on
@@ -168,6 +168,65 @@ def _cancels() -> list[dict]:
         row("368-first", one, value(u, w), [1.0, 1.0]),
         row("368-second", two, value(w, u), [1.0, 1.0]),
         row("368-right", one, value(u, w), [-1.5, 1.8]),
+    ]
+
+
+def _at_zero() -> list[dict]:
+    """Issue 331: a square root fit stops with a parameter at 0, where the loss is lower just to
+    either side, and ends "converged" or "stalled" at a wrong answer."""
+    x = np.linspace(-4.0, 6.0, 73)
+    positive = np.linspace(0.2, 12.0, 57)
+    slope = 0.7 * (x - 1.2)
+    ripple = 2.0 * np.abs(x) + 0.5 - 0.05 * np.cos(7.0 * x) * (np.abs(x) < 1.0)
+    return [
+        _case(
+            "331-zero-asym",
+            "m*(x-c)+n*sqrt((x-c)^2+d*d)+k",
+            x,
+            slope + 1.1 * np.sqrt((x - 1.2) ** 2 + 0.4**2) - 1.0,
+            [0.0] * 5,
+            None,
+            names=["m", "c", "n", "d", "k"],
+        ),
+        _case(
+            "331-zero-gain",
+            "a*x/sqrt(1+(x/f)^2)+c",
+            x,
+            1.4 * x / np.sqrt(1.0 + (x / 2.2) ** 2) + 0.3,
+            [0.0] * 3,
+            None,
+            names=["a", "f", "c"],
+        ),
+        _case(
+            "331-zero-signed",
+            "a*(x-c)/sqrt(abs(x-c)+w*w)+b",
+            x,
+            2.5 * (x - 0.8) / np.sqrt(np.abs(x - 0.8) + 0.3**2) + 1.0,
+            [0.0] * 4,
+            None,
+            names=["a", "c", "w", "b"],
+        ),
+        _case(
+            "331-zero-freq",
+            "a*sqrt((w*w-x*x)^2+(g*x)^2)",
+            positive,
+            0.3 * np.sqrt((3.0**2 - positive**2) ** 2 + (0.9 * positive) ** 2),
+            [3.0, 0.9, 0.0],
+            None,
+            names=["a", "w", "g"],
+        ),
+        # A right fit of noisy data whose w is 0.
+        _case(
+            "331-zero-right",
+            "a*sqrt(x*x+w*w)+b",
+            x,
+            ripple,
+            [1.0, 0.0, 0.0],
+            None,
+            target=0.000254,  # the minimum is 0.00025366
+            converges=True,
+            names=["a", "w", "b"],
+        ),
     ]
 
 
@@ -381,6 +440,7 @@ def cases() -> list[dict]:
     rows += _leaps()
     rows += _cancels()
     rows += _absorbed()
+    rows += _at_zero()
     rows += _noisy()
     if canonical(rows) != SHA256:
         raise ValueError("the bug cases changed: re-pin SHA256")
