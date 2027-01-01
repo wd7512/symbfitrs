@@ -46,7 +46,8 @@ BUDGETS = {
     # +41 (owner-approved, #331): a parameter that changes no prediction.
     # +5 (coordinator-approved, #331): fits without a bend skip the bend retry.
     # +4 (#368): a reset shared with the check of parts.
-    "src/finish.rs": 173,
+    # +41 (#331): carry on from a lower loss beside a square root answer.
+    "src/finish.rs": 214,
     # The loss check for models solved in parts (#368).
     "src/parts.rs": 88,
     # Moving an unused abs, max, min or where back into the data (#331).
