@@ -15,7 +15,8 @@ time. The Python and Rust APIs are unchanged.
   can differ from 0.5.5 by rounding, or take another path and end elsewhere, so compare them with
   a tolerance.
 - **AMD.** Most of 0.5.4's slowdown on some sparse-type fits with about 140 to 320 parameters is
-  gone; about 1% remains against 0.5.3.
+  gone; about 1% remains against 0.5.3. One fit with 401 parameters read about 10% slower than
+  0.5.5 on one AMD EPYC 7763; it runs none of the changed code.
 
 **Still open:** other dense fits too big for memory can still crash the process (issue 427). That
 includes fits with transforms, models with jumps or square roots, and large models that are not
