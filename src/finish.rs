@@ -8,7 +8,7 @@ use nalgebra::DMatrix;
 
 use crate::bends::use_bends;
 use crate::constants::{GOOD_FIT, NUDGE, REAL_GAIN, SAME_FIT, SMALL_Y, Y_ROUNDING};
-use crate::fit::{clamp_start, fit_with};
+use crate::fit::fit_with;
 use crate::jumps::search_jumps;
 use crate::problem::Problem;
 use crate::solvers::core::Opts;
@@ -74,65 +74,11 @@ pub(crate) fn fit_checked(
     if prob.checks.2 {
         status = use_bends(prob, tr, &opts, status);
     }
-    if prob.checks.1 {
-        // A bend can hold a fit anywhere, so a small model that has one is tried everywhere.
-        let all = prob.checks.2 && prob.nonlin.len() <= 2;
-        // Carry on from a lower loss beside the answer, a few times at most.
-        for round in 0..4 {
-            let stuck = status == Status::Converged && tr.reason != "exact";
-            if !(stuck && beside(prob, tr, &opts, all)) {
-                break;
-            }
-            status = match tr.best_theta.clone().filter(|_| round < 3) {
-                Some(from) => fit_with(prob, &from, tr, &opts),
-                None => Status::Stalled,
-            };
-            if matches!(status, Status::Failure(_)) {
-                status = Status::Stalled;
-            }
-        }
-    }
     let solved = matches!(tr.reason, "exact" | "linear");
     if prob.checks.1 && status == Status::Converged && !solved && flat(prob, tr, &opts) {
         status = Status::Stalled;
     }
     status
-}
-
-/// Whether the loss is lower right beside a converged answer, as it can be where a square root
-/// is 0 and the slope is infinite or has a kink. A parameter at 0 is tried, or `all` of them. A
-/// move counts as a step, so a trace keeps one row per step.
-#[cold]
-fn beside(prob: &mut Problem, tr: &mut Tracker, opts: &Opts, all: bool) -> bool {
-    let Some(best) = tr.best_theta.clone() else {
-        return false;
-    };
-    if tr.max_iterations.is_some_and(|m| tr.steps >= m) {
-        return false;
-    }
-    let (reason, before, limit, trace) = (tr.reason, tr.best_loss, tr.max_nfev, tr.trace.take());
-    let tried = |&i: &usize| all || best[i].abs() < NUDGE * NUDGE;
-    for i in prob.nonlin.clone().into_iter().filter(tried) {
-        for step in [NUDGE, -NUDGE] {
-            let mut near = best.clone();
-            near[i] += (best[i].abs() + 0.1) * step;
-            clamp_start(&mut near, Some(opts));
-            // A bound can put the move back on the answer.
-            if near != best {
-                // One evaluation, within the caller's limit.
-                tr.max_nfev = Some(limit.map_or(tr.nfev + 1, |l| l.min(tr.nfev + 1)));
-                fit_with(prob, &near, tr, opts);
-            }
-        }
-    }
-    (tr.max_nfev, tr.trace) = (limit, trace);
-    if tr.best_loss < before {
-        tr.steps += 1;
-        if let (Some(rows), Some(moved)) = (tr.trace.as_mut(), &tr.best_theta) {
-            rows.push(moved.clone());
-        }
-    }
-    better(prob, tr, before, reason)
 }
 
 /// Whether some parameter changes no prediction: 1% either way, the loss stays the same. Such a
